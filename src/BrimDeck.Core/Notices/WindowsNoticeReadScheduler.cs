@@ -4,7 +4,12 @@ namespace BrimDeck.Core.Notices;
 // source loop can keep servicing the event log while Windows is slow.
 public sealed record WindowsNoticeReadSnapshot(
     IReadOnlyList<uint> NotificationIds,
-    IReadOnlyDictionary<uint, NoticeInput?> Inputs);
+    IReadOnlyDictionary<uint, NoticeInput?> Inputs)
+{
+    // Keep the log subscription alive when SQLite cannot even enumerate ids. Never infer removals from this.
+    public bool IndexAvailable { get; private init; } = true;
+    public static WindowsNoticeReadSnapshot Unavailable { get; } = new([], new Dictionary<uint, NoticeInput?>()) { IndexAvailable = false };
+}
 
 // What a full read was started against: the list's observation generation (WindowsNoticeList.BeginRead), the run's result
 // generation (raised by Refresh and Detach, which make the result stale), the Refresh it covers and the reconciliation

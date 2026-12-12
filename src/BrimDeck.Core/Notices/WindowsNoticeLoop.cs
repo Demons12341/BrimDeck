@@ -32,7 +32,7 @@ public interface IWindowsNoticeHost
     WindowsNoticeNotificationRead Peek(uint id) => ReadOne(id);
     // Read the complete id list and convert new or revised notifications. Runs off the loop thread and gives up after a
     // bounded wait.
-    Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlyDictionary<uint, WindowsNoticeVersion> known, CancellationToken token);
+    Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlyDictionary<uint, WindowsNoticeVersion> known, bool baseline, CancellationToken token);
     bool LogEnabled();
     bool LogOpen { get; }
     // Subscribes to the log; false when Windows refused.
@@ -59,6 +59,7 @@ public sealed class WindowsNoticeRun
     // A full reading started before the last Refresh or Detach is stale: its result and its failure are dropped.
     internal long ResultGeneration;
     internal bool HasListener;
+    internal bool WaitingForIndex;
     // The log broke and is to be subscribed to again; kept until that is done, even while a full reading is under way.
     internal bool RetryLog;
     internal volatile bool LogBroken;
@@ -266,7 +267,7 @@ public sealed class WindowsNoticeLoop
         DateTimeOffset active;
         lock (Gate)
         {
-            full = _dirty || _list.Baseline != WindowsNoticeBaseline.None; quiet = _quiet;
+            full = _dirty || (!run.WaitingForIndex && _list.Baseline != WindowsNoticeBaseline.None); quiet = _quiet;
             newest = _list.Newest; confirmed = _list.Confirmed; unknownWait = _list.UnknownWait;
             var touched = host.LastInteraction;
             active = touched > _lastActivity ? touched : _lastActivity;
@@ -361,7 +362,7 @@ public sealed class WindowsNoticeLoop
         var now = host.Now;
         lock (Gate)
         {
-            if (_dirty || _list.Baseline != WindowsNoticeBaseline.None) return TimeSpan.Zero;
+            if (_dirty || (!run.WaitingForIndex && _list.Baseline != WindowsNoticeBaseline.None)) return TimeSpan.Zero;
             quiet = _quiet; confirmed = _list.Confirmed; unknownWait = _list.UnknownWait;
             var touched = host.LastInteraction;
             active = touched > _lastActivity ? touched : _lastActivity;
@@ -385,15 +386,17 @@ public sealed class WindowsNoticeLoop
     {
         WindowsNoticeReadStamp stamp;
         Dictionary<uint, WindowsNoticeVersion> known;
+        bool baseline;
         lock (Gate)
         {
             if (_current != run) return;
             _dirty = false;
             stamp = new(_list.BeginRead(), Volatile.Read(ref run.ResultGeneration), _refreshes, run.Batch.Snapshot().ReconcileVersion);
             known = _list.KnownVersions;
+            baseline = _list.Baseline == WindowsNoticeBaseline.Start;
             if (_unread is not null) foreach (uint id in _unread) known.Remove(id);
         }
-        var reading = run.FullRead.Start(stamp, ct => host.ReadAll(known, ct), token);
+        var reading = run.FullRead.Start(stamp, ct => host.ReadAll(known, baseline, ct), token);
         // The loop takes the result at its next turn; it is woken for that.
         _ = reading?.ContinueWith(completed =>
         {
@@ -409,6 +412,10 @@ public sealed class WindowsNoticeLoop
             () => _current == run && completion.Stamp.ResultGeneration == Volatile.Read(ref run.ResultGeneration),
             snapshot =>
             {
+                // No trustworthy list yet. Preserve the baseline and retry on the usual schedule,
+                // while live log entries can still be looked up individually.
+                run.WaitingForIndex = !snapshot.IndexAvailable;
+                if (run.WaitingForIndex) return;
                 // A Start baseline takes in the ids it lists that were not known without showing them (E); any other reading
                 // settles them.
                 var taken = _list.Baseline == WindowsNoticeBaseline.Start ? _list.KnownIds : null;

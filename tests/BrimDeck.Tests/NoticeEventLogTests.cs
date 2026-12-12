@@ -16,6 +16,7 @@ internal static partial class NoticeEventLogTests
         DataUpdates(check);
         LoopLifecycle(check);
         DatabaseProbe(check);
+        IndexUnavailable(check);
         LoopFailures(check);
         CompletionAndCoalescing(check);
         ChoiceAndPace(check);
@@ -210,6 +211,29 @@ internal static partial class NoticeEventLogTests
         check("Loop resume & replacement: separates sleep-missed vs live arrivals and merges replaced toast without re-showing",
             Keys(rHost.Missed).SequenceEqual([Key(60), Key(12)]) && Keys(rHost.Arrived).SequenceEqual([Key(61)])
             && hub.Notices is [{ InstanceKey: var rk }] && rk == Key(21) && repHost.Shown == 2);
+    }
+
+    private static void IndexUnavailable(Action<string, bool> check)
+    {
+        var (loop, run, host) = Started(1);
+        host.Unavailable();
+        loop.Step(run, host, default);
+        check("An unavailable startup index keeps the log open without spinning",
+            host.LogOpen && host.ListReads == 1 && loop.NextWait(run, host) > TimeSpan.Zero);
+        host.Listed[2] = Input(2);
+        Log(loop, run, 2);
+        loop.Step(run, host, default);
+        host.Now += WindowsNoticeLoop.EventSafetyInterval;
+        loop.Step(run, host, default);
+        host.Finish();
+        loop.Step(run, host, default);
+        check("Events still deliver while the index is unavailable and recovery absorbs older notifications",
+            host.Lookups == 1 && Keys(host.Arrived).SequenceEqual([Key(2)]) && host.Removed.Count == 0);
+        host.Now += WindowsNoticeLoop.EventSafetyInterval;
+        loop.Step(run, host, default);
+        host.Unavailable();
+        loop.Step(run, host, default);
+        check("A lost index is not a clear", host.Removed.Count == 0 && loop.List.Contains(2));
     }
 
     private static void DatabaseProbe(Action<string, bool> check)
@@ -450,7 +474,7 @@ internal static partial class NoticeEventLogTests
 
         public bool Probe(IEnumerable<uint> ids) => ids.Any(Listed.ContainsKey);
 
-        public Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlyDictionary<uint, WindowsNoticeVersion> known, CancellationToken token)
+        public Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlyDictionary<uint, WindowsNoticeVersion> known, bool baseline, CancellationToken token)
         {
             ListReads++;
             var read = new TaskCompletionSource<WindowsNoticeReadSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -464,6 +488,13 @@ internal static partial class NoticeEventLogTests
             _reads.RemoveAt(_reads.Count - 1);
             var listed = (ids ?? Listed.Keys).ToList();
             read.SetResult(new(listed, listed.Where(id => !known.Contains(id)).ToDictionary(id => id, id => (NoticeInput?)Listed.GetValueOrDefault(id))));
+        }
+
+        public void Unavailable()
+        {
+            var (read, _) = _reads[^1];
+            _reads.RemoveAt(_reads.Count - 1);
+            read.SetResult(WindowsNoticeReadSnapshot.Unavailable);
         }
 
         public void Fail(Exception error)

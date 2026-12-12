@@ -195,14 +195,21 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
         => QueryDatabase(database, sql, 1000);
 
     internal IReadOnlyList<string?[]>? QueryDatabase(string database, string sql, int busyMilliseconds)
+        => QueryDatabase(database, sql, busyMilliseconds, out _);
+
+    internal IReadOnlyList<string?[]>? QueryDatabase(string database, string sql, int busyMilliseconds, out bool busy)
     {
+        busy = false;
         if (!File.Exists(database)) return null;
         IntPtr db = IntPtr.Zero;
         try
         {
-            if (sqlite3_open_v2(database, out db, 1, IntPtr.Zero) != 0) return null; // SQLITE_OPEN_READONLY
+            int status = sqlite3_open_v2(database, out db, 1, IntPtr.Zero); // SQLITE_OPEN_READONLY
+            if (status != 0) { busy = status is 5 or 6; return null; }
             sqlite3_busy_timeout(db, busyMilliseconds);
-            return ExecuteQuery(db, sql);
+            var rows = ExecuteQuery(db, sql);
+            if (rows is null) busy = (sqlite3_errcode(db) & 255) is 5 or 6; // SQLITE_BUSY or SQLITE_LOCKED
+            return rows;
         }
         finally
         {
@@ -430,6 +437,7 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
         }
     }
 
+    [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_errcode(IntPtr db);
     [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr db, int flags, IntPtr vfs);
     [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_prepare_v2(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, int length, out IntPtr statement, IntPtr tail);
     [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_step(IntPtr statement);

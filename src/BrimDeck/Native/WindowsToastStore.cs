@@ -9,6 +9,13 @@ namespace BrimDeck.Native;
 // A failed query must never be reported as an empty notification center.
 internal sealed class WindowsToastStore(string database, Func<bool> allowed)
 {
+    internal sealed class Unavailable(string message, Exception? inner = null) : InvalidOperationException(message, inner);
+
+    internal void RequireAccess()
+    {
+        if (!allowed()) throw new UnauthorizedAccessException();
+    }
+
     private readonly DesktopSources _sqlite = new();
 
     internal static string Database => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -22,15 +29,16 @@ internal sealed class WindowsToastStore(string database, Func<bool> allowed)
 
     private IReadOnlyList<string?[]> Query(string sql, int timeout)
     {
-        if (!allowed()) throw new UnauthorizedAccessException();
+        RequireAccess();
         try
         {
-            return _sqlite.QueryDatabase(database, sql, timeout)
-                ?? throw new InvalidOperationException("The Windows notification database is unavailable.");
+            var rows = _sqlite.QueryDatabase(database, sql, timeout, out bool busy);
+            if (busy) throw new InvalidOperationException("The Windows notification database is busy.");
+            return rows ?? throw new Unavailable("The Windows notification database is unavailable.");
         }
-        catch (Exception ex) when (ex is IOException or DllNotFoundException or EntryPointNotFoundException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
         {
-            throw new InvalidOperationException("Could not read the Windows notification database.", ex);
+            throw new Unavailable("Could not read the Windows notification database.", ex);
         }
     }
 
@@ -52,6 +60,14 @@ internal sealed class WindowsToastStore(string database, Func<bool> allowed)
         return ids;
     }
 
+    // A change to the payload, handler or data tables need not break id-only reconciliation.
+    public IReadOnlyList<uint> Ids()
+    {
+        var rows = Query($"SELECT n.Id FROM Notification n WHERE {Active} ORDER BY n.Id", 250);
+        return rows.Select(row => uint.TryParse(row[0], CultureInfo.InvariantCulture, out uint id) && id > 0
+            ? id : throw new Unavailable("Invalid Windows notification id.")).ToArray();
+    }
+
     public Toast? One(uint id) => Read(id).SingleOrDefault();
 
     public IReadOnlyList<Toast> Read(uint? id = null)
@@ -69,12 +85,13 @@ internal sealed class WindowsToastStore(string database, Func<bool> allowed)
         foreach (var row in rows)
         {
             if (!uint.TryParse(row[0], CultureInfo.InvariantCulture, out uint key) || key == 0)
-                throw new InvalidOperationException("Invalid Windows notification id.");
+                throw new Unavailable("Invalid Windows notification id.");
             if (result.Count == 0 || result[^1].Id != key)
             {
                 if (!long.TryParse(row[2], CultureInfo.InvariantCulture, out long time) || time <= 0 || time > DateTimeOffset.MaxValue.ToFileTime())
-                    throw new InvalidOperationException("Invalid Windows notification arrival time.");
-                long.TryParse(row[3], CultureInfo.InvariantCulture, out long version);
+                    throw new Unavailable("Invalid Windows notification arrival time.");
+                if (!long.TryParse(row[3] ?? "0", CultureInfo.InvariantCulture, out long version))
+                    throw new Unavailable("Invalid Windows notification data version.");
                 string app = row[1] is { Length: > 0 } name && !name.Any(char.IsControl) ? name : "";
                 result.Add(new(key, app, DateTimeOffset.FromFileTime(time).ToUniversalTime(), version, row[4]));
             }

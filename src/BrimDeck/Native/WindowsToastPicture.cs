@@ -28,10 +28,14 @@ internal static class WindowsToastPicture
             foreach (var element in binding.Descendants(ns + "text"))
             {
                 var text = element.Value.Trim();
-                if (text.Length > 2 && text[0] == '{' && text[^1] == '}' && toast.Data.TryGetValue(text[1..^1], out var value))
+                if (text.Length > 2 && text[0] == '{' && text[^1] == '}')
+                {
+                    if (!toast.Data.TryGetValue(text[1..^1], out var value)) return null;
                     text = value.Trim();
+                }
                 if (text.Length > 0) texts.Add(text);
             }
+            if (texts.Count == 0 && !binding.Descendants(ns + "image").Any()) return null;
             XElement? overrideImage = null, plainImage = null;
             foreach (var img in binding.Descendants(ns + "image"))
             {

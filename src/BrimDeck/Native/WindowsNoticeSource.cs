@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using BrimDeck.Core.Notices;
 using Microsoft.Win32;
+using Windows.UI.Notifications;
 using Windows.UI.Notifications.Management;
 
 namespace BrimDeck.Native;
@@ -19,7 +20,7 @@ public enum NoticeSourceState
     Failed
 }
 
-// UserNotificationListener grants access. WindowsToastStore reads the contents. Without package identity Windows does not
+// WindowsToastReader prefers SQLite and uses UserNotificationListener for compatibility. Without package identity Windows does not
 // raise its change event for BrimDeck. When Windows writes its notification database (WindowsNoticeDatabase) the loop looks
 // up the ids after the newest and hands a new notification over as soon as Windows returns it. A push notification log entry
 // names the notification and its application, so the loop reads that one notification and hands it over at once (it comes
@@ -41,6 +42,7 @@ internal sealed class WindowsNoticeSource : IDisposable
     private static readonly TimeSpan MissedLookWait = TimeSpan.FromMilliseconds(100);
     private static readonly WindowsToastStore Store = new(WindowsToastStore.Database,
         () => AccessStatus() == UserNotificationListenerAccessStatus.Allowed);
+    private readonly WindowsToastReader _reader;
     private readonly WindowsNoticeLoop _loop = new(DateTimeOffset.UtcNow);
     private readonly object _gate;
     private readonly Dictionary<string, Windows.ApplicationModel.AppInfo> _apps = new(StringComparer.OrdinalIgnoreCase);
@@ -83,8 +85,8 @@ internal sealed class WindowsNoticeSource : IDisposable
             return numbers.Length > 0 && Store.Candidates(numbers[0] - 1).Overlaps(numbers);
         }
 
-        public Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlyDictionary<uint, WindowsNoticeVersion> known, CancellationToken token)
-            => source.ReadSnapshotAsync(known, token);
+        public Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlyDictionary<uint, WindowsNoticeVersion> known, bool baseline, CancellationToken token)
+            => source.ReadSnapshotAsync(known, baseline, token);
 
         public bool LogEnabled() => WindowsNoticeLog.Enabled();
         public bool LogOpen => Log is not null;
@@ -123,7 +125,11 @@ internal sealed class WindowsNoticeSource : IDisposable
     // The same for lookups of one notification, counted apart: a slow full reading must not hold them up.
     private readonly List<(Task Task, DateTimeOffset Started)> _lookups = [];
 
-    public WindowsNoticeSource() => _gate = _loop.Gate;
+    public WindowsNoticeSource()
+    {
+        _gate = _loop.Gate;
+        _reader = new WindowsToastReader(Store, Read, ReadFromWindows);
+    }
 
     public NoticeSourceState State { get; private set; } = NoticeSourceState.Off;
     public string Detail { get; private set; } = "";
@@ -173,9 +179,10 @@ internal sealed class WindowsNoticeSource : IDisposable
             {
                 var listener = UserNotificationListener.Current;
                 if (listener.GetAccessStatus() != UserNotificationListenerAccessStatus.Allowed) return false;
-                var notification = Store.One(id);
-                if (notification is null) return true;
-                if (notification.Created.UtcTicks != ticks || !string.Equals(notification.AppId, appId, StringComparison.OrdinalIgnoreCase)) return false;
+                var notification = _reader.One(id, delivered: true);
+                if (!notification.Found) return true;
+                if (notification.Input?.CreatedAt?.UtcTicks != ticks ||
+                    !string.Equals(notification.AppUserModelId, appId, StringComparison.OrdinalIgnoreCase)) return false;
                 if (listener.GetAccessStatus() != UserNotificationListenerAccessStatus.Allowed) return false;
                 listener.RemoveNotification(id);
                 return true;
@@ -332,12 +339,12 @@ internal sealed class WindowsNoticeSource : IDisposable
         for (int attempt = 0; ; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            if (Store.One(id) is { } toast)
+            var result = _reader.One(id, delivered: wait);
+            if (result.Found)
             {
-                var input = Read(toast, id);
                 token.ThrowIfCancellationRequested();
-                if (AccessStatus() != UserNotificationListenerAccessStatus.Allowed) throw new UnauthorizedAccessException();
-                return new(true, toast.AppId, input);
+                Store.RequireAccess();
+                return result;
             }
             if (!wait || attempt >= MissedLooks) return WindowsNoticeNotificationRead.Missing;
             token.WaitHandle.WaitOne(MissedLookWait);
@@ -345,33 +352,69 @@ internal sealed class WindowsNoticeSource : IDisposable
     }
 
     private async Task<WindowsNoticeReadSnapshot> ReadSnapshotAsync(
-        IReadOnlyDictionary<uint, WindowsNoticeVersion> known, CancellationToken token)
+        IReadOnlyDictionary<uint, WindowsNoticeVersion> known, bool baseline, CancellationToken token,
+        Func<CancellationToken, Task<WindowsNoticeReadSnapshot>>? manual = null)
     {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(ReadLimit);
         Task<WindowsNoticeReadSnapshot> read;
         lock (_reading)
         {
             var now = DateTimeOffset.UtcNow;
             _reading.RemoveAll(r => r.Task.IsCompleted || now - r.Started >= WindowsNoticePace.ForgetAfter);
             if (!WindowsNoticePace.MayRead(_reading.Select(r => r.Started), now)) throw new InvalidOperationException("An earlier reading has not finished.");
-            read = Task.Run(() =>
-            {
-                var toasts = Store.Read();
-                var unchanged = toasts.Where(t => known.TryGetValue(t.Id, out var seen) && seen == t.Stamp)
-                    .Select(t => t.Id).ToHashSet();
-                return WindowsNoticeSnapshot.Build(toasts, t => t.Id, Read, unchanged, token);
-            }, token);
+            var ct = limit.Token;
+            read = Task.Run(() => _reader.SnapshotAsync(known, baseline, ct, manual), ct);
             _reading.Add((read, now));
         }
         _ = read.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-        return await read.WaitAsync(ReadLimit, token);
+        try { return await read.WaitAsync(limit.Token); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        { throw new TimeoutException("Windows did not return the notification list in time."); }
     }
 
     public async Task<IReadOnlyList<NoticeInput>?> ReadCenterAsync(CancellationToken token = default)
     {
         if (AccessStatus() != UserNotificationListenerAccessStatus.Allowed) return null;
-        var snapshot = await ReadSnapshotAsync(new Dictionary<uint, WindowsNoticeVersion>(), token);
+        var snapshot = await ReadSnapshotAsync(new Dictionary<uint, WindowsNoticeVersion>(), false, token, ManualWindowsSyncAsync);
         if (AccessStatus() != UserNotificationListenerAccessStatus.Allowed) return null;
         return snapshot.Inputs.Values.OfType<NoticeInput>().ToList();
+    }
+
+    // Only "Sync Windows notifications" supplies this delegate. Never call the list API
+    // on startup, from a timer or in response to a database change.
+    private async Task<WindowsNoticeReadSnapshot> ManualWindowsSyncAsync(CancellationToken token)
+    {
+        var notifications = await UserNotificationListener.Current.GetNotificationsAsync(NotificationKinds.Toast).AsTask(token);
+        Store.RequireAccess();
+        return WindowsNoticeSnapshot.Build(notifications, n => n.Id,
+            (n, id) => ConvertWindows(n, id, null).Input, new HashSet<uint>(), token);
+    }
+
+    private WindowsNoticeNotificationRead ReadFromWindows(uint id, WindowsToastStore.Toast? row)
+    {
+        var notification = UserNotificationListener.Current.GetNotification(id);
+        return notification is null ? WindowsNoticeNotificationRead.Missing : ConvertWindows(notification, id, row);
+    }
+
+    private WindowsNoticeNotificationRead ConvertWindows(UserNotification notification, uint id, WindowsToastStore.Toast? row)
+    {
+        if (notification.Id != id) throw new InvalidOperationException("Windows returned a different notification.");
+        var app = Safe(() => notification.AppInfo);
+        var name = app is null ? null : Safe(() => app.AppUserModelId) ?? Safe(() => app.Id);
+        var created = notification.CreationTime;
+        // Never combine an earlier toast's data with a reused id.
+        if (row is not null && (row.Created.UtcTicks != created.UtcTicks ||
+            (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(row.AppId) && !string.Equals(name, row.AppId, StringComparison.OrdinalIgnoreCase))))
+            row = null;
+        string appId = string.IsNullOrEmpty(name) ? row?.AppId ?? "" : name;
+        if (string.Equals(appId, OwnAppId, StringComparison.OrdinalIgnoreCase)) return new(true, appId, null);
+        var visual = notification.Notification?.Visual;
+        var binding = visual?.GetBinding(KnownNotificationBindings.ToastGeneric) ?? visual?.Bindings.FirstOrDefault();
+        var texts = binding?.GetTextElements().Select(text => text.Text?.Trim() ?? "").Where(text => text.Length > 0).ToList() ?? [];
+        var extras = row is null ? null : WindowsToastPicture.ParseToast(row);
+        var toast = new WindowsToastStore.Toast(id, appId, created, row?.Version ?? 0, null);
+        return new(true, appId, CreateInput(toast, new(texts, extras?.Picture, extras?.Launch), app));
     }
 
     private void Publish(WindowsNoticeList.Changes changes)
@@ -388,32 +431,35 @@ internal sealed class WindowsNoticeSource : IDisposable
             string appId = notification.AppId;
             if (string.Equals(appId, OwnAppId, StringComparison.OrdinalIgnoreCase)) return null;
             if (WindowsToastPicture.ParseToast(notification) is not { } content) return null;
-            bool known = appId.Length > 0;
-            Windows.ApplicationModel.AppInfo? app = null;
-            if (known)
-            {
-                lock (_apps) _apps.TryGetValue(appId, out app);
-                if (app is null)
-                {
-                    app = Safe(() => Windows.ApplicationModel.AppInfo.GetFromAppUserModelId(appId));
-                    if (app is not null) lock (_apps) { if (_apps.Count >= 128) _apps.Clear(); _apps[appId] = app; }
-                }
-            }
-            var registered = known ? Registered(appId) : (null, null);
-            var who = WindowsNoticeApps.Identify(new(appId, app is null ? null : Safe(() => app.DisplayInfo.DisplayName), registered.Name, content.Texts), BrimDeck.Protocol.NoticeProtocol.MaxField);
-            var at = notification.Created;
-            return new NoticeInput
-            {
-                Origin = NoticeOrigin.Windows, AppKey = who.AppKey, AppName = who.AppName, AppId = appId,
-                InstanceKey = $"windows:{appId}:{id}:{at.UtcTicks}",
-                Title = BrimDeck.Protocol.NoticeProtocol.Clip(who.Title, BrimDeck.Protocol.NoticeProtocol.MaxTitle)!,
-                Body = BrimDeck.Protocol.NoticeProtocol.Clip(who.Body, BrimDeck.Protocol.NoticeProtocol.MaxBody)!,
-                IconRef = known ? registered.Icon ?? "aumid:" + appId : null, Picture = content.Picture,
-                CreatedAt = at, Category = who.Category, Call = who.Call, Capabilities = known ? NoticeCapabilities.OpenApp : NoticeCapabilities.None,
-                Launch = content.Launch, WindowsVersion = notification.Stamp
-            };
+            return CreateInput(notification, content, null);
         }
         catch (Exception ex) when (WindowsNoticeSnapshot.Unreadable(ex)) { return null; }
+    }
+
+    private NoticeInput CreateInput(WindowsToastStore.Toast notification, WindowsToastPicture.Content content,
+        Windows.ApplicationModel.AppInfo? app)
+    {
+        string appId = notification.AppId;
+        bool known = appId.Length > 0;
+        if (known)
+        {
+            if (app is null) lock (_apps) _apps.TryGetValue(appId, out app);
+            app ??= Safe(() => Windows.ApplicationModel.AppInfo.GetFromAppUserModelId(appId));
+            if (app is not null) lock (_apps) { if (_apps.Count >= 128) _apps.Clear(); _apps[appId] = app; }
+        }
+        var registered = known ? Registered(appId) : (null, null);
+        var who = WindowsNoticeApps.Identify(new(appId, app is null ? null : Safe(() => app.DisplayInfo.DisplayName), registered.Name, content.Texts), BrimDeck.Protocol.NoticeProtocol.MaxField);
+        var at = notification.Created;
+        return new NoticeInput
+        {
+            Origin = NoticeOrigin.Windows, AppKey = who.AppKey, AppName = who.AppName, AppId = appId,
+            InstanceKey = $"windows:{appId}:{notification.Id}:{at.UtcTicks}",
+            Title = BrimDeck.Protocol.NoticeProtocol.Clip(who.Title, BrimDeck.Protocol.NoticeProtocol.MaxTitle)!,
+            Body = BrimDeck.Protocol.NoticeProtocol.Clip(who.Body, BrimDeck.Protocol.NoticeProtocol.MaxBody)!,
+            IconRef = known ? registered.Icon ?? "aumid:" + appId : null, Picture = content.Picture,
+            CreatedAt = at, Category = who.Category, Call = who.Call, Capabilities = known ? NoticeCapabilities.OpenApp : NoticeCapabilities.None,
+            Launch = content.Launch, WindowsVersion = notification.Stamp
+        };
     }
 
     // A desktop program that sends notifications without a Start menu shortcut registers its name and icon under
