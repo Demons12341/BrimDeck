@@ -30,9 +30,9 @@ public interface IWindowsNoticeHost
     // The notification with this id as Windows has it now, looked up once without waiting for it to appear (the probe after the
     // notification database was written, WindowsNoticeLoop.DatabaseChanged). Fails as ReadOne does.
     WindowsNoticeNotificationRead Peek(uint id) => ReadOne(id);
-    // The whole list, with the notices of the ids not in known read too. Runs off the loop thread and gives up after a
+    // Read the complete id list and convert new or revised notifications. Runs off the loop thread and gives up after a
     // bounded wait.
-    Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlySet<uint> known, CancellationToken token);
+    Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlyDictionary<uint, WindowsNoticeVersion> known, CancellationToken token);
     bool LogEnabled();
     bool LogOpen { get; }
     // Subscribes to the log; false when Windows refused.
@@ -162,13 +162,8 @@ public sealed class WindowsNoticeLoop
         return IsCurrent(run);
     }
 
-    // Windows wrote its notification database (wpndatabase.db and its log), on the watcher's thread. It writes it within 50 ms of
-    // a toast and again every 50 ms or so while it shows it; the listener returns the toast 190 to 460 ms after it was shown, while
-    // the push notification log names it only 300 to 860 ms after (measured 2026-11-25 on Windows 11 26200, six toasts). So the
-    // source asks for this probe every 40 ms for a moment after each write (WindowsNoticeSource), and the loop looks up the ids
-    // after the newest at its next turn: a toast is read as soon as Windows can return it, without waiting for the log. The log
-    // stays, and names what the probe missed (an id a badge took first, one past the ids looked up). True when the caller should
-    // wake the loop.
+    // A file event may precede the log entry. Collapse pending probes into one request while
+    // the worker is busy. The log and complete reads still cover gaps in the id sequence.
     public static bool DatabaseChanged(WindowsNoticeRun run) => Interlocked.Exchange(ref run.DatabaseProbe, 1) == 0;
 
     // The log stopped delivering: the loop lets go of the subscription and takes it again (Step), reading in full meanwhile.
@@ -389,14 +384,14 @@ public sealed class WindowsNoticeLoop
     private void StartFullRead(WindowsNoticeRun run, IWindowsNoticeHost host, CancellationToken token)
     {
         WindowsNoticeReadStamp stamp;
-        HashSet<uint> known;
+        Dictionary<uint, WindowsNoticeVersion> known;
         lock (Gate)
         {
             if (_current != run) return;
             _dirty = false;
             stamp = new(_list.BeginRead(), Volatile.Read(ref run.ResultGeneration), _refreshes, run.Batch.Snapshot().ReconcileVersion);
-            known = _list.KnownIds;
-            if (_unread is not null) known.ExceptWith(_unread);
+            known = _list.KnownVersions;
+            if (_unread is not null) foreach (uint id in _unread) known.Remove(id);
         }
         var reading = run.FullRead.Start(stamp, ct => host.ReadAll(known, ct), token);
         // The loop takes the result at its next turn; it is woken for that.
@@ -419,7 +414,7 @@ public sealed class WindowsNoticeLoop
                 var taken = _list.Baseline == WindowsNoticeBaseline.Start ? _list.KnownIds : null;
                 var unread = taken is null ? _unread : null;
                 changes = _list.Compare(snapshot.NotificationIds,
-                    id => snapshot.Inputs.TryGetValue(id, out var input) ? input : null, completion.Stamp.ObservationGeneration);
+                    id => snapshot.Inputs.TryGetValue(id, out var input) ? input : null, completion.Stamp.ObservationGeneration, snapshot.Inputs);
                 _absorbed = taken is null ? null : snapshot.NotificationIds.Where(id => !taken.Contains(id)).ToHashSet();
                 _unread = null;
                 if (unread is { Count: > 0 })

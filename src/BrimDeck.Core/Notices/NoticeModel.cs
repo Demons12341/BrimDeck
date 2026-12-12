@@ -84,6 +84,8 @@ public sealed record NoticeInput
     // place of (Replaces): it never adds a notice, and one the user deleted or cleared meanwhile stays gone. Set by
     // WindowsNoticeList; never taken from a sender.
     public bool Redelivery { get; init; }
+    // Local comparison only. A data-bound Windows toast can change without getting a new id.
+    public WindowsNoticeVersion WindowsVersion { get; init; }
     // An incoming call, as BrimDeck reads a Windows notification (WindowsNoticeApps.ReadsAsCall); never taken from a sender.
     public bool Call { get; init; }
     // A desktop notification its application marked "transient" (NoticeMessage.Transient): shown and listed, never saved.

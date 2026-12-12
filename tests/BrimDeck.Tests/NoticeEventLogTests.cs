@@ -13,11 +13,35 @@ internal static partial class NoticeEventLogTests
         TriggerAndParsing(check);
         BatchingAndReading(check);
         ListObservations(check);
+        DataUpdates(check);
         LoopLifecycle(check);
         DatabaseProbe(check);
         LoopFailures(check);
         CompletionAndCoalescing(check);
         ChoiceAndPace(check);
+    }
+
+    private static void DataUpdates(Action<string, bool> check)
+    {
+        var list = new WindowsNoticeList(TimeSpan.FromSeconds(15));
+        list.Compare([], _ => null);
+        var first = Input(42) with { WindowsVersion = new(100, 0) };
+        var update = first with { Body = "updated", WindowsVersion = new(100, 1) };
+        var old = list.BeginRead();
+        list.Observe(42, first);
+        var updates = new Dictionary<uint, NoticeInput?> { [42] = update };
+        var stale = list.Compare([42], _ => null, old, updates);
+        check("A snapshot started before direct delivery cannot overwrite it", stale.Missed.Count == 0);
+        var changed = list.Compare([42], _ => null, list.BeginRead(), updates);
+        check("An in-place update refreshes the existing toast silently once",
+            changed.Arrived.Count == 0 && changed.Missed is [{ Redelivery: true, Missed: true, Body: "updated" }]
+            && list.Compare([42], _ => null, list.BeginRead(), updates).Missed.Count == 0);
+        var reused = first with { InstanceKey = "windows:other:42:200", Title = "other", WindowsVersion = new(200, 0) };
+        updates[42] = reused;
+        var replaced = list.Compare([42], _ => null, list.BeginRead(), updates);
+        check("Reusing an id with a new arrival time delivers a new instance",
+            replaced.Arrived.Single().InstanceKey == reused.InstanceKey && replaced.Removed.Single() == first.InstanceKey);
+        check("A revised notification can still be withdrawn", list.Compare([], _ => null).Removed.Single() == reused.InstanceKey);
     }
 
     private static void TriggerAndParsing(Action<string, bool> check)
@@ -426,11 +450,11 @@ internal static partial class NoticeEventLogTests
 
         public bool Probe(IEnumerable<uint> ids) => ids.Any(Listed.ContainsKey);
 
-        public Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlySet<uint> known, CancellationToken token)
+        public Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlyDictionary<uint, WindowsNoticeVersion> known, CancellationToken token)
         {
             ListReads++;
             var read = new TaskCompletionSource<WindowsNoticeReadSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _reads.Add((read, known));
+            _reads.Add((read, known.Keys.ToHashSet()));
             return read.Task;
         }
 
