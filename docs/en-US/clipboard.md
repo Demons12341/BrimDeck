@@ -24,6 +24,14 @@ BrimDeck keeps the text and pictures you copy, newest first.
 - **Details**: the whole panel shows the entry in full, with the app it came from, the time, and its length or size; a link can be opened in the browser.
 - **Drag out**: drag the entry into another app.
 
+### Keeping formatting when pasting
+
+If the original copy is still on the Windows clipboard, clicking the entry or choosing “Paste” or “Copy only” leaves it intact. The receiving app can use all the formats the source app provides.
+
+After you copy something else, BrimDeck restores saved formats such as HTML, RTF, Excel BIFF and XML Spreadsheet. Each entry can store up to 16 MiB of additional formats. Formats that exceed the remaining space are skipped. Objects that depend on the source app may no longer work. The receiving app decides how to display the content.
+
+Copying the same text again updates its formatting. Editing the text removes the formatting. “Paste as plain text” leaves the saved formats in history for later use.
+
 ### How long entries are kept
 
 - The history is stored only on this PC, not encrypted.

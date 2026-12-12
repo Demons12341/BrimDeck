@@ -373,8 +373,7 @@ public static class Shelf
         data.Clips.FirstOrDefault() is { Kind: ClipKind.Image } top && top.PixelWidth == width && top.PixelHeight == height
         && now - top.Copied is var age && age >= TimeSpan.Zero && age <= PictureRepeat ? top : null;
 
-    // A copy is added at the top. The same text copied again moves its entry up instead of adding a second one, keeping its categories
-    // (and its rich forms, unless the new copy brings its own: ShelfService.Copied).
+    // A copy is added at the top. The same text copied again moves its entry up instead of adding a second one, keeping its categories.
     public static ClipEntry Add(ShelfData data, ClipEntry entry)
     {
         if (entry.Kind != ClipKind.Image)
