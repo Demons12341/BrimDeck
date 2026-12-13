@@ -56,7 +56,7 @@ public sealed partial class SettingsWindow
         ShowLocated();
         var useLocation = SwitchRow(Loc.T("使用当前位置", "Use current location"), located, S.Weather.UseLocation, value =>
         {
-            Change(s => { s.Weather.UseLocation = value; if (!value && s.WeatherSelected < 0 && s.WeatherCities.Count > 0) s.WeatherSelected = 0; });
+            Change(s => { s.Weather.UseLocation = value; if (!value && s.WeatherSelected < 0 && s.WeatherCities.Count > 0) s.WeatherSelected = 0; }, DeckRefresh.None);
             Notify();
         });
         var cityRows = new StackPanel();
