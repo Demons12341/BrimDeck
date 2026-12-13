@@ -41,7 +41,7 @@ public partial class MainWindow
 
     // From SetExpanded: the window lets clicks through while pass-through is on, unless the open panel takes them.
     // Turned on while the panel is open, a panel that may not take the keyboard gives back what it holds.
-    private void ApplyClickThrough()
+    internal void ApplyClickThrough()
     {
         if (!PanelTakesKeyboard) ReleaseKeyboard(giveBack: true);
         _escapeDismissal?.SetEnabled(HoldsEscape);

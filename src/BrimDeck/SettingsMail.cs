@@ -277,8 +277,11 @@ public sealed partial class SettingsWindow
         Grid.SetColumn(island, 2); row.Children.Add(island);
         var receive = NoticeToggle(address + " · " + Loc.T("接收", "Receive"), account.Enabled, value =>
         {
-            Change(s => { if (s.MailAccounts.FirstOrDefault(a => a.Id == account.Id) is { } saved) saved.Enabled = value; });
-            ShowPage(MailSettingsPage);
+            Change(s => { if (s.MailAccounts.FirstOrDefault(a => a.Id == account.Id) is { } saved) saved.Enabled = value; }, DeckRefresh.None);
+            island.IsEnabled = value;
+            title.SetResourceReference(TextBlock.ForegroundProperty, value ? "SettingsTextPrimary" : "SettingsTextSecondary");
+            title.FontWeight = value ? FontWeights.SemiBold : FontWeights.Normal;
+            readStatus();
         });
         CenterInColumn(receive);
         Grid.SetColumn(receive, 3); row.Children.Add(receive);
@@ -481,6 +484,8 @@ public sealed partial class SettingsWindow
     // service's steps and fields. The mailbox is saved once the server has let it in.
     private void ShowMailDialog(MailAccount? existing)
     {
+        // The row holds the account as it was when built; the dialog works on the settings' current copy, so it shows the state now.
+        if (existing is { } account) existing = S.MailAccounts.FirstOrDefault(a => a.Id == account.Id) ?? account;
         var heading = new DockPanel();
         var sync = SyncDialog(existing is null ? Loc.T("添加邮箱", "Add mailbox") : Loc.T("重新连接邮箱", "Connect the mailbox again"), 460, heading);
         var shell = new MailDialogShell(sync.Window, heading, sync.Body);
