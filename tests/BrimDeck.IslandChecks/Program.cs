@@ -28,6 +28,7 @@ internal static class Checks
         if (args is ["settings-lines"]) return SettingsLineChecks.Run();
         // "agent-icons": the copies of the icons coding agents' reports name (AgentIconChecks).
         if (args is ["agent-icons"]) return AgentIconChecks.Run();
+        if (args is ["music-launchers"]) return MusicLauncherChecks.Run();
         try
         {
             CheckMoveContext();

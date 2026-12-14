@@ -433,7 +433,7 @@ public sealed partial class SettingsWindow
         SectionTitle(Loc.T("播放器", "Players"), FullControlHeading(), help: () => Loc.T("展开一行可以看到这个播放器的具体设置。",
             "Open a player's row to see its settings."));
         Group(
-            PlayerRow(MusicPlayerKind.Netease), CloudyRow(), PlayerRow(MusicPlayerKind.Kugou),
+            PlayerRow(MusicPlayerKind.Netease), PlayerRow(MusicPlayerKind.Cloudy), PlayerRow(MusicPlayerKind.Kugou),
             PlayerRow(MusicPlayerKind.AppleMusic), PlayerRow(MusicPlayerKind.QqMusic), PlayerRow(MusicPlayerKind.SodaMusic));
     }
     // The player rows whose settings are open, kept while the page is rebuilt after a change.
@@ -499,6 +499,7 @@ public sealed partial class SettingsWindow
         switch (kind)
         {
             case MusicPlayerKind.Netease: (toggle, status) = NeteaseSwitch(); break;
+            case MusicPlayerKind.Cloudy: (toggle, status) = CloudySwitch(name); break;
             case MusicPlayerKind.Kugou: (toggle, status) = KugouSwitch(); break;
             case MusicPlayerKind.AppleMusic: (toggle, status) = AppleMusicSwitch(name); break;
             // Neither has a full control to set: QQ Music reads its own playback, Soda Music reports it by itself.
@@ -544,26 +545,13 @@ public sealed partial class SettingsWindow
         toggle.Unchecked += (_, _) => Change(s => s.AppleMusicFullControl = false);
         return (toggle, null);
     }
-    // Cloudy's row: it is not one of the players the empty page opens, so it has no icon of its own and takes the generic one;
-    // its full control is one switch, with nothing to open under it.
-    private FrameworkElement CloudyRow()
+    private (CheckBox Toggle, TextBlock? Status) CloudySwitch(string name)
     {
-        var row = PlayerGrid();
-        row.Children.Add(new Border { Child = MusicVisuals.Icon("music", 20, UI.Brush(TextSecondary)), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center });
-        var title = TextLine("Cloudy", 13, TextPrimary); title.VerticalAlignment = VerticalAlignment.Center;
-        var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 7, 12, 7) };
-        labels.Children.Add(title);
-        Grid.SetColumn(labels, 1); row.Children.Add(labels);
-        var toggle = new CheckBox
-        {
-            Style = (Style)FindResource("SettingsToggle"), IsChecked = S.CloudyFullControl, IsEnabled = S.MusicPage, Padding = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 20, 0)
-        };
-        AutomationProperties.SetName(toggle, "Cloudy · " + Loc.T("完整控制", "Full control"));
+        var toggle = new CheckBox { Style = (Style)FindResource("SettingsToggle"), IsChecked = S.CloudyFullControl, IsEnabled = S.MusicPage, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(toggle, name + " · " + Loc.T("完整控制", "Full control"));
         toggle.Checked += (_, _) => Change(s => s.CloudyFullControl = true);
         toggle.Unchecked += (_, _) => Change(s => s.CloudyFullControl = false);
-        Grid.SetColumn(toggle, 2); row.Children.Add(toggle);
-        return row;
+        return (toggle, null);
     }
     // The settings under a player's row: NetEase's extra switch, or KuGou's note. Indented under the name, divided like the
     // page's rows.
