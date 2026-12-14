@@ -1107,12 +1107,32 @@ public sealed class DeckSettings
     public bool QuotaAlerts { get; set; } = true;
     // Also reads the Claude Code and Codex CLI session records inside WSL distributions. Off by default: it starts stopped distributions.
     public bool IncludeWsl { get; set; }
-    // Dynamic notices (see Notices/). Each profile's switch is its notices page (NoticesPage, "显示通知" under 展开外观): a screen
-    // whose profile has it on shows arriving notices on its island and lists them on the page. Notices are received while the
-    // switch of any profile is on (NoticesEnabled); each source has its own switch besides. Quiet times hold them back.
-    [JsonIgnore] public bool NoticesEnabled => NoticesPage || (Profiles ?? []).Any(profile => profile.Id != CurrentProfile && profile.Values is { } values
-        && Switched(values, nameof(NoticesPage)));
+    // Dynamic notices (see Notices/). A profile shows notices (NoticesOn) while either of its two switches is on: its notices page
+    // (NoticesPage, "显示通知" under 展开外观) or the notices' part of its collapsed form ("通知" under 收起外观 › 显示内容). A screen
+    // whose profile shows notices shows arriving notices on its island; the page lists them only while the page itself is on, and
+    // the part shows what the notices settings' 收起外观 choose. Notices are received while any profile shows them (NoticesEnabled);
+    // each source has its own switch besides. Quiet times hold them back.
+    [JsonIgnore] public bool NoticesOn => NoticesPage || ShowsNoticePart(NoticeForm(Style, LineOpens));
+    [JsonIgnore] public bool NoticesEnabled => NoticesOn || (Profiles ?? []).Any(profile => profile.Id != CurrentProfile && profile.Values is { } values
+        && ValuesShowNotices(values));
+    // The collapsed form whose notices' part counts for NoticesOn: the notch or the capsule chosen, or the one the indicator opens
+    // into; null for an indicator that opens the panel, which has no parts.
+    private static CompactStyle? NoticeForm(CompactStyle style, IndicatorOpens opens) => style != CompactStyle.Line ? style
+        : opens switch { IndicatorOpens.Capsule => CompactStyle.Capsule, IndicatorOpens.Notch => CompactStyle.Notch, _ => null };
+    private bool ShowsNoticePart(CompactStyle? style) => style switch { CompactStyle.Notch => NotchNotices, CompactStyle.Capsule => CapsuleNotices, _ => false };
+    // NoticesOn of another profile, read from its saved values (written as settings.json writes them, the styles as numbers).
+    private static bool ValuesShowNotices(JsonObject values)
+    {
+        if (Switched(values, nameof(NoticesPage))) return true;
+        return NoticeForm((CompactStyle)Number(values, nameof(Style)), (IndicatorOpens)Number(values, nameof(LineOpens))) switch
+        {
+            CompactStyle.Notch => Switched(values, nameof(NotchNotices)),
+            CompactStyle.Capsule => Switched(values, nameof(CapsuleNotices)),
+            _ => false
+        };
+    }
     private static bool Switched(JsonObject values, string name) => values[name] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue(out bool on) && on;
+    private static int Number(JsonObject values, string name) => values[name] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue(out int number) ? number : 0;
     // The WSL distributions whose notices are received (by name). None by default: not every PC has WSL, and the agent is
     // copied into a distribution only once the user chooses it.
     public List<string> NoticeWslDistros { get; set; } = [];
@@ -1200,10 +1220,11 @@ public sealed class DeckSettings
     public bool ShowsMonitor(CompactStyle style) => style switch { CompactStyle.Notch => NotchMonitor, CompactStyle.Capsule => CapsuleMonitor, _ => false };
     public bool ShowsWeather(CompactStyle style) => style switch { CompactStyle.Notch => NotchWeather, CompactStyle.Capsule => CapsuleWeather, _ => false };
     public bool ShowsDevices(CompactStyle style) => style switch { CompactStyle.Notch => NotchDevices, CompactStyle.Capsule => CapsuleDevices, _ => false };
-    // The coding agents show within the notices' part (NoticeStripAgents). The notices' count needs the notices page, which a
-    // click on it opens.
-    public bool ShowsAgents(CompactStyle style) => NoticeStripAgents && style switch { CompactStyle.Notch => NotchNotices, CompactStyle.Capsule => CapsuleNotices, _ => false };
-    public bool ShowsNotices(CompactStyle style) => DeckPages.Shown(this, DeckPage.Notices) && style switch { CompactStyle.Notch => NotchNotices, CompactStyle.Capsule => CapsuleNotices, _ => false };
+    // The coding agents show within the notices' part (NoticeStripAgents). The notices' count shows with the notices page off
+    // too: the part's switch alone turns notices on (NoticesOn); opened from it, the panel then shows its first page. A form other
+    // than the profile's own (one a window rule's indicator opens into) shows the count only while the profile shows notices.
+    public bool ShowsAgents(CompactStyle style) => NoticeStripAgents && ShowsNoticePart(style);
+    public bool ShowsNotices(CompactStyle style) => NoticesOn && ShowsNoticePart(style);
     // The planner's part needs the planner page, which a click on it opens, and a kind to show.
     public bool ShowsAgenda(CompactStyle style) => DeckPages.Shown(this, DeckPage.Agenda) && (AgendaStripEvents || AgendaStripTodos || AgendaStripNote)
         && style switch { CompactStyle.Notch => NotchAgenda, CompactStyle.Capsule => CapsuleAgenda, _ => false };

@@ -105,7 +105,9 @@ public sealed partial class SettingsWindow
                 Loc.T("显示文件中转里的文件数量，没有文件时不显示。单击直接展开到剪贴板与文件中转页。", "Shows how many files the file transfer holds, and nothing while it is empty. Clicking it opens the clipboard and file transfer page.")),
             CompactPart.Weather => (Loc.T("天气", "Weather"), S.ShowsWeather(style), null),
             CompactPart.Devices => (Loc.T("设备电量", "Device batteries"), S.ShowsDevices(style), null),
-            CompactPart.Notices => (Loc.T("通知", "Notices"), style == CompactStyle.Notch ? S.NotchNotices : S.CapsuleNotices, null),
+            CompactPart.Notices => (Loc.T("通知", "Notices"), style == CompactStyle.Notch ? S.NotchNotices : S.CapsuleNotices,
+                Loc.T("开启后接收并提示通知，与“展开外观”中的“显示通知”任一开启即可；两者都关闭时不接收通知。显示的内容在“通知 › 通用 › 收起外观”中设置。",
+                    "On, notices are received and shown; either this or \"Show notices\" under Expanded view turns them on, and with both off none are received. What this shows is set under Notices › General › Collapsed view.")),
             CompactPart.Agenda => (Loc.T("计划", "Planner"), style == CompactStyle.Notch ? S.NotchAgenda : S.CapsuleAgenda, null),
             _ => (Loc.T("系统监控", "System monitor"), S.ShowsMonitor(style), null)
         };

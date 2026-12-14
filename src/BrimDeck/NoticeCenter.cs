@@ -349,7 +349,7 @@ internal sealed partial class NoticeCenter : IDisposable
         if (!refresh && lanes.Count > 0 && Attention.AnyOpen) PlayOnce(Item(lanes[0], notice, show, now));
     }
 
-    // The panels that show an arriving notice: each one whose profile shows notices (NoticesPage) and that can show one now. A
+    // The panels that show an arriving notice: each one whose profile shows notices (NoticesOn) and that can show one now. A
     // panel hidden at the moment (by a full-screen rule, or by the user) does not show it later; the notice stays in the list.
     private IReadOnlyList<string> Lanes() =>
         _app.Decks.Where(deck => deck.ShowsNewNotices && deck.CanShowNotices).Select(deck => deck.NoticeLane).Distinct(StringComparer.Ordinal).ToList();

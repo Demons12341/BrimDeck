@@ -34,9 +34,10 @@ public partial class MainWindow
     private double LineDotReach => _lineDot is { Visibility: Visibility.Visible } dot && Collapsed.Style == CompactStyle.Line
         ? System.Windows.Controls.Canvas.GetLeft(dot) - Island.ActualWidth + dot.Width : 0;
 
-    // Whether a notice is unread for the dot: the indicator at rest, the dot switched on and the notices page shown.
+    // Whether a notice is unread for the dot: the indicator at rest, the dot switched on and the profile showing notices (either
+    // switch, DeckSettings.NoticesOn).
     private bool LineDotWanted => !_expanded && Collapsed.Style == CompactStyle.Line && Settings.NoticeLineDot
-        && DeckPages.Shown(Settings, DeckPage.Notices) && _app.Notices is { } center && UnreadCount(center.Hub) > 0;
+        && Settings.NoticesOn && _app.Notices is { } center && UnreadCount(center.Hub) > 0;
 
     // Places the dot for the surface SetExpanded moves to (width, height, top: the indicator's at rest) and fades it in with the
     // collapsed content (track), or out as the panel opens.

@@ -185,6 +185,24 @@ internal static class NoticeCoreTests
             new DeckSettings().NoticesEnabled && inactiveEnables && !shared.NoticesEnabled && Profiles.IsProfileKey(nameof(DeckSettings.NoticesPage))
             && !serialized.ContainsKey("NoticesEnabled") && !serialized.ContainsKey("NoticeIsland"));
 
+        // Either switch turns a profile's notices on: the notices page or the notices' part of the collapsed form it uses (the
+        // notch, the capsule, or the one the indicator opens into). Only both off turns them off.
+        var part = new DeckSettings { NoticesPage = false, Style = CompactStyle.Notch, NotchNotices = true };
+        bool partTurnsOn = part.NoticesOn && part.NoticesEnabled && part.ShowsNotices(CompactStyle.Notch) && !DeckPages.Shown(part, DeckPage.Notices);
+        part.NotchNotices = false; part.CapsuleNotices = true;
+        bool otherFormOff = !part.NoticesOn && !part.ShowsNotices(CompactStyle.Capsule);
+        part.Style = CompactStyle.Line; part.LineOpens = IndicatorOpens.Capsule;
+        bool indicatorForm = part.NoticesOn;
+        part.LineOpens = IndicatorOpens.Panel;
+        bool panelIndicatorOff = !part.NoticesOn && !part.NoticesEnabled;
+        var settingsJson = JsonSerializer.SerializeToNode(new DeckSettings { NoticesPage = false, Style = CompactStyle.Capsule, CapsuleNotices = true })!.AsObject();
+        var viaProfile = new DeckSettings { NoticesPage = false, CurrentProfile = current,
+            Profiles = [new() { Id = current, Name = "A" }, new() { Name = "B", Values = settingsJson }] };
+        bool profilePart = viaProfile.NoticesEnabled;
+        settingsJson["CapsuleNotices"] = false; settingsJson["NotchNotices"] = true;
+        check("Switches: either the notices page or the collapsed form's notices part turns notices on, in this profile or another",
+            partTurnsOn && otherFormOff && indicatorForm && panelIndicatorOff && profilePart && !viaProfile.NoticesEnabled);
+
         Guid a = Guid.NewGuid(), b = Guid.NewGuid(), c = Guid.NewGuid();
         string Old(bool received, bool island) => $$$"""
             {"AppVersion":"1.3.3","NoticesEnabled":{{{(received ? "true" : "false")}}},"NoticeIsland":{{{(island ? "true" : "false")}}},"NoticeScreen":2,"NoticesPage":true,
