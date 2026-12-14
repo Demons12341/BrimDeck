@@ -236,6 +236,19 @@ internal sealed unsafe class RowLayer
     {
         window = null!; at = default; cut = null; cutAt = default; scale = 1;
         if (host is UIElement { IsVisible: false }) return No(host, "hidden");
+        // The window's own state first: a part that may not go to the layer anyway (the saver mode, the panel moving,
+        // BRIMDECK_PANEL_LAYER=0) walks nothing. Walking the open page's siblings for what lies over a piece (Covered) on every
+        // change of a gauge or the lyric's sweep brought pages Windows had trimmed back into the working set: about 10 MB more
+        // in Task Manager on the open monitor page with the layer off (2026-12-14).
+        if (Window.GetWindow(host) is not MainWindow owner) return No(host, "no window");
+#if MEM_BENCH
+        if (!owner.RowLayerOpen) { Forget(); return No(host, "window not at rest:", owner.RowLayerWhy); }
+#else
+        if (!owner.RowLayerOpen) { Forget(); return false; }
+#endif
+        // Only the open panel has anything over its pieces; the collapsed row's are held off beforehand (Hold).
+        bool expanded = owner.RowLayerExpanded;
+        if (!expanded) Forget();
         var box = local;
         Visual? visual = host, top = host, over = null;
         while (visual is not null)
@@ -282,19 +295,14 @@ internal sealed unsafe class RowLayer
 #if MEM_BENCH
             long coverStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            if (over is null && parent is not null) over = Covered(parent, visual, box);
+            if (expanded && over is null && parent is not null) over = Covered(parent, visual, box);
 #if MEM_BENCH
             CoverTicks += System.Diagnostics.Stopwatch.GetTimestamp() - coverStart;
 #endif
             visual = parent;
         }
-        if (top is not MainWindow main) return false;
-        if (over is not null && main.RowLayerExpanded) return No(host, "covered by", over, (over as FrameworkElement)?.Name);
-#if MEM_BENCH
-        if (!main.RowLayerOpen) return No(host, "window not at rest:", main.RowLayerWhy);
-#else
-        if (!main.RowLayerOpen) return false;
-#endif
+        if (top is not MainWindow main || !ReferenceEquals(main, owner)) return false;
+        if (over is not null) return No(host, "covered by", over, (over as FrameworkElement)?.Name);
         window = main;
         scale = main.RowLayerScale;
         if (!(scale > 0)) return false;
@@ -372,6 +380,8 @@ internal sealed unsafe class RowLayer
     // it is animated (a card fading in comes up with no layout). Worked out once after each layout (Verify), and again at
     // most every half second, for all the pieces: the same siblings lie over all the pieces of a page.
     private static readonly Dictionary<Visual, List<(Rect Rect, IRowLayerOver? Over, Vector Origin, Visual Drawn)>> DrawnKnown = [];
+    // What was found is let go of once the panel is closed or may not use the layer: it holds the page's elements.
+    internal static void Forget() { if (DrawnKnown.Count > 0) DrawnKnown.Clear(); }
     private static int _drawnPass = -1, _pass;
     private static double _drawnAt;
     private const double DrawnKeep = .5;

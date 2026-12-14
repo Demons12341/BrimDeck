@@ -19,6 +19,7 @@ internal sealed class LayerPicture(UIElement host, Action<DrawingContext> paint,
     private readonly UIElement _host = host;
     private readonly Action<DrawingContext> _paint = paint;
     private RowPiece? _piece;
+    private MainWindow? _owner;
     private bool _on, _pending;
     // Where the picture's rows start in the bitmap of the flush under way.
     private int _atlasY;
@@ -70,6 +71,8 @@ internal sealed class LayerPicture(UIElement host, Action<DrawingContext> paint,
     // then asked to (once) if it was on the layer.
     public bool Show(bool render = false)
     {
+        // A window that may not use the layer now (the saver mode, the panel moving or covered) is not asked anything more.
+        if (!_on && (_owner ??= Window.GetWindow(_host) as MainWindow)?.RowLayerOpen != true) return false;
         if (!_on && _stillFirst)
         {
             _drawnSinceChange = false;
@@ -153,6 +156,7 @@ internal sealed class LayerPicture(UIElement host, Action<DrawingContext> paint,
         Note($"off {_host.GetType().Name}");
 #endif
         _piece?.Leave(); _on = false; _wpfFrames = 0; _host.InvalidateVisual();
+        RowLayer.Forget();
     }
 
     // The layer gave the piece up outside the host's own step (the panel is about to move): WPF draws it again.
