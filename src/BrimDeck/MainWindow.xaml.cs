@@ -558,9 +558,17 @@ public partial class MainWindow : Window
         _fullFrameWidth = Math.Min(MonitorBoundsDip.Width, Math.Max(Math.Max(hostAlong, widestSurface), Collapsed.Surface.Width) + 2 * ResizeGrips.Room);
         double panelSpace = panelTop > 0 ? panelTop + hostPanel.HeaderExtra + hostDepth + 12 : Math.Min(hostDepth + 16, WorkDip.Bottom - 16);
         _fullFrameHeight = Math.Max(1, Math.Min(MonitorBoundsDip.Height, Math.Max(Math.Max(140, panelSpace), Collapsed.Surface.Bottom + 24)));
-        _windowCompact = false;
-        FrameWidth = _fullFrameWidth;
-        FrameHeight = _fullFrameHeight;
+        // A closed panel whose window was cut down to the collapsed surface (ShrinkWindowForCompact) keeps it so on a page change:
+        // the panel on another display follows every page chosen (App.PageChosen), and setting the full size here gave its window
+        // back its whole area on each switch and opening, which cost the dispatcher 20 to 60 ms and a full repaint of a window as
+        // wide as the monitor, only for it to be cut down again a moment later (2026-12-14). Opening restores it (SetExpanded).
+        if (pageOnly && !newEdge && _windowCompact && !_expanded && !_preview && !Resizing && !_moveArmed) EnsureCompactWindowFits();
+        else
+        {
+            _windowCompact = false;
+            FrameWidth = _fullFrameWidth;
+            FrameHeight = _fullFrameHeight;
+        }
         Place(bounds, scale);
         UpdateClock();
         if (!keepRow && (!pageOnly || newEdge)) RenderCompact();
@@ -1046,10 +1054,28 @@ public partial class MainWindow : Window
         return target;
     }
 
+    // The pointer near the collapsed surface (TrackPointer): the window is given its whole area at once; gone, it is cut down again
+    // after ShrinkAway, if the pointer has not come back meanwhile. A pointer passing to and fro along the top of the screen gives
+    // and cuts it at most once in that time.
+    private static readonly TimeSpan ShrinkAway = TimeSpan.FromSeconds(10);
+    private DispatcherTimer? _shrinkAway;
+    private void WindowForApproach(bool near)
+    {
+        if (near) { _shrinkAway?.Stop(); RestoreFullWindowSize(); return; }
+        if (_shrinkAway is null)
+        {
+            _shrinkAway = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = ShrinkAway };
+            _shrinkAway.Tick += (_, _) => { _shrinkAway.Stop(); if (!_nearRow && Island.SettledClip) ShrinkWindowForCompact(); };
+        }
+        _shrinkAway.Stop(); _shrinkAway.Start();
+    }
+
     // Shrinks the layered HWND to cover only the collapsed island + shadow + grip margin while collapsed and settled on the
     // top edge. Left and Top stay unchanged so Windows never shifts the existing layered bitmap on shrink or restore.
     private void ShrinkWindowForCompact()
     {
+        // Not while the pointer is near the surface: it is likely to open the panel again (WindowForApproach).
+        if (_nearRow) return;
         if (_expanded || _preview || _poweringOff || _booting || _bootWaiting || Resizing || _moveArmed) return;
         if (_frame.Edge != ScreenEdge.Top || _fullFrameHeight <= 0 || _fullFrameWidth <= 0) return;
         double compactH = Math.Min(_fullFrameHeight, Math.Max(64, Math.Ceiling(Collapsed.Surface.Bottom + 36)));
@@ -1539,6 +1565,9 @@ public partial class MainWindow : Window
         double dx = Math.Max(0, Math.Max(area.Left - cursor.X, cursor.X - area.Right)), dy = Math.Max(0, Math.Max(area.Top - cursor.Y, cursor.Y - area.Bottom));
         bool near = NearRow(_nearRow, dx * dx + dy * dy);
         if (!_expanded && near) _app.OnPointerApproaching(entered: !_nearRow);
+        // The window takes its whole area back as the pointer comes near (and is cut down again a while after it has gone), so that
+        // the repaint of a window as wide as the monitor comes before the panel opens, not on the first frame of its opening.
+        if (!_expanded && near != _nearRow) WindowForApproach(near);
         _nearRow = near;
         if (!_preview && !_expanded && !NoticeCovering && grip == ResizeEdges.None && !_app.WindowDrags.Active && NeedsApproachPrebuild())
         {
