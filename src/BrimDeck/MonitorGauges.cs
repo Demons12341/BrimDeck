@@ -18,7 +18,7 @@ namespace BrimDeck;
 // end, which is also the curve's top, so it shows how far the frames stay below what the display can show (a game drawing faster
 // than its display raises the top to its highest reading). A dash while there is no reading, as without permission to read
 // Windows' frame events.
-internal sealed class FramesBlock : RasterTextElement
+internal sealed class FramesBlock : LayerElement
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
@@ -43,7 +43,7 @@ internal sealed class FramesBlock : RasterTextElement
         bool same = frames is not null && _frames is not null && frames.Program == _frames.Program && frames.Refresh == _frames.Refresh;
         _frames = frames;
         if (!same || Figure != figure) Describe();
-        InvalidateVisual();
+        Redraw();
     }
 
     private string Figure => _frames is { } frames && double.IsFinite(frames.PerSecond)
@@ -67,7 +67,7 @@ internal sealed class FramesBlock : RasterTextElement
 
     protected override Size MeasureOverride(Size availableSize) => new(0, Height);
 
-    protected override void OnRender(DrawingContext drawing)
+    protected override void Paint(DrawingContext drawing)
     {
         double w = ActualWidth, h = ActualHeight, ppd = MonitorDraw.PixelsPerDip(this);
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
@@ -118,7 +118,7 @@ internal sealed class FramesBlock : RasterTextElement
 // it, on one baseline: "(C) 47 % 3.41 GHz". Aligned right, the dial still leads and the whole line ends at the right edge. As a
 // button it lights its dial under the pointer and takes clicks.
 // The main gauge fills the room after its figure (and its detail) with the last minute's trend (Trend), a soft line in its own color.
-internal sealed class FigureGauge : RasterTextElement
+internal sealed class FigureGauge : LayerElement
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
@@ -139,7 +139,7 @@ internal sealed class FigureGauge : RasterTextElement
     private IReadOnlyList<double> _history = [];
 
     // The last minute of readings, 0 to 1, drawn after the figure; empty draws nothing.
-    public IReadOnlyList<double> Trend { set { if (!ReferenceEquals(value, _history)) { _history = value; InvalidateVisual(); } } }
+    public IReadOnlyList<double> Trend { set { if (!ReferenceEquals(value, _history)) { _history = value; Redraw(); } } }
     public event Action? Clicked;
 
     public FigureGauge(string letter, string color, double figure, double small, bool right = false, string? button = null)
@@ -185,18 +185,18 @@ internal sealed class FigureGauge : RasterTextElement
         _number = number; _unit = unit; _detail = detail; _detailColor = detailColor; _memory = memory; _memoryColor = memoryColor; _hasShare = share is not null;
         if (tip != _tip) { _tip = tip; ToolTip = tip.Length > 0 ? tip : null; }
         if (share is { } value && _share.Set(value, motion)) Motion.Start(this, Step);
-        else if (changed) InvalidateVisual();
+        else if (changed) Redraw();
     }
-    private bool Step(double now) { InvalidateVisual(); return _share.Moving(now) || _hover.Moving(now); }
+    private bool Step(double now) { Redraw(); return _share.Moving(now) || _hover.Moving(now); }
     // A dial's ring and letter for its size, in the collapsed strip's proportions (a ring an eighth of the dial thinned a little,
     // as the page's dials are larger; a letter seven sixteenths of it).
     public static double DialRing(double size) => Math.Max(1.2, size * .1);
     public static double DialLetter(double size) => Math.Max(1, size * 7 / 16);
-    private void Hover(bool on) { if (_hover.Fade(on, Motion.Enabled)) Motion.Start(this, Step); else InvalidateVisual(); }
+    private void Hover(bool on) { if (_hover.Fade(on, Motion.Enabled)) Motion.Start(this, Step); else Redraw(); }
 
     protected override Size MeasureOverride(Size availableSize) => new(0, Height);
 
-    protected override void OnRender(DrawingContext drawing)
+    protected override void Paint(DrawingContext drawing)
     {
         double ppd = MonitorDraw.PixelsPerDip(this), h = ActualHeight, w = ActualWidth, now = Eased.Now;
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
@@ -278,13 +278,13 @@ internal sealed class FigureGauge : RasterTextElement
     {
         base.OnMouseLeftButtonDown(e);
         if (!_button) return;
-        _pressed = true; InvalidateVisual(); e.Handled = true;
+        _pressed = true; Redraw(); e.Handled = true;
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
         if (!_button || !_pressed) return;
-        _pressed = false; InvalidateVisual(); e.Handled = true; Clicked?.Invoke();
+        _pressed = false; Redraw(); e.Handled = true; Clicked?.Invoke();
     }
 }
 
@@ -298,7 +298,7 @@ internal sealed record GraphColumn(double Value, double? Tick, string Color, int
 
 // Columns side by side, ftop's core columns: the fill is the value, the tick the frequency. Used for the processor's cores, the
 // graphics adapter's engines, and small for the gauge shown beside the main one. As a button the whole graph takes clicks.
-internal sealed class ColumnGraph : RasterTextElement
+internal sealed class ColumnGraph : LayerElement
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
@@ -362,7 +362,7 @@ internal sealed class ColumnGraph : RasterTextElement
         }
         _columns = columns;
         if (_tipIndex >= 0 && _tipIndex < columns.Count && _tip.IsOpen) _tip.Content = columns[_tipIndex].TooltipText;
-        if (moving) Motion.Start(this, Step); else InvalidateVisual();
+        if (moving) Motion.Start(this, Step); else Redraw();
         // Once per reading, not per frame: the columns a screen reader lists are these.
         DrawnPeer.Refresh(this);
     }
@@ -377,9 +377,9 @@ internal sealed class ColumnGraph : RasterTextElement
             bool changed = false;
             for (int i = 0; i < _values.Length; i++)
                 if (CoreMatrix.Step(_values[i].At(now)) != _lastSteps[i]) { changed = true; break; }
-            if (changed || !moving) InvalidateVisual();
+            if (changed || !moving) Redraw();
         }
-        else InvalidateVisual();
+        else Redraw();
         return moving;
     }
 
@@ -456,7 +456,7 @@ internal sealed class ColumnGraph : RasterTextElement
     }
     private double Gap(int index) => _columns[index].Group != _columns[index - 1].Group ? _gap * 2.4 : _columns.Count > 48 ? Math.Min(_gap, 1.5) : _gap;
 
-    protected override void OnRender(DrawingContext drawing)
+    protected override void Paint(DrawingContext drawing)
     {
         double w = ActualWidth, ppd = MonitorDraw.PixelsPerDip(this), h = ActualHeight - LabelHeight(ppd), now = Eased.Now;
         if (_button) drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
@@ -548,7 +548,7 @@ internal sealed class ColumnGraph : RasterTextElement
 // One wide column, as ftop draws the GPU beside the cores: the fill is usage, the line its memory in use against its size, which
 // is also written at the top ("显存 18%", or the share alone where the column is too narrow for the words, or nothing where it is too short),
 // so the memory shows without pointing at the block.
-internal sealed class BlockGauge : RasterTextElement
+internal sealed class BlockGauge : LayerElement
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
@@ -583,14 +583,14 @@ internal sealed class BlockGauge : RasterTextElement
         _hasTick = tick is not null;
         _short = tick is { } share ? MonitorFormat.Percent(share) + "%" : "";
         _label = tick is null ? "" : Loc.T("显存 ", "VRAM ") + _short;
-        if (moving) Motion.Start(this, Step); else InvalidateVisual();
+        if (moving) Motion.Start(this, Step); else Redraw();
     }
-    private bool Step(double now) { InvalidateVisual(); return _value.Moving(now) || _tick.Moving(now) || _hover.Moving(now); }
-    private void Hover(bool on) { if (_hover.Fade(on, Motion.Enabled)) Motion.Start(this, Step); else InvalidateVisual(); }
+    private bool Step(double now) { Redraw(); return _value.Moving(now) || _tick.Moving(now) || _hover.Moving(now); }
+    private void Hover(bool on) { if (_hover.Fade(on, Motion.Enabled)) Motion.Start(this, Step); else Redraw(); }
 
     protected override Size MeasureOverride(Size availableSize) => new(0, 0);
 
-    protected override void OnRender(DrawingContext drawing)
+    protected override void Paint(DrawingContext drawing)
     {
         double w = ActualWidth, h = ActualHeight, now = Eased.Now, radius = Math.Min(8, w / 4);
         if (w <= 0 || h <= 0) return;
@@ -634,7 +634,7 @@ internal sealed class BlockGauge : RasterTextElement
 // level; under it a thin line, the committed memory against its limit. The words and the other figures are in the tooltip.
 // Short of room (compact), the figure and the bar share one line. Showing what is free (DeckSettings.MonitorShowFree), the arc, the
 // figure and the bar show the memory available, the cache within it lighter; the color still follows the memory in use.
-internal sealed class MemoryBlock : RasterTextElement
+internal sealed class MemoryBlock : LayerElement
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
@@ -673,16 +673,16 @@ internal sealed class MemoryBlock : RasterTextElement
                 + " GB\n" + Loc.T("已提交 ", "Committed ") + MonitorFormat.Gigabytes(memory.CommitUsed) + " / " + MonitorFormat.Gigabytes(memory.CommitLimit) + " GB" + Loc.T("（下方细线）", " (the thin line)");
         }
         else { _memory = null; _figureText = "—"; _unitText = ""; ToolTip = Loc.T("暂无读数：", "No reading: ") + reading.Reason; }
-        if (moving) Motion.Start(this, Step); else InvalidateVisual();
+        if (moving) Motion.Start(this, Step); else Redraw();
     }
-    private bool Step(double now) { InvalidateVisual(); return _used.Moving(now) || _cached.Moving(now) || _commit.Moving(now); }
+    private bool Step(double now) { Redraw(); return _used.Moving(now) || _cached.Moving(now) || _commit.Moving(now); }
 
     protected override Size MeasureOverride(Size availableSize) => new(0, Height);
 
     private static string Level(MemoryLevel level) => level switch
     { MemoryLevel.Critical => Loc.T("紧张", "Critical"), MemoryLevel.Elevated => Loc.T("偏高", "Elevated"), _ => Loc.T("正常", "Normal") };
 
-    protected override void OnRender(DrawingContext drawing)
+    protected override void Paint(DrawingContext drawing)
     {
         double w = ActualWidth, ppd = MonitorDraw.PixelsPerDip(this), now = Eased.Now, line = ExpandedCards.LineHeight(_body), badge = Math.Round(_body + 5);
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
@@ -765,7 +765,7 @@ internal sealed class MemoryBlock : RasterTextElement
 // Download and upload: a badge with the arrow, the rate, and the last minute as a soft line, each scaled to its own highest
 // reading: after the rate on a line (Lines, and Blocks too: a block of its own under the rate took twice the height for a line that
 // says little more, and the core columns use it better), or not at all where both share a line with memory (Line).
-internal sealed class NetworkBlock : RasterTextElement
+internal sealed class NetworkBlock : LayerElement
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
@@ -804,12 +804,12 @@ internal sealed class NetworkBlock : RasterTextElement
         string? upText = _rates is { } u && _upload ? Loc.T("上传 ", "Upload ") + MonitorFormat.Rate(u.UpBytesPerSecond).Text + Total(u.UpTotalBytes) : null;
         ToolTip = _rates is not null ? string.Join(" · ", (_uploadFirst ? new[] { upText, downText } : [downText, upText]).OfType<string>())
             : Loc.T("暂无读数：", "No reading: ") + _reason;
-        InvalidateVisual();
+        Redraw();
     }
 
     protected override Size MeasureOverride(Size availableSize) => new(0, Height);
 
-    protected override void OnRender(DrawingContext drawing)
+    protected override void Paint(DrawingContext drawing)
     {
         double w = ActualWidth, ppd = MonitorDraw.PixelsPerDip(this), line = ExpandedCards.LineHeight(_body), half = Math.Floor((w - 12) / 2);
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
@@ -902,7 +902,7 @@ internal sealed class NetworkBlock : RasterTextElement
 // one's share and their rates summed, its bar a part for each drive. The tooltip lists each drive's space, temperature, rates and
 // busy share (StorageTip). The bars ease to each reading, and the entries fade in when the first reading arrives; a rate not read
 // yet shows a dash.
-internal sealed class StorageBlock : RasterTextElement
+internal sealed class StorageBlock : LayerElement
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
@@ -978,13 +978,13 @@ internal sealed class StorageBlock : RasterTextElement
         // One tooltip whose content follows the readings, so an open tooltip stays open and shows the new figures.
         _tip.Set(drives);
         ToolTip = rows.Count == 0 ? null : _tip.Tip;
-        if (moving) Motion.Start(this, Step); else InvalidateVisual();
+        if (moving) Motion.Start(this, Step); else Redraw();
         // Once per reading, not per frame: the entries a screen reader lists are these.
         DrawnPeer.Refresh(this);
     }
     private bool Step(double now)
     {
-        InvalidateVisual();
+        Redraw();
         if (_shown.Moving(now)) return true;
         foreach (var parts in _space) foreach (var part in parts ?? []) if (part.Moving(now)) return true;
         return false;
@@ -999,7 +999,7 @@ internal sealed class StorageBlock : RasterTextElement
     private (double Ppd, string Primary) _metricsKey;
     private (double Full, double Brief, double Share, double Heat) _metrics;
 
-    protected override void OnRender(DrawingContext drawing)
+    protected override void Paint(DrawingContext drawing)
     {
         double now = Eased.Now, opacity = Math.Clamp(_shown.At(now), 0, 1);
         if (_rows.Count == 0 || opacity <= .001) return;

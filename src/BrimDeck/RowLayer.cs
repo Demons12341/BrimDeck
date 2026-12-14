@@ -127,10 +127,11 @@ internal sealed unsafe class RowLayer
     }
     // Why pieces were last refused, by the kind of element: for the bench.
     private static readonly Dictionary<string, string> Refused = [];
+    internal static string LastRefusal = "";
     private static bool No(Visual host, string why, object? what = null, object? more = null)
     {
 #if MEM_BENCH
-        Refused[host.GetType().Name] = why + (what is Visual ? " " + what.GetType().Name : what is null ? "" : " " + what) + (more is Geometry shape ? " " + shape.GetType().Name + " " + shape.Bounds : more is null ? "" : " " + more);
+        Refused[host.GetType().Name] = LastRefusal = why + (what is Visual ? " " + what.GetType().Name : what is null ? "" : " " + what) + (more is Geometry shape ? " " + shape.GetType().Name + " " + shape.Bounds : more is null ? "" : " " + more);
 #endif
         return false;
     }
@@ -156,13 +157,30 @@ internal sealed unsafe class RowLayer
     // Takes the piece for the layer of the window host stands in, or keeps it there, at the place local (in host's own
     // coordinates) has on the screen; width and height are the picture's size in device pixels (RowSnap.Cover works them out).
     // False: the piece is not on a layer (it was taken off one if need be) and the part draws it.
-    public static bool Place(RowPiece piece, Visual host, Rect local, int width, int height, RowSnap snap)
+    public static bool Place(RowPiece piece, Visual host, Rect local, int width, int height, RowSnap snap) => Place(piece, host, local, width, height, snap, force: false);
+
+    // force: look the piece up again whenever it was last looked up.
+    private static bool Place(RowPiece piece, Visual host, Rect local, int width, int height, RowSnap snap, bool force)
     {
         double now = Eased.Now;
         // A piece in place is looked up again ten times a second, not on every frame: whatever moves the row says so beforehand
-        // (Hold, Check), the layout tells of a move (LayoutMoved), and the window's own state is asked each time.
-        if (Enabled && now >= _heldUntil && piece.Layer is { _closed: false } held && ReferenceEquals(piece.Host, host) && piece.Local == local && piece.Snap == snap
+        // (Hold, Check), the layout tells of a move (LayoutMoved), and the window's own state is asked each time. In the open
+        // panel the layout's word is taken at once (Verify): a page scrolls, and a menu or a card comes over a gauge, with no
+        // Hold beforehand.
+        if (!force && Enabled && now >= _heldUntil && piece.Layer is { _closed: false } held && ReferenceEquals(piece.Host, host) && piece.Local == local && piece.Snap == snap
             && now - piece.LocatedAt < Relocate && held._window.RowLayerOpen && host is not UIElement { IsVisible: false }) return true;
+#if MEM_BENCH
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { return Located(piece, host, local, width, height, snap, now); }
+        finally { Lookups++; LookupTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started; }
+    }
+    internal static long Lookups, LookupTicks, CoverTicks, ClipTicks;
+    private static string Ms(long ticks) => (ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("0.0");
+    internal static string LookupStats() => $"lookups {Lookups} ms {Ms(LookupTicks)} cover {Ms(CoverTicks)} clip {Ms(ClipTicks)}";
+
+    private static bool Located(RowPiece piece, Visual host, Rect local, int width, int height, RowSnap snap, double now)
+    {
+#endif
         piece.LocatedAt = now;
         if (!Enabled || now < _heldUntil || !Locate(piece, host, local, out var window, out var at, out var cut, out var cutAt, out double scale))
         {
@@ -219,12 +237,16 @@ internal sealed unsafe class RowLayer
         window = null!; at = default; cut = null; cutAt = default; scale = 1;
         if (host is UIElement { IsVisible: false }) return No(host, "hidden");
         var box = local;
-        Visual? visual = host, top = host;
+        Visual? visual = host, top = host, over = null;
         while (visual is not null)
         {
             if (VisualTreeHelper.GetOpacity(visual) < .9995) return No(host, "opacity of", visual);
             if (VisualTreeHelper.GetEffect(visual) is not null || VisualTreeHelper.GetCacheMode(visual) is not null) return No(host, "effect or cache of", visual);
             if (VisualTreeHelper.GetOpacityMask(visual) is not null && !(visual is IRowLayerMask masked && masked.Clear(box))) return No(host, "mask of", visual);
+#if MEM_BENCH
+            long clipStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            try {
+#endif
             if (VisualTreeHelper.GetClip(visual) is { } clip && !Inside(piece, clip, box))
             {
                 // One clip may cut the piece, of a shape that never changes or a plain rectangle (a layout clip, which WPF makes
@@ -242,6 +264,9 @@ internal sealed unsafe class RowLayer
                 else return No(host, "clip of", visual, clip);
                 cutAt = box;
             }
+#if MEM_BENCH
+            } finally { ClipTicks += System.Diagnostics.Stopwatch.GetTimestamp() - clipStart; }
+#endif
             if (VisualTreeHelper.GetTransform(visual) is { } transform)
             {
                 var m = transform.Value;
@@ -251,9 +276,20 @@ internal sealed unsafe class RowLayer
             var offset = VisualTreeHelper.GetOffset(visual);
             box.Offset(offset.X, offset.Y);
             top = visual;
-            visual = VisualTreeHelper.GetParent(visual) as Visual;
+            var parent = VisualTreeHelper.GetParent(visual) as Visual;
+            // In the open panel, anything the parent draws after this child lies over it: a piece under it would be drawn over it
+            // instead (a menu, a card, a page leaving). The collapsed row has nothing over its pieces but what is held off (Hold).
+#if MEM_BENCH
+            long coverStart = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+            if (over is null && parent is not null) over = Covered(parent, visual, box);
+#if MEM_BENCH
+            CoverTicks += System.Diagnostics.Stopwatch.GetTimestamp() - coverStart;
+#endif
+            visual = parent;
         }
         if (top is not MainWindow main) return false;
+        if (over is not null && main.RowLayerExpanded) return No(host, "covered by", over, (over as FrameworkElement)?.Name);
 #if MEM_BENCH
         if (!main.RowLayerOpen) return No(host, "window not at rest:", main.RowLayerWhy);
 #else
@@ -265,6 +301,135 @@ internal sealed unsafe class RowLayer
         at = new Point(box.X * scale, box.Y * scale);
         return double.IsFinite(at.X) && double.IsFinite(at.Y);
     }
+
+    // The first child of parent drawn after child that draws anything over box (in parent's coordinates), or null. A child
+    // that is hidden or wholly see-through draws nothing; one that is moved by a transform is taken where the transform puts it.
+    private static Visual? Covered(Visual parent, Visual child, Rect box)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(parent);
+        if (count < 2) return null;
+        bool after = false;
+        for (int i = 0; i < count; i++)
+        {
+            if (VisualTreeHelper.GetChild(parent, i) is not Visual sibling) continue;
+            if (!after) { after = ReferenceEquals(sibling, child); continue; }
+            foreach (var (rect, over, origin, drawn) in Drawn(sibling))
+            {
+                if (!Overlaps(rect, box)) continue;
+                if (over is null) return drawn;
+                var own = box; own.Offset(-origin.X, -origin.Y);
+                if (over.Covers(own)) return drawn;
+            }
+        }
+        return null;
+    }
+
+    // The one opaque color WPF draws under the element's box, or null: the background of the nearest ancestor that has one (a
+    // card, the panel's surface), with nothing drawn between them (a sibling under the element). A picture on the layer that
+    // stands on it hides WPF's own drawing wholly in the frame both show (LayerPicture), where text drawn twice over the same
+    // place would look bolder for that frame.
+    internal static Color? GroundOf(Visual host, Rect box)
+    {
+        Visual visual = host;
+        while (VisualTreeHelper.GetParent(visual) is Visual parent)
+        {
+            if (VisualTreeHelper.GetTransform(visual) is { } transform)
+            {
+                var m = transform.Value;
+                if (m.M11 != 1 || m.M22 != 1 || m.M12 != 0 || m.M21 != 0) return null;
+                box.Offset(m.OffsetX, m.OffsetY);
+            }
+            var offset = VisualTreeHelper.GetOffset(visual);
+            box.Offset(offset.X, offset.Y);
+            if (Under(parent, visual, box)) return null;
+            var brush = parent switch { System.Windows.Controls.Panel panel => panel.Background, System.Windows.Controls.Border border => border.Background, System.Windows.Controls.Control control => control.Background, _ => null };
+            if (brush is null or SolidColorBrush { Color.A: 0 }) { visual = parent; continue; }
+            if (brush is not SolidColorBrush { Opacity: >= 1 } solid || solid.Color.A != 255) return null;
+            // The island's surface is one color only where the theme says so (no overlay, not see-through).
+            if (parent is IslandBorder && (Window.GetWindow(parent) as MainWindow)?.Look.MarqueeBackdrop != solid.Color) return null;
+            return solid.Color;
+        }
+        return null;
+    }
+
+    private static bool Under(Visual parent, Visual child, Rect box)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(parent);
+        for (int i = 0; i < count; i++)
+        {
+            if (VisualTreeHelper.GetChild(parent, i) is not Visual sibling) continue;
+            if (ReferenceEquals(sibling, child)) return false;
+            foreach (var (rect, _, _, _) in Drawn(sibling))
+                if (Overlaps(rect, box)) return true;
+        }
+        return false;
+    }
+
+    // What a visual drawn over the pieces draws, in the coordinates of its parent: the boxes of its own drawing and its
+    // children's (a panel of the page, the toolbar's grid, spans much more than it draws, and what lies under the empty parts of
+    // its box is not covered). Turned or deep trees count as drawing wherever their bounds reach; an element that knows which
+    // of its pixels are drawn (IRowLayerOver) is asked with the piece's box. An element faded out entirely counts only while
+    // it is animated (a card fading in comes up with no layout). Worked out once after each layout (Verify), and again at
+    // most every half second, for all the pieces: the same siblings lie over all the pieces of a page.
+    private static readonly Dictionary<Visual, List<(Rect Rect, IRowLayerOver? Over, Vector Origin, Visual Drawn)>> DrawnKnown = [];
+    private static int _drawnPass = -1, _pass;
+    private static double _drawnAt;
+    private const double DrawnKeep = .5;
+    private static List<(Rect, IRowLayerOver?, Vector, Visual)> Drawn(Visual sibling)
+    {
+        double now = Eased.Now;
+        if (_drawnPass != _pass || now - _drawnAt > DrawnKeep) { DrawnKnown.Clear(); _drawnPass = _pass; _drawnAt = now; }
+        if (DrawnKnown.TryGetValue(sibling, out var known)) return known;
+        var list = new List<(Rect, IRowLayerOver?, Vector, Visual)>();
+        Collect(sibling, default, Rect.Empty, 0, list);
+        DrawnKnown[sibling] = list;
+        return list;
+    }
+
+    // origin: where the coordinates of visual's parent start in those of the sibling's parent; limit: a clip on the way there,
+    // in those coordinates (empty for none).
+    private static void Collect(Visual visual, Vector origin, Rect limit, int depth, List<(Rect, IRowLayerOver?, Vector, Visual)> list)
+    {
+        if (visual is UIElement { IsVisible: false }) return;
+        if (VisualTreeHelper.GetOpacity(visual) <= 0 && visual is not UIElement { HasAnimatedProperties: true }) return;
+        var transform = VisualTreeHelper.GetTransform(visual);
+        var offset = VisualTreeHelper.GetOffset(visual) + origin;
+        // A move alone (the lyric lines' slide) is taken as it stands: the children are where it puts them.
+        if (transform is not null && transform.Value is { M11: 1, M22: 1, M12: 0, M21: 0 } moved)
+        {
+            offset += new Vector(moved.OffsetX, moved.OffsetY);
+            transform = null;
+        }
+        void Add(Rect rect, IRowLayerOver? over, Visual drawn)
+        {
+            rect.Offset(offset.X, offset.Y);
+            if (!limit.IsEmpty) rect.Intersect(limit);
+            if (!rect.IsEmpty && rect.Width > 0 && rect.Height > 0) list.Add((rect, over, offset, drawn));
+        }
+        if (transform is not null && !transform.Value.IsIdentity || depth >= 10)
+        {
+            var all = VisualTreeHelper.GetDescendantBounds(visual);
+            if (all.IsEmpty) return;
+            if (transform is not null) all = transform.TransformBounds(all);
+            Add(all, null, visual);
+            return;
+        }
+        if (visual is IRowLayerOver over) { var all = VisualTreeHelper.GetDescendantBounds(visual); if (!all.IsEmpty) Add(all, over, visual); return; }
+        if (VisualTreeHelper.GetClip(visual) is { } clip)
+        {
+            var bound = clip.Bounds; bound.Offset(offset.X, offset.Y);
+            limit = limit.IsEmpty ? bound : Rect.Intersect(limit, bound);
+            if (limit.IsEmpty) return;
+        }
+        var content = VisualTreeHelper.GetContentBounds(visual);
+        if (!content.IsEmpty) Add(content, null, visual);
+        int count = VisualTreeHelper.GetChildrenCount(visual);
+        for (int i = 0; i < count; i++)
+            if (VisualTreeHelper.GetChild(visual, i) is Visual child) Collect(child, offset, limit, depth + 1, list);
+    }
+
+    // Overlapping by more than an edge: neighbours that only touch (two gauges side by side) do not cover each other.
+    private static bool Overlaps(Rect a, Rect b) => a.Left < b.Right - .01 && b.Left < a.Right - .01 && a.Top < b.Bottom - .01 && b.Top < a.Bottom - .01;
 
     private static bool SameCut(Geometry? known, Geometry cut) => ReferenceEquals(known, cut)
         || known is RectangleGeometry a && cut is RectangleGeometry b && a.Rect == b.Rect && a.RadiusX == b.RadiusX && a.RadiusY == b.RadiusY && a.Transform is null or { Value.IsIdentity: true } && b.Transform is null or { Value.IsIdentity: true };
@@ -391,10 +556,7 @@ internal sealed unsafe class RowLayer
             _hwnd = Win.Create(parent, left, top, width, height);
             if (_hwnd == IntPtr.Zero) { Win.SelectObject(dc, stock); Win.DeleteDC(dc); Win.DeleteObject(dib); Fail(); return false; }
         }
-        else if (!Win.SetWindowPos(_hwnd, IntPtr.Zero, left, top, width, height, Win.Quietly))
-        {
-            Win.SelectObject(dc, stock); Win.DeleteDC(dc); Win.DeleteObject(dib); Fail(); return false;
-        }
+        else _moving = true;
         FreeSurface();
         _dc = dc; _dib = dib; _stock = stock; _bits = fresh;
         _left = left; _top = top; _width = width; _height = height;
@@ -482,22 +644,62 @@ internal sealed unsafe class RowLayer
     internal static void CommitAll() { foreach (var layer in Layers) layer.Commit(); }
 
     // Hands Windows what changed since the last commit.
+    // A new surface at another place or size goes to Windows in the same call as its pixels: moved first (SetWindowPos) and
+    // handed its picture after, the window was composed in between with the old picture at the new place, and the pieces
+    // already shown were gone or shifted for a frame when a piece was taken outside the surface (the open panel's gauges,
+    // 2026-12-14). How Windows reads the place given for a child window is found out the first time (DestinationKnown).
+    private bool _moving;
+    private static bool s_destinationKnown, s_destinationOnScreen;
+    private Win.POINT Destination(IntPtr parent)
+    {
+        var point = new Win.POINT { x = _left, y = _top };
+        if (s_destinationOnScreen) Win.ClientToScreen(parent, ref point);
+        return point;
+    }
+    private bool Placed(IntPtr parent)
+    {
+        if (!Win.GetWindowRect(_hwnd, out var rect)) return true;
+        var point = new Win.POINT { x = rect.left, y = rect.top };
+        Win.ScreenToClient(parent, ref point);
+        return point.x == _left && point.y == _top && rect.right - rect.left == _width && rect.bottom - rect.top == _height;
+    }
+
     private void Commit()
     {
         if (_closed || _hwnd == IntPtr.Zero || _dc == IntPtr.Zero) return;
         bool wanted = _pieces.Count > 0 || _leaving.Count > 0;
-        if (_dirtyRight > _dirtyLeft)
+        if (_dirtyRight > _dirtyLeft || _moving)
         {
             var size = new Win.SIZE { cx = _width, cy = _height }; var zero = new Win.POINT();
             var blend = new Win.BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
             var dirty = new Win.RECT { left = _dirtyLeft, top = _dirtyTop, right = _dirtyRight, bottom = _dirtyBottom };
+            IntPtr parent = _moving ? new WindowInteropHelper(_window).Handle : IntPtr.Zero;
+            var destination = _moving ? Destination(parent) : default;
             var info = new Win.UPDATELAYEREDWINDOWINFO
             {
-                cbSize = sizeof(Win.UPDATELAYEREDWINDOWINFO), hdcSrc = _dc, psize = &size, pptSrc = &zero, pblend = &blend, dwFlags = 2 /* ULW_ALPHA */, prcDirty = &dirty
+                cbSize = sizeof(Win.UPDATELAYEREDWINDOWINFO), hdcSrc = _dc, psize = &size, pptSrc = &zero, pblend = &blend, dwFlags = 2 /* ULW_ALPHA */,
+                prcDirty = _moving ? null : &dirty, pptDst = _moving ? &destination : null
             };
             _dirtyRight = _dirtyLeft = 0;
             if (!Win.UpdateLayeredWindowIndirect(_hwnd, ref info)) { Fail(); return; }
             Commits++;
+            if (_moving)
+            {
+                _moving = false;
+#if MEM_BENCH
+                LayerPicture.Note($"surface {_left},{_top} {_width}x{_height} placed {Placed(parent)} screen {s_destinationOnScreen} known {s_destinationKnown}");
+#endif
+                if (!Placed(parent))
+                {
+                    // Read the other way (or not at all): put right, and the place given that way from now on.
+                    if (!s_destinationKnown) { s_destinationOnScreen = !s_destinationOnScreen; s_destinationKnown = true; }
+                    destination = Destination(parent);
+                    info.pptDst = &destination;
+                    if (!Win.UpdateLayeredWindowIndirect(_hwnd, ref info) || !Placed(parent))
+                        Win.SetWindowPos(_hwnd, IntPtr.Zero, _left, _top, _width, _height, Win.Quietly);
+                }
+                else s_destinationKnown = true;
+            }
         }
         // Once shown the window stays shown, empty: each time it was hidden or shown again, the island's own window showed
         // a frame without its content (two or three times in half a minute of lyrics, 2026-12-10). Left empty for a while
@@ -512,6 +714,9 @@ internal sealed unsafe class RowLayer
     internal void Remove(RowPiece piece, bool tell)
     {
         if (!ReferenceEquals(piece.Layer, this)) return;
+#if MEM_BENCH
+        if (_window.RowLayerExpanded) LayerPicture.Note($"remove {piece.Host?.GetType().Name} tell {tell}");
+#endif
         var rect = new Int32Rect(piece.X, piece.Y, piece.W, piece.H);
         Drop(piece);
         if (rect.Width > 0 && _bits != null)
@@ -595,6 +800,9 @@ internal sealed unsafe class RowLayer
             Clear(rect.X, rect.Y, rect.Width, rect.Height);
             cleared.Add(rect);
         }
+#if MEM_BENCH
+        if (cleared.Count > 0 && _window.RowLayerExpanded) LayerPicture.Note($"clearLeft {cleared.Count}");
+#endif
         foreach (var rect in cleared) Repaint(rect);
         if (cleared.Count > 0) { _posted = false; Commit(); }
         if (_leaving.Count == 0 && _leavingHooked) { _leavingHooked = false; CompositionTarget.Rendering -= LeavingFrame; }
@@ -649,12 +857,19 @@ internal sealed unsafe class RowLayer
     private void Verify()
     {
         if (_pieces.Count == 0) return;
+        // One pass: what lies over the pieces is worked out once for all of them (Drawn).
+        _pass++;
+        VerifyPieces();
+    }
+
+    private void VerifyPieces()
+    {
         foreach (var piece in _pieces.ToArray())
         {
             if (!ReferenceEquals(piece.Layer, this) || piece.Host is not { } host) continue;
             int w = piece.W, h = piece.H;
             // Place takes the piece off the layer when it may not stay; the part is told, as this is not its own step.
-            if (!Place(piece, host, piece.Local, w, h, piece.Snap)) piece.Lost();
+            if (!Place(piece, host, piece.Local, w, h, piece.Snap, force: _window.RowLayerExpanded)) piece.Lost();
         }
     }
 
@@ -722,6 +937,9 @@ internal sealed unsafe class RowLayer
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateWindowEx(int ex, string cls, string name, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
         [DllImport("user32.dll")] private static extern IntPtr DefWindowProc(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool DestroyWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+        [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hwnd, ref POINT point);
+        [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool UpdateLayeredWindowIndirect(IntPtr hwnd, ref UPDATELAYEREDWINDOWINFO info);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? name);
@@ -733,6 +951,14 @@ internal sealed unsafe class RowLayer
         [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr dc);
         [DllImport("gdi32.dll")] public static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFOHEADER info, uint usage, out IntPtr bits, IntPtr section, uint offset);
     }
+}
+
+// An element drawn over the open panel that draws over only part of its box (the resize grips: clear strips along the edges,
+// and the hints only while they show) says where, so that a piece of the layer under the rest may stay (RowLayer.Covered).
+internal interface IRowLayerOver
+{
+    // Whether anything is drawn over box (in this element's coordinates) now.
+    bool Covers(Rect box);
 }
 
 // An element whose opacity mask leaves part of it untouched (a fade at its ends only) says so here, so that a piece of the row's

@@ -26,7 +26,7 @@ internal sealed record PowerOptions(PowerStyle Style, int Low, bool Battery, Rea
 // The parts come in as the page opens (PowerOptions.Animate), whether or not a reading is there yet: each rises a few DIP into place as
 // it fades in, the battery a beat after the power; the battery's fill eases to its reading and the curve is drawn from left to right.
 // The figures show each reading as it comes, as the page's other figures do. Before the first reading they are dashes.
-internal sealed class PowerBlock : RasterTextElement
+internal sealed class PowerBlock : LayerElement
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
@@ -89,10 +89,10 @@ internal sealed class PowerBlock : RasterTextElement
             if (AutomationPeer.ListenerExists(AutomationEvents.PropertyChanged) && UIElementAutomationPeer.FromElement(this) is { } peer)
                 peer.RaisePropertyChangedEvent(System.Windows.Automation.AutomationElementIdentifiers.NameProperty, old, spoken);
         }
-        if (moving) Motion.Start(this, Step); else InvalidateVisual();
+        if (moving) Motion.Start(this, Step); else Redraw();
     }
     // One frame of the entrance, the fill and the curve: drawn again while anything moves, and no callback after.
-    private bool Step(double now) { InvalidateVisual(); return _fill.Moving(now) || _appear.Moving(now) || _reveal.Moving(now); }
+    private bool Step(double now) { Redraw(); return _fill.Moving(now) || _appear.Moving(now) || _reveal.Moving(now); }
 
     // The watts that reach the top of the curve.
     private static double Top(IReadOnlyList<double> history) => history.Count == 0 ? 10 : Math.Max(10, history.Max() * 1.15);
@@ -195,7 +195,7 @@ internal sealed class PowerBlock : RasterTextElement
         _view = views[(views.IndexOf(_view) + 1) % views.Count];
         _top = Top(Shown().History);
         Tip();
-        InvalidateVisual();
+        Redraw();
     }
 
     protected override Size MeasureOverride(Size availableSize) => new(0, Height);
@@ -245,7 +245,7 @@ internal sealed class PowerBlock : RasterTextElement
         return new(wordsLeft, drawing, numberRight, unit, wordsLeft, words);
     }
 
-    protected override void OnRender(DrawingContext drawing)
+    protected override void Paint(DrawingContext drawing)
     {
         double w = ActualWidth, ppd = MonitorDraw.PixelsPerDip(this), now = Eased.Now;
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));

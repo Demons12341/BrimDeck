@@ -224,6 +224,10 @@ internal static class MemBench
                 Hold = arg;
                 Log(new { ev = "hold", arg });
                 break;
+            case 12: // Every piece of the layer back to WPF for arg milliseconds, so a picture of WPF's drawing can be set beside the layer's
+                RowLayer.Hold(arg);
+                Log(new { ev = "layerHold", arg, pieces = RowLayer.Count });
+                break;
             case 4: // Collapse
                 deck.SetExpanded(false, instant: false);
                 Log(new { ev = "collapse" });
@@ -260,7 +264,9 @@ internal static class MemBench
                     rowPaints = RowLayer.Paints,
                     rowLayer = RowLayer.Enabled,
                     rowKinds = RowLayer.Describe(),
-                    rowRefused = RowLayer.Refusals()
+                    rowRefused = RowLayer.Refusals(),
+                    layerDrawn = LayerPicture.Stats() + "; " + RowLayer.LookupStats(),
+                    layerEvents = LayerPicture.TakeEvents()
                 });
                 break;
         }
