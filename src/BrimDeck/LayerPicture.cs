@@ -6,15 +6,16 @@ using System.Windows.Threading;
 
 namespace BrimDeck;
 
-// A part of the open panel that changes many times a second: a gauge of the system monitor page easing to each reading on the
-// display's frames (Motion), the music page's current lyric line as its sweep moves. While the panel stands still
-// (MainWindow.RowLayerOpen) its picture goes to the window's layer (RowLayer) instead of WPF, and the window composes no frame
-// for it: each frame of a gauge's easing made WPF fill and blend the page's surface under it again and present the panel. The
-// host element then draws only a clear rectangle (it still takes the pointer), and paint draws the picture here. Otherwise, and
-// whenever the layer gives it up (the panel moves, a menu comes over it), the host draws itself as before.
+// A part of the open panel that changes many times a second: the music page's current lyric line as its sweep moves. While
+// the panel stands still (MainWindow.RowLayerOpen, the smooth mode only) its picture goes to the window's layer (RowLayer)
+// instead of WPF, and the window composes no frame for it: each frame of the sweep made WPF fill and blend the page's surface
+// under the line again and present the panel. The host element then draws only a clear rectangle (it still takes the pointer),
+// and paint draws the picture here. Otherwise, and whenever the layer gives it up (the panel moves, a menu comes over it), the
+// host draws itself as before. The gauges of the monitor page stay with WPF: on the layer they saved no processor time and
+// cost 3 to 14 MB more in Task Manager (2026-12-14).
 // The pictures that changed in one frame are drawn together at the end of it (Flush): each into its own rows of one bitmap, with
 // one call into WPF's software renderer.
-internal sealed class LayerPicture(UIElement host, Action<DrawingContext> paint, bool stillFirst = false)
+internal sealed class LayerPicture(UIElement host, Action<DrawingContext> paint)
 {
     private readonly UIElement _host = host;
     private readonly Action<DrawingContext> _paint = paint;
@@ -33,17 +34,6 @@ internal sealed class LayerPicture(UIElement host, Action<DrawingContext> paint,
         brush.Freeze();
         return Grounds[color] = brush;
     }
-    // stillFirst: a picture that jumps (a gauge's new reading, its figures) goes to the layer only once it has stood still for a
-    // moment and WPF has drawn it as it stands. Taken in the frame of a change, the layer's new picture and WPF's last one (the
-    // reading before) showed together for that frame, the figures of both over each other (2026-12-14). A line whose sweep moves
-    // a pixel or two a frame is taken at once.
-    private readonly bool _stillFirst = stillFirst;
-    private DispatcherTimer? _still;
-    private bool _drawnSinceChange;
-    // How long a picture stands still before the layer takes it, in milliseconds: a few frames, so WPF's drawing of it is on the
-    // screen by then.
-    private const int Still = 120;
-
     // Whether the layer draws the picture.
     public bool On => _on;
     // Whether the host draws a clear rectangle in its place (once the layer's picture is surely on the screen).
@@ -63,33 +53,14 @@ internal sealed class LayerPicture(UIElement host, Action<DrawingContext> paint,
         if (Waiting.Count == 0) CompositionTarget.Rendering -= Counted;
     }
 
-    // The host drew the picture itself (WPF), as it stands now.
-    public void Drawn() => _drawnSinceChange = true;
-
     // The picture changed (or the host was drawn, render: from its OnRender, which then draws the clear rectangle itself): true
     // while the layer takes it, which draws it at the end of the frame; false when the host is to draw it, which the host is
     // then asked to (once) if it was on the layer.
     public bool Show(bool render = false)
     {
-        // A window that may not use the layer now (the saver mode, the panel moving or covered) is not asked anything more.
+        // A window that may not use the layer now (not the smooth mode, the panel moving) is not asked anything more.
         if (!_on && (_owner ??= Window.GetWindow(_host) as MainWindow)?.RowLayerOpen != true) return false;
-        if (!_on && _stillFirst)
-        {
-            _drawnSinceChange = false;
-            _still ??= new DispatcherTimer(TimeSpan.FromMilliseconds(Still), DispatcherPriority.Background, (_, _) => StoodStill(), _host.Dispatcher);
-            _still.Stop(); _still.Start();
-            return false;
-        }
         return Take(render);
-    }
-
-    private void StoodStill()
-    {
-        _still!.Stop();
-        if (_on || !_host.IsVisible) return;
-        // Not drawn yet as it stands (the window drew no frame meanwhile): wait for another moment.
-        if (!_drawnSinceChange) { _still.Start(); return; }
-        Take(render: false);
     }
 
     private bool Take(bool render)
@@ -281,35 +252,4 @@ internal sealed class LayerPicture(UIElement host, Action<DrawingContext> paint,
     private static string Ms(long ticks) => (ticks * 1000.0 / Stopwatch.Frequency).ToString("0.0");
     internal static string Stats() => $"takes {Takes} grounded {Grounded} flushes {Flushes} drawn {Pictures} ms {Ms(FlushTicks)} paint {Ms(PaintTicks)} render {Ms(RenderTicks)}";
 #endif
-}
-
-// A gauge of the open panel that draws itself (Paint) and eases on the display's frames: its picture goes to the window's layer
-// while the panel stands still (LayerPicture). Redraw takes the place of InvalidateVisual: everything that changes the picture
-// calls it.
-internal abstract class LayerElement : RasterTextElement
-{
-    private readonly LayerPicture _picture;
-
-    protected LayerElement()
-    {
-        _picture = new LayerPicture(this, Paint, stillFirst: true);
-        IsVisibleChanged += (_, _) => { if (!IsVisible) _picture.Off(); };
-    }
-
-    // What the element shows, in its own coordinates.
-    protected abstract void Paint(DrawingContext drawing);
-
-    protected sealed override void OnRender(DrawingContext drawing)
-    {
-        // On the layer the element still takes the pointer where it lies: a clear rectangle, which changes no pixel.
-        if (_picture.HidesHost) { drawing.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize)); return; }
-        Paint(drawing);
-        _picture.Drawn();
-    }
-
-    // The picture changed: on the layer when it may go there, by WPF otherwise.
-    protected void Redraw()
-    {
-        if (!_picture.Show()) InvalidateVisual();
-    }
 }

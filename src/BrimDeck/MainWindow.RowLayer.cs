@@ -17,19 +17,19 @@ public partial class MainWindow
     // closing and a page's arrival hold the layer off themselves (RowLayer.Hold, and the fade of what arrives: Locate). What the
     // panel draws over a piece (a menu, a card, a page leaving) is looked for each time (RowLayer.Covered).
     internal bool RowLayerOpen => _expanded
-        ? PanelLayer && Settings.MemoryMode != BrimDeck.Core.MemoryMode.Saver && !_islandCovered && !_moveArmed && !_poweringOff && !_booting && !_bootWaiting && !Resizing && IsVisible
+        ? PanelLayer && Settings.MemoryMode == BrimDeck.Core.MemoryMode.Smooth && !_islandCovered && !_moveArmed && !_poweringOff && !_booting && !_bootWaiting && !Resizing && IsVisible
         : Island.SettledClip && !_islandCovered && !_compactFaded && !_hoverFrameShown && !_moveArmed
             && !_poweringOff && !_booting && !_bootWaiting && !Resizing && IsVisible;
-    // Whether the open panel's moving parts may go to the layer too: BRIMDECK_PANEL_LAYER=0 keeps them with WPF, for comparing.
-    // Not in the saver mode: there it saved no processor time on the monitor and music pages (2026-12-14, two rounds each, 27.7
-    // against 28.3 and 27.4 against 27.4 % of a core) and the layer's surface and bitmap cost about 1-3 MB while they are open.
+    // Whether the open panel's moving parts (the music page's lyric line and bars) may go to the layer too: in the smooth mode
+    // only. In the balanced and saver modes they saved about one point of a core or none, and the layer's surface and bitmap
+    // cost memory while the page is open (2026-12-14). BRIMDECK_PANEL_LAYER=0 keeps them with WPF, for comparing.
     private static readonly bool PanelLayer = Environment.GetEnvironmentVariable("BRIMDECK_PANEL_LAYER") != "0";
     internal bool RowLayerExpanded => _expanded;
 
 #if MEM_BENCH
     // Which of the conditions above keep the layer closed: for the bench.
     internal string RowLayerWhy => _expanded
-        ? string.Join(",", new (bool, string)[] { (!PanelLayer, "panel off"), (Settings.MemoryMode == BrimDeck.Core.MemoryMode.Saver, "saver"), (_islandCovered, "covered"), (_moveArmed, "move"), (_poweringOff, "off"), (_booting || _bootWaiting, "boot"),
+        ? string.Join(",", new (bool, string)[] { (!PanelLayer, "panel off"), (Settings.MemoryMode != BrimDeck.Core.MemoryMode.Smooth, "not smooth"), (_islandCovered, "covered"), (_moveArmed, "move"), (_poweringOff, "off"), (_booting || _bootWaiting, "boot"),
             (Resizing, "resizing"), (!IsVisible, "hidden") }.Where(x => x.Item1).Select(x => x.Item2))
         : string.Join(",", new (bool, string)[] { (!Island.SettledClip, "clip"), (_islandCovered, "covered"), (_compactFaded, "faded"),
         (_hoverFrameShown, "hover"), (_moveArmed, "move"), (_poweringOff, "off"), (_booting || _bootWaiting, "boot"), (Resizing, "resizing"), (!IsVisible, "hidden") }.Where(x => x.Item1).Select(x => x.Item2));
