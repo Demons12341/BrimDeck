@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
+using BrimDeck.Core.Notices;
 using BrimDeck.Protocol;
 
 internal static class AgentSystemV2CoreTests
@@ -14,6 +16,7 @@ internal static class AgentSystemV2CoreTests
         OutOfOrderAndDedup(check);
         ConcurrentAskRegistry(check);
         BaselineFixesAndRegressions(check);
+        ReviewHardeningRegressions(check);
         PerformanceBudget(check);
     }
 
@@ -98,9 +101,9 @@ internal static class AgentSystemV2CoreTests
         reg.Register(sessionKey, "agent:claude:s1#req-2", "claude", "s1", "req-2", AgentAskKind.Approval, "Run B", "git status", "Bash", "call-2", true, T0.AddSeconds(1), TimeSpan.FromMinutes(1));
 
         bool twoPending = reg.PendingCount(sessionKey) == 2 && reg.AllPending().Count == 2;
-        bool win1 = reg.TrySettle("agent:claude:s1#req-1", AgentAskStatus.Answered, AgentHook.Allow, T0.AddSeconds(2), out var s1);
-        bool doubleClick = reg.TrySettle("agent:claude:s1#req-1", AgentAskStatus.Answered, AgentHook.Deny, T0.AddSeconds(3), out _);
-        bool handBack2 = reg.TryHandBack("agent:claude:s1#req-2", T0.AddSeconds(4), out var s2);
+        bool win1 = reg.TrySettle(sessionKey, "agent:claude:s1#req-1", AgentAskStatus.Answered, AgentHook.Allow, T0.AddSeconds(2), out var s1);
+        bool doubleClick = reg.TrySettle(sessionKey, "agent:claude:s1#req-1", AgentAskStatus.Answered, AgentHook.Deny, T0.AddSeconds(3), out _);
+        bool handBack2 = reg.TryHandBack(sessionKey, "agent:claude:s1#req-2", T0.AddSeconds(4), out var s2);
         var parsedKey = AgentKeys.AskFull("agent:claude:s1#req-2");
         check("AgentV2 Core Concurrency: parallel asks coexist, enforce single-winner settlement, support HandBack and parse scoped ReplaceId",
             twoPending && win1 && !doubleClick && s1?.ActionKey == AgentHook.Allow
@@ -169,6 +172,118 @@ internal static class AgentSystemV2CoreTests
             && stack is { Label: AgentLabel.Failed, Front.Id: "f1" }
             && !afterRemove.Contains("brim.exe", StringComparison.Ordinal)
             && dshWsl && watcher.IsCurrent("claude\u0001s1", obs1!.Value.Generation) && hostsOk);
+    }
+
+    private static void ReviewHardeningRegressions(Action<string, bool> check)
+    {
+        // #1: AgentAskRegistry composite key isolates Windows vs WSL asks sharing identical ReplaceKey
+        var reg = new AgentAskRegistry();
+        string winKey = AgentIdentity.FormatKey("claude", AgentEnvironments.Windows, "", "s1");
+        string ubuKey = AgentIdentity.FormatKey("claude", AgentEnvironments.Wsl, "Ubuntu-24.04", "s1");
+        reg.Register(winKey, "agent:claude:s1#r1", "claude", "s1", "r1", AgentAskKind.Approval, "Win", "cmd", "Bash", "c1", true, T0, TimeSpan.FromMinutes(1));
+        reg.Register(ubuKey, "agent:claude:s1#r1", "claude", "s1", "r1", AgentAskKind.Approval, "Ubu", "cmd", "Bash", "c1", true, T0.AddSeconds(1), TimeSpan.FromMinutes(1));
+        bool winSettled = reg.TrySettle(winKey, "agent:claude:s1#r1", AgentAskStatus.Answered, AgentHook.Allow, T0.AddSeconds(2), out _);
+        bool ubuStillPending = reg.PendingCount(winKey) == 0 && reg.PendingCount(ubuKey) == 1 && reg.Find(ubuKey, "agent:claude:s1#r1")?.IsPending == true;
+        check("AgentV2 Review #1: AgentAskRegistry isolates Windows and WSL sessions sharing the same ReplaceKey",
+            winSettled && ubuStillPending);
+
+        // #2: EnrichHostByWorkspace isolates WSL namespaces and refuses project-name fallback when both sides have differing paths
+        var wsSessions = new AgentSessions();
+        wsSessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", AppName = "Claude Code", Session = "s1", Distro = "Ubuntu", State = AgentSessionStates.Working, Workspace = "/home/me/repo", Context = "repo" }, T0);
+        wsSessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", AppName = "Claude Code", Session = "s1", Distro = "Debian", State = AgentSessionStates.Working, Workspace = "/home/me/repo", Context = "repo" }, T0);
+        wsSessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", AppName = "Claude Code", Session = "w1", State = AgentSessionStates.Working, Workspace = @"D:\a\repo", Context = "repo" }, T0);
+        wsSessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", AppName = "Claude Code", Session = "w2", State = AgentSessionStates.Working, Workspace = @"D:\b\repo", Context = "repo" }, T0);
+        wsSessions.EnrichHostByWorkspace(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "vscode", Session = "ide-1", State = AgentSessionStates.Idle, Env = AgentEnvironments.Wsl, Distro = "Ubuntu", Workspace = "/home/me/repo", Context = "repo", HostApp = "vscode", SourceKind = AgentSourceKinds.Extension, ReadOnly = true });
+        wsSessions.EnrichHostByWorkspace(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "vscode", Session = "ide-2", State = AgentSessionStates.Idle, Env = AgentEnvironments.Windows, Workspace = @"D:\a\repo", Context = "repo", HostApp = "vscode", SourceKind = AgentSourceKinds.Extension, ReadOnly = true });
+        check("AgentV2 Review #2: EnrichHostByWorkspace isolates namespaces and never cross-matches differing non-empty workspace paths",
+            wsSessions.Find(AgentIdentity.FormatKey("claude", AgentEnvironments.Wsl, "Ubuntu", "s1"))?.HostApp == "vscode"
+            && wsSessions.Find(AgentIdentity.FormatKey("claude", AgentEnvironments.Wsl, "Debian", "s1"))?.HostApp is null
+            && wsSessions.Find("claude", "w1")?.HostApp == "vscode"
+            && wsSessions.Find("claude", "w2")?.HostApp is null);
+
+        // #3: Failed turn events across Claude, Cursor, Kimi, and Antigravity emit AgentSessionStates.Failed
+        static JsonElement Json(string raw) { using var doc = JsonDocument.Parse(raw); return doc.RootElement.Clone(); }
+        var claudeFail = AgentHook.Plan(AgentHookFormats.Claude, "claude", "Claude Code", Json("""{"hook_event_name":"StopFailure","session_id":"s1","error":"rate_limit"}"""), false);
+        var cursorFail = AgentHook.Plan(AgentHookFormats.Cursor, "cursor", "Cursor", Json("""{"hook_event_name":"stop","conversation_id":"c1","status":"error"}"""), false);
+        var kimiFail = AgentHook.Plan(AgentHookFormats.Kimi, "kimi", "Kimi Code", Json("""{"hook_event_name":"StopFailure","session_id":"k1","error_message":"timeout"}"""), false);
+        var agyFail = AgentHook.Plan(AgentHookFormats.Antigravity, "antigravity", "Antigravity", Json("""{"hookEventName":"Stop","conversationId":"a1","terminationReason":"error","error":"quota"}"""), false);
+        check("AgentV2 Review #3: Claude/Cursor/Kimi/Antigravity error terminations emit Failed state",
+            claudeFail.Report?.State == AgentSessionStates.Failed
+            && cursorFail.Report?.State == AgentSessionStates.Failed
+            && kimiFail.Report?.State == AgentSessionStates.Failed
+            && agyFail.Report?.State == AgentSessionStates.Failed);
+
+        // #4: SubagentStop never clears a parent session's active approval
+        var subSessions = new AgentSessions();
+        subSessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", AppName = "Claude Code", Session = "p1", State = AgentSessionStates.Approval, Call = "c1", RequestId = "tu-1" }, T0);
+        var subStopPlan = AgentHook.Plan(AgentHookFormats.Claude, "claude", "Claude Code", Json("""{"hook_event_name":"SubagentStop","session_id":"p1","agent_id":"sub-1","agent_type":"Explore"}"""), false);
+        var bareSubStop = AgentHook.Plan(AgentHookFormats.Claude, "claude", "Claude Code", Json("""{"hook_event_name":"SubagentStop","session_id":"p1"}"""), false);
+        bool subAccepted = false;
+        if (subStopPlan.Report is not null) subSessions.Apply(subStopPlan.Report, T0.AddSeconds(1), out subAccepted);
+        check("AgentV2 Review #4: SubagentStop preserves parent session active Approval and drops bare stop pings",
+            bareSubStop.Report is null && !subAccepted && subSessions.Find("claude", "p1")?.State == AgentState.Approval);
+
+        // #5: Two concurrent identical-command approvals with distinct RequestId stay isolated on partial completion
+        var dupCallSessions = new AgentSessions();
+        var planA = AgentHook.Plan(AgentHookFormats.Claude, "claude", "Claude Code", Json("""{"hook_event_name":"PermissionRequest","session_id":"s1","tool_use_id":"tu-1","tool_name":"Bash","tool_input":{"command":"npm test"}}"""), false);
+        var planB = AgentHook.Plan(AgentHookFormats.Claude, "claude", "Claude Code", Json("""{"hook_event_name":"PermissionRequest","session_id":"s1","tool_use_id":"tu-2","tool_name":"Bash","tool_input":{"command":"npm test"}}"""), false);
+        dupCallSessions.Apply(planA.Report!, T0);
+        dupCallSessions.Apply(planB.Report!, T0.AddSeconds(1));
+        bool partialAccepted = false;
+        dupCallSessions.Apply(planA.Answered!, T0.AddSeconds(2), out partialAccepted);
+        var afterOne = dupCallSessions.Find("claude", "s1");
+        var regDup = new AgentAskRegistry();
+        regDup.Register(winKey, planA.Ask!.ReplaceId!, "claude", "s1", "tu-1", AgentAskKind.Approval, "A", "npm test", "Bash", planA.Report!.Call, false, T0, TimeSpan.FromMinutes(1));
+        regDup.Register(winKey, planB.Ask!.ReplaceId!, "claude", "s1", "tu-2", AgentAskKind.Approval, "B", "npm test", "Bash", planB.Report!.Call, false, T0.AddSeconds(1), TimeSpan.FromMinutes(1));
+        bool settledA = regDup.TrySettleByRequestId(winKey, "tu-1", AgentAskStatus.NativeHandled, T0.AddSeconds(2), out var askA);
+        dupCallSessions.Apply(planB.Answered!, T0.AddSeconds(3));
+        var afterBoth = dupCallSessions.Find("claude", "s1");
+        check("AgentV2 Review #5: concurrent identical-call approvals with distinct RequestId remain isolated",
+            planA.Report!.Call == planB.Report!.Call && partialAccepted && afterOne is { State: AgentState.Approval, PendingCalls.Count: 1 }
+            && settledA && askA?.RequestId == "tu-1" && regDup.PendingCount(winKey) == 1
+            && afterBoth is { State: AgentState.Working, PendingAskCount: 0 });
+
+        // #6: Long session IDs + distinct RequestId stay within MaxField (256) without truncation collision
+        string longSession = new('x', 240);
+        string key1 = AgentKeysWire.For("claude", longSession, "req-1");
+        string key2 = AgentKeysWire.For("claude", longSession, "req-2");
+        check("AgentV2 Review #6: AgentKeysWire.For bounds long session+request keys to MaxField without collisions",
+            key1.Length <= NoticeProtocol.MaxField && key2.Length <= NoticeProtocol.MaxField && key1 != key2
+            && NoticeProtocol.Clip(key1, NoticeProtocol.MaxField) == key1
+            && AgentKeys.AskFull(key1) is ("claude", _, { Length: > 0 })
+            && AgentKeys.AskFull(key2) is ("claude", _, { Length: > 0 }));
+
+        // #7: Unknown --env values are rejected by both NoticeProtocol.Validate and BrimCommandLine
+        var badEnvMsg = new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "s1", State = AgentSessionStates.Working, Env = "wls" };
+        var badEnvCli = BrimCommandLine.Parse(["agent", "report", "--tool", "Claude", "--session", "s1", "--state", "working", "--env", "wls"]);
+        var okEnvCli = BrimCommandLine.Parse(["agent", "report", "--tool", "Claude", "--session", "s1", "--state", "working", "--env", "ssh", "--remote-host", "prod-01"]);
+        check("AgentV2 Review #7: unknown Env values are rejected instead of silently collapsing to windows",
+            NoticeProtocol.Validate(badEnvMsg) == "bad-env"
+            && badEnvCli.Kind == NotifyCommandKind.Error
+            && okEnvCli.Kind == NotifyCommandKind.Send && okEnvCli.Message?.Env == "ssh"
+            && !AgentEnvironments.TryNormalize("wls", null, out _)
+            && AgentEnvironments.TryNormalize(null, "Ubuntu", out var inferredWsl) && inferredWsl == AgentEnvironments.Wsl);
+
+        // #8: Apply reports stateAccepted=false for stale Seq, duplicate EventId, and authority-downgraded reports
+        var gateSessions = new AgentSessions();
+        gateSessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, EventId = "e1", Seq = 10, AppId = "claude", Session = "s1", State = AgentSessionStates.Approval, Call = "cA" }, T0, out bool accInit);
+        gateSessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, EventId = "e2", Seq = 9, AppId = "claude", Session = "s1", State = AgentSessionStates.Working, Call = "cA" }, T0.AddSeconds(1), out bool accStaleSeq);
+        gateSessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, EventId = "e1", Seq = 11, AppId = "claude", Session = "s1", State = AgentSessionStates.Working, Call = "cA" }, T0.AddSeconds(2), out bool accDup);
+        gateSessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, EventId = "e3", Seq = 12, AppId = "claude", Session = "s1", State = AgentSessionStates.Working, Call = "cA", SourceKind = AgentSourceKinds.LocalState, HostApp = "vscode" }, T0.AddSeconds(3), out bool accWeak);
+        check("AgentV2 Review #8: Apply exposes stateAccepted=false for stale Seq, duplicate EventId, and metadata-only authority downgrades",
+            accInit && !accStaleSeq && !accDup && !accWeak && gateSessions.Find("claude", "s1")?.State == AgentState.Approval);
+
+        // #9: Windows and SSH notices with identical ReplaceKey keep isolated AgentSessionKey in NoticeHub
+        var hub = new NoticeHub();
+        var winNotice = NoticeIntake.FromPipe(new NoticeMessage { AppId = "claude", AppName = "Claude Code", Session = "s1", ReplaceId = "agent:claude:s1#r1", Title = "Win approval", Wait = true });
+        var sshNotice = NoticeIntake.FromPipe(new NoticeMessage { AppId = "claude", AppName = "Claude Code", Session = "s1", Env = AgentEnvironments.Ssh, RemoteHost = "prod-01", ReplaceId = "agent:claude:s1#r1", Title = "SSH approval", Wait = true });
+        var outWin = hub.Receive(winNotice, T0);
+        var outSsh = hub.Receive(sshNotice, T0.AddSeconds(1));
+        check("AgentV2 Review #9: NoticeIntake stamps canonical AgentSessionKey and NoticeHub isolates Windows vs SSH approvals",
+            winNotice.AgentSessionKey == AgentIdentity.FormatKey("claude", AgentEnvironments.Windows, "", "s1")
+            && sshNotice.AgentSessionKey == AgentIdentity.FormatKey("claude", AgentEnvironments.Ssh, "prod-01", "s1")
+            && outWin.Receipt == NoticeReceipt.Accepted && outSsh.Receipt == NoticeReceipt.Accepted
+            && hub.Notices.Count == 2);
     }
 
     private static void PerformanceBudget(Action<string, bool> check)

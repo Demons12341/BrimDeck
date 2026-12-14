@@ -302,7 +302,7 @@ internal static partial class AgentHookTests
             Claude("""{"hook_event_name":"SessionStart","session_id":"s1","cwd":"D:\\Projects\\BrimDeck","source":"startup"}""").Report is { Type: NoticeTypes.Agent, State: "started", Session: "s1", AppId: "claude", Context: "BrimDeck" }
             && Claude("""{"hook_event_name":"UserPromptSubmit","session_id":"s1","prompt":"fix\nthe build"}""").Report is { State: "working", Title: "fix the build" }
             && stop is { Report: { State: "done", Body: "All tests pass.", Context: "app" }, Notice: { Category: "success", ReplaceId: "agent-done:claude:s1" }, Ask: null }
-            && Claude("""{"hook_event_name":"StopFailure","session_id":"s","error":"rate_limit","last_assistant_message":"Rate limit"}""") is { Report.State: "done", Notice: { Category: "error", Body: "Rate limit" } }
+            && Claude("""{"hook_event_name":"StopFailure","session_id":"s","error":"rate_limit","last_assistant_message":"Rate limit"}""") is { Report.State: "failed", Notice: { Category: "error", Body: "Rate limit" } }
             && Claude("""{"hook_event_name":"Notification","session_id":"s","notification_type":"idle_prompt"}""").Report?.State == "idle"
             && Claude("""{"hook_event_name":"Notification","session_id":"s","notification_type":"permission_prompt"}""").Report is null
             && Claude("""{"hook_event_name":"SessionEnd","session_id":"s1"}""").Report?.State == "ended"

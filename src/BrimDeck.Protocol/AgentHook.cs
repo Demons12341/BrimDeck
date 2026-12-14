@@ -117,12 +117,12 @@ public static class AgentHook
         };
 
         // A finished turn: the report, and the notice that replaces the session's last one.
-        public AgentHookPlan Finished(bool failed, string? last, string? quiet = null, bool markFailedState = false) => new()
+        public AgentHookPlan Finished(bool failed, string? last, string? quiet = null) => new()
         {
-            Report = State(failed && markFailedState ? AgentSessionStates.Failed : AgentSessionStates.Done, body: last, errorDetail: failed ? last : null), Quiet = quiet,
+            Report = State(failed ? AgentSessionStates.Failed : AgentSessionStates.Done, body: last, errorDetail: failed ? last : null), Quiet = quiet,
             Notice = new NoticeMessage
             {
-                AppName = Name, Context = Context, ReplaceId = AgentKeysWire.Done(Id, Session), Category = failed ? "error" : "success",
+                AppId = Id, AppName = Name, Session = Session, Context = Context, ReplaceId = AgentKeysWire.Done(Id, Session), Category = failed ? "error" : "success",
                 Title = failed ? T("出错停止", "Stopped with an error") : T("已完成", "Done"), Body = last is { Length: > 0 } ? Cut(last, MessageLimit) : null
             }
         };
@@ -134,7 +134,7 @@ public static class AgentHook
             Report = State(state, title, call: call, activeTool: activeTool, toolSummary: code is { Length: > 0 } ? OneLine(code, 160) : null, requestId: requestId),
             Notice = new NoticeMessage
             {
-                AppName = Name, Context = Context, ReplaceId = AskKey(requestId), RequestId = requestId,
+                AppId = Id, AppName = Name, Session = Session, Context = Context, ReplaceId = AskKey(requestId), RequestId = requestId,
                 Category = state == AgentSessionStates.Approval ? "warning" : "info", Level = "persistent",
                 Title = title, Body = body is { Length: > 0 } ? Cut(body, MessageLimit) : T($"请在 {Name} 中处理", $"Answer it in {Name}"),
                 Code = code is { Length: > 0 } ? Cut(code, NoticeProtocol.MaxCode) : null, ActiveTool = activeTool, Call = call
@@ -211,17 +211,22 @@ public static class AgentHook
                         subagentType: Text(input, "agent_type") ?? Text(input, "subagent_type"))
                 };
             case "subagentstop":
+            {
+                string? subId = Text(input, "agent_id") ?? Text(input, "subagent_id");
+                string? subType = Text(input, "agent_type") ?? Text(input, "subagent_type");
+                if (subId is null && subType is null) return new();
                 return new()
                 {
                     Report = scope.State(AgentSessionStates.Working,
-                        subagentId: Text(input, "agent_id") ?? Text(input, "subagent_id"),
-                        subagentType: Text(input, "agent_type") ?? Text(input, "subagent_type"))
+                        subagentId: subId,
+                        subagentType: subType)
                 };
+            }
             case "posttooluse" or "posttoolusefailure" or "afterfileedit" or "aftershellexecution" or "aftermcpexecution":
                 return new()
                 {
                     Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args),
-                        activeTool: tool, toolSummary: ToolPreview(tool, args))
+                        activeTool: tool, toolSummary: ToolPreview(tool, args), requestId: RequestIdOf(input))
                 };
             case "stop" or "agentstop":
             {
@@ -252,11 +257,11 @@ public static class AgentHook
                 // The Qoder IDE shows its question only once this hook returned, and how it would read answers is not known: the
                 // island tells of the question, and the IDE asks it at once.
                 if (scope.Ide) return scope.Told(AgentSessionStates.Question, Header(args) ?? T("需要你选择", "Needs your choice"), FirstQuestion(args), null, Stamp(tool, args));
-                return QuestionsAt(format, id).Permission ? Question(scope, args, atPermission: true) : new();
+                return QuestionsAt(format, id).Permission ? Question(scope, input, args, atPermission: true) : new();
             // The Qoder IDE runs the question's PreToolUse after the user answered it.
             case "pretooluse" when scope.Ide: return new();
             case "pretooluse" when format is AgentHookFormats.Claude or AgentHookFormats.OpenCode && tool == QuestionTool && QuestionsAt(format, id).PreTool:
-                return Question(scope, args, atPermission: false);
+                return Question(scope, input, args, atPermission: false);
             // Codex asks its question (request_user_input, in plan mode) once PreToolUse returned, and no hook can answer it
             // (Codex fails a hook that rewrites the input): the island tells of it, and the call's result closes it.
             case "pretooluse" when format == AgentHookFormats.Codex && tool == CodexQuestionTool:
@@ -489,7 +494,7 @@ public static class AgentHook
         string? call = CallStamp(scope, input, tool, args);
         var ask = new NoticeMessage
         {
-            AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(requestId), RequestId = requestId,
+            AppId = scope.Id, AppName = scope.Name, Session = scope.Session, Context = scope.Context, ReplaceId = scope.AskKey(requestId), RequestId = requestId,
             Category = "warning", ActiveTool = tool, Call = call,
             Title = title, Body = Text(args, "description") is { Length: > 0 } why ? Cut(why, MessageLimit) : null, Code = Cut(code, NoticeProtocol.MaxCode),
             Actions = actions, Wait = true, Holds = holds ? true : null
@@ -504,7 +509,7 @@ public static class AgentHook
                 && (key is Allow or Deny || offered.ContainsKey(key) || format == AgentHookFormats.OpenCode && key == AlwaysAllow && suggestions.Count > 0)
                 ? format == AgentHookFormats.OpenCode ? OpenCodeReply(key) : scope.Ide ? IdeDecision(key, T) : Decision(key, offered.TryGetValue(key, out var picked) ? picked : null, T)
                 : null,
-            Watch = scope.Transcript is { } file && transcriptCall is not null ? new(file, tool, transcriptCall, scope.State(AgentSessionStates.Working, call: call), scope.State(AgentSessionStates.Idle)) : null
+            Watch = scope.Transcript is { } file && transcriptCall is not null ? new(file, tool, transcriptCall, scope.State(AgentSessionStates.Working, call: call, requestId: requestId), scope.State(AgentSessionStates.Idle)) : null
         };
     }
 
@@ -631,7 +636,7 @@ public static class AgentHook
     // are given by their labels, joined with ", " for several. atPermission: the question came with PermissionRequest, where the
     // answers go back in the approval's decision and the tool's own prompt stays usable meanwhile; with PreToolUse the tool waits
     // for the hook before it asks.
-    private static AgentHookPlan Question(Scope scope, JsonElement args, bool atPermission)
+    private static AgentHookPlan Question(Scope scope, JsonElement input, JsonElement args, bool atPermission)
     {
         var T = scope.T;
         string format = scope.Format;
@@ -664,9 +669,10 @@ public static class AgentHook
         string title = questions[0].Header is { Length: > 0 } header ? header : T("需要你选择", "Needs your choice");
         // As with approvals, only a tool that holds its own question back has the button that hands it back.
         bool holds = !atPermission && QuestionHolds(format, scope.Id);
+        string? requestId = RequestIdOf(input);
         var ask = new NoticeMessage
         {
-            AppName = scope.Name, Context = scope.Context, ReplaceId = scope.Key, Category = "info",
+            AppId = scope.Id, AppName = scope.Name, Session = scope.Session, Context = scope.Context, ReplaceId = scope.AskKey(requestId), RequestId = requestId, Category = "info",
             Title = title, Body = questions.Count == 1 ? questions[0].Question : string.Join("\n", questions.Select(q => "· " + q.Question)),
             Questions = questions, Actions = holds ? [new() { Key = Terminal, Label = T($"在 {scope.Name} 中回答", $"Answer in {scope.Name}") }] : null, Wait = true,
             Holds = holds ? true : null
@@ -675,10 +681,10 @@ public static class AgentHook
         string? call = Stamp(QuestionTool, args);
         return new()
         {
-            Report = scope.State(AgentSessionStates.Question, title, call: call), Ask = ask, Answered = scope.State(AgentSessionStates.Working, call: call),
+            Report = scope.State(AgentSessionStates.Question, title, call: call, requestId: requestId), Ask = ask, Answered = scope.State(AgentSessionStates.Working, call: call, requestId: requestId),
             Reply = result => result is { Result: NoticeWaits.Action, Answers: { Count: > 0 } answers }
                 ? (format == AgentHookFormats.OpenCode ? OpenCodeAnswers(words, questions, answers) : QuestionReply(original, words, questions, answers, atPermission)) : null,
-            Watch = scope.Transcript is { } file && call is not null ? new(file, QuestionTool, call, scope.State(AgentSessionStates.Working, call: call), scope.State(AgentSessionStates.Idle)) : null
+            Watch = scope.Transcript is { } file && call is not null ? new(file, QuestionTool, call, scope.State(AgentSessionStates.Working, call: call, requestId: requestId), scope.State(AgentSessionStates.Idle)) : null
         };
     }
 
@@ -789,8 +795,25 @@ public static class AgentKeysWire
     public static string For(string harness, string session) => "agent:" + harness + ":" + session;
 
     public static string For(string harness, string session, string? requestId)
-        => string.IsNullOrWhiteSpace(requestId) ? For(harness, session) : "agent:" + harness + ":" + session + "#" + requestId.Trim();
+    {
+        string baseKey = For(harness, session);
+        if (string.IsNullOrWhiteSpace(requestId)) return baseKey;
+        string req = requestId.Trim();
+        if (baseKey.Length + 1 + req.Length <= NoticeProtocol.MaxField) return baseKey + "#" + req;
+        // Bound to NoticeProtocol.MaxField so ClipTexts never strips the request suffix into a collision.
+        string reqHash = ShortHash(req, 16);
+        if (baseKey.Length + 1 + reqHash.Length <= NoticeProtocol.MaxField) return baseKey + "#" + reqHash;
+        string prefix = "agent:" + harness + ":";
+        string sessionHash = ShortHash(session, 8);
+        string reqHashShort = ShortHash(req, 12);
+        int keep = NoticeProtocol.MaxField - prefix.Length - 1 - sessionHash.Length - 1 - reqHashShort.Length;
+        if (keep > 0) return prefix + session[..Math.Min(session.Length, keep)] + "~" + sessionHash + "#" + reqHashShort;
+        return "agent:" + ShortHash(harness, 16) + ":" + sessionHash + "#" + reqHashShort;
+    }
 
     // The key of a session's finished turn, which replaces its last one.
     public static string Done(string harness, string session) => "agent-done:" + harness + ":" + session;
+
+    private static string ShortHash(string value, int hexChars)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..hexChars].ToLowerInvariant();
 }

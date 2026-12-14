@@ -80,13 +80,12 @@ public partial class MainWindow
     private static AgentSession? SessionOfHook(Notice notice, Dictionary<string, AgentSession> sessions)
     {
         if (notice.Origin == NoticeOrigin.Test || sessions.Count == 0) return null;
+        if (!string.IsNullOrEmpty(notice.AgentSessionKey))
+            return sessions.GetValueOrDefault(SessionKeyPrefix + notice.AgentSessionKey);
         var owner = AgentKeys.Ask(notice.ReplaceKey) ?? AgentKeys.Done(notice.ReplaceKey) ?? AgentKeys.Started(notice.ReplaceKey);
         if (owner is not var (harness, id)) return null;
         string scoped = SessionKeyPrefix + AgentIdentity.FormatKey(harness, string.IsNullOrWhiteSpace(notice.Distro) ? BrimDeck.Protocol.AgentEnvironments.Windows : BrimDeck.Protocol.AgentEnvironments.Wsl, notice.Distro, id);
-        if (sessions.TryGetValue(scoped, out var exact)) return exact;
-        return string.IsNullOrWhiteSpace(notice.Distro)
-            ? sessions.Values.FirstOrDefault(s => s.Harness == harness && s.Id == id && string.IsNullOrWhiteSpace(s.Distro))
-            : null;
+        return sessions.GetValueOrDefault(scoped);
     }
 
     // The page's notice of a session, the same object for as long as the session is known, its revision moved on with each change.
@@ -204,11 +203,21 @@ public partial class MainWindow
     private static bool SameSessionDistro(string? a, string? b)
         => string.Equals(string.IsNullOrWhiteSpace(a) ? null : a.Trim(), string.IsNullOrWhiteSpace(b) ? null : b.Trim(), StringComparison.OrdinalIgnoreCase);
 
+    private static bool MatchesSession(Notice notice, AgentSession session)
+    {
+        if (!string.IsNullOrEmpty(notice.AgentSessionKey))
+            return string.Equals(notice.AgentSessionKey, session.Key, StringComparison.Ordinal);
+        return session.Environment is BrimDeck.Protocol.AgentEnvironments.Windows or BrimDeck.Protocol.AgentEnvironments.Wsl
+            && SameSessionDistro(notice.Distro, session.Distro)
+            && (AgentKeys.Done(notice.ReplaceKey) ?? AgentKeys.Started(notice.ReplaceKey) ?? AgentKeys.Ask(notice.ReplaceKey)) is var (harness, id)
+            && harness == session.Harness && id == session.Id;
+    }
+
     // The session's active approval or question that the hub holds, while it waits and has not been handed back.
     private static Notice? AskOf(AgentSession session, NoticeCenter center)
         => AgentStacks.Waits(session) && !session.HandedBack && !session.IsReadOnly
-            ? center.Hub.Notices.FirstOrDefault(n => (n.Awaited || n.SourcePresent) && SameSessionDistro(n.Distro, session.Distro)
-                && AgentKeys.Ask(n.ReplaceKey) is var (harness, id) && harness == session.Harness && id == session.Id)
+            ? center.Hub.Notices.FirstOrDefault(n => (n.Awaited || n.SourcePresent)
+                && AgentKeys.Ask(n.ReplaceKey) is not null && MatchesSession(n, session))
             : null;
 
     // The session's turns, the newest first.
@@ -392,7 +401,7 @@ public partial class MainWindow
     private void ForgetSession(AgentSession session, NoticeCenter center)
     {
         // A hook that waits for the answer hears that it was dismissed, and the tool asks in its own window.
-        center.CloseAsk(AgentKeys.For(session.Harness, session.Id), distro: session.Distro);
+        center.CloseAsk(AgentKeys.For(session.Harness, session.Id), distro: session.Distro, sessionKey: session.Key);
         center.Delete(SessionHookNotices(session, center.Hub.Notices).ToList());
         _app.Agents?.Forget(session);
         _noticeFocus = null; _turnsOf = null; _turnShown = 0;
@@ -401,9 +410,7 @@ public partial class MainWindow
 
     // The notices of a session's moments that the hub keeps (its approvals, questions, starts and finished turns).
     private static IEnumerable<Notice> SessionHookNotices(AgentSession session, IEnumerable<Notice> notices)
-        => notices.Where(notice => SameSessionDistro(notice.Distro, session.Distro)
-            && (AgentKeys.Done(notice.ReplaceKey) ?? AgentKeys.Started(notice.ReplaceKey) ?? AgentKeys.Ask(notice.ReplaceKey)) is var (harness, id)
-            && harness == session.Harness && id == session.Id);
+        => notices.Where(notice => MatchesSession(notice, session));
 
     // ----- The list's head and the turns -----
 

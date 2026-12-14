@@ -186,9 +186,15 @@ public sealed class AgentSessions
         => [.. All.Where(s => string.Equals(s.ParentSessionKey, parentKey, StringComparison.Ordinal))];
 
     // Takes one report (validated: NoticeProtocol.Validate). True when what is shown changed.
-    public bool Apply(NoticeMessage message, DateTimeOffset now)
+    public bool Apply(NoticeMessage message, DateTimeOffset now) => Apply(message, now, out _);
+
+    // Takes one report and reports whether its state transition/completion was accepted (as opposed to rejected as stale,
+    // duplicate, authority-downgraded or subagent-metadata-only) so callers never settle asks on rejected events.
+    public bool Apply(NoticeMessage message, DateTimeOffset now, out bool stateAccepted)
     {
+        stateAccepted = false;
         if (message.Type != NoticeTypes.Agent || Parse(message.State) is not { } state || string.IsNullOrWhiteSpace(message.AppId) || string.IsNullOrWhiteSpace(message.Session)) return false;
+        if (!AgentEnvironments.TryNormalize(message.Env, message.Distro, out _)) return false;
         var identity = AgentIdentity.From(message);
         string harness = identity.Harness, id = identity.NativeSessionId, key = identity.CanonicalKey;
         _sessions.TryGetValue(key, out var before);
@@ -236,41 +242,81 @@ public sealed class AgentSessions
             return MergeMetadataOnly(key, before, message, sourceKind, icon);
         }
 
-        // A tool call finishing while this session has concurrent pending asks: remove only the finished call stamp; if another
-        // pending call remains (or this call belongs to a sibling/subagent tool), keep the session in Approval/Question.
+        // SubagentStart/SubagentStop lifecycle pings without a Call/RequestId must never clear a parent session's pending approval/question.
         if (!fresh && state == AgentState.Working && before is { State: AgentState.Approval or AgentState.Question }
-            && message.Call is { Length: > 0 } call)
+            && string.IsNullOrWhiteSpace(message.Call) && string.IsNullOrWhiteSpace(message.RequestId)
+            && (!string.IsNullOrWhiteSpace(message.SubagentId) || !string.IsNullOrWhiteSpace(message.SubagentType)
+                || string.Equals(message.ActiveTool, "Subagent", StringComparison.Ordinal)))
         {
-            bool matchedExisting = before.PendingCalls.Contains(call) || string.Equals(before.Call, call, StringComparison.Ordinal);
-            IReadOnlyList<string> remaining;
-            if (!matchedExisting)
+            return MergeMetadataOnly(key, before, message, sourceKind, icon);
+        }
+
+        // A tool call finishing while this session has concurrent pending asks: remove only the finished request/call token;
+        // if another pending token remains (or this call belongs to a sibling/subagent tool), keep the session in Approval/Question.
+        if (!fresh && state == AgentState.Working && before is { State: AgentState.Approval or AgentState.Question }
+            && (!string.IsNullOrWhiteSpace(message.RequestId) || !string.IsNullOrWhiteSpace(message.Call)))
+        {
+            string? reqId = string.IsNullOrWhiteSpace(message.RequestId) ? null : message.RequestId.Trim();
+            string? call = string.IsNullOrWhiteSpace(message.Call) ? null : message.Call.Trim();
+            IReadOnlyList<string> currentTokens = before.PendingCalls.Count > 0
+                ? before.PendingCalls
+                : (!string.IsNullOrEmpty(before.Call) ? [before.Call] : []);
+            if (currentTokens.Count > 0)
             {
-                remaining = before.PendingCalls.Count > 0 ? before.PendingCalls : (!string.IsNullOrEmpty(before.Call) ? [before.Call] : []);
-            }
-            else
-            {
-                var nextList = new List<string>();
-                foreach (var c in before.PendingCalls)
-                    if (!string.IsNullOrEmpty(c) && !string.Equals(c, call, StringComparison.Ordinal) && !nextList.Contains(c))
-                        nextList.Add(c);
-                if (!string.IsNullOrEmpty(before.Call) && !string.Equals(before.Call, call, StringComparison.Ordinal) && !nextList.Contains(before.Call))
-                    nextList.Add(before.Call);
-                remaining = nextList;
-            }
-            if (remaining.Count > 0)
-            {
-                var updated = ApplyMetadata(before with
+                var nextList = new List<string>(currentTokens.Count);
+                bool matchedExisting = false;
+                if (reqId is not null)
                 {
-                    UpdatedAt = now,
-                    Icon = icon,
-                    Call = matchedExisting ? remaining[^1] : before.Call,
-                    PendingCalls = remaining,
-                    PendingAskCount = matchedExisting ? Math.Max(remaining.Count, Math.Max(1, before.PendingAskCount - 1)) : before.PendingAskCount,
-                    ConnectionHealth = AgentConnectionHealth.Live
-                }, message, sourceKind);
-                _sessions[key] = updated;
-                Invalidate();
-                return before with { UpdatedAt = now } != updated;
+                    foreach (var token in currentTokens)
+                    {
+                        if (!matchedExisting && TokenMatchesRequest(token, reqId)) { matchedExisting = true; continue; }
+                        nextList.Add(token);
+                    }
+                    // Fallback when the waiting token was recorded before RequestId existed (Call-only).
+                    if (!matchedExisting && call is not null)
+                    {
+                        nextList.Clear();
+                        foreach (var token in currentTokens)
+                        {
+                            if (!matchedExisting && !token.StartsWith("req:", StringComparison.Ordinal) && string.Equals(token, call, StringComparison.Ordinal))
+                            {
+                                matchedExisting = true;
+                                continue;
+                            }
+                            nextList.Add(token);
+                        }
+                    }
+                }
+                else if (call is not null)
+                {
+                    // Without RequestId, remove at most one matching call token so identical parallel tool calls stay pending.
+                    foreach (var token in currentTokens)
+                    {
+                        if (!matchedExisting && string.Equals(CallOfToken(token), call, StringComparison.Ordinal))
+                        {
+                            matchedExisting = true;
+                            continue;
+                        }
+                        nextList.Add(token);
+                    }
+                }
+                IReadOnlyList<string> remaining = matchedExisting ? nextList : currentTokens;
+                if (remaining.Count > 0)
+                {
+                    stateAccepted = matchedExisting;
+                    var updated = ApplyMetadata(before with
+                    {
+                        UpdatedAt = now,
+                        Icon = icon,
+                        Call = matchedExisting ? CallOfToken(remaining[^1]) : before.Call,
+                        PendingCalls = remaining,
+                        PendingAskCount = matchedExisting ? Math.Max(remaining.Count, Math.Max(1, before.PendingAskCount - 1)) : before.PendingAskCount,
+                        ConnectionHealth = AgentConnectionHealth.Live
+                    }, message, sourceKind);
+                    _sessions[key] = updated;
+                    Invalidate();
+                    return before with { UpdatedAt = now } != updated;
+                }
             }
         }
 
@@ -308,12 +354,15 @@ public sealed class AgentSessions
             var list = new List<string>();
             if (before is { State: AgentState.Approval or AgentState.Question })
             {
-                foreach (var c in before.PendingCalls) if (!string.IsNullOrEmpty(c) && !list.Contains(c)) list.Add(c);
-                if (!string.IsNullOrEmpty(before.Call) && !list.Contains(before.Call)) list.Add(before.Call);
+                if (before.PendingCalls.Count > 0)
+                {
+                    foreach (var c in before.PendingCalls) if (!string.IsNullOrEmpty(c) && !list.Contains(c)) list.Add(c);
+                }
+                else if (!string.IsNullOrEmpty(before.Call)) list.Add(before.Call);
             }
-            if (!string.IsNullOrWhiteSpace(message.Call) && !list.Contains(message.Call)) list.Add(message.Call);
+            if (WaitToken(message.RequestId, message.Call) is { } token && !list.Contains(token)) list.Add(token);
             pendingCalls = list;
-            activeCall = !string.IsNullOrWhiteSpace(message.Call) ? message.Call : (list.Count > 0 ? list[^1] : null);
+            activeCall = !string.IsNullOrWhiteSpace(message.Call) ? message.Call.Trim() : (list.Count > 0 ? CallOfToken(list[^1]) : null);
         }
 
         var session = new AgentSession(harness, Text(message.AppName, before?.Name ?? harness), id, state,
@@ -379,7 +428,31 @@ public sealed class AgentSessions
 
         _sessions[key] = session;
         Invalidate();
+        stateAccepted = true;
         return before is null || before with { UpdatedAt = now } != session;
+    }
+
+    private static string? WaitToken(string? requestId, string? call)
+    {
+        string? req = string.IsNullOrWhiteSpace(requestId) ? null : requestId.Trim();
+        string? stamp = string.IsNullOrWhiteSpace(call) ? null : call.Trim();
+        if (req is not null) return stamp is not null ? "req:" + req + "|" + stamp : "req:" + req;
+        return stamp;
+    }
+
+    private static string? CallOfToken(string token)
+    {
+        if (!token.StartsWith("req:", StringComparison.Ordinal)) return token;
+        int bar = token.IndexOf('|');
+        return bar >= 0 && bar + 1 < token.Length ? token[(bar + 1)..] : null;
+    }
+
+    private static bool TokenMatchesRequest(string token, string requestId)
+    {
+        if (!token.StartsWith("req:", StringComparison.Ordinal)) return false;
+        int bar = token.IndexOf('|');
+        ReadOnlySpan<char> id = bar >= 0 ? token.AsSpan(4, bar - 4) : token.AsSpan(4);
+        return id.Equals(requestId.AsSpan(), StringComparison.Ordinal);
     }
 
     private bool MergeMetadataOnly(string key, AgentSession before, NoticeMessage message, string sourceKind, string? icon)
@@ -557,22 +630,33 @@ public sealed class AgentSessions
         return true;
     }
 
-    // Enriches existing active sessions matching a companion IDE extension's workspace/environment without spawning a phantom IDE row.
+    // Enriches existing active sessions matching a companion IDE extension's workspace/environment/namespace without spawning a phantom IDE row.
     public bool EnrichHostByWorkspace(NoticeMessage message)
     {
+        if (!AgentEnvironments.TryNormalize(message.Env, message.Distro, out var env)) return false;
         string sourceKind = AgentSourceKinds.Normalize(message.SourceKind);
-        string env = AgentEnvironments.Normalize(message.Env, message.Distro);
-        string? ws = string.IsNullOrWhiteSpace(message.Workspace) ? null : message.Workspace.Trim().TrimEnd('/', '\\');
+        string ns = env == AgentEnvironments.Wsl
+            ? (message.Distro ?? "").Trim()
+            : env is AgentEnvironments.Ssh or AgentEnvironments.Container
+                ? (message.RemoteHost ?? message.Distro ?? "").Trim()
+                : "";
+        string? ws = NormalizeWorkspace(message.Workspace);
         string? project = string.IsNullOrWhiteSpace(message.Context) ? null : NoticeProtocol.Clean(message.Context, singleLine: true).Trim();
         if (ws is null && project is null) return false;
         bool changed = false;
         foreach (var (key, session) in _sessions.ToList())
         {
-            if (session.State == AgentState.Ended || !string.Equals(session.Environment, env, StringComparison.Ordinal)) continue;
-            bool wsMatch = ws is not null && !string.IsNullOrEmpty(session.WorkspacePath)
-                && string.Equals(session.WorkspacePath.TrimEnd('/', '\\'), ws, StringComparison.OrdinalIgnoreCase);
-            bool projMatch = !wsMatch && project is not null && string.Equals(session.Project, project, StringComparison.OrdinalIgnoreCase);
-            if (!wsMatch && !projMatch) continue;
+            if (session.State == AgentState.Ended
+                || !string.Equals(session.Environment, env, StringComparison.Ordinal)
+                || !string.Equals(session.Namespace, ns, StringComparison.OrdinalIgnoreCase))
+                continue;
+            string? sessionWs = NormalizeWorkspace(session.WorkspacePath);
+            bool matched;
+            if (ws is not null && sessionWs is not null)
+                matched = string.Equals(sessionWs, ws, StringComparison.OrdinalIgnoreCase);
+            else
+                matched = project is not null && string.Equals(session.Project, project, StringComparison.OrdinalIgnoreCase);
+            if (!matched) continue;
             var updated = ApplyMetadata(session, message, sourceKind);
             if (updated == session) continue;
             _sessions[key] = updated;
@@ -580,6 +664,14 @@ public sealed class AgentSessions
         }
         if (changed) Invalidate();
         return changed;
+    }
+
+    private static string? NormalizeWorkspace(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        string normalized = path.Trim().Replace('\\', '/');
+        string trimmed = normalized.TrimEnd('/');
+        return trimmed.Length > 0 ? trimmed : normalized;
     }
 
     // Takes a session off the list (the notices page's delete); its next report brings it back.

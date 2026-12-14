@@ -190,16 +190,26 @@ public static class AgentSessionStates
 public static class AgentEnvironments
 {
     public const string Windows = "windows", Wsl = "wsl", Ssh = "ssh", Container = "container";
+
+    public static bool TryNormalize(string? env, string? distro, out string normalized)
+    {
+        if (string.IsNullOrWhiteSpace(env))
+        {
+            normalized = string.IsNullOrWhiteSpace(distro) ? Windows : Wsl;
+            return true;
+        }
+        switch (env.Trim().ToLowerInvariant())
+        {
+            case Windows or "win" or "local": normalized = Windows; return true;
+            case Wsl: normalized = Wsl; return true;
+            case Ssh or "ssh-remote" or "remote-ssh": normalized = Ssh; return true;
+            case Container or "dev-container" or "attached-container" or "devcontainer": normalized = Container; return true;
+            default: normalized = ""; return false;
+        }
+    }
+
     public static string Normalize(string? env, string? distro)
-        => string.IsNullOrWhiteSpace(env)
-            ? (string.IsNullOrWhiteSpace(distro) ? Windows : Wsl)
-            : env.Trim().ToLowerInvariant() switch
-            {
-                Wsl => Wsl,
-                Ssh or "ssh-remote" or "remote-ssh" => Ssh,
-                Container or "dev-container" or "attached-container" or "devcontainer" => Container,
-                _ => Windows
-            };
+        => TryNormalize(env, distro, out var normalized) ? normalized : Windows;
 }
 
 // Reporting channel kind for multi-source field authority (NoticeMessage.SourceKind).
@@ -431,6 +441,8 @@ public static class NoticeProtocol
             return "unknown-type";
         if (message.Type == NoticeTypes.Agent && (string.IsNullOrWhiteSpace(message.AppId) || string.IsNullOrWhiteSpace(message.Session) || message.State is null || !AgentSessionStates.All.Contains(message.State)))
             return "bad-agent";
+        if (!string.IsNullOrWhiteSpace(message.Env) && !AgentEnvironments.TryNormalize(message.Env, message.Distro, out _))
+            return "bad-env";
         if (message.Type == NoticeTypes.Remove && string.IsNullOrWhiteSpace(message.NoticeId) && string.IsNullOrWhiteSpace(message.ReplaceId)) return "no-target";
         // A time-kind notice may come without text: BrimDeck names it by its kind ("Timer", "Stopwatch").
         if (message.Type == NoticeTypes.Notify && string.IsNullOrWhiteSpace(message.Title) && string.IsNullOrWhiteSpace(message.Body) && message.ExitCode is null

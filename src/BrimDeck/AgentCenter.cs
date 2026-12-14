@@ -101,6 +101,7 @@ internal sealed class AgentCenter
 
     private string ResolveSessionKey(Notice notice, string harness, string sessionId)
     {
+        if (!string.IsNullOrWhiteSpace(notice.AgentSessionKey)) return notice.AgentSessionKey;
         if (!string.IsNullOrWhiteSpace(notice.Distro))
             return AgentIdentity.FormatKey(harness, AgentEnvironments.Wsl, notice.Distro, sessionId);
         string local = AgentIdentity.FormatKey(harness, AgentEnvironments.Windows, "", sessionId);
@@ -112,13 +113,18 @@ internal sealed class AgentCenter
     {
         if (AgentKeys.AskFull(notice.ReplaceKey) is not var (harness, sessionId, reqId)) return;
         string sessionKey = ResolveSessionKey(notice, harness, sessionId);
+        if (AgentIdentity.TryParseKey(sessionKey, out var parsedId))
+        {
+            harness = parsedId.Harness;
+            sessionId = parsedId.NativeSessionId;
+        }
         var kind = notice.Questions.Count > 0 || notice.Category == NoticeCategory.Info ? AgentAskKind.Question : AgentAskKind.Approval;
         _asks.Register(
             sessionKey: sessionKey,
             replaceKey: notice.ReplaceKey!,
             harness: harness,
             sessionId: sessionId,
-            requestId: reqId ?? message.RequestId ?? message.EventId ?? notice.Id,
+            requestId: message.RequestId ?? reqId ?? message.EventId ?? notice.Id,
             kind: kind,
             title: notice.Title,
             summary: string.IsNullOrWhiteSpace(notice.Code) ? notice.Body : notice.Code,
@@ -136,8 +142,8 @@ internal sealed class AgentCenter
     {
         if (notice.ReplaceKey is not { } rk || AgentKeys.Ask(rk) is not var (harness, sessionId)) return;
         var now = DateTimeOffset.UtcNow;
-        _asks.TryHandBack(rk, now, out _);
         string sessionKey = ResolveSessionKey(notice, harness, sessionId);
+        _asks.TryHandBack(sessionKey, rk, now, out _);
         int remaining = _asks.PendingCount(sessionKey);
         bool changed = _sessions.SetPendingAskCount(sessionKey, remaining) | _sessions.SetHandedBack(sessionKey, remaining == 0);
         if (changed) Changed?.Invoke();
@@ -147,8 +153,8 @@ internal sealed class AgentCenter
     {
         if (notice.ReplaceKey is not { } rk || AgentKeys.Ask(rk) is not var (harness, sessionId)) return;
         var now = DateTimeOffset.UtcNow;
-        _asks.TrySettle(rk, status, actionKey, now, out _);
         string sessionKey = ResolveSessionKey(notice, harness, sessionId);
+        _asks.TrySettle(sessionKey, rk, status, actionKey, now, out _);
         int remaining = _asks.PendingCount(sessionKey);
         if (_sessions.AnsweredByKey(sessionKey, now, remaining)) Changed?.Invoke();
     }
@@ -253,7 +259,7 @@ internal sealed class AgentCenter
             };
         }
 
-        if (_sessions.Apply(message, now)) { DropNotices(); Changed?.Invoke(); }
+        if (_sessions.Apply(message, now, out bool stateAccepted)) { DropNotices(); Changed?.Invoke(); }
         var session = _sessions.Find(key);
         if (id.Length > 0 && AgentSessions.Parse(message.State) is not null) Seen(harness, message.Distro);
 
@@ -265,21 +271,32 @@ internal sealed class AgentCenter
         {
             bool first = _starting.Remove(key) || before is null;
             if ((first || prompted) && !session.Muted)
-                _notices.PostAgentPrompt(session.Harness, session.Id, session.Name, session.Project, prompted ? session.Prompt : "", first: first, distro: session.Distro);
+                _notices.PostAgentPrompt(session.Harness, session.Id, session.Name, session.Project, prompted ? session.Prompt : "", first: first, distro: session.Distro, sessionKey: session.Key);
         }
         else if (session.State is AgentState.Done or AgentState.Failed) _starting.Remove(key);
 
         string? askDistro = session?.Distro ?? message.Distro;
-        if (!Waits(session))
+        if (stateAccepted)
         {
-            _asks.CloseSession(key, AgentAskStatus.NativeHandled, now);
-            _notices.CloseAsk(AgentKeys.For(harness, id), distro: askDistro);
-        }
-        else if (message.Call is { Length: > 0 } completedCall && AgentSessions.Parse(message.State) == AgentState.Working)
-        {
-            foreach (var settled in _asks.SettleByCall(key, completedCall, AgentAskStatus.NativeHandled, now))
-                _notices.CloseAsk(settled.ReplaceKey, exact: true, distro: askDistro);
-            _sessions.SetPendingAskCount(key, _asks.PendingCount(key));
+            if (!Waits(session))
+            {
+                _asks.CloseSession(key, AgentAskStatus.NativeHandled, now);
+                _notices.CloseAsk(AgentKeys.For(harness, id), distro: askDistro, sessionKey: key);
+            }
+            else if (AgentSessions.Parse(message.State) == AgentState.Working)
+            {
+                if (message.RequestId is { Length: > 0 } completedReq)
+                {
+                    if (_asks.TrySettleByRequestId(key, completedReq, AgentAskStatus.NativeHandled, now, out var settled) && settled is not null)
+                        _notices.CloseAsk(settled.ReplaceKey, exact: true, distro: askDistro, sessionKey: key);
+                }
+                else if (message.Call is { Length: > 0 } completedCall)
+                {
+                    foreach (var settled in _asks.SettleByCall(key, completedCall, AgentAskStatus.NativeHandled, now))
+                        _notices.CloseAsk(settled.ReplaceKey, exact: true, distro: askDistro, sessionKey: key);
+                }
+                _sessions.SetPendingAskCount(key, _asks.PendingCount(key));
+            }
         }
 
         if (session is null)
@@ -345,9 +362,15 @@ internal sealed class AgentCenter
     {
         var dropped = _sessions.TakeDropped();
         if (dropped.Count == 0) return;
-        var goneIds = dropped.Select(s => (s.Harness, s.Id, NormDistro(s.Distro))).ToHashSet();
-        var notices = _notices.Hub.Notices.Where(n => (AgentKeys.Done(n.ReplaceKey) ?? AgentKeys.Started(n.ReplaceKey) ?? AgentKeys.Ask(n.ReplaceKey)) is var (harness, session)
-            && goneIds.Contains((harness, session, NormDistro(n.Distro)))).ToList();
+        var goneKeys = dropped.Select(s => s.Key).ToHashSet(StringComparer.Ordinal);
+        var goneLegacyIds = dropped
+            .Where(s => s.Environment is AgentEnvironments.Windows or AgentEnvironments.Wsl)
+            .Select(s => (s.Harness, s.Id, NormDistro(s.Distro))).ToHashSet();
+        var notices = _notices.Hub.Notices.Where(n =>
+            !string.IsNullOrEmpty(n.AgentSessionKey)
+                ? goneKeys.Contains(n.AgentSessionKey)
+                : (AgentKeys.Done(n.ReplaceKey) ?? AgentKeys.Started(n.ReplaceKey) ?? AgentKeys.Ask(n.ReplaceKey)) is var (harness, session)
+                    && goneLegacyIds.Contains((harness, session, NormDistro(n.Distro)))).ToList();
         if (notices.Count > 0) _notices.Delete(notices);
     }
 
@@ -422,7 +445,7 @@ internal sealed class AgentCenter
             {
                 if (!ReferenceEquals(_tails.GetValueOrDefault(session.Key), tail) || !_sessions.InterruptedByKey(session.Key, now)) continue;
                 _asks.CloseSession(session.Key, AgentAskStatus.NativeHandled, now);
-                _notices.CloseAsk(AgentKeys.For(session.Harness, session.Id), distro: session.Distro);
+                _notices.CloseAsk(AgentKeys.For(session.Harness, session.Id), distro: session.Distro, sessionKey: session.Key);
                 changed = true;
             }
             if (changed) Changed?.Invoke();

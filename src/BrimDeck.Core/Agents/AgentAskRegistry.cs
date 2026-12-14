@@ -45,8 +45,11 @@ public sealed class AgentAskRegistry
     private const int MaxSettledHistory = 128;
     public const int MaxPendingAsks = 128;
     private readonly object _gate = new();
-    private readonly Dictionary<string, AgentPendingAsk> _byReplaceKey = new(StringComparer.Ordinal);
+    // Keyed by (SessionKey, ReplaceKey) so Windows, WSL distros and SSH hosts sharing a ReplaceKey never collide.
+    private readonly Dictionary<string, AgentPendingAsk> _entries = new(StringComparer.Ordinal);
     private readonly Queue<string> _settledOrder = new();
+
+    private static string CompositeKey(string sessionKey, string replaceKey) => sessionKey + "\u0002" + replaceKey;
 
     public AgentPendingAsk Register(
         string sessionKey,
@@ -65,35 +68,60 @@ public sealed class AgentAskRegistry
     {
         string reqId = string.IsNullOrWhiteSpace(requestId) ? Guid.NewGuid().ToString("N")[..12] : requestId.Trim();
         var ask = new AgentPendingAsk(reqId, sessionKey, replaceKey, harness, sessionId, kind, title, summary, toolName, callStamp, holds, now, now + timeout);
+        string entryKey = CompositeKey(sessionKey, replaceKey);
         lock (_gate)
         {
-            if (_byReplaceKey.TryGetValue(replaceKey, out var existing) && existing.IsPending)
-                _byReplaceKey[replaceKey] = existing with { Status = AgentAskStatus.Superseded, ResolvedAt = now };
-            _byReplaceKey[replaceKey] = ask;
+            if (_entries.TryGetValue(entryKey, out var existing) && existing.IsPending)
+                _entries[entryKey] = existing with { Status = AgentAskStatus.Superseded, ResolvedAt = now };
+            _entries[entryKey] = ask;
             EnforcePendingCapLocked(now);
             PruneSettledLocked();
             return ask;
         }
     }
 
-    // Atomic single-winner transition out of Pending. Returns true only for the winning decision.
-    public bool TrySettle(string replaceKey, AgentAskStatus status, string? actionKey, DateTimeOffset now, out AgentPendingAsk? settled)
+    // Atomic single-winner transition out of Pending scoped by (SessionKey, ReplaceKey). Returns true only for the winning decision.
+    public bool TrySettle(string sessionKey, string replaceKey, AgentAskStatus status, string? actionKey, DateTimeOffset now, out AgentPendingAsk? settled)
     {
         settled = null;
         if (status == AgentAskStatus.Pending) return false;
+        string entryKey = CompositeKey(sessionKey, replaceKey);
         lock (_gate)
         {
-            if (!_byReplaceKey.TryGetValue(replaceKey, out var ask) || !ask.IsPending) return false;
+            if (!_entries.TryGetValue(entryKey, out var ask) || !ask.IsPending) return false;
             settled = ask with { Status = status, ActionKey = actionKey, ResolvedAt = now };
-            _byReplaceKey[replaceKey] = settled;
-            _settledOrder.Enqueue(replaceKey);
+            _entries[entryKey] = settled;
+            _settledOrder.Enqueue(entryKey);
             PruneSettledLocked();
             return true;
         }
     }
 
-    public bool TryHandBack(string replaceKey, DateTimeOffset now, out AgentPendingAsk? handed)
-        => TrySettle(replaceKey, AgentAskStatus.HandedBack, AgentHook.Terminal, now, out handed);
+    public bool TryHandBack(string sessionKey, string replaceKey, DateTimeOffset now, out AgentPendingAsk? handed)
+        => TrySettle(sessionKey, replaceKey, AgentAskStatus.HandedBack, AgentHook.Terminal, now, out handed);
+
+    public bool TrySettleByRequestId(string sessionKey, string? requestId, AgentAskStatus status, DateTimeOffset now, out AgentPendingAsk? settled)
+    {
+        settled = null;
+        if (status == AgentAskStatus.Pending || string.IsNullOrWhiteSpace(requestId)) return false;
+        string reqId = requestId.Trim();
+        lock (_gate)
+        {
+            foreach (var (key, ask) in _entries.ToList())
+            {
+                if (!ask.IsPending
+                    || !string.Equals(ask.SessionKey, sessionKey, StringComparison.Ordinal)
+                    || !string.Equals(ask.RequestId, reqId, StringComparison.Ordinal))
+                    continue;
+                settled = ask with { Status = status, ResolvedAt = now };
+                _entries[key] = settled;
+                _settledOrder.Enqueue(key);
+                PruneSettledLocked();
+                return true;
+            }
+            return false;
+        }
+    }
 
     public List<AgentPendingAsk> SettleByCall(string sessionKey, string? callStamp, AgentAskStatus status, DateTimeOffset now)
     {
@@ -109,14 +137,14 @@ public sealed class AgentAskRegistry
         var changed = new List<AgentPendingAsk>();
         lock (_gate)
         {
-            foreach (var (key, ask) in _byReplaceKey.ToList())
+            foreach (var (key, ask) in _entries.ToList())
             {
                 if (!ask.IsPending || !string.Equals(ask.SessionKey, sessionKey, StringComparison.Ordinal)) continue;
                 if (!string.IsNullOrEmpty(callStamp)
                     && (string.IsNullOrEmpty(ask.CallStamp) || !string.Equals(ask.CallStamp, callStamp, StringComparison.Ordinal)))
                     continue;
                 var updated = ask with { Status = status, ResolvedAt = now };
-                _byReplaceKey[key] = updated;
+                _entries[key] = updated;
                 _settledOrder.Enqueue(key);
                 changed.Add(updated);
             }
@@ -130,11 +158,11 @@ public sealed class AgentAskRegistry
         var expired = new List<AgentPendingAsk>();
         lock (_gate)
         {
-            foreach (var (key, ask) in _byReplaceKey.ToList())
+            foreach (var (key, ask) in _entries.ToList())
             {
                 if (!ask.IsPending || ask.ExpiresAt > now) continue;
                 var updated = ask with { Status = AgentAskStatus.Expired, ResolvedAt = now };
-                _byReplaceKey[key] = updated;
+                _entries[key] = updated;
                 _settledOrder.Enqueue(key);
                 expired.Add(updated);
             }
@@ -143,42 +171,42 @@ public sealed class AgentAskRegistry
         return expired;
     }
 
-    public AgentPendingAsk? Find(string replaceKey)
+    public AgentPendingAsk? Find(string sessionKey, string replaceKey)
     {
-        lock (_gate) return _byReplaceKey.GetValueOrDefault(replaceKey);
+        lock (_gate) return _entries.GetValueOrDefault(CompositeKey(sessionKey, replaceKey));
     }
 
     public IReadOnlyList<AgentPendingAsk> PendingFor(string sessionKey)
     {
         lock (_gate)
-            return [.. _byReplaceKey.Values.Where(a => a.IsPending && string.Equals(a.SessionKey, sessionKey, StringComparison.Ordinal)).OrderBy(a => a.CreatedAt)];
+            return [.. _entries.Values.Where(a => a.IsPending && string.Equals(a.SessionKey, sessionKey, StringComparison.Ordinal)).OrderBy(a => a.CreatedAt)];
     }
 
     public IReadOnlyList<AgentPendingAsk> AllPending()
     {
         lock (_gate)
-            return [.. _byReplaceKey.Values.Where(a => a.IsPending).OrderBy(a => a.CreatedAt)];
+            return [.. _entries.Values.Where(a => a.IsPending).OrderBy(a => a.CreatedAt)];
     }
 
     public int PendingCount(string sessionKey)
     {
         lock (_gate)
-            return _byReplaceKey.Values.Count(a => a.IsPending && string.Equals(a.SessionKey, sessionKey, StringComparison.Ordinal));
+            return _entries.Values.Count(a => a.IsPending && string.Equals(a.SessionKey, sessionKey, StringComparison.Ordinal));
     }
 
     public void Clear()
     {
-        lock (_gate) { _byReplaceKey.Clear(); _settledOrder.Clear(); }
+        lock (_gate) { _entries.Clear(); _settledOrder.Clear(); }
     }
 
     private void EnforcePendingCapLocked(DateTimeOffset now)
     {
-        var pending = _byReplaceKey.Where(p => p.Value.IsPending).OrderBy(p => p.Value.CreatedAt).ToList();
+        var pending = _entries.Where(p => p.Value.IsPending).OrderBy(p => p.Value.CreatedAt).ToList();
         int excess = pending.Count - MaxPendingAsks;
         for (int i = 0; i < excess; i++)
         {
             var (key, old) = pending[i];
-            _byReplaceKey[key] = old with { Status = AgentAskStatus.Expired, ResolvedAt = now };
+            _entries[key] = old with { Status = AgentAskStatus.Expired, ResolvedAt = now };
             _settledOrder.Enqueue(key);
         }
     }
@@ -188,7 +216,7 @@ public sealed class AgentAskRegistry
         while (_settledOrder.Count > MaxSettledHistory)
         {
             var old = _settledOrder.Dequeue();
-            if (_byReplaceKey.TryGetValue(old, out var ask) && !ask.IsPending) _byReplaceKey.Remove(old);
+            if (_entries.TryGetValue(old, out var ask) && !ask.IsPending) _entries.Remove(old);
         }
     }
 }

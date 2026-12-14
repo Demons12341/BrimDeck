@@ -112,6 +112,9 @@ public sealed record NoticeInput
     public IReadOnlyList<BrimDeck.Protocol.NoticeQuestion> Questions { get; init; } = [];
     // A command or a path it is about (NoticeMessage.Code), shown as code.
     public string Code { get; init; } = "";
+    // Canonical agent session key (AgentIdentity.CanonicalKey) for coding-agent notices so Windows, WSL, SSH and
+    // Container sessions sharing a native session id never cross-replace or cross-bind approvals.
+    public string? AgentSessionKey { get; init; }
     // What a click on the Windows toast does (its launch and activationType, ToastActivation.Kept), read as it arrives; null for
     // every other notice. Set by WindowsNoticeSource; never taken from a sender.
     public ToastLaunch? Launch { get; init; }
@@ -175,6 +178,8 @@ public sealed class Notice
     // NoticeInput.Questions: answered only while the sender waits, so not saved either.
     [JsonIgnore] public IReadOnlyList<BrimDeck.Protocol.NoticeQuestion> Questions { get; set; } = [];
     public string Code { get; set; } = "";
+    // Canonical agent session key (NoticeInput.AgentSessionKey), persisted with the notice so history stays environment-scoped.
+    public string? AgentSessionKey { get; set; }
     // NoticeInput.Launch, saved with the notice: opening it leads to its conversation after its sender withdrew the toast (QQ
     // keeps few of its notifications in the notification center) and after BrimDeck restarted. The saved notices are encrypted
     // (NoticeHistory) and hold the notice's words already; the link names no more than they do. An older BrimDeck skips it.

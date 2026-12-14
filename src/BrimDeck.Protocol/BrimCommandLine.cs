@@ -195,6 +195,8 @@ public static class BrimCommandLine
         if (string.IsNullOrWhiteSpace(message.AppName) || string.IsNullOrWhiteSpace(message.Session) || string.IsNullOrWhiteSpace(message.State))
             return Fail("agent report needs --tool, --session and --state");
         if (!AgentSessionStates.All.Contains(message.State)) return Fail("unknown state: " + message.State + " (" + string.Join(", ", AgentSessionStates.All) + ")");
+        if (!string.IsNullOrWhiteSpace(message.Env) && !AgentEnvironments.TryNormalize(message.Env, null, out _))
+            return Fail("unknown env: " + message.Env + " (windows, wsl, ssh, container)");
         return new(NotifyCommandKind.Send, message);
     }
 
