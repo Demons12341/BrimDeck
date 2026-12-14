@@ -123,5 +123,31 @@ static class DeviceUseTests
             book.List(InputFrom.Keys, [Keyboard, Logitech]);
             check("Device use: a mouse unplugged is no longer waited for", before && !book.Wants(InputFrom.Pointer));
         }
+        // #539: the controllers' sampling stops once it is what moves Windows' idle timer.
+        {
+            // Samples every 2000 ms from 10000, each 250 ms long; the last input as each next one is due.
+            static bool Stops(params uint?[] lastInputs)
+            {
+                var guard = new PadSampleCheck();
+                for (int i = 0; i < lastInputs.Length; i++)
+                {
+                    if (guard.Judge(lastInputs[i])) return true;
+                    uint start = 10000 + (uint)i * 2000;
+                    guard.Sampled(start, start + 250);
+                }
+                return false;
+            }
+            check("Device use: input within three samples in a row, none between, stops the sampling",
+                Stops(null, 10120, 12240, 14310) && !Stops(null, 10120, 12240));
+            check("Device use: the user's input between the samples starts the count again", !Stops(null, 10120, 13000, 14310, 16200));
+            check("Device use: no input since before the sampling does not stop it", !Stops(null, 9000, 9000, 9000, 9000));
+            check("Device use: the last input not read does not count", !Stops(null, 10120, null, 14310, 16200));
+            var wrapped = new PadSampleCheck();
+            wrapped.Judge(null);
+            wrapped.Sampled(uint.MaxValue - 100, 150); wrapped.Judge(20);
+            wrapped.Sampled(1900, 2150); wrapped.Judge(2000);
+            wrapped.Sampled(3900, 4150);
+            check("Device use: the idle timer's wrap is followed", wrapped.Judge(4300) && wrapped.Stopped && wrapped.Judge(99999));
+        }
     }
 }
