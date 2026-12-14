@@ -4,6 +4,7 @@
        BrimDeck folder and shares the self-contained runtime there. -->
   <ItemGroup>
     <ProjectReference Include="..\BrimDeck.Protocol\BrimDeck.Protocol.csproj" />
+    <Compile Include="..\BrimDeck\Native\PipeOwner.cs" Link="PipeOwner.cs" />
   </ItemGroup>
 
   <PropertyGroup>
