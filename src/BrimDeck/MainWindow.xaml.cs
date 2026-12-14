@@ -482,16 +482,14 @@ public partial class MainWindow : Window
     // The window's own settings changed (whether a recording app may capture it): the window takes them and the collapsed row,
     // which shows none of them, keeps its parts instead of being built again.
     internal void ApplySettingsKeepingRow() => ApplySettings(false, keepRow: true);
-    // A window rule's answer changed in the settings: it is re-applied to the current context the way a foreground switch to
-    // another app with a different answer is (AppChanged). The rules do not act on the desktop, and an unchanged answer
-    // re-applies nothing — most rule edits are for a context the panel is not in.
+    // What the window rules call for in the context this panel acts on now: the answer a rule edit is compared by.
+    internal WindowBehavior RuleAnswer => Settings.Behavior(_context, _host.App.Name, _host.App.Path, _host.BackgroundKind);
+    // A window rule was edited in the settings; before is this panel's answer from before the edit. A changed answer is re-applied
+    // the way a foreground switch to another app with a different answer is (AppChanged). An unchanged one re-applies nothing:
+    // most rule edits are for a context the panel is not in, or one an app's own rule decides.
     internal void RulesChanged(WindowBehavior before)
     {
-        if (_preview) return;
-        var context = _host.Current;
-        if (context == ScreenContext.Desktop) return;
-        var after = Settings.Behavior(context, _host.App.Name, _host.App.Path, _host.BackgroundKind);
-        if (after == before) return;
+        if (_preview || RuleAnswer == before) return;
         ApplySettings(!_expanded);
     }
     // animatePage also animates the collapsed shape, which is how a screen-context change (maximized window, full screen)
@@ -1276,19 +1274,7 @@ public partial class MainWindow : Window
         // While an opening is still in flight its visible row keeps fading from its current opacity.
         if (!line && (!expanded || !wasExpanded)) Compact.Visibility = Visibility.Visible;
         else if (line && duration == 0) Compact.Visibility = Visibility.Hidden;
-        // Collapsed, the hover strip covers the box MainWindow.Hover.cs gives (Stage coordinates; HoverZone starts at the island's
-        // left edge). Open, it stretches across the island and shrinks to nothing, as the NaN box asks.
-        var box = HoverExtensionBox(expanded);
-        bool stretch = double.IsNaN(box.Left) || double.IsNaN(box.Width);
-        HoverExtension.HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-        HoverExtension.Width = stretch ? double.NaN : Math.Max(0, box.Width);
-        // Collapsed, hovering is detected by polling the cursor (TrackPointer), so the strip is not drawn: its nearly transparent
-        // pixels would still catch clicks for this layered window (Windows only lets clicks through fully transparent pixels).
-        // The indicator that a click opens (ClickToExpand) is the exception: it is a few pixels thick and stands off the screen's
-        // edge, so the strip takes the clicks around it, up to the edge, where the pointer pushed against the edge lands.
-        bool strip = expanded || indicator && Settings.ClickToExpand && !_preview && !ClickThrough;
-        HoverExtension.IsHitTestVisible = strip;
-        HoverExtension.Visibility = strip ? Visibility.Visible : Visibility.Hidden;
+        var (box, stretch) = PlaceHoverStrip(expanded, indicator);
         double boxTop = double.IsFinite(box.Top) ? box.Top : 0;
         // Collapsing runs in three stages: the content leaves first, the surface follows a moment later on the drawer's curve
         // (leaving at once, landing softly), the compact content lands last.

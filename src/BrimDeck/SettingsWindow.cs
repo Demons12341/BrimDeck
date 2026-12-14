@@ -287,10 +287,11 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         var settings = S.Copy(); edit(settings); _app.UpdateSettings(settings, refresh);
     }
 
-    // A window rule changed (WindowRules): saved without rebuilding the row, then each panel applies the answer again
-    // where its current context takes it, so a rule edited while that situation is on screen takes effect at once.
-    private void RuleChanged(WindowBehavior before, Action<DeckSettings> edit)
+    // A window rule changed (WindowRules): saved without rebuilding the row, then each panel whose answer for its current
+    // context changed applies it, so a rule edited while that situation is on screen takes effect at once.
+    private void RuleChanged(Action<DeckSettings> edit)
     {
+        var before = _app.RuleAnswers();
         Change(edit, DeckRefresh.None);
         _app.RulesChanged(before);
     }
@@ -789,10 +790,10 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         var rules = new StackPanel();
         foreach (var row in new[]
         {
-            BehaviorRow(Loc.T("有窗口最大化时", "When a window is maximized"), S.Maximized, value => RuleChanged(S.Maximized, s => s.Maximized = value)),
-            BehaviorRow(Loc.T("有应用处于无边框全屏时", "When an app is in borderless full screen"), S.Borderless, value => RuleChanged(S.Borderless, s => s.Borderless = value)),
-            BehaviorRow(Loc.T("有应用处于独占全屏时", "When an app is in exclusive full screen"), S.Exclusive, value => RuleChanged(S.Exclusive, s => s.Exclusive = value)),
-            BehaviorRow(Loc.T("有窗口与 BrimDeck 重叠时", "When a window overlaps BrimDeck"), S.Occupied, value => RuleChanged(S.Occupied, s => s.Occupied = value),
+            BehaviorRow(Loc.T("有窗口最大化时", "When a window is maximized"), S.Maximized, value => RuleChanged(s => s.Maximized = value)),
+            BehaviorRow(Loc.T("有应用处于无边框全屏时", "When an app is in borderless full screen"), S.Borderless, value => RuleChanged(s => s.Borderless = value)),
+            BehaviorRow(Loc.T("有应用处于独占全屏时", "When an app is in exclusive full screen"), S.Exclusive, value => RuleChanged(s => s.Exclusive = value)),
+            BehaviorRow(Loc.T("有窗口与 BrimDeck 重叠时", "When a window overlaps BrimDeck"), S.Occupied, value => RuleChanged(s => s.Occupied = value),
                 Loc.T("BrimDeck 收起时，有窗口移到它所在的位置就生效，移开后恢复。最大化和全屏窗口按上面的规则处理。",
                     "Applies when a window is moved onto the collapsed BrimDeck, and ends when it is moved away. Maximized and full-screen windows follow the rules above.")),
             Toggle(Loc.T("同时检测后方窗口", "Also check windows behind"), S.BackgroundWindows, value => Change(s => s.BackgroundWindows = value, DeckRefresh.None),

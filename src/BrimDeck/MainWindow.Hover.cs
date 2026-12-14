@@ -30,6 +30,26 @@ public partial class MainWindow
         return (zone.Top, zone.Height, zone.Left, zone.Width);
     }
 
+    // Lays the HoverExtension strip across and decides whether it takes clicks, for LayoutExpansion (which then sets its height
+    // and offset) and for a pass-through change made without a layout (ClickThroughChanged). Collapsed, it covers the box above
+    // (Stage coordinates; HoverZone starts at the island's left edge). Open, it stretches across the island and shrinks to
+    // nothing, as the NaN box asks. Returns the box and whether the strip stretches.
+    private ((double Top, double Height, double Left, double Width) Box, bool Stretch) PlaceHoverStrip(bool expanded, bool indicator)
+    {
+        var box = HoverExtensionBox(expanded);
+        bool stretch = double.IsNaN(box.Left) || double.IsNaN(box.Width);
+        HoverExtension.HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        HoverExtension.Width = stretch ? double.NaN : Math.Max(0, box.Width);
+        // Collapsed, hovering is detected by polling the cursor (TrackPointer), so the strip is not drawn: its nearly transparent
+        // pixels would still catch clicks for this layered window (Windows only lets clicks through fully transparent pixels).
+        // The indicator that a click opens (ClickToExpand) is the exception: it is a few pixels thick and stands off the screen's
+        // edge, so the strip takes the clicks around it, up to the edge, where the pointer pushed against the edge lands.
+        bool strip = expanded || indicator && Settings.ClickToExpand && !_preview && !ClickThrough;
+        HoverExtension.IsHitTestVisible = strip;
+        HoverExtension.Visibility = strip ? Visibility.Visible : Visibility.Hidden;
+        return (box, stretch);
+    }
+
     // A capsule docked at the bottom bridges to the frame's edge (MainWindow.Edge.cs).
     internal DipRect CompactHoverZone => CollapsedHover.Zone(Collapsed.Style, Collapsed.Surface,
         Collapsed.Style == CompactStyle.Capsule && _frame.Edge != ScreenEdge.Top ? 0 : WorkDip.Y);
