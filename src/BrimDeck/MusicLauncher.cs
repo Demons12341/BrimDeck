@@ -8,7 +8,7 @@ using BrimDeck.Native;
 
 namespace BrimDeck;
 
-internal enum MusicPlayerKind { Netease, QqMusic, Kugou, SodaMusic, AppleMusic }
+internal enum MusicPlayerKind { Netease, QqMusic, Kugou, SodaMusic, AppleMusic, Cloudy }
 
 // A player the empty music page can open: a program file, or a packaged application's entry id (Apple Music). Its names are
 // taken from the current language when the page is built, so a language change reaches the tiles too.
@@ -23,6 +23,7 @@ internal readonly record struct MusicLaunchResult(bool Ok, string? Error);
 // command, no key press and no player state is touched, so the player decides whether it resumes what it played before.
 internal static class MusicLauncher
 {
+    private static readonly int PlayerCount = Enum.GetValues<MusicPlayerKind>().Length;
     private static readonly object Gate = new();
     private static IReadOnlyList<MusicPlayerTarget>? _players;
     private static long _playersAt = long.MinValue / 2;
@@ -59,7 +60,7 @@ internal static class MusicLauncher
 
     private static async Task<IReadOnlyList<MusicPlayerTarget>> DetectAsyncCore()
     {
-        var players = new List<MusicPlayerTarget>(5);
+        var players = new List<MusicPlayerTarget>(PlayerCount);
         if (TryFind(NeteaseProcess.FindInstalled) is { } netease)
             players.Add(new(MusicPlayerKind.Netease, netease, null));
         if (TryFind(QqMusicInstall.FindExecutable) is { } qq)
@@ -72,6 +73,8 @@ internal static class MusicLauncher
         try { apple = await AppleMusicInstall.FindAppUserModelIdAsync().ConfigureAwait(false); } catch { }
         if (apple is not null)
             players.Add(new(MusicPlayerKind.AppleMusic, null, apple));
+        if (TryFind(CloudyInstall.FindExecutable) is { } cloudy)
+            players.Add(new(MusicPlayerKind.Cloudy, cloudy, null));
         return players;
     }
 
@@ -82,7 +85,9 @@ internal static class MusicLauncher
         MusicPlayerKind.QqMusic => Loc.T("QQ 音乐", "QQ Music"),
         MusicPlayerKind.Kugou => Loc.T("酷狗音乐", "KuGou Music"),
         MusicPlayerKind.SodaMusic => Loc.T("汽水音乐", "Soda Music"),
-        _ => "Apple Music"
+        MusicPlayerKind.AppleMusic => "Apple Music",
+        MusicPlayerKind.Cloudy => "Cloudy",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
     // One player's installation being unreadable must not hide the others.
@@ -100,7 +105,7 @@ internal static class MusicLauncher
         {
             if (ArtLoaded[index]) return ArtCache[index];
             ArtLoaded[index] = true;
-            string name = kind switch { MusicPlayerKind.Netease => "netease", MusicPlayerKind.QqMusic => "qqmusic", MusicPlayerKind.Kugou => "kugou", MusicPlayerKind.SodaMusic => "sodamusic", _ => "applemusic" };
+            string name = kind.ToString().ToLowerInvariant();
             try
             {
                 using var stream = typeof(MusicLauncher).Assembly.GetManifestResourceStream("BrimDeck.MusicPlayers." + name + ".png");
@@ -124,9 +129,9 @@ internal static class MusicLauncher
     }
 
     private static readonly object ArtGate = new();
-    private static readonly ImageSource?[] ArtCache = new ImageSource?[5];
+    private static readonly ImageSource?[] ArtCache = new ImageSource?[PlayerCount];
     private const int ArtPixels = 88;
-    private static readonly bool[] ArtLoaded = new bool[5];
+    private static readonly bool[] ArtLoaded = new bool[PlayerCount];
 
     public static Task<MusicLaunchResult> LaunchAsync(MusicPlayerTarget player) => Task.Run(() =>
     {
