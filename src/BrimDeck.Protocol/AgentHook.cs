@@ -49,6 +49,10 @@ public sealed class AgentHookPlan
     public string? Quiet { get; init; }
     // While Ask waits: where the tool itself writes how the call ended (answered or interrupted in its own window).
     public AgentCallWatch? Watch { get; init; }
+    // Optional non-zero exit code for tools whose PreToolUse blocks via exit code.
+    public Func<NoticeMessage?, int>? ExitCode { get; init; }
+    // Optional stderr message printed alongside a blocking non-zero exit code.
+    public Func<NoticeMessage?, string?>? Stderr { get; init; }
 }
 
 // The call an approval waits on, as the session's transcript names it (AgentTranscripts), and the reports for how it ended in
@@ -95,21 +99,27 @@ public static class AgentHook
     // One session's reports and notices, in the words of the hook's language.
     // Ide: the Qoder IDE, which reads the Qoder app's settings but holds its approval and question back until the hook returned,
     // reads another approval reply, and ends its session after each turn.
-    private sealed record Scope(string Format, string Id, string Name, string Session, string Project, string? Transcript, Func<string, string, string> T, bool Ide = false)
+    private sealed record Scope(string Format, string Id, string Name, string Session, string Project, string? Workspace, string? Transcript, Func<string, string, string> T, bool Ide = false, string? ParentSession = null)
     {
         public string? Context => Project.Length > 0 ? Project : null;
         public string Key => AgentKeysWire.For(Id, Session);
+        public string AskKey(string? requestId) => AgentKeysWire.For(Id, Session, requestId);
 
-        public NoticeMessage State(string state, string? title = null, string? body = null, string? call = null) => new()
+        public NoticeMessage State(string state, string? title = null, string? body = null, string? call = null,
+            string? activeTool = null, string? toolSummary = null, string? subagentId = null, string? subagentType = null,
+            string? requestId = null, string? errorDetail = null) => new()
         {
-            Type = NoticeTypes.Agent, AppId = Id, AppName = Name, Session = Session, State = state, Context = Context, Title = title,
-            Body = body is null ? null : Cut(body, MessageLimit), Call = call, Transcript = Transcript
+            Type = NoticeTypes.Agent, AppId = Id, AppName = Name, Session = Session, State = state, Context = Context, Workspace = Workspace, Title = title,
+            Body = body is null ? null : Cut(body, MessageLimit), Call = call, Transcript = Transcript,
+            ParentSession = ParentSession, SubagentId = subagentId, SubagentType = subagentType,
+            ActiveTool = activeTool, ToolSummary = toolSummary, RequestId = requestId, ErrorDetail = errorDetail,
+            SourceKind = AgentSourceKinds.Hook
         };
 
         // A finished turn: the report, and the notice that replaces the session's last one.
-        public AgentHookPlan Finished(bool failed, string? last, string? quiet = null) => new()
+        public AgentHookPlan Finished(bool failed, string? last, string? quiet = null, bool markFailedState = false) => new()
         {
-            Report = State(AgentSessionStates.Done, body: last), Quiet = quiet,
+            Report = State(failed && markFailedState ? AgentSessionStates.Failed : AgentSessionStates.Done, body: last, errorDetail: failed ? last : null), Quiet = quiet,
             Notice = new NoticeMessage
             {
                 AppName = Name, Context = Context, ReplaceId = AgentKeysWire.Done(Id, Session), Category = failed ? "error" : "success",
@@ -119,25 +129,26 @@ public static class AgentHook
 
         // An approval or a question the tool asks in its own window only: the session waits, and a notice stays on the island
         // until the session moves on.
-        public AgentHookPlan Told(string state, string title, string? body, string? code, string? call = null) => new()
+        public AgentHookPlan Told(string state, string title, string? body, string? code, string? call = null, string? activeTool = null, string? requestId = null) => new()
         {
-            Report = State(state, title, call: call),
+            Report = State(state, title, call: call, activeTool: activeTool, toolSummary: code is { Length: > 0 } ? OneLine(code, 160) : null, requestId: requestId),
             Notice = new NoticeMessage
             {
-                AppName = Name, Context = Context, ReplaceId = Key, Category = state == AgentSessionStates.Approval ? "warning" : "info", Level = "persistent",
+                AppName = Name, Context = Context, ReplaceId = AskKey(requestId), RequestId = requestId,
+                Category = state == AgentSessionStates.Approval ? "warning" : "info", Level = "persistent",
                 Title = title, Body = body is { Length: > 0 } ? Cut(body, MessageLimit) : T($"请在 {Name} 中处理", $"Answer it in {Name}"),
-                Code = code is { Length: > 0 } ? Cut(code, NoticeProtocol.MaxCode) : null
+                Code = code is { Length: > 0 } ? Cut(code, NoticeProtocol.MaxCode) : null, ActiveTool = activeTool, Call = call
             }
         };
     }
 
     // id: the session id's prefix in BrimDeck (the tool, as the settings know it); name: the tool's name. chinese: the words of
     // the notices (the hook runs apart from BrimDeck and words them in the system's language).
-    public static AgentHookPlan Plan(string format, string id, string name, JsonElement input, bool chinese)
+    public static AgentHookPlan Plan(string format, string id, string name, JsonElement input, bool chinese, string? eventOverride = null)
     {
         string T(string zh, string en) => chinese ? zh : en;
         if (input.ValueKind != JsonValueKind.Object) return new();
-        string evt = Normalize(Text(input, "hook_event_name") ?? Text(input, "hookEventName") ?? "");
+        string evt = Normalize(eventOverride ?? Text(input, "hook_event_name") ?? Text(input, "hookEventName") ?? "");
         string? session = Text(input, "session_id") ?? Text(input, "conversation_id") ?? Text(input, "conversationId") ?? Text(input, "sessionId") ?? Text(input, "thread_id");
         if (session is null || evt.Length == 0) return new() { Quiet = Quiet(format, evt) };
         // Only Claude Code's own transcript is read (AgentTranscripts); the tools built on it write theirs the same way.
@@ -152,7 +163,10 @@ public static class AgentHook
             if (evt is not ("pretooluse" or "posttooluse" or "posttoolusefailure" or "permissionrequest")) return new();
             (session, transcript) = parent;
         }
-        var scope = new Scope(format, id, name, session, Project(input), transcript, T, ide);
+        string? parentSession = Text(input, "rootConversationId") ?? Text(input, "parent_session_id") ?? Text(input, "parentSessionId");
+        if (string.Equals(parentSession, session, StringComparison.Ordinal)) parentSession = null;
+        string? workspace = WorkspaceRoot(input);
+        var scope = new Scope(format, id, name, session, ProjectFromWorkspace(workspace), workspace, transcript, T, ide, parentSession);
         // Antigravity runs a subagent (invoke_subagent) as a conversation of its own (rootConversationId names the parent) that
         // starts, runs and stops like one: it shows as a session of its own, its task as its prompt (2.39.0, 2026-12-11).
         if (format == AgentHookFormats.Antigravity) return Antigravity(scope, evt, input);
@@ -187,8 +201,28 @@ public static class AgentHook
             // Codex: the user stopped the turn (no Stop follows).
             case "interrupt": return new() { Report = scope.State(AgentSessionStates.Idle) };
             case "userpromptsubmit" or "beforesubmitprompt": return new() { Report = scope.State(AgentSessionStates.Working, OneLine(Text(input, "prompt") ?? "", 200)) };
+            case "subagentstart":
+                return new()
+                {
+                    Report = scope.State(AgentSessionStates.Working,
+                        activeTool: "Subagent",
+                        toolSummary: OneLine(Text(input, "agent_type") ?? Text(input, "subagent_type") ?? Text(input, "description") ?? "subagent", 120),
+                        subagentId: Text(input, "agent_id") ?? Text(input, "subagent_id"),
+                        subagentType: Text(input, "agent_type") ?? Text(input, "subagent_type"))
+                };
+            case "subagentstop":
+                return new()
+                {
+                    Report = scope.State(AgentSessionStates.Working,
+                        subagentId: Text(input, "agent_id") ?? Text(input, "subagent_id"),
+                        subagentType: Text(input, "agent_type") ?? Text(input, "subagent_type"))
+                };
             case "posttooluse" or "posttoolusefailure" or "afterfileedit" or "aftershellexecution" or "aftermcpexecution":
-                return new() { Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args)) };
+                return new()
+                {
+                    Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args),
+                        activeTool: tool, toolSummary: ToolPreview(tool, args))
+                };
             case "stop" or "agentstop":
             {
                 // Cursor says how the turn ended; an aborted turn is no result to tell. WorkBuddy's CodeBuddy Code ends a turn the
@@ -451,17 +485,21 @@ public static class AgentHook
         // hands the approval back to it. A tool whose prompt shows beside the hook can be answered there at any time, so it has none.
         bool holds = ApprovalHolds(format, scope.Id, scope.Ide);
         if (holds) actions.Add(new() { Key = Terminal, Label = T($"在 {scope.Name} 中处理", $"Handle in {scope.Name}") });
+        string? requestId = RequestIdOf(input);
+        string? call = CallStamp(scope, input, tool, args);
         var ask = new NoticeMessage
         {
-            AppName = scope.Name, Context = scope.Context, ReplaceId = scope.Key, Category = "warning",
+            AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(requestId), RequestId = requestId,
+            Category = "warning", ActiveTool = tool, Call = call,
             Title = title, Body = Text(args, "description") is { Length: > 0 } why ? Cut(why, MessageLimit) : null, Code = Cut(code, NoticeProtocol.MaxCode),
             Actions = actions, Wait = true, Holds = holds ? true : null
         };
-        string? call = CallStamp(scope, input, tool, args);
         string? transcriptCall = Stamp(tool, args);
         return new()
         {
-            Report = scope.State(AgentSessionStates.Approval, title, call: call), Ask = ask, Answered = scope.State(AgentSessionStates.Working, call: call),
+            Report = scope.State(AgentSessionStates.Approval, title, call: call, activeTool: tool, toolSummary: ToolPreview(tool, args), requestId: requestId),
+            Ask = ask,
+            Answered = scope.State(AgentSessionStates.Working, call: call, activeTool: tool, requestId: requestId),
             Reply = result => result is { Result: NoticeWaits.Action, ActionKey: { } key }
                 && (key is Allow or Deny || offered.ContainsKey(key) || format == AgentHookFormats.OpenCode && key == AlwaysAllow && suggestions.Count > 0)
                 ? format == AgentHookFormats.OpenCode ? OpenCodeReply(key) : scope.Ide ? IdeDecision(key, T) : Decision(key, offered.TryGetValue(key, out var picked) ? picked : null, T)
@@ -706,17 +744,32 @@ public static class AgentHook
     // "UserPromptSubmit", "user_prompt_submit" and "beforeSubmitPrompt" alike: lower case without separators.
     public static string Normalize(string name) => new([.. name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant)]);
 
-    // The last part of the folder the session works in.
-    private static string Project(JsonElement input)
+    // The full workspace folder path from cwd, workspace_roots or workspacePaths.
+    private static string? WorkspaceRoot(JsonElement input)
     {
-        string? folder = Text(input, "cwd");
+        string? folder = Text(input, "cwd") ?? Text(input, "workspace");
         // Cursor and TRAE name the workspace's folders workspace_roots, Antigravity workspacePaths.
         if (folder is null && (input.TryGetProperty("workspace_roots", out var roots) || input.TryGetProperty("workspacePaths", out roots)) && roots.ValueKind == JsonValueKind.Array && roots.GetArrayLength() > 0)
             folder = roots[0].ValueKind == JsonValueKind.String ? roots[0].GetString() : null;
+        return string.IsNullOrWhiteSpace(folder) ? null : folder.Trim();
+    }
+
+    private static string ProjectFromWorkspace(string? folder)
+    {
         if (string.IsNullOrWhiteSpace(folder)) return "";
         string trimmed = folder.Trim().TrimEnd('/', '\\');
         int cut = trimmed.LastIndexOfAny(['/', '\\']);
         return cut >= 0 ? trimmed[(cut + 1)..] : trimmed;
+    }
+
+    private static string? RequestIdOf(JsonElement input)
+        => Text(input, "request_id") ?? Text(input, "requestId") ?? Text(input, "tool_use_id") ?? Text(input, "toolUseId") ?? Text(input, "call_id");
+
+    private static string? ToolPreview(string? tool, JsonElement args)
+    {
+        if (string.IsNullOrEmpty(tool)) return null;
+        string? raw = Text(args, "command") ?? Text(args, "file_path") ?? Text(args, "path") ?? Text(args, "pattern") ?? Text(args, "url");
+        return string.IsNullOrWhiteSpace(raw) ? tool : OneLine(tool + ": " + raw, 160);
     }
 
     private static string? Text(JsonElement element, string name)
@@ -734,6 +787,9 @@ public static class AgentHook
 public static class AgentKeysWire
 {
     public static string For(string harness, string session) => "agent:" + harness + ":" + session;
+
+    public static string For(string harness, string session, string? requestId)
+        => string.IsNullOrWhiteSpace(requestId) ? For(harness, session) : "agent:" + harness + ":" + session + "#" + requestId.Trim();
 
     // The key of a session's finished turn, which replaces its last one.
     public static string Done(string harness, string session) => "agent-done:" + harness + ":" + session;

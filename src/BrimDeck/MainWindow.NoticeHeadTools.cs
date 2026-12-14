@@ -204,7 +204,7 @@ public partial class MainWindow
         var gone = new List<Notice>(scope.Clearable);
         foreach (var session in scope.Ended)
         {
-            center.CloseAsk(AgentKeys.For(session.Harness, session.Id));
+            center.CloseAsk(AgentKeys.For(session.Harness, session.Id), distro: session.Distro);
             gone.AddRange(SessionHookNotices(session, center.Hub.Notices));
         }
         center.Delete(gone.DistinctBy(notice => notice.Id).ToList());

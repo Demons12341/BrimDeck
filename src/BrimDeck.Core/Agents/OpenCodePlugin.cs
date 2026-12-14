@@ -135,6 +135,8 @@ public static class OpenCodePlugin
           // (synthetic). 1.x tells no prompt otherwise: a message comes before the session goes busy.
           const asked = new Set()
           const told = new Set()
+          const cap = (set, limit = 500) => { while (set.size > limit) set.delete(set.values().next().value) }
+          const addCapped = (set, value) => { set.add(value); cap(set) }
 
           // Posts an answer to the tool's server: with the plugin's own client where it has one, else to the server's address.
           const post = async (url, requestID, body) => {
@@ -158,7 +160,7 @@ public static class OpenCodePlugin
               const base = { session_id: p.sessionID, cwd: directory }
               switch (event && event.type) {
                 case "message.updated":
-                  if (p.info && p.info.role === "user" && p.info.id && !told.has(p.info.id)) asked.add(p.info.id)
+                  if (p.info && p.info.role === "user" && p.info.id && !told.has(p.info.id)) addCapped(asked, p.info.id)
                   break
                 case "message.part.updated": {
                   const part = p.part || {}
@@ -176,11 +178,11 @@ public static class OpenCodePlugin
                   }
                   break
                 case "session.error":
-                  if (p.error && p.error.name === "MessageAbortedError") stopped.add(p.sessionID)
+                  if (p.error && p.error.name === "MessageAbortedError") addCapped(stopped, p.sessionID)
                   break
                 case "session.idle":
                   if (idle.has(p.sessionID)) break
-                  idle.add(p.sessionID)
+                  addCapped(idle, p.sessionID)
                   void report({ ...base, hook_event_name: "Stop", status: stopped.delete(p.sessionID) ? "aborted" : undefined })
                   break
                 case "permission.asked":
@@ -198,7 +200,7 @@ public static class OpenCodePlugin
                   }, (reply) => reply.answers && post("/question/{requestID}/reply", p.id, { answers: reply.answers }))
                   break
                 case "permission.replied":
-                  if (p.reply === "reject") stopped.add(p.sessionID)
+                  if (p.reply === "reject") addCapped(stopped, p.sessionID)
                   release(p.requestID)
                   break
                 case "question.replied":
