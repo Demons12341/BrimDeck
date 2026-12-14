@@ -304,29 +304,30 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
         }
     }
 
-    // Discovery reads the service files of the language servers and agy hubs, otherwise asks WMI for the language servers'
-    // command lines. Its result is kept for as long as that process lives and still listens on the same ports, so each refresh
-    // then costs one read of the system's listener table.
-    private (int Id, DateTime Started, IReadOnlyList<LocalEndpoint> Endpoints)[] _antigravity = [];
+    // Discovery reads the service files of the language servers and agy hubs (both Windows and active WSL distros when
+    // Antigravity Desktop connects to WSL), otherwise asks WMI for the language servers' command lines. Its result is kept
+    // for as long as that process lives and still listens on the same ports.
+    private sealed record AntigravityProcess(int Id, DateTime Started, IReadOnlyList<LocalEndpoint> Endpoints, string? WslCmdlinePath = null, bool RequireWslListener = true);
+    private AntigravityProcess[] _antigravity = [];
     public bool AntigravityUnreadable { get; private set; }
 
     public async Task<IReadOnlyList<LocalEndpoint>> FindAntigravityAsync(CancellationToken cancellation)
     {
         AntigravityUnreadable = false;
         var listeners = TcpListeners.Read();
-        var known = _antigravity.Where(p => Alive(p.Id, p.Started) &&
-            p.Endpoints.All(e => listeners.Any(l => l.ProcessId == p.Id && l.Port == e.Port))).ToArray();
+        var known = _antigravity.Where(p => IsCachedAntigravityAlive(p, listeners)).ToArray();
         if (known.Length > 0 && known.Length == _antigravity.Length) return known.SelectMany(p => p.Endpoints).ToList();
-        // No language server and no agy running (neither the Antigravity app nor Antigravity IDE runs): nothing to look for.
-        bool languageServer = false, agy = false;
+        // No language server, agy, or WSL relay/launcher running: nothing to look for (avoids waking stopped WSL distros).
+        bool languageServer = false, agy = false, wsl = false;
         ProcessSnapshot.Any(name =>
         {
             if (IsLanguageServer(name)) languageServer = true;
             else if (IsAgy(name)) agy = true;
-            return languageServer;
+            else if (IsWslProcess(name)) wsl = true;
+            return languageServer && wsl;
         });
-        if (!languageServer && !agy) { _antigravity = []; return []; }
-        var found = FromServiceFiles(listeners);
+        if (!languageServer && !agy && !wsl) { _antigravity = []; return []; }
+        var found = languageServer || agy ? FromServiceFiles(listeners) : [];
         // The command lines are asked for only for a language server: an agy hub always writes its service file, and a user who
         // runs the agy CLI in a terminal (no hub) would otherwise cost a WMI query on every refresh.
         if (found.Count == 0 && languageServer)
@@ -341,8 +342,14 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
                 if (StartTime(pid) is not { } started) continue;
                 var endpoints = listeners.Where(l => l.ProcessId == pid).Select(l => l.Port).Distinct()
                     .SelectMany(port => new LocalEndpoint[] { new(port, "https", match.Groups[1].Value), new(port, "http", match.Groups[1].Value) }).ToList();
-                if (endpoints.Count > 0) found.Add((pid, started, endpoints));
+                if (endpoints.Count > 0) found.Add(new(pid, started, endpoints));
             }
+        }
+        // Antigravity Desktop "Connect" to WSL runs language_server inside WSL via wsl.exe and exposes its ports on 127.0.0.1.
+        if (found.Count == 0 && wsl)
+        {
+            var wslFound = await Task.Run(() => FindWslAntigravity(listeners), cancellation).WaitAsync(TimeSpan.FromSeconds(15), cancellation);
+            found.AddRange(wslFound);
         }
         _antigravity = [.. found];
         return found.SelectMany(p => p.Endpoints).ToList();
@@ -352,23 +359,128 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
     // as its hub ("agy.exe --hub --csrf_token=…"), which writes the same hub_<port>.json service file and answers the same requests.
     private static bool IsLanguageServer(ReadOnlySpan<char> file) => file.Contains("language_server", StringComparison.OrdinalIgnoreCase);
     private static bool IsAgy(ReadOnlySpan<char> file) => file.Equals("agy.exe", StringComparison.OrdinalIgnoreCase);
+    private static bool IsWslProcess(ReadOnlySpan<char> file)
+        => file.Equals("wsl.exe", StringComparison.OrdinalIgnoreCase) || file.Equals("wslrelay.exe", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsWslListenerPid(int pid)
+    {
+        if (pid is 0 or 4) return true;
+        string image = Path.GetFileName(AppIdentity.ImagePath(pid));
+        return image.Equals("wslrelay.exe", StringComparison.OrdinalIgnoreCase)
+            || image.Equals("wslhost.exe", StringComparison.OrdinalIgnoreCase)
+            || image.Equals("wslservice.exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsCachedAntigravityAlive(AntigravityProcess p, List<TcpListeners.Listener> listeners)
+    {
+        if (p.WslCmdlinePath is { } procPath)
+        {
+            if (p.Id > 4 && !Alive(p.Id, p.Started)) return false;
+            if (!AntigravityUsage.IsLiveWslLanguageServer(procPath)) return false;
+            return p.Endpoints.All(e => p.RequireWslListener
+                ? listeners.Any(l => l.Port == e.Port && IsWslListenerPid(l.ProcessId))
+                : !listeners.Any(l => l.Port == e.Port && !IsWslListenerPid(l.ProcessId)));
+        }
+        return Alive(p.Id, p.Started) && p.Endpoints.All(e => listeners.Any(l => l.ProcessId == p.Id && l.Port == e.Port));
+    }
 
     // A service file is used while its process is a language server or an agy hub listening on the ports it names; the files of
     // servers that have ended stay behind.
-    private static List<(int Id, DateTime Started, IReadOnlyList<LocalEndpoint> Endpoints)> FromServiceFiles(List<TcpListeners.Listener> listeners)
+    private static List<AntigravityProcess> FromServiceFiles(List<TcpListeners.Listener> listeners)
     {
-        var found = new List<(int, DateTime, IReadOnlyList<LocalEndpoint>)>();
+        var found = new List<AntigravityProcess>();
         var folder = AntigravityUsage.DaemonFolder(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
         foreach (var server in AntigravityUsage.ReadLanguageServers(folder).GroupBy(s => s.ProcessId))
         {
             int pid = server.Key;
             var endpoints = server.SelectMany(s => new LocalEndpoint[] { new(s.HttpsPort, "https", s.Token), new(s.HttpPort, "http", s.Token) })
-                .Where(e => listeners.Any(l => l.ProcessId == pid && l.Port == e.Port)).Distinct().ToList();
+                .Where(e => e.Port > 0 && listeners.Any(l => l.ProcessId == pid && l.Port == e.Port)).Distinct().ToList();
             if (endpoints.Count == 0 || Path.GetFileName(AppIdentity.ImagePath(pid)) is var image && !IsLanguageServer(image) && !IsAgy(image)
                 || StartTime(pid) is not { } started) continue;
-            found.Add((pid, started, endpoints));
+            found.Add(new(pid, started, endpoints));
         }
         return found;
+    }
+
+    // Discovers Antigravity language servers running inside already-active WSL distros without waking stopped distros.
+    private static List<AntigravityProcess> FindWslAntigravity(List<TcpListeners.Listener> listeners)
+    {
+        var found = new List<AntigravityProcess>();
+        var wslProcesses = FindWslProcesses();
+        if (wslProcesses.Count == 0) return found;
+        string? defaultDistro = WslLocations.DefaultDistribution();
+        var targets = new Dictionary<string, (int Pid, bool Direct)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (pid, command) in wslProcesses)
+        {
+            if (AntigravityUsage.ParseWslAntigravityDistro(command, defaultDistro) is { } direct)
+                targets[direct] = (pid, true);
+        }
+        if (targets.Count == 0 && listeners.Any(l => IsWslListenerPid(l.ProcessId)))
+        {
+            foreach (var (pid, command) in wslProcesses)
+            {
+                if (AntigravityUsage.ParseWslDistroArg(command, defaultDistro) is { } distro)
+                    targets.TryAdd(distro, (pid, false));
+            }
+        }
+        foreach (var (distro, (wslPid, direct)) in targets)
+        {
+            foreach (var server in AntigravityUsage.ReadWslLanguageServers(@"\\wsl.localhost\" + distro))
+            {
+                var candidates = new List<LocalEndpoint>(2);
+                if (server.HttpsPort > 0) candidates.Add(new(server.HttpsPort, "https", server.Token));
+                if (server.HttpPort > 0) candidates.Add(new(server.HttpPort, "http", server.Token));
+                var relayed = candidates.Where(e => listeners.Any(l => l.Port == e.Port && IsWslListenerPid(l.ProcessId))).Distinct().ToList();
+                bool requireWslListener = true;
+                List<LocalEndpoint> endpoints;
+                if (relayed.Count > 0) endpoints = relayed;
+                else if (direct)
+                {
+                    // WSL2 mirrored networking may expose Linux loopback ports without a wslrelay entry in GetExtendedTcpTable;
+                    // still reject any port owned by an unrelated Windows process.
+                    endpoints = candidates.Where(e => !listeners.Any(l => l.Port == e.Port && !IsWslListenerPid(l.ProcessId))).Distinct().ToList();
+                    requireWslListener = false;
+                }
+                else continue;
+                if (endpoints.Count == 0) continue;
+                int ownerPid = wslPid;
+                DateTime started = ownerPid > 4 ? StartTime(ownerPid) ?? DateTime.MinValue : DateTime.MinValue;
+                if (ownerPid > 4 && started == DateTime.MinValue) ownerPid = 0;
+                found.Add(new(ownerPid, started, endpoints, server.ProcCmdlinePath, requireWslListener));
+            }
+        }
+        return found;
+    }
+
+    private static List<(int Id, string Command)> FindWslProcesses()
+    {
+        var processes = new List<(int Id, string Command)>();
+        var locatorType = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");
+        if (locatorType is null) return processes;
+        dynamic locator = Activator.CreateInstance(locatorType)!;
+        dynamic? service = null, rows = null;
+        try
+        {
+            service = locator.ConnectServer(".", "root\\cimv2");
+            rows = service.ExecQuery("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'wsl.exe'");
+            foreach (dynamic row in rows)
+            {
+                try
+                {
+                    int pid = Convert.ToInt32(WmiProperty(row, "ProcessId"));
+                    string command = WmiProperty(row, "CommandLine") as string ?? "";
+                    if (command.Length > 0) processes.Add((pid, command));
+                }
+                finally { Marshal.FinalReleaseComObject(row); }
+            }
+        }
+        finally
+        {
+            if (rows is not null) Marshal.FinalReleaseComObject(rows);
+            if (service is not null) Marshal.FinalReleaseComObject(service);
+            Marshal.FinalReleaseComObject(locator);
+        }
+        return processes;
     }
 
     private static DateTime? StartTime(int pid)
