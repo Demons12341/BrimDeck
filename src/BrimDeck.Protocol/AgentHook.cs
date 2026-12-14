@@ -799,13 +799,14 @@ public static class AgentKeysWire
         string baseKey = For(harness, session);
         if (string.IsNullOrWhiteSpace(requestId)) return baseKey;
         string req = requestId.Trim();
-        if (baseKey.Length + 1 + req.Length <= NoticeProtocol.MaxField) return baseKey + "#" + req;
-        // Bound to NoticeProtocol.MaxField so ClipTexts never strips the request suffix into a collision.
-        string reqHash = ShortHash(req, 16);
+        // Domain-separate literal vs hashed suffixes (h:/h2:) so a hashed request key can never collide with a literal RequestId.
+        bool reservedPrefix = req.StartsWith("h:", StringComparison.Ordinal) || req.StartsWith("h2:", StringComparison.Ordinal);
+        if (!reservedPrefix && baseKey.Length + 1 + req.Length <= NoticeProtocol.MaxField) return baseKey + "#" + req;
+        string reqHash = "h:" + ShortHash(req, 16);
         if (baseKey.Length + 1 + reqHash.Length <= NoticeProtocol.MaxField) return baseKey + "#" + reqHash;
         string prefix = "agent:" + harness + ":";
         string sessionHash = ShortHash(session, 8);
-        string reqHashShort = ShortHash(req, 12);
+        string reqHashShort = "h2:" + ShortHash(req, 12);
         int keep = NoticeProtocol.MaxField - prefix.Length - 1 - sessionHash.Length - 1 - reqHashShort.Length;
         if (keep > 0) return prefix + session[..Math.Min(session.Length, keep)] + "~" + sessionHash + "#" + reqHashShort;
         return "agent:" + ShortHash(harness, 16) + ":" + sessionHash + "#" + reqHashShort;

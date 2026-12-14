@@ -289,15 +289,22 @@ public sealed class AgentSessions
                 }
                 else if (call is not null)
                 {
-                    // Without RequestId, remove at most one matching call token so identical parallel tool calls stay pending.
+                    // Without RequestId, remove a call token only when it uniquely matches one pending ask; ambiguous identical
+                    // concurrent calls stay pending so neither sibling is settled blindly.
+                    int matchCount = 0;
                     foreach (var token in currentTokens)
+                        if (string.Equals(CallOfToken(token), call, StringComparison.Ordinal)) matchCount++;
+                    if (matchCount == 1)
                     {
-                        if (!matchedExisting && string.Equals(CallOfToken(token), call, StringComparison.Ordinal))
+                        foreach (var token in currentTokens)
                         {
-                            matchedExisting = true;
-                            continue;
+                            if (!matchedExisting && string.Equals(CallOfToken(token), call, StringComparison.Ordinal))
+                            {
+                                matchedExisting = true;
+                                continue;
+                            }
+                            nextList.Add(token);
                         }
-                        nextList.Add(token);
                     }
                 }
                 IReadOnlyList<string> remaining = matchedExisting ? nextList : currentTokens;

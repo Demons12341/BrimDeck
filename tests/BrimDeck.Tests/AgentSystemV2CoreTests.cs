@@ -229,27 +229,40 @@ internal static class AgentSystemV2CoreTests
         var planB = AgentHook.Plan(AgentHookFormats.Claude, "claude", "Claude Code", Json("""{"hook_event_name":"PermissionRequest","session_id":"s1","tool_use_id":"tu-2","tool_name":"Bash","tool_input":{"command":"npm test"}}"""), false);
         dupCallSessions.Apply(planA.Report!, T0);
         dupCallSessions.Apply(planB.Report!, T0.AddSeconds(1));
-        bool partialAccepted = false;
-        dupCallSessions.Apply(planA.Answered!, T0.AddSeconds(2), out partialAccepted);
-        var afterOne = dupCallSessions.Find("claude", "s1");
         var regDup = new AgentAskRegistry();
         regDup.Register(winKey, planA.Ask!.ReplaceId!, "claude", "s1", "tu-1", AgentAskKind.Approval, "A", "npm test", "Bash", planA.Report!.Call, false, T0, TimeSpan.FromMinutes(1));
         regDup.Register(winKey, planB.Ask!.ReplaceId!, "claude", "s1", "tu-2", AgentAskKind.Approval, "B", "npm test", "Bash", planB.Report!.Call, false, T0.AddSeconds(1), TimeSpan.FromMinutes(1));
-        bool settledA = regDup.TrySettleByRequestId(winKey, "tu-1", AgentAskStatus.NativeHandled, T0.AddSeconds(2), out var askA);
-        dupCallSessions.Apply(planB.Answered!, T0.AddSeconds(3));
+        bool ambiguousRegistryBlocked = regDup.SettleByCall(winKey, planA.Report!.Call, AgentAskStatus.NativeHandled, T0.AddSeconds(2)).Count == 0
+            && regDup.PendingCount(winKey) == 2;
+        dupCallSessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", AppName = "Claude Code", Session = "s1", State = AgentSessionStates.Working, Call = planA.Report!.Call }, T0.AddSeconds(2), out bool ambiguousSessionAccepted);
+        bool ambiguousSessionBlocked = !ambiguousSessionAccepted && dupCallSessions.Find("claude", "s1") is { State: AgentState.Approval, PendingCalls.Count: 2 };
+        bool partialAccepted = false;
+        dupCallSessions.Apply(planA.Answered!, T0.AddSeconds(3), out partialAccepted);
+        var afterOne = dupCallSessions.Find("claude", "s1");
+        bool settledA = regDup.TrySettleByRequestId(winKey, "tu-1", AgentAskStatus.NativeHandled, T0.AddSeconds(3), out var askA);
+        dupCallSessions.Apply(planB.Answered!, T0.AddSeconds(4));
         var afterBoth = dupCallSessions.Find("claude", "s1");
-        check("AgentV2 Review #5: concurrent identical-call approvals with distinct RequestId remain isolated",
-            planA.Report!.Call == planB.Report!.Call && partialAccepted && afterOne is { State: AgentState.Approval, PendingCalls.Count: 1 }
+        check("AgentV2 Review #5: concurrent identical-call approvals isolate RequestId completions and block ambiguous Call-only settlement",
+            planA.Report!.Call == planB.Report!.Call && ambiguousRegistryBlocked && ambiguousSessionBlocked
+            && partialAccepted && afterOne is { State: AgentState.Approval, PendingCalls.Count: 1 }
             && settledA && askA?.RequestId == "tu-1" && regDup.PendingCount(winKey) == 1
             && afterBoth is { State: AgentState.Working, PendingAskCount: 0 });
 
-        // #6: Long session IDs + distinct RequestId stay within MaxField (256) without truncation collision
+        // #6: Long session IDs + domain-separated hashed vs literal RequestId stay within MaxField (256) without collisions
         string longSession = new('x', 240);
         string key1 = AgentKeysWire.For("claude", longSession, "req-1");
         string key2 = AgentKeysWire.For("claude", longSession, "req-2");
-        check("AgentV2 Review #6: AgentKeysWire.For bounds long session+request keys to MaxField without collisions",
+        string sess225 = new('x', 225);
+        string longReq = new('x', 20);
+        string literalHashReq = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(longReq)))[..16].ToLowerInvariant();
+        string kLong = AgentKeysWire.For("claude", sess225, longReq);
+        string kLit = AgentKeysWire.For("claude", sess225, literalHashReq);
+        string kPref = AgentKeysWire.For("claude", sess225, "h:" + literalHashReq);
+        check("AgentV2 Review #6: AgentKeysWire.For bounds long keys and domain-separates hashed vs literal RequestId",
             key1.Length <= NoticeProtocol.MaxField && key2.Length <= NoticeProtocol.MaxField && key1 != key2
             && NoticeProtocol.Clip(key1, NoticeProtocol.MaxField) == key1
+            && kLong != kLit && kLong != kPref && kLit != kPref
+            && kLong.Length <= NoticeProtocol.MaxField && kLit.Length <= NoticeProtocol.MaxField && kPref.Length <= NoticeProtocol.MaxField
             && AgentKeys.AskFull(key1) is ("claude", _, { Length: > 0 })
             && AgentKeys.AskFull(key2) is ("claude", _, { Length: > 0 }));
 

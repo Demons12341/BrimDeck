@@ -126,7 +126,24 @@ public sealed class AgentAskRegistry
     public List<AgentPendingAsk> SettleByCall(string sessionKey, string? callStamp, AgentAskStatus status, DateTimeOffset now)
     {
         if (string.IsNullOrEmpty(callStamp)) return [];
-        return SettleMatching(sessionKey, callStamp, status, now);
+        lock (_gate)
+        {
+            // Without RequestId, settle only when callStamp uniquely identifies one pending ask so identical concurrent calls never cross-close.
+            List<(string Key, AgentPendingAsk Ask)> matches = [];
+            foreach (var (key, ask) in _entries)
+            {
+                if (!ask.IsPending || !string.Equals(ask.SessionKey, sessionKey, StringComparison.Ordinal)) continue;
+                if (!string.IsNullOrEmpty(ask.CallStamp) && string.Equals(ask.CallStamp, callStamp, StringComparison.Ordinal))
+                    matches.Add((key, ask));
+            }
+            if (matches.Count != 1) return [];
+            var (matchKey, matchAsk) = matches[0];
+            var updated = matchAsk with { Status = status, ResolvedAt = now };
+            _entries[matchKey] = updated;
+            _settledOrder.Enqueue(matchKey);
+            PruneSettledLocked();
+            return [updated];
+        }
     }
 
     public List<AgentPendingAsk> CloseSession(string sessionKey, AgentAskStatus status, DateTimeOffset now)
