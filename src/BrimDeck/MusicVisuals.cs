@@ -508,7 +508,7 @@ internal sealed class MusicMarquee : FrameworkElement
     {
         Loaded += (_, _) => UpdateAnimation();
         Unloaded += (_, _) => { _hovered = false; ResetAnimation(); KaraokeOffLayer(); _karaokeBmp = null; _baseBmp = null; _karaokeMask = null; _karaokePaintedX = double.NaN; };
-        IsVisibleChanged += (_, _) => { if (!IsVisible) KaraokeOffLayer(); UpdateAnimation(); };
+        IsVisibleChanged += (_, _) => { if (!IsVisible) { KaraokeOffLayer(); _linePicture?.Off(); } UpdateAnimation(); };
         MouseEnter += (_, _) => { _hovered = true; UpdateAnimation(); };
         MouseLeave += (_, _) => { _hovered = false; UpdateAnimation(); };
     }
@@ -633,7 +633,7 @@ internal sealed class MusicMarquee : FrameworkElement
     private UIElement Painter => _glyphs ?? (UIElement)this;
     private sealed class Glyphs(MusicMarquee owner) : RasterTextElement
     {
-        protected override void OnRender(DrawingContext dc) => owner.Draw(dc, RenderSize);
+        protected override void OnRender(DrawingContext dc) => owner.Render(dc, RenderSize);
     }
     protected override int VisualChildrenCount => _glyphs is null ? 0 : 1;
     protected override Visual GetVisualChild(int index) => _glyphs ?? throw new ArgumentOutOfRangeException(nameof(index));
@@ -956,7 +956,10 @@ internal sealed class MusicMarquee : FrameworkElement
             PaintKaraokeBand(mask, x, full: false, frame: true);
             return;
         }
-        if (_sweepShift.X != x) _sweepShift.X = x;
+        if (_sweepShift.X == x) return;
+        _sweepShift.X = x;
+        // On the layer the line is drawn again there; a line WPF draws goes to the layer once it may.
+        if (PanelLayer && !_layerPaused && _lineDrawing is not null) LinePicture.Show();
     }
 
     // frame: a frame of the sweep, not a draw of this element (which asks the layer itself).
@@ -1382,7 +1385,36 @@ internal sealed class MusicMarquee : FrameworkElement
         Place(cycle, cycle.Wrap(At(now)));
         return true;
     }
-    protected override void OnRender(DrawingContext dc) { if (_glyphs is null) Draw(dc, RenderSize); }
+    protected override void OnRender(DrawingContext dc) { if (_glyphs is null) Render(dc, RenderSize); }
+    // The open page's current line (PanelLayer): while the panel stands still the line's picture is drawn by the window's layer
+    // (LayerPicture), and each frame of the sweep draws there what Draw recorded, with the sweep's brush where it now stands;
+    // the window composes no frame for it. The line is recorded each time it is drawn (a new row, a change of size or color),
+    // as Draw does more than draw: it lays the sweep's brushes on the text.
+    public bool PanelLayer { get; init; }
+    private LayerPicture? _linePicture;
+    private bool _layerPaused;
+    // The line moves with no layout (a line change slides and fades it): WPF draws it until it rests again.
+    internal bool LayerPaused
+    {
+        get => _layerPaused;
+        set
+        {
+            if (_layerPaused == value) return;
+            _layerPaused = value;
+            if (value) _linePicture?.Off();
+            else if (PanelLayer && _lineDrawing is not null) LinePicture.Show();
+        }
+    }
+    private DrawingGroup? _lineDrawing;
+    private LayerPicture LinePicture => _linePicture ??= new LayerPicture(Painter, dc => { if (_lineDrawing is { } drawing) dc.DrawDrawing(drawing); });
+    private void Render(DrawingContext dc, Size size)
+    {
+        if (!PanelLayer) { Draw(dc, size); return; }
+        _lineDrawing ??= new DrawingGroup();
+        using (var recorded = _lineDrawing.Open()) Draw(recorded, size);
+        if (!_layerPaused && LinePicture.Show(render: true) && LinePicture.HidesHost) dc.DrawRectangle(Brushes.Transparent, null, new Rect(size));
+        else dc.DrawDrawing(_lineDrawing);
+    }
     // The size comes from the element that draws: the child renders during this element's arrange, before its own size is set.
     private void Draw(DrawingContext dc, Size size)
     {

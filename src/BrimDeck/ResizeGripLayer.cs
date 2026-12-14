@@ -16,7 +16,7 @@ namespace BrimDeck;
 // out (Motion), and nothing is drawn while the pointer is away.
 // In move mode (MainWindow.Move.cs) the whole collapsed surface takes the pointer instead: its outline lights in the accent color
 // and a move icon covers its content (MoveLook).
-internal sealed class ResizeGripLayer : RasterTextElement
+internal sealed class ResizeGripLayer : RasterTextElement, IRowLayerOver
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
@@ -97,6 +97,7 @@ internal sealed class ResizeGripLayer : RasterTextElement
         bool moving = _near.Set(value, Motion.Enabled);
         moving |= _nearTop.Set(top, Motion.Enabled);
         if (moving) Motion.Start(this, Step); else InvalidateVisual();
+        HintsChanged();
     }
 
     // The edge or edges under the pointer, or being dragged, and the size to show while dragging.
@@ -110,6 +111,34 @@ internal sealed class ResizeGripLayer : RasterTextElement
         bool changed = edges != _lit || dragging != _dragging || label != _label;
         _lit = edges; _dragging = dragging; if (label.Length > 0) _label = label;
         if (moving) Motion.Start(this, Step); else if (changed) InvalidateVisual();
+        HintsChanged();
+    }
+
+    // Whether a handle, a glow or the size shows, or is about to: they lie over the panel's edges, where the row's layer
+    // (RowLayer) may not draw over them. Coming up they need no layout, so the layer is told.
+    private bool _hinting;
+    private bool Hinting(double now)
+    {
+        static bool On(in Eased eased, double now) => eased.Target > .01 || eased.At(now) > .01;
+        return On(_near, now) || On(_nearTop, now) || On(_top, now) || On(_left, now) || On(_right, now) || On(_bottom, now) || On(_badge, now);
+    }
+    private void HintsChanged()
+    {
+        bool hinting = _form == Form.Panel && Hinting(Eased.Now);
+        if (hinting == _hinting) return;
+        _hinting = hinting;
+        if (hinting && Window.GetWindow(this) is MainWindow window) RowLayer.Check(window);
+    }
+
+    // What this layer draws over box (in its own coordinates): in move mode the surface's veil and outline; over the open panel
+    // the hints along its edges while they show. The clear strips that only take the pointer change no pixel.
+    public bool Covers(Rect box)
+    {
+        if (_form == Form.Move) return true;
+        if (_form != Form.Panel || !Hinting(Eased.Now)) return false;
+        foreach (var strip in ResizeGrips.PanelStrips(_rect, _header)) if (Box(strip).IntersectsWith(box)) return true;
+        // The size shown while dragging, at the lower right.
+        return _badge.Target > .01 && new Rect(_rect.Right - 200, _rect.Bottom - 50, 200, 50).IntersectsWith(box);
     }
 
     private bool Step(double now)

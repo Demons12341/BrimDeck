@@ -15,7 +15,8 @@ internal sealed class TextPlacement
     [ThreadStatic] private static Watch? _watch;
 #if MEM_BENCH
     internal static long Passes;
-    internal static string TakePasses() { string text = $"passes {Passes}"; Passes = 0; return text; }
+    internal static readonly Dictionary<string, int> Asked = [];
+    internal static string TakePasses() { string text = $"passes {Passes} asked " + string.Join("; ", Asked.OrderByDescending(p => p.Value).Take(6).Select(p => $"{p.Key} x{p.Value}")); Passes = 0; Asked.Clear(); return text; }
 #endif
 
     private sealed class Watch
@@ -126,8 +127,17 @@ internal sealed class TextPlacement
             scale = VisualTreeHelper.GetDpi(root);
             if (scales != null) scales[root] = scale;
         }
-        if (last != PixelGrid.FromRoot(_element, root, scale, last.X, translated, location))
-            _element.InvalidateVisual();
+        // Asked once for a grid, as Check does: an element that draws without taking the grid (a collapsed lyric whose sweep the
+        // row's layer draws shows a picture made before) was asked again after every pass, and each asking started one more
+        // pass, with the UI thread wholly busy for seconds after the panel closed (2026-12-14).
+        var now = PixelGrid.FromRoot(_element, root, scale, last.X, translated, location);
+        if (last == now || _asked == now) return;
+        _asked = now;
+#if MEM_BENCH
+        string key = _element.GetType().Name + $" {last.PhaseX:0.###},{last.PhaseY:0.###}->{now.PhaseX:0.###},{now.PhaseY:0.###}";
+        Asked[key] = Asked.GetValueOrDefault(key) + 1;
+#endif
+        _element.InvalidateVisual();
     }
 
     private void DropAfter(int index)
