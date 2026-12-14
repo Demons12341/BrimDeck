@@ -18,7 +18,12 @@ public partial class MainWindow
     {
         var previous = _liveWeather;
         UpdateWeatherDemand();
-        if (previous != _liveWeather && IsVisible && !_expanded) RenderCompact();
+        if (previous != _liveWeather)
+        {
+            // Expanded, the row is not built again; the badge is drawn when the panel collapses (CompactWeatherChanged).
+            if (_expanded) _compactWeatherDirty = true;
+            else if (IsVisible) RenderCompact();
+        }
         if (_weatherView is { } view && !ReferenceEquals(view, source) && IsVisible) view.ReloadSettings();
     }
 
