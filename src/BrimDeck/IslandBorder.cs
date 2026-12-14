@@ -217,7 +217,13 @@ public sealed class IslandBorder : Border
     public bool SettledClip
     {
         get => _settledClip;
-        set { if (_settledClip == value) return; _settledClip = value; InvalidateArrange(); InvalidateVisual(); }
+        set
+        {
+            if (_settledClip == value) return;
+            _settledClip = value; InvalidateArrange(); InvalidateVisual();
+            // The island is about to move: what the row's layer draws goes back to WPF first (RowLayer).
+            if (!value && Window.GetWindow(this) is MainWindow window) RowLayer.Check(window);
+        }
     }
     // The rim's inner half as a filled ring, for the outline it was made from; made only at rest, so never on an animation's frames.
     private Geometry? _ring, _ringOutline;

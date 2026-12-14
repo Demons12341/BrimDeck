@@ -221,7 +221,24 @@ internal sealed class ResizeGripLayer : RasterTextElement
     private static double Round(Rect bar) => Math.Min(bar.Width, bar.Height) / 2;
 
     // A bar with a soft glow: wider, fainter copies behind it.
+    // WPF draws what follows a PushOpacity into a picture of its own as large as everything that could be drawn there: the clip
+    // in force, cut to the part of the window drawn again. That is the whole panel on every frame of a resize, for each of the
+    // dozens of groups the handles, the edge lines and the chip are made of: four fifths of the render thread's time during a
+    // drag, which held it to some twenty frames a second (2026-12-11). A rectangle clip pushed first, around what the group
+    // draws, keeps each picture to the group's size; the pixels are the same.
+    private static void Bound(DrawingContext drawing, Rect around, double margin)
+    {
+        around.Inflate(margin, margin);
+        drawing.PushClip(Frozen(new RectangleGeometry(around)));
+    }
+
     private void Bar(DrawingContext drawing, Rect bar, double opacity, double lit)
+    {
+        // The widest halo reaches 4.8 past the bar.
+        Bound(drawing, bar, 8);
+        try { BarWithin(drawing, bar, opacity, lit); } finally { drawing.Pop(); }
+    }
+    private void BarWithin(DrawingContext drawing, Rect bar, double opacity, double lit)
     {
         drawing.PushOpacity(opacity);
         if (lit > .01)
@@ -288,6 +305,8 @@ internal sealed class ResizeGripLayer : RasterTextElement
         double length = vertical ? to.Y - from.Y : to.X - from.X;
         if (length < 8) return;
         var brush = Fade(Accent, vertical);
+        // The lines lie from 2.5 inside the edge to 4 outside it.
+        Bound(drawing, new Rect(from, to), 8);
         drawing.PushOpacity(lit);
         // Inside the edge a crisp line; outside, fainter lines further out.
         for (int i = 0; i <= 4; i++)
@@ -298,6 +317,7 @@ internal sealed class ResizeGripLayer : RasterTextElement
             drawing.DrawRectangle(brush, null, line);
             drawing.Pop();
         }
+        drawing.Pop();
         drawing.Pop();
     }
 
@@ -317,8 +337,10 @@ internal sealed class ResizeGripLayer : RasterTextElement
         geometry.Freeze();
         var pen = new Pen(UI.Brush(Accent), 2.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
         pen.Freeze();
+        Bound(drawing, new Rect(start, end), 6);
         drawing.PushOpacity(lit);
         drawing.DrawGeometry(null, pen, geometry);
+        drawing.Pop();
         drawing.Pop();
     }
 
@@ -341,10 +363,11 @@ internal sealed class ResizeGripLayer : RasterTextElement
         var box = new Rect(centre.X - width / 2, centre.Y - height / 2, width, height);
         drawing.PushTransform(new MatrixTransform(upright.M11, upright.M12, upright.M21, upright.M22,
             centre.X - (centre.X * upright.M11 + centre.Y * upright.M21), centre.Y - (centre.X * upright.M12 + centre.Y * upright.M22)));
+        Bound(drawing, box, 4);
         drawing.PushOpacity(opacity);
         drawing.DrawRoundedRectangle(UI.Brush(Look.Glass("tooltip")), new Pen(UI.Brush(Look.Hex("tooltipBorder")), 1), box, height / 2, height / 2);
         GlyphPaint.Draw(drawing, text, new Point(box.X + 8, box.Y + (height - text.Height) / 2), this, paintedBackground: true);
-        drawing.Pop(); drawing.Pop();
+        drawing.Pop(); drawing.Pop(); drawing.Pop();
     }
 
     private static T Frozen<T>(T freezable) where T : Freezable { freezable.Freeze(); return freezable; }

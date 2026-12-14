@@ -1748,6 +1748,38 @@ public partial class MainWindow
             AutomationProperties.SetName(_musicDuration, Loc.T("总时长 ", "Duration ") + _musicDuration.Text);
         }
     }
+    // The seek bar takes the position, four times a second. While the bars or the lyric's sweep move on every frame, it takes it
+    // in a frame of its own, right after the one under way: WPF hands a layered window one changed rectangle per frame, and when
+    // the changes of a frame lie far apart (the bar along the page's bottom, the lyric and the bars at its top right; more than
+    // 50000 pixels between them, which they are at any scale above 100 percent) that rectangle is the whole window, as wide as
+    // the monitor. Four such frames a second cost the render thread more than the other fifty-six together (2026-12-11).
+    private bool _seekMovePending;
+    // When a frame last moved the page's bars or its lyric's sweep, and when the seek bar last took the position (Environment.TickCount64).
+    private long _pageFrameTick, _seekSetTick;
+    private double _seekMoveTo;
+    private void MoveSeek(double value)
+    {
+        // Only while the page's own frames run and the bar was brought up to date a moment ago: a panel that has just opened shows
+        // the position in its first frame.
+        long tick = Environment.TickCount64;
+        if (tick - _pageFrameTick > 100 || tick - _seekSetTick > 1000) { SetSeek(value); return; }
+        _seekMoveTo = value;
+        if (_seekMovePending) return;
+        _seekMovePending = true;
+        // Below Render: the frame the bars and the sweep have just changed is sent first.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            _seekMovePending = false;
+            if (_expanded && IsMusicPage && !_seeking && _musicSeek is not null) SetSeek(_seekMoveTo);
+        });
+    }
+    private void SetSeek(double value)
+    {
+        if (_musicSeek is null) return;
+        _seekSetTick = Environment.TickCount64;
+        _updatingSeek = true; _musicSeek.Value = value; _updatingSeek = false;
+        UpdateSeekLabels(_musicSeek.Value);
+    }
     private void UpdateMusicPosition()
     {
         if (_mediaTrack is not { } track || track.State == MediaState.Stopped) { MusicIndicator.Visibility = Visibility.Collapsed; return; }
@@ -1755,7 +1787,10 @@ public partial class MainWindow
         var position = _seekPreview.Position(track, now);
         // The expanded page's controls stay in the tree while collapsed; they are brought up to date when the panel opens.
         bool page = _expanded && IsMusicPage;
-        if (page && !_seeking && _musicSeek is not null) { _updatingSeek = true; _musicSeek.Value = track.Duration > TimeSpan.Zero ? position.TotalSeconds / track.Duration.TotalSeconds : 0; _updatingSeek = false; UpdateSeekLabels(_musicSeek.Value); }
+#if MEM_BENCH
+        if ((MemBench.Hold & 8) == 0)
+#endif
+        if (page && !_seeking && _musicSeek is not null) MoveSeek(track.Duration > TimeSpan.Zero ? position.TotalSeconds / track.Duration.TotalSeconds : 0);
         // How far the current line is sung (Karaoke): the lyric area lights each character up as it is sung, sweeping through
         // them, in the open page's line and in the collapsed row's middle text.
         // While the pointer rests on the progress bar, the lyrics show the line at its time rather than the one playing: a look
@@ -1776,10 +1811,16 @@ public partial class MainWindow
                 : CurrentLyricWindow(track, position, _lyricBefore.Count, _lyricAfter.Count);
             currentLine = window.Current;
             // A look under the pointer rests at its own time: the sweep does not run on from there as a playing line's does.
+#if MEM_BENCH
+            if ((MemBench.Hold & 16) == 0)
+#endif
             UpdateTimedLyrics(window.Current, window.Before, window.After, words, preview is null ? Animated(sweep) : sweep with { Rate = 0 });
         }
         else currentLine = CurrentLyrics(track).Current;
         // While a track change's title shows in the lyric's place (_trackInPart), the line waits; the row is built again when it ends.
+#if MEM_BENCH
+        if ((MemBench.Hold & 32) != 0 && _expanded) return;
+#endif
         if (CompactLyrics && !_trackInPart && !PausedHides(PausedMusicHide.Text) && _compactLyric != currentLine)
         {
             _compactLyric = currentLine;
@@ -1798,7 +1839,7 @@ public partial class MainWindow
                 else if (_compactFollowSpec.Ready)
                 {
                     var f = _compactFollowSpec;
-                    double textWidth = CompactTextWidth(compactText, _compactMarquee.FontSize);
+                    double textWidth = LyricRoomWidth(compactText, _compactMarquee.FontSize);
                     double newSlot = f.HasQuotaStrip && textWidth > 0
                         ? CompactMusicLayout.MeasuredTextSlot(textWidth)
                         : CompactMusicLayout.FollowSlot(textWidth, f.Scale);
@@ -1881,6 +1922,10 @@ public partial class MainWindow
         // handed to the line still on show lit that line again from its first character until the update came.
         if (!ReferenceEquals(words, _karaokeWords)) { UpdateMusicPosition(); return words is not null; }
         if (words is null) return false;
+#if MEM_BENCH
+        if (page && (MemBench.Hold & 2) != 0) return true;
+#endif
+        if (page) _pageFrameTick = Environment.TickCount64;
         target.Karaoke(words, sweep);
         // Stop once the sweep rests at the end of a word/line (Rate == 0 and eased target reached).
         return sweep.Rate > 0 || !target.SweepSettled;
@@ -1903,6 +1948,27 @@ public partial class MainWindow
     // The drawn width of a collapsed line, in the face and size MusicMarquee draws it with.
     private double CompactTextWidth(string text, double size) => text.Length == 0 ? 0
         : CompactText.Width(text, Fonts.Face(UiFontRole.Panel, FontWeights.Normal), size, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+    // The width the lyric's room is made for: the line's own, or, for a line that a longer one replaces within BriefLine
+    // seconds, the room the surface already has, up to what that next line needs. The surface followed every line, so a short
+    // line between two longer ones (or the note shown for a pause) drew it in and, a moment later, out again; now it stays
+    // for that moment and goes straight to the width of the line after. Decided once, when the line comes on show.
+    private const double BriefLine = 3;
+    private (string Text, double Size) _lyricRoomFor;
+    private double _lyricRoom;
+    private double LyricRoomWidth(string text, double size)
+    {
+        double own = CompactTextWidth(text, size);
+        if (_lyricRoomFor == (text, size)) return Math.Max(own, _lyricRoom);
+        double room = own;
+        if (own < _lyricRoom && _lyricRoomFor.Size == size && CompactLyrics && !_trackInPart && text.Length > 0 && text == _compactLyric
+            && _mediaTrack is { State: MediaState.Playing } track && _lyrics.Following(track, DateTimeOffset.UtcNow, _lyricHold) is { } next && next.In <= BriefLine)
+        {
+            double coming = CompactTextWidth(next.Text, size);
+            if (coming > own) room = Math.Min(_lyricRoom, coming);
+        }
+        _lyricRoomFor = (text, size); _lyricRoom = room;
+        return room;
+    }
     // The most content the middle text may widen the surface to: the widest the style may be on this monitor (the screen, or the
     // work area for the capsule, as when its width is set by hand), less the surface's insets.
     private double FollowContentLimit(CollapsedShape shape)
@@ -2078,7 +2144,7 @@ public partial class MainWindow
         _compactFollowSpec = default;
         if (steadyText && TextFollowsLength)
         {
-            double textWidth = CompactTextWidth(text, layout.TextFont);
+            double textWidth = LyricRoomWidth(text, layout.TextFont);
             textSlot = steadyQuotaStrip is not null && textWidth > 0
                 ? CompactMusicLayout.MeasuredTextSlot(textWidth)
                 : CompactMusicLayout.FollowSlot(textWidth, scale);
@@ -2463,9 +2529,15 @@ public partial class MainWindow
         var shown = _expanded ? IsMusicPage ? _musicEqualizer : null : _compactEqualizer;
         var bandLevels = shown is null ? default : _flowLevels.AsSpan(0, Math.Clamp(shown.Bars, 1, _flowLevels.Length));
         bool flowing = levels && shown is not null && _media?.FlowLevels(bandLevels, Settings.EqualizerMode) == true;
-        if (_expanded && IsMusicPage) { if (flowing) _musicEqualizer?.Show(bandLevels, playing); else _musicEqualizer?.Tick(peak, playing, seconds); }
+#if MEM_BENCH
+        if ((MemBench.Hold & 1) == 0)
+#endif
+        if (_expanded && IsMusicPage) { if (_musicFrames && playing) _pageFrameTick = Environment.TickCount64; if (flowing) _musicEqualizer?.Show(bandLevels, playing); else _musicEqualizer?.Tick(peak, playing, seconds); }
         if (!_expanded) { if (flowing) _compactEqualizer?.Show(bandLevels, compactPlaying); else _compactEqualizer?.Tick(peak, compactPlaying, seconds); }
         if (systemVisible && !MusicAudioActive && _media?.AudioIdle == true && _compactEqualizer is { IsAtRest: true }) { StopMusicTicks(); return; }
+#if MEM_BENCH
+        if (_expanded && (MemBench.Hold & 4) != 0) return;
+#endif
         if ((now - _positionTick).TotalMilliseconds >= 250) { _positionTick = now; UpdateMusicPosition(); }
     }
     private void DisposeMusic()

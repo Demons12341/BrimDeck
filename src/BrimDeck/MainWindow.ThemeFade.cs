@@ -44,6 +44,7 @@ public partial class MainWindow
         if (Island.SurfaceOpacity < 1 || Settings.SeeThrough) return;
         if (!IsVisible || !Animates || _preview || Island.ActualWidth < 1 || Island.ActualHeight < 1 || PresentationSource.FromVisual(Island) is null) return;
         if (Island.Child is not Panel content) return;
+        RowLayerBack(Math.Max(ThemeFadeMs, DaylightFadeMs));
         double width = Island.ActualWidth, height = Island.ActualHeight;
         // The material: a copy of the island's own shape, dressed as it is now, without its content.
         var material = new IslandBorder

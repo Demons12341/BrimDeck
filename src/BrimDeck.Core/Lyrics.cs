@@ -54,6 +54,21 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
         string text = string.IsNullOrWhiteSpace(Lines[index].Text) ? "♪" : Lines[index].Text;
         return (index > 0 ? Lines[index - 1].Text : "", text, index + 1 < Lines.Count ? Lines[index + 1].Text : "");
     }
+    // The line that follows the one on show, and in how many seconds it starts: a surface that follows its line's length does
+    // not narrow for a line that a longer one replaces a moment later (MainWindow.LyricRoomWidth). None where the lines are
+    // not timed against the position, and after the last line.
+    public (string Text, double In)? Following(MediaTrack track, DateTimeOffset now, LyricHold? hold = null)
+    {
+        if (!CanSynchronize(track) || QqPreview && track.IsQqMusic) return null;
+        return Following(track.Position(now).TotalSeconds + (track.IsAppleMusic ? AppleLead : 0), hold);
+    }
+    public (string Text, double In)? Following(double seconds, LyricHold? hold = null)
+    {
+        if (Lines.Count == 0 || !Synced) return null;
+        int next = FindIndex(seconds, hold) + 1;
+        if (next >= Lines.Count) return null;
+        return (string.IsNullOrWhiteSpace(Lines[next].Text) ? "♪" : Lines[next].Text, Math.Max(0, Lines[next].Seconds - seconds));
+    }
     private static (string Previous, string Current, string Next) Nearest(LyricWindow window)
         => (window.Before.Count > 0 ? window.Before[^1] : "", window.Current, window.After.Count > 0 ? window.After[0] : "");
     // The current line with up to before lines above it and after lines below it, in the order they are sung.

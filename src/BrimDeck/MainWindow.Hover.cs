@@ -310,7 +310,7 @@ public partial class MainWindow
         }
         _hoverFrameAt.Clear(); _hoverFrameAt.AddRange(frames);
         if (_hoverFrameShown) return;
-        _hoverFrameShown = true;
+        _hoverFrameShown = true; RowLayer.Check(this);
         _hoverFrames.Visibility = Visibility.Visible;
         if (Animates) _hoverFrames.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(HoverFrameFade)) { EasingFunction = HoverEaseOut }, HandoffBehavior.SnapshotAndReplace);
         else SetImmediate(_hoverFrames, OpacityProperty, 1d);

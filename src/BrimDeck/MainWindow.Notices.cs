@@ -295,7 +295,7 @@ public partial class MainWindow
     {
         bool wasCovered = _islandCovered;
         _islandCovered = covered;
-        if (covered) CancelCompactFade(restoreContent: false);
+        if (covered) { CancelCompactFade(restoreContent: false); RowLayer.Check(this); }
         HoverZone.Visibility = covered ? Visibility.Hidden : Visibility.Visible;
         // A notice over the island offers no resize handles: they would resize the island underneath it (UpdateGrips).
         if (wasCovered != covered) UpdateGrips();
@@ -467,6 +467,8 @@ public partial class MainWindow
         bool needWashAdjust = wash is not null && washTarget > 0 && Math.Abs(prevWash - washTarget) > 0.005;
         try
         {
+            // The picture is of the row as WPF draws it: what the row's layer draws (RowLayer) goes back to WPF first.
+            RowLayerBack(400);
             if (hideFade) fadeImg!.Visibility = Visibility.Collapsed;
             if (needCompactRestore) SetImmediate(Compact, OpacityProperty, 1d);
             if (needWashAdjust) Soft.Glide(wash!, OpacityProperty, washTarget, false);
@@ -506,6 +508,7 @@ public partial class MainWindow
         CancelCompactFade(restoreContent: false);
         _compactFaded = true;
         SetImmediate(Compact, OpacityProperty, 0d);
+        RowLayer.Check(this);
         if (_musicWash is { } wash) Soft.Glide(wash, OpacityProperty, 0, false);
     }
 
@@ -515,6 +518,7 @@ public partial class MainWindow
     {
         if (_expanded || _poweringOff || BootHoldsPointer || !Soft.Enabled || Compact.Visibility != Visibility.Visible || Collapsed.Style == CompactStyle.Line) { done(); return; }
         _compactFaded = true;
+        RowLayer.Check(this);
         int ms = Math.Max(1, durationMs);
         if (_compactSnapshotFading && _compactFadeImage is { Visibility: Visibility.Visible, Source: not null } existing)
         {
