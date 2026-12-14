@@ -88,8 +88,10 @@ public partial class MainWindow
         {
             timer.Stop();
             if (ReferenceEquals(_prepareNoticeTimer, timer)) _prepareNoticeTimer = null;
-            if (_noticesSubscribed && _noticeWindow is null && !_expanded && !_booting && !_bootWaiting && CanShowNotices && Settings.NoticesPage && _app.MemoryPlan.WarmAtStart)
-                (_noticeWindow = new IslandNotice(this, _app)).Prepare();
+            if (!_noticesSubscribed || _expanded || _booting || _bootWaiting || !CanShowNotices || !Settings.NoticesPage || !_app.MemoryPlan.WarmAtStart) return;
+            if (_noticeWindow is null) (_noticeWindow = new IslandNotice(this, _app)).Prepare();
+            if (_lead is null && _noticeFilter is null && !NoticeCovering)
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, PrepareNoticeControls);
         };
         timer.Start();
     }
@@ -561,11 +563,13 @@ public partial class MainWindow
         try
         {
             if (_expanded) { SelectPage(DeckPage.Notices); if (focus is not null) RenderNotices(fresh: true); return; }
-            SelectPage(DeckPage.Notices, remember: false);
+            // Keep the layout and any rows prepared on approach. ShowNoticesOnOpening
+            // still checks the new focus, even when the page hasn't changed.
+            if (_page != DeckPage.Notices) SelectPage(DeckPage.Notices, remember: false);
             // Opening marks the list seen before it draws the page (SetExpanded): marked here afterwards, the page was built a second
             // time in the middle of the opening.
             _keepPageOnOpen = true;
-            try { OpenFromHotkey(byKey: byKey); } finally { _keepPageOnOpen = false; }
+            try { OpenPanel(byKey); } finally { _keepPageOnOpen = false; }
         }
         finally { _openingFocus = null; }
     }

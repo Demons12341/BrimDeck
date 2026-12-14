@@ -35,12 +35,12 @@ public partial class MainWindow
     {
         if (_expanded) return;
         _hotkeyPage = page;
-        try { Open(byKey); } finally { _hotkeyPage = null; }
+        try { OpenPanel(byKey); } finally { _hotkeyPage = null; }
     }
 
     private DeckPage? _hotkeyPage;
 
-    private void Open(bool byKey)
+    private void OpenPanel(bool byKey)
     {
         // A collapsed preview of the settings ends as hovering would end it; a preview of the open panel is left alone.
         if (_preview) { if (_previewExpanded) return; _app.EndPreviewFromDeck(); }
@@ -49,7 +49,9 @@ public partial class MainWindow
         if (_app.UserHidden && !_hotkeyOpened) { _hotkeyOpened = true; ApplySettings(); }
         _hover.Stop(); _leave.Stop();
         _hotkeyPinned = true;
-        SetExpanded(true, keyboard: true);
+        // A notice needs the same hand-off until the pointer enters the panel. Only a key
+        // requests the shorter animation, taskbar mirror handling and keyboard focus.
+        SetExpanded(true, keyboard: byKey);
         if (!_expanded) { _hotkeyPinned = false; if (_hotkeyOpened) { _hotkeyOpened = false; ApplySettings(); } }
         else if (byKey && PanelTakesKeyboard) TakeKeyboard();
     }
