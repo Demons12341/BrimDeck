@@ -308,25 +308,41 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
     // Antigravity Desktop connects to WSL), otherwise asks WMI for the language servers' command lines. Its result is kept
     // for as long as that process lives and still listens on the same ports.
     private sealed record AntigravityProcess(int Id, DateTime Started, IReadOnlyList<LocalEndpoint> Endpoints, string? WslCmdlinePath = null, bool RequireWslListener = true);
+    private readonly record struct WslProcessFingerprint(int WslExeCount, int WslExeXor, int ListenerCount, int ListenerXor);
     private AntigravityProcess[] _antigravity = [];
+    private WslProcessFingerprint _antigravityWslFingerprint;
+    private readonly object _wslAntigravityGate = new();
+    private Task<List<AntigravityProcess>>? _wslAntigravityScan;
+    private Task<AntigravityProcess[]>? _wslAntigravityAliveCheck;
     public bool AntigravityUnreadable { get; private set; }
 
     public async Task<IReadOnlyList<LocalEndpoint>> FindAntigravityAsync(CancellationToken cancellation)
     {
         AntigravityUnreadable = false;
         var listeners = TcpListeners.Read();
-        var known = _antigravity.Where(p => IsCachedAntigravityAlive(p, listeners)).ToArray();
-        if (known.Length > 0 && known.Length == _antigravity.Length) return known.SelectMany(p => p.Endpoints).ToList();
-        // No language server, agy, or WSL relay/launcher running: nothing to look for (avoids waking stopped WSL distros).
+        // Lightweight Toolhelp snapshot to see which environments are active without touching WMI or WSL UNC shares.
         bool languageServer = false, agy = false, wsl = false;
         ProcessSnapshot.Any(name =>
         {
             if (IsLanguageServer(name)) languageServer = true;
             else if (IsAgy(name)) agy = true;
             else if (IsWslProcess(name)) wsl = true;
-            return languageServer && wsl;
+            return languageServer && agy && wsl;
         });
-        if (!languageServer && !agy && !wsl) { _antigravity = []; return []; }
+        var wslFingerprint = wsl ? ComputeWslFingerprint(listeners) : default;
+        var cached = _antigravity;
+        if (cached.Length > 0)
+        {
+            var known = await FilterAliveCachedAntigravityAsync(cached, listeners, cancellation);
+            bool allAlive = known.Length > 0 && known.Length == cached.Length;
+            bool hasWindowsCached = known.Any(p => p.WslCmdlinePath is null);
+            bool hasWslCached = known.Any(p => p.WslCmdlinePath is not null);
+            bool windowsNeedsScan = (languageServer || agy) && !hasWindowsCached;
+            bool wslNeedsScan = wsl && !hasWslCached && wslFingerprint != _antigravityWslFingerprint;
+            if (allAlive && !windowsNeedsScan && !wslNeedsScan)
+                return known.SelectMany(p => p.Endpoints).Distinct().ToList();
+        }
+        if (!languageServer && !agy && !wsl) { _antigravity = []; _antigravityWslFingerprint = default; return []; }
         var found = languageServer || agy ? FromServiceFiles(listeners) : [];
         // The command lines are asked for only for a language server: an agy hub always writes its service file, and a user who
         // runs the agy CLI in a terminal (no hub) would otherwise cost a WMI query on every refresh.
@@ -345,14 +361,21 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
                 if (endpoints.Count > 0) found.Add(new(pid, started, endpoints));
             }
         }
-        // Antigravity Desktop "Connect" to WSL runs language_server inside WSL via wsl.exe and exposes its ports on 127.0.0.1.
-        if (found.Count == 0 && wsl)
+        // Always merge WSL endpoints when WSL is active so a Windows hub returning empty quotas cannot shadow a live WSL hub.
+        bool wslScanned = !wsl;
+        if (wsl)
         {
-            var wslFound = await Task.Run(() => FindWslAntigravity(listeners), cancellation).WaitAsync(TimeSpan.FromSeconds(15), cancellation);
-            found.AddRange(wslFound);
+            try
+            {
+                var wslFound = await RunBoundedWslScanAsync(listeners, cancellation);
+                found.AddRange(wslFound);
+                wslScanned = true;
+            }
+            catch (TimeoutException) when (!cancellation.IsCancellationRequested && found.Count > 0) { }
         }
+        _antigravityWslFingerprint = wslScanned ? wslFingerprint : default;
         _antigravity = [.. found];
-        return found.SelectMany(p => p.Endpoints).ToList();
+        return found.SelectMany(p => p.Endpoints).Distinct().ToList();
     }
 
     // The Antigravity app runs language_server_*.exe. Antigravity IDE, a separate product (seen with 1.107.0), starts the agy CLI
@@ -361,6 +384,21 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
     private static bool IsAgy(ReadOnlySpan<char> file) => file.Equals("agy.exe", StringComparison.OrdinalIgnoreCase);
     private static bool IsWslProcess(ReadOnlySpan<char> file)
         => file.Equals("wsl.exe", StringComparison.OrdinalIgnoreCase) || file.Equals("wslrelay.exe", StringComparison.OrdinalIgnoreCase);
+
+    private static WslProcessFingerprint ComputeWslFingerprint(List<TcpListeners.Listener> listeners)
+    {
+        var wslPids = ProcessSnapshot.Ids("wsl.exe");
+        int pidXor = 0;
+        foreach (int pid in wslPids) pidXor ^= pid;
+        int listenerCount = 0, listenerXor = 0;
+        foreach (var l in listeners)
+        {
+            if (!IsWslListenerPid(l.ProcessId)) continue;
+            listenerCount++;
+            listenerXor ^= (l.Port * 397) ^ l.ProcessId;
+        }
+        return new(wslPids.Count, pidXor, listenerCount, listenerXor);
+    }
 
     private static bool IsWslListenerPid(int pid)
     {
@@ -371,17 +409,74 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
             || image.Equals("wslservice.exe", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsCachedAntigravityAlive(AntigravityProcess p, List<TcpListeners.Listener> listeners)
+    private static bool IsCachedWindowsAntigravityAlive(AntigravityProcess p, List<TcpListeners.Listener> listeners)
+        => Alive(p.Id, p.Started) && p.Endpoints.All(e => listeners.Any(l => l.ProcessId == p.Id && l.Port == e.Port));
+
+    private static bool IsCachedWslHostAlive(AntigravityProcess p, List<TcpListeners.Listener> listeners)
     {
-        if (p.WslCmdlinePath is { } procPath)
+        if (p.Id > 4 && !Alive(p.Id, p.Started)) return false;
+        return p.Endpoints.All(e => p.RequireWslListener
+            ? listeners.Any(l => l.Port == e.Port && IsWslListenerPid(l.ProcessId))
+            : !listeners.Any(l => l.Port == e.Port && !IsWslListenerPid(l.ProcessId)));
+    }
+
+    // Bounds cached WSL /proc/<pid>/cmdline reads under the same timeout/cancellation budget and reuses any in-flight check.
+    private async Task<AntigravityProcess[]> FilterAliveCachedAntigravityAsync(AntigravityProcess[] cached, List<TcpListeners.Listener> listeners, CancellationToken cancellation)
+    {
+        var alive = new List<AntigravityProcess>(cached.Length);
+        var wslCandidates = new List<AntigravityProcess>();
+        foreach (var p in cached)
         {
-            if (p.Id > 4 && !Alive(p.Id, p.Started)) return false;
-            if (!AntigravityUsage.IsLiveWslLanguageServer(procPath)) return false;
-            return p.Endpoints.All(e => p.RequireWslListener
-                ? listeners.Any(l => l.Port == e.Port && IsWslListenerPid(l.ProcessId))
-                : !listeners.Any(l => l.Port == e.Port && !IsWslListenerPid(l.ProcessId)));
+            if (p.WslCmdlinePath is null)
+            {
+                if (IsCachedWindowsAntigravityAlive(p, listeners)) alive.Add(p);
+            }
+            else if (IsCachedWslHostAlive(p, listeners))
+            {
+                wslCandidates.Add(p);
+            }
         }
-        return Alive(p.Id, p.Started) && p.Endpoints.All(e => listeners.Any(l => l.ProcessId == p.Id && l.Port == e.Port));
+        if (wslCandidates.Count == 0) return [.. alive];
+        Task<AntigravityProcess[]> checkTask;
+        lock (_wslAntigravityGate)
+        {
+            if (_wslAntigravityAliveCheck is { IsCompleted: false } running)
+            {
+                checkTask = running;
+            }
+            else
+            {
+                var snapshot = wslCandidates.ToArray();
+                checkTask = Task.Run(() => snapshot.Where(p => AntigravityUsage.IsLiveWslLanguageServer(p.WslCmdlinePath!)).ToArray(), CancellationToken.None);
+                _ = checkTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                _wslAntigravityAliveCheck = checkTask;
+            }
+        }
+        var liveWsl = await checkTask.WaitAsync(TimeSpan.FromSeconds(15), cancellation);
+        var liveSet = liveWsl.ToHashSet();
+        alive.AddRange(wslCandidates.Where(liveSet.Contains));
+        return [.. alive];
+    }
+
+    // Reuses an in-flight WSL discovery scan across refreshes so a stalled UNC read cannot pile up background threads.
+    private async Task<List<AntigravityProcess>> RunBoundedWslScanAsync(List<TcpListeners.Listener> listeners, CancellationToken cancellation)
+    {
+        Task<List<AntigravityProcess>> scanTask;
+        lock (_wslAntigravityGate)
+        {
+            if (_wslAntigravityScan is { IsCompleted: false } running)
+            {
+                scanTask = running;
+            }
+            else
+            {
+                var listenerCopy = listeners.ToList();
+                scanTask = Task.Run(() => FindWslAntigravityAsync(listenerCopy), CancellationToken.None);
+                _ = scanTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                _wslAntigravityScan = scanTask;
+            }
+        }
+        return await scanTask.WaitAsync(TimeSpan.FromSeconds(15), cancellation);
     }
 
     // A service file is used while its process is a language server or an agy hub listening on the ports it names; the files of
@@ -403,26 +498,16 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
     }
 
     // Discovers Antigravity language servers running inside already-active WSL distros without waking stopped distros.
-    private static List<AntigravityProcess> FindWslAntigravity(List<TcpListeners.Listener> listeners)
+    private static async Task<List<AntigravityProcess>> FindWslAntigravityAsync(List<TcpListeners.Listener> listeners)
     {
         var found = new List<AntigravityProcess>();
+        var running = await WslNoticeBridge.RunningDistributionsAsync(CancellationToken.None, anyWsl1: false).ConfigureAwait(false);
+        if (running.Count == 0) return found;
         var wslProcesses = FindWslProcesses();
         if (wslProcesses.Count == 0) return found;
         string? defaultDistro = WslLocations.DefaultDistribution();
-        var targets = new Dictionary<string, (int Pid, bool Direct)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (pid, command) in wslProcesses)
-        {
-            if (AntigravityUsage.ParseWslAntigravityDistro(command, defaultDistro) is { } direct)
-                targets[direct] = (pid, true);
-        }
-        if (targets.Count == 0 && listeners.Any(l => IsWslListenerPid(l.ProcessId)))
-        {
-            foreach (var (pid, command) in wslProcesses)
-            {
-                if (AntigravityUsage.ParseWslDistroArg(command, defaultDistro) is { } distro)
-                    targets.TryAdd(distro, (pid, false));
-            }
-        }
+        bool hasWslListeners = listeners.Any(l => IsWslListenerPid(l.ProcessId));
+        var targets = AntigravityUsage.ResolveWslTargets(wslProcesses, defaultDistro, running, hasWslListeners);
         foreach (var (distro, (wslPid, direct)) in targets)
         {
             foreach (var server in AntigravityUsage.ReadWslLanguageServers(@"\\wsl.localhost\" + distro))

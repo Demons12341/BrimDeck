@@ -143,7 +143,17 @@ public sealed partial class AntigravityUsage
         return ParseWslDistroArg(commandLine, defaultDistribution);
     }
 
+    private static readonly HashSet<string> WslManagementOptions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "-l", "--list", "--status", "-v", "--version", "--help",
+        "--shutdown", "-t", "--terminate", "--unregister",
+        "--export", "--import", "--import-in-place", "--install", "--update",
+        "-s", "--set-default", "--set-version", "--set-default-version",
+        "--mount", "--unmount"
+    };
+
     // Extracts -d / --distribution before the Linux command boundary (--, --exec, -e) on a wsl.exe command line.
+    // Returns null for WSL management invocations (e.g. --list, --status) so they never fall back to the default distro.
     public static string? ParseWslDistroArg(string? commandLine, string? defaultDistribution)
     {
         if (string.IsNullOrWhiteSpace(commandLine)) return null;
@@ -153,15 +163,16 @@ public sealed partial class AntigravityUsage
         {
             string arg = tokens[i];
             if (arg.Equals("--", StringComparison.Ordinal) || arg.Equals("--exec", StringComparison.OrdinalIgnoreCase) || arg.Equals("-e", StringComparison.OrdinalIgnoreCase)) break;
+            if (WslManagementOptions.Contains(arg)) return null;
             if (arg.Equals("-d", StringComparison.OrdinalIgnoreCase) || arg.Equals("--distribution", StringComparison.OrdinalIgnoreCase))
             {
                 if (i + 1 < tokens.Count) distro = tokens[++i];
-                break;
+                continue;
             }
             if (arg.StartsWith("--distribution=", StringComparison.OrdinalIgnoreCase))
             {
                 distro = arg["--distribution=".Length..];
-                break;
+                continue;
             }
         }
         string? resolved = string.IsNullOrWhiteSpace(distro) ? defaultDistribution : distro;
@@ -172,6 +183,32 @@ public sealed partial class AntigravityUsage
             || resolved.Contains("..", StringComparison.Ordinal) || resolved.Any(char.IsControl))
             return null;
         return resolved;
+    }
+
+    // Filters candidate WSL targets strictly against the currently running distributions before any UNC path is touched.
+    public static Dictionary<string, (int Pid, bool Direct)> ResolveWslTargets(
+        IEnumerable<(int Id, string Command)> wslProcesses,
+        string? defaultDistribution,
+        IReadOnlySet<string> runningDistributions,
+        bool hasWslListeners)
+    {
+        var targets = new Dictionary<string, (int Pid, bool Direct)>(StringComparer.OrdinalIgnoreCase);
+        if (runningDistributions.Count == 0) return targets;
+        var list = wslProcesses as IReadOnlyList<(int Id, string Command)> ?? wslProcesses.ToList();
+        foreach (var (pid, command) in list)
+        {
+            if (ParseWslAntigravityDistro(command, defaultDistribution) is { } direct && runningDistributions.Contains(direct))
+                targets[direct] = (pid, true);
+        }
+        if (targets.Count == 0 && hasWslListeners)
+        {
+            foreach (var (pid, command) in list)
+            {
+                if (ParseWslDistroArg(command, defaultDistribution) is { } distro && runningDistributions.Contains(distro))
+                    targets.TryAdd(distro, (pid, false));
+            }
+        }
+        return targets;
     }
 
     private static List<string> SplitCommandLineTokens(string commandLine)
