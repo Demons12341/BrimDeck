@@ -22,6 +22,7 @@ internal static class Tracks
         if (duration <= 0 || !double.IsFinite(value)) { SetImmediate(target, property, double.IsFinite(value) ? value : 0d); completed?.Invoke(); return; }
         var animation = Timed(new DoubleAnimation { To = value, EasingFunction = easing }, duration, track);
         if (completed is not null) animation.Completed += (_, _) => completed();
+        RowLayer.Hold(duration * track.End);
         target.BeginAnimation(property, animation, HandoffBehavior.SnapshotAndReplace);
     }
 

@@ -189,6 +189,7 @@ internal sealed class ProcessListView : RasterTextElement
     protected override void OnRender(DrawingContext drawing)
     {
         double w = ActualWidth, h = ActualHeight, ppd = MonitorDraw.PixelsPerDip(this), now = Eased.Now;
+        using var pixels = MonitorDraw.On(this, ppd);
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
         Header(drawing, w, ppd);
         var (rows, columns) = Grid;
@@ -222,8 +223,18 @@ internal sealed class ProcessListView : RasterTextElement
             // The sample (a record) stands for its figures; the sort decides which figure leads.
             var key = (sample, Shown, detailed, r.Width, r.Height, ProcessIcons.For(sample.Path) is null, ppd);
             var row = new Rect(0, 0, r.Width, r.Height);
-            drawing.PushTransform(MonitorDraw.Offset(r.X, r.Y));
-            drawing.DrawDrawing(cache.Get(key, context => Row(context, row, sample, detailed, ppd)));
+            // A row is put on whole device pixels, so its drawing (and its text's pixels) does not depend on where it is: a row
+            // moving to its new place keeps its drawing instead of having its text drawn again on every frame.
+            double ox = r.X, oy = r.Y;
+            PixelGrid? rowGrid = null;
+            if (MonitorDraw.CurrentGrid is { } g)
+            {
+                ox = (Math.Round(g.PhaseX + r.X * g.X) - g.PhaseX) / g.X; oy = (Math.Round(g.PhaseY + r.Y * g.Y) - g.PhaseY) / g.Y;
+                rowGrid = g with { PhaseX = 0, PhaseY = 0 };
+            }
+            drawing.PushTransform(MonitorDraw.Offset(ox, oy));
+            using (MonitorDraw.Within(rowGrid))
+                drawing.DrawDrawing(cache.Get(key, context => Row(context, row, sample, detailed, ppd)));
             drawing.Pop();
             if (pressed) drawing.Pop();
             if (alpha < .999) drawing.Pop();

@@ -142,8 +142,25 @@ internal static class MemBench
         });
     }
 
+    internal static int Hold;
+    private static int Sizes, Moves, Styles, Paints, Erases, Frames;
+    private static uint LastPosFlags;
+    private static string TakeMessages()
+    {
+        string text = $"size {Sizes} pos {Moves} framechanged {Frames} lastflags 0x{LastPosFlags:X} style {Styles} paint {Paints} erase {Erases}";
+        Sizes = Moves = Styles = Paints = Erases = Frames = 0;
+        return text;
+    }
     private static IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        switch (msg)
+        {
+            case 0x0005: Sizes++; break;
+            case 0x0047: Moves++; LastPosFlags = lParam == IntPtr.Zero ? 0 : (uint)Marshal.ReadInt32(lParam, IntPtr.Size * 2 + 16); if ((LastPosFlags & 0x0020) != 0) Frames++; break;
+            case 0x007D: Styles++; break;
+            case 0x000F: Paints++; break;
+            case 0x0014: Erases++; break;
+        }
         if (msg != _msg || _app is null) return IntPtr.Zero;
         handled = true;
         int cmd = (int)wParam;
@@ -178,6 +195,39 @@ internal static class MemBench
                     deck.OpenFromHotkey(page, byKey: false);
                 }
                 break;
+            case 11: // Open on page arg (or close, arg -1) and report the times between the frames of the move
+            {
+                var watch = Stopwatch.StartNew();
+                var gaps = new List<double>(); double last = 0; var lastTime = TimeSpan.Zero;
+                EventHandler frame = null!;
+                frame = (_, e) =>
+                {
+                    var time = ((System.Windows.Media.RenderingEventArgs)e).RenderingTime;
+                    if (time == lastTime) return;
+                    lastTime = time;
+                    double now = watch.Elapsed.TotalMilliseconds;
+                    gaps.Add(now - last); last = now;
+                    if (now < 700) return;
+                    System.Windows.Media.CompositionTarget.Rendering -= frame;
+                    gaps.RemoveAt(0); gaps.Sort();
+                    Log(new { ev = "move", arg, text = gaps.Count == 0 ? "no frames" : $"frames {gaps.Count} in {now:0} ms mean {gaps.Average():0.0} p50 {gaps[gaps.Count / 2]:0.0} p95 {gaps[(int)(gaps.Count * .95)]:0.0} max {gaps[^1]:0.0} over25 {gaps.Count(g => g > 25)} over40 {gaps.Count(g => g > 40)}" });
+                };
+                System.Windows.Media.CompositionTarget.Rendering += frame;
+                if (arg < 0) deck.SetExpanded(false, instant: false);
+                else deck.OpenFromHotkey((DeckPage)arg, byKey: false);
+                break;
+            }
+            case 10: // A drag of the open page's corner, for arg milliseconds
+                deck.BenchResize(arg, text => Log(new { ev = "resize", text }));
+                break;
+            case 9: // Hold parts of the open music page still: 1 the bars, 2 the lyric's sweep, 4 the position
+                Hold = arg;
+                Log(new { ev = "hold", arg });
+                break;
+            case 12: // Every piece of the layer back to WPF for arg milliseconds, so a picture of WPF's drawing can be set beside the layer's
+                RowLayer.Hold(arg);
+                Log(new { ev = "layerHold", arg, pieces = RowLayer.Count });
+                break;
             case 4: // Collapse
                 deck.SetExpanded(false, instant: false);
                 Log(new { ev = "collapse" });
@@ -203,7 +253,20 @@ internal static class MemBench
                     totalLayouts = Volatile.Read(ref TotalDirectLayouts),
                     directStats = DirectTextRenderer.BenchStats(),
                     browserStats = BrowserRaster.BenchStats(),
-                    compactStats = CompactRaster.BenchStats()
+                    compactStats = CompactRaster.BenchStats(),
+                    notices = IslandNotice.Presented,
+                    rowPieces = RowLayer.Count,
+                    rowCommits = RowLayer.Commits,
+                    rowHolds = RowLayer.Holds,
+                    msgs = TakeMessages(),
+                    textPasses = TextPlacement.TakePasses(),
+                    rowLate = RowLayer.LateLayouts,
+                    rowPaints = RowLayer.Paints,
+                    rowLayer = RowLayer.Enabled,
+                    rowKinds = RowLayer.Describe(),
+                    rowRefused = RowLayer.Refusals(),
+                    layerDrawn = LayerPicture.Stats() + "; " + RowLayer.LookupStats(),
+                    layerEvents = LayerPicture.TakeEvents()
                 });
                 break;
         }

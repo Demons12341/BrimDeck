@@ -87,7 +87,7 @@ public sealed class CompactShadowView : FrameworkElement
         if (!(dpi > 0) || !double.IsFinite(dpi)) dpi = 1;
         var slices = GetSlices(h, _corners, _shoulder, _blur, _depth, _color, _shadowOpacity, dpi);
         if (slices is null) return;
-        DrawSlices(dc, slices, x, y, w, h, _occludeInterior);
+        DrawSlices(dc, dc, slices, x, y, w, h, _occludeInterior);
     }
 
     internal ReboundSlices.Slice3? TryGetReboundSlice(double h, double dpi, out double depthDip, out bool occludeInterior)
@@ -107,18 +107,34 @@ public sealed class CompactShadowView : FrameworkElement
 
     internal static void ClearCache() => Cache.Clear();
 
+    // The stretched slices (the long run between the two ends) lie in a visual of their own that copies the nearest pixel.
+    // They are the same in every column and lie on the display's own rows, so the picture is the same as with WPF's two-way
+    // interpolation, which is the slowest way a picture is drawn in software: every frame in which the island changes its
+    // width draws the whole run again, and with a song of short lines that interpolation was a quarter of the render
+    // thread's work (2026-12-10). The ends keep the interpolation: they move by fractions of a pixel while the width changes.
+    private readonly DrawingVisual _run = new();
+    public CompactShadowView()
+    {
+        RenderOptions.SetBitmapScalingMode(_run, BitmapScalingMode.NearestNeighbor);
+        AddVisualChild(_run);
+    }
+    protected override int VisualChildrenCount => 1;
+    protected override Visual GetVisualChild(int index) => index == 0 ? _run : throw new ArgumentOutOfRangeException(nameof(index));
+
     protected override void OnRender(DrawingContext dc)
     {
+        using var run = _run.RenderOpen();
         double w = ActualWidth, h = ActualHeight;
         if (w <= 2 || h <= 2 || _shadowOpacity <= 0.001) return;
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         if (!(dpi > 0) || !double.IsFinite(dpi)) dpi = 1;
         var slices = GetSlices(h, _corners, _shoulder, _blur, _depth, _color, _shadowOpacity, dpi);
         if (slices is null) return;
-        DrawSlices(dc, slices, 0, 0, w, h, _occludeInterior);
+        DrawSlices(dc, run, slices, 0, 0, w, h, _occludeInterior);
     }
 
-    private static void DrawSlices(DrawingContext dc, Slices slices, double ox, double oy, double w, double h, bool occludeInterior)
+    // run: where the stretched middle slices go (the nearest-pixel visual for the island's own shadow; dc elsewhere).
+    private static void DrawSlices(DrawingContext dc, DrawingContext run, Slices slices, double ox, double oy, double w, double h, bool occludeInterior)
     {
         double y = oy - slices.PadDip + slices.DepthDip;
         double leftW = slices.LeftDip, rightW = slices.RightDip;
@@ -135,16 +151,16 @@ public sealed class CompactShadowView : FrameworkElement
             double drawT = midH > 0 ? topH : totalH * 0.5;
             double drawB = midH > 0 ? botH : totalH - drawT;
             dc.DrawImage(slices.TL!, new Rect(x0, y, drawL, drawT));
-            if (midW > 0) dc.DrawImage(slices.T!, new Rect(x0 + drawL, y, midW, drawT));
+            if (midW > 0) run.DrawImage(slices.T!, new Rect(x0 + drawL, y, midW, drawT));
             dc.DrawImage(slices.TR!, new Rect(x0 + drawL + midW, y, drawR, drawT));
             if (midH > 0)
             {
                 dc.DrawImage(slices.L!, new Rect(x0, y + drawT, drawL, midH));
-                if (midW > 0 && !occludeInterior) dc.DrawImage(slices.C!, new Rect(x0 + drawL, y + drawT, midW, midH));
+                if (midW > 0 && !occludeInterior) run.DrawImage(slices.C!, new Rect(x0 + drawL, y + drawT, midW, midH));
                 dc.DrawImage(slices.R!, new Rect(x0 + drawL + midW, y + drawT, drawR, midH));
             }
             dc.DrawImage(slices.BL!, new Rect(x0, y + drawT + midH, drawL, drawB));
-            if (midW > 0) dc.DrawImage(slices.B!, new Rect(x0 + drawL, y + drawT + midH, midW, drawB));
+            if (midW > 0) run.DrawImage(slices.B!, new Rect(x0 + drawL, y + drawT + midH, midW, drawB));
             dc.DrawImage(slices.BR!, new Rect(x0 + drawL + midW, y + drawT + midH, drawR, drawB));
             return;
         }
@@ -164,12 +180,12 @@ public sealed class CompactShadowView : FrameworkElement
         {
             if (occludeInterior && (slices.MidTop is not null || slices.MidBottom is not null))
             {
-                if (slices.MidTop is not null) dc.DrawImage(slices.MidTop, new Rect(midX, y, midSpan, slices.MidTopHDip));
-                if (slices.MidBottom is not null) dc.DrawImage(slices.MidBottom, new Rect(midX, y + slices.MidBottomYDip, midSpan, slices.MidBottomHDip));
+                if (slices.MidTop is not null) run.DrawImage(slices.MidTop, new Rect(midX, y, midSpan, slices.MidTopHDip));
+                if (slices.MidBottom is not null) run.DrawImage(slices.MidBottom, new Rect(midX, y + slices.MidBottomYDip, midSpan, slices.MidBottomHDip));
             }
             else
             {
-                dc.DrawImage(slices.Mid, new Rect(midX, y, midSpan, fixedH));
+                run.DrawImage(slices.Mid, new Rect(midX, y, midSpan, fixedH));
             }
         }
         dc.DrawImage(slices.Right, new Rect(midX + midSpan, y, rightW, fixedH));

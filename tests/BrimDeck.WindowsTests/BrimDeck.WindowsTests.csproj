@@ -61,6 +61,7 @@
     <Compile Include="..\..\src\BrimDeck\Native\DeviceBatteries.cs" Link="DeviceBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\DeviceUse.cs" Link="DeviceUse.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\EncoDeckBatteries.cs" Link="EncoDeckBatteries.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\PipeOwner.cs" Link="PipeOwner.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\PhoneLinkBatteries.cs" Link="PhoneLinkBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\AppIdentity.cs" Link="AppIdentity.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\ShellAppIcon.cs" Link="ShellAppIcon.cs" />

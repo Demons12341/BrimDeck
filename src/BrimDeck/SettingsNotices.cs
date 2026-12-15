@@ -65,20 +65,22 @@ public sealed partial class SettingsWindow
         WatchNotices(center);
     }
 
-    // The profile in use shows no notices: said at the top of the page whose levels decide how they look, with the page where the
-    // switch is.
+    // The profile in use shows no notices (neither switch, DeckSettings.NoticesOn): said at the top of the page whose levels decide
+    // how they look, with the page of the notices page's switch.
     private void NoticesPageOffRow()
     {
-        if (S.NoticesPage) return;
-        var note = TextLine(Loc.T("使用这份配置的屏幕不显示通知，可在“展开外观”中开启“显示通知”", "Screens using this profile show no notices; turn on \"Show notices\" under Expanded view"), 11.5, TextSecondary);
+        if (S.NoticesOn) return;
+        var note = TextLine(Loc.T("使用这份配置的屏幕不显示通知，可在“展开外观”中开启“显示通知”，或在“收起外观 › 显示内容”中开启“通知”",
+            "Screens using this profile show no notices; turn on \"Show notices\" under Expanded view, or \"Notices\" under Collapsed view › Content"), 11.5, TextSecondary);
         Group(Row(Loc.T("当前配置未开启通知", "Notices are off in this profile"), ActionButton(Loc.T("展开外观", "Expanded view"), () => ShowPage(2)), note));
     }
 
-    // No profile has the switch on, so no notices are received: said at the top of the apps page, with the page where the switch is.
+    // No profile shows notices, so none are received: said at the top of the apps page, with the page of the notices page's switch.
     private void NoticesOffRow()
     {
         if (S.NoticesEnabled) return;
-        var note = TextLine(Loc.T("可在“展开外观”中开启“显示通知”", "Turn on \"Show notices\" under Expanded view"), 11.5, TextSecondary);
+        var note = TextLine(Loc.T("可在“展开外观”中开启“显示通知”，或在“收起外观 › 显示内容”中开启“通知”",
+            "Turn on \"Show notices\" under Expanded view, or \"Notices\" under Collapsed view › Content"), 11.5, TextSecondary);
         Group(Row(Loc.T("通知未开启", "Notices are off"), ActionButton(Loc.T("展开外观", "Expanded view"), () => ShowPage(2)), note));
     }
 

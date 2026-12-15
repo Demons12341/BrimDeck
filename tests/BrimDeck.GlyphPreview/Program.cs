@@ -17,6 +17,10 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["emoji", var folder]) return EmojiBench.Run(folder);
+        if (args is ["emoji-threads"]) return EmojiBench.Threads();
+        if (args is ["emoji-png-threads", var rounds]) return EmojiBench.PngThreads(int.Parse(rounds));
+        if (args is ["emoji-mem", var how]) return EmojiBench.Memory(how);
         int failures = 0;
         foreach (var glyph in NoticeGlyphs.All)
             foreach (bool badge in new[] { false, true })

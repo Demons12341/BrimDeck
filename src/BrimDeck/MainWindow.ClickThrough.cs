@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using BrimDeck.Core;
@@ -50,6 +51,15 @@ public partial class MainWindow
         UpdatePointerTracking();
     }
 
+    // Pass-through turned on or off without laying the panel out again: a switch in the settings (DeckRefresh.ClickThrough),
+    // which does not rebuild the compact row, or a hold. LayoutExpansion hides the hover strip while pass-through is on, so a
+    // click near the edge falls to the window beneath; the strip is placed again here as LayoutExpansion places it.
+    internal void ClickThroughChanged()
+    {
+        ApplyClickThrough();
+        PlaceHoverStrip(_expanded, !_expanded && CollapsedNow().Style == CompactStyle.Line);
+    }
+
     // From TrackPointer: collapsed, the window lets clicks through while the pointer is outside the surface's pointer area. The
     // shadow around the surface is drawn in this layered window, and Windows lets clicks through only fully transparent pixels,
     // so the faint shadow below the capsule would otherwise take clicks meant for the window beneath.
@@ -80,7 +90,7 @@ public partial class MainWindow
             _pointerInside = false; _cursorInCompact = false;
             SetHoverEdge(ResizeEdges.None);
         }
-        ApplyClickThrough();
+        ClickThroughChanged();
     }
 
     private const int ExStyle = -20;

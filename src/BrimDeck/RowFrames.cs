@@ -76,17 +76,31 @@ internal static class RowFrames
     }
     private static int Divisor(int a, int b) { while (b != 0) (a, b) = (b, a % b); return a; }
 
+    // Whether a tick's steps are being taken: what they draw on the row's layer (RowLayer) is handed to Windows once, after the
+    // last of them.
+    public static bool Ticking { get; private set; }
+
     private static void Tick()
     {
         // The next whole tick: after a change of pace the clock moves to a time every step's period still falls on.
         long at = _at = (_at / _tick + 1) * _tick;
         double now = Eased.Now;
         if (_changed) { _pass = [.. Order]; _changed = false; }
-        foreach (var owner in _pass)
+        Ticking = true;
+        try
         {
-            if (!Steps.TryGetValue(owner, out var entry)) continue;
-            if (at % entry.Period != 0) continue;
-            if (!entry.Step(now) && Steps.TryGetValue(owner, out var still) && ReferenceEquals(still, entry)) Stop(owner);
+            foreach (var owner in _pass)
+            {
+                if (!Steps.TryGetValue(owner, out var entry)) continue;
+                if (at % entry.Period != 0) continue;
+                bool goes = entry.Step(now);
+                if (!goes && Steps.TryGetValue(owner, out var still) && ReferenceEquals(still, entry)) Stop(owner);
+            }
+        }
+        finally
+        {
+            Ticking = false;
+            RowLayer.CommitAll();
         }
         if (Order.Count == 0) _timer?.Stop();
     }

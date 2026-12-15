@@ -56,8 +56,9 @@ public partial class MainWindow
     internal string NoticeLane => _lead is null ? "main" : "display:" + (Display?.Id ?? "");
     // ui-2: nothing starts while the panel powers off; it draws back into the dot in sight (PowerOff ends a shown notice).
     internal bool CanShowNotices => IsVisible && !IsSuppressed && !_preview && !_poweringOff;
-    // Arriving notices show on this panel: the switch of the profile it shows ("显示通知" under 展开外观).
-    internal bool ShowsNewNotices => Settings.NoticesPage;
+    // Arriving notices show on this panel: either switch of the profile it shows, "显示通知" under 展开外观 or the collapsed
+    // notices' part (DeckSettings.NoticesOn).
+    internal bool ShowsNewNotices => Settings.NoticesOn;
     private bool NoticeCovering => _noticeWindow?.Covering == true;
 
     private void SubscribeNotices()
@@ -81,15 +82,17 @@ public partial class MainWindow
     // ones). It is built a few seconds after the panel has started, while nothing moves, with no window shown.
     private void PrepareNoticeWindow()
     {
-        if (!Settings.NoticesPage || !_app.MemoryPlan.WarmAtStart) return;
+        if (!Settings.NoticesOn || !_app.MemoryPlan.WarmAtStart) return;
         _prepareNoticeTimer?.Stop();
         var timer = _prepareNoticeTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.ApplicationIdle, Dispatcher) { Interval = TimeSpan.FromSeconds(6) };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
             if (ReferenceEquals(_prepareNoticeTimer, timer)) _prepareNoticeTimer = null;
-            if (_noticesSubscribed && _noticeWindow is null && !_expanded && !_booting && !_bootWaiting && CanShowNotices && Settings.NoticesPage && _app.MemoryPlan.WarmAtStart)
-                (_noticeWindow = new IslandNotice(this, _app)).Prepare();
+            if (!_noticesSubscribed || _expanded || _booting || _bootWaiting || !CanShowNotices || !Settings.NoticesOn || !_app.MemoryPlan.WarmAtStart) return;
+            if (_noticeWindow is null) (_noticeWindow = new IslandNotice(this, _app)).Prepare();
+            if (_lead is null && _noticeFilter is null && !NoticeCovering)
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, PrepareNoticeControls);
         };
         timer.Start();
     }
@@ -111,7 +114,7 @@ public partial class MainWindow
 
     internal void ReleaseNoticeWindowIfDisabled()
     {
-        bool needed = Settings.NoticesPage || Settings.MusicTrackNotice && !TrackInPartPossible;
+        bool needed = Settings.NoticesOn || Settings.MusicTrackNotice && !TrackInPartPossible;
         if (needed) return;
         _prepareNoticeTimer?.Stop(); _prepareNoticeTimer = null;
         if (_noticeWindow is { Item: null } window) { window.Close(); _noticeWindow = null; }
@@ -293,7 +296,7 @@ public partial class MainWindow
     {
         bool wasCovered = _islandCovered;
         _islandCovered = covered;
-        if (covered) CancelCompactFade(restoreContent: false);
+        if (covered) { CancelCompactFade(restoreContent: false); RowLayer.Check(this); }
         HoverZone.Visibility = covered ? Visibility.Hidden : Visibility.Visible;
         // A notice over the island offers no resize handles: they would resize the island underneath it (UpdateGrips).
         if (wasCovered != covered) UpdateGrips();
@@ -465,6 +468,8 @@ public partial class MainWindow
         bool needWashAdjust = wash is not null && washTarget > 0 && Math.Abs(prevWash - washTarget) > 0.005;
         try
         {
+            // The picture is of the row as WPF draws it: what the row's layer draws (RowLayer) goes back to WPF first.
+            RowLayerBack(400);
             if (hideFade) fadeImg!.Visibility = Visibility.Collapsed;
             if (needCompactRestore) SetImmediate(Compact, OpacityProperty, 1d);
             if (needWashAdjust) Soft.Glide(wash!, OpacityProperty, washTarget, false);
@@ -504,6 +509,7 @@ public partial class MainWindow
         CancelCompactFade(restoreContent: false);
         _compactFaded = true;
         SetImmediate(Compact, OpacityProperty, 0d);
+        RowLayer.Check(this);
         if (_musicWash is { } wash) Soft.Glide(wash, OpacityProperty, 0, false);
     }
 
@@ -513,6 +519,7 @@ public partial class MainWindow
     {
         if (_expanded || _poweringOff || BootHoldsPointer || !Soft.Enabled || Compact.Visibility != Visibility.Visible || Collapsed.Style == CompactStyle.Line) { done(); return; }
         _compactFaded = true;
+        RowLayer.Check(this);
         int ms = Math.Max(1, durationMs);
         if (_compactSnapshotFading && _compactFadeImage is { Visibility: Visibility.Visible, Source: not null } existing)
         {
@@ -561,11 +568,13 @@ public partial class MainWindow
         try
         {
             if (_expanded) { SelectPage(DeckPage.Notices); if (focus is not null) RenderNotices(fresh: true); return; }
-            SelectPage(DeckPage.Notices, remember: false);
+            // Keep the layout and any rows prepared on approach. ShowNoticesOnOpening
+            // still checks the new focus, even when the page hasn't changed.
+            if (_page != DeckPage.Notices) SelectPage(DeckPage.Notices, remember: false);
             // Opening marks the list seen before it draws the page (SetExpanded): marked here afterwards, the page was built a second
             // time in the middle of the opening.
             _keepPageOnOpen = true;
-            try { OpenFromHotkey(byKey: byKey); } finally { _keepPageOnOpen = false; }
+            try { OpenPanel(byKey); } finally { _keepPageOnOpen = false; }
         }
         finally { _openingFocus = null; }
     }

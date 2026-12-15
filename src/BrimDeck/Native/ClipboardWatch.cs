@@ -13,7 +13,7 @@ namespace BrimDeck.Native;
 
 // What one copy held, as read from the clipboard: text with its rich forms, or a picture encoded as PNG.
 // Source: the name of the application that copied; SourcePath: its program file, when it can be told.
-internal sealed record ClipCopy(string Text, string Html, string Rtf, byte[]? Png, int PixelWidth, int PixelHeight, string Source, string SourcePath = "");
+internal sealed record ClipCopy(string Text, string Html, byte[]? Png, int PixelWidth, int PixelHeight, string Source, string SourcePath = "", uint Sequence = 0);
 
 // Tells when the clipboard changes (AddClipboardFormatListener on a message-only window) and reads what was copied. Multiple
 // listeners (history and sync) share one underlying watcher hub so each clipboard change is read and inspected once. Copies
@@ -21,7 +21,8 @@ internal sealed record ClipCopy(string Text, string Html, string Rtf, byte[]? Pn
 internal sealed class ClipboardWatch : IDisposable
 {
     private static Hub? _hub;
-    private readonly Action<ClipCopy> _copied;
+    private readonly Action<ClipCopy, ClipFormats> _copied;
+    private readonly bool _history;
     private readonly Func<string, bool> _excluded;
     private uint _ignored;
     private bool _disposed;
@@ -32,7 +33,11 @@ internal sealed class ClipboardWatch : IDisposable
     private static ReadOnlySpan<byte> PngSignature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
     public ClipboardWatch(Action<ClipCopy> copied, Func<string, bool> excluded)
+        : this((copy, _) => copied(copy), excluded) { _history = false; }
+
+    public ClipboardWatch(Action<ClipCopy, ClipFormats> copied, Func<string, bool> excluded)
     {
+        _history = true;
         _copied = copied; _excluded = excluded;
         _ignored = GetClipboardSequenceNumber();
         _hub ??= new Hub();
@@ -91,21 +96,21 @@ internal sealed class ClipboardWatch : IDisposable
             {
                 if (Private()) { _seen = sequence; return; }
                 var (source, path) = Owner();
-                anyInterested = false;
-                foreach (var sub in active)
-                    if (sub._ignored != sequence && (source.Length == 0 || !sub._excluded(source))) { anyInterested = true; break; }
-                if (!anyInterested) { _seen = sequence; return; }
-                var copy = ReadCopy(source, path);
+                var interested = active.Where(sub => sub._ignored != sequence && (source.Length == 0 || !sub._excluded(source))).ToArray();
+                if (interested.Length == 0) { _seen = sequence; return; }
+                var copy = ReadCopy(source, path, sequence, interested.Any(sub => !sub._history));
+                // Keep binary formats local to the history, out of the sync queues and RecentCopies.
+                var formats = copy is not null && interested.Any(sub => sub._history)
+                    ? ReadFormats(copy.Png is not null, sequence) : new ClipFormats();
                 // A newer copy arrived while this one was read: read again for that one.
                 if (GetClipboardSequenceNumber() != sequence) { Retry(); return; }
                 _seen = sequence;
                 if (copy is null) return;
                 RecentCopies.Remember(copy);
-                foreach (var sub in active)
+                foreach (var sub in interested)
                 {
                     if (sub._disposed || sub._ignored == sequence) continue;
-                    if (source.Length > 0 && sub._excluded(source)) continue;
-                    sub._copied(copy);
+                    sub._copied(copy, formats);
                 }
             }
             catch (Exception error) when (error is ExternalException or IOException or ArgumentException or InvalidOperationException or NotSupportedException or OutOfMemoryException)
@@ -121,7 +126,7 @@ internal sealed class ClipboardWatch : IDisposable
         }
     }
 
-    private static ClipCopy? ReadCopy(string source, string path)
+    private static ClipCopy? ReadCopy(string source, string path, uint sequence, bool sync)
     {
         var data = Clipboard.GetDataObject();
         if (data is null) return null;
@@ -129,9 +134,47 @@ internal sealed class ClipboardWatch : IDisposable
         if (data.GetDataPresent(DataFormats.FileDrop, false)) return null;
         string text = Text(data, DataFormats.UnicodeText) ?? "";
         if (text.Trim().Length == 0 && Picture(data) is { } picture)
-            return new ClipCopy("", "", "", picture.Png, picture.Width, picture.Height, source, path);
+            return new ClipCopy("", "", picture.Png, picture.Width, picture.Height, source, path, sequence);
         if (text.Trim().Length == 0 || text.Length > Shelf.MaxText) return null;
-        return new ClipCopy(text, Text(data, DataFormats.Html) ?? "", Text(data, DataFormats.Rtf) ?? "", null, 0, 0, source, path);
+        return new ClipCopy(text, sync ? Text(data, DataFormats.Html) ?? "" : "", null, 0, 0, source, path, sequence);
+    }
+
+    // Read the original bytes, including CF_HTML byte offsets, RTF code pages and embedded binary data.
+    private static ClipFormats ReadFormats(bool picture, uint sequence)
+    {
+        var formats = new ClipFormats();
+        if (!OpenClipboard(IntPtr.Zero)) throw new ExternalException("The clipboard is busy.");
+        try
+        {
+            if (GetClipboardSequenceNumber() != sequence) return formats;
+            var name = new System.Text.StringBuilder(256);
+            for (uint id = EnumClipboardFormats(0); id != 0; id = EnumClipboardFormats(id))
+            {
+                if (id < 0xC000 || GetClipboardFormatName(id, name, name.Capacity) == 0) continue;
+                string format = name.ToString();
+                // Pictures have their own PNG already. A copied cell range can offer both text and a picture.
+                if (picture && PngFormats.Contains(format, StringComparer.OrdinalIgnoreCase)) continue;
+                formats.Add(format, limit => ReadBytes(GetClipboardData(id), limit));
+            }
+        }
+        finally { CloseClipboard(); }
+        return formats;
+    }
+
+    internal static byte[]? ReadBytes(IntPtr handle, int limit)
+    {
+        if (handle == IntPtr.Zero) return null;
+        ulong size = GlobalSize(handle).ToUInt64();
+        if (size == 0 || size > (ulong)limit) return null;
+        var memory = GlobalLock(handle);
+        if (memory == IntPtr.Zero) return null;
+        try
+        {
+            var bytes = new byte[(int)size];
+            Marshal.Copy(memory, bytes, 0, bytes.Length);
+            return bytes;
+        }
+        finally { GlobalUnlock(handle); }
     }
     private static string? Text(IDataObject data, string format)
     {
@@ -217,6 +260,8 @@ internal sealed class ClipboardWatch : IDisposable
     [DllImport("user32")] private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
     [DllImport("user32")] internal static extern uint GetClipboardSequenceNumber();
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormat(string name);
+    [DllImport("user32")] private static extern uint EnumClipboardFormats(uint format);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetClipboardFormatName(uint format, System.Text.StringBuilder name, int length);
     [DllImport("user32")] private static extern bool IsClipboardFormatAvailable(uint format);
     [DllImport("user32")] private static extern bool OpenClipboard(IntPtr hwnd);
     [DllImport("user32")] private static extern bool CloseClipboard();

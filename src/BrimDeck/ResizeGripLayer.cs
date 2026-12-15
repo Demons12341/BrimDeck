@@ -16,7 +16,7 @@ namespace BrimDeck;
 // out (Motion), and nothing is drawn while the pointer is away.
 // In move mode (MainWindow.Move.cs) the whole collapsed surface takes the pointer instead: its outline lights in the accent color
 // and a move icon covers its content (MoveLook).
-internal sealed class ResizeGripLayer : RasterTextElement
+internal sealed class ResizeGripLayer : RasterTextElement, IRowLayerOver
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
@@ -97,6 +97,7 @@ internal sealed class ResizeGripLayer : RasterTextElement
         bool moving = _near.Set(value, Motion.Enabled);
         moving |= _nearTop.Set(top, Motion.Enabled);
         if (moving) Motion.Start(this, Step); else InvalidateVisual();
+        HintsChanged();
     }
 
     // The edge or edges under the pointer, or being dragged, and the size to show while dragging.
@@ -110,6 +111,34 @@ internal sealed class ResizeGripLayer : RasterTextElement
         bool changed = edges != _lit || dragging != _dragging || label != _label;
         _lit = edges; _dragging = dragging; if (label.Length > 0) _label = label;
         if (moving) Motion.Start(this, Step); else if (changed) InvalidateVisual();
+        HintsChanged();
+    }
+
+    // Whether a handle, a glow or the size shows, or is about to: they lie over the panel's edges, where the row's layer
+    // (RowLayer) may not draw over them. Coming up they need no layout, so the layer is told.
+    private bool _hinting;
+    private bool Hinting(double now)
+    {
+        static bool On(in Eased eased, double now) => eased.Target > .01 || eased.At(now) > .01;
+        return On(_near, now) || On(_nearTop, now) || On(_top, now) || On(_left, now) || On(_right, now) || On(_bottom, now) || On(_badge, now);
+    }
+    private void HintsChanged()
+    {
+        bool hinting = _form == Form.Panel && Hinting(Eased.Now);
+        if (hinting == _hinting) return;
+        _hinting = hinting;
+        if (hinting && Window.GetWindow(this) is MainWindow window) RowLayer.Check(window);
+    }
+
+    // What this layer draws over box (in its own coordinates): in move mode the surface's veil and outline; over the open panel
+    // the hints along its edges while they show. The clear strips that only take the pointer change no pixel.
+    public bool Covers(Rect box)
+    {
+        if (_form == Form.Move) return true;
+        if (_form != Form.Panel || !Hinting(Eased.Now)) return false;
+        foreach (var strip in ResizeGrips.PanelStrips(_rect, _header)) if (Box(strip).IntersectsWith(box)) return true;
+        // The size shown while dragging, at the lower right.
+        return _badge.Target > .01 && new Rect(_rect.Right - 200, _rect.Bottom - 50, 200, 50).IntersectsWith(box);
     }
 
     private bool Step(double now)
@@ -221,7 +250,24 @@ internal sealed class ResizeGripLayer : RasterTextElement
     private static double Round(Rect bar) => Math.Min(bar.Width, bar.Height) / 2;
 
     // A bar with a soft glow: wider, fainter copies behind it.
+    // WPF draws what follows a PushOpacity into a picture of its own as large as everything that could be drawn there: the clip
+    // in force, cut to the part of the window drawn again. That is the whole panel on every frame of a resize, for each of the
+    // dozens of groups the handles, the edge lines and the chip are made of: four fifths of the render thread's time during a
+    // drag, which held it to some twenty frames a second (2026-12-11). A rectangle clip pushed first, around what the group
+    // draws, keeps each picture to the group's size; the pixels are the same.
+    private static void Bound(DrawingContext drawing, Rect around, double margin)
+    {
+        around.Inflate(margin, margin);
+        drawing.PushClip(Frozen(new RectangleGeometry(around)));
+    }
+
     private void Bar(DrawingContext drawing, Rect bar, double opacity, double lit)
+    {
+        // The widest halo reaches 4.8 past the bar.
+        Bound(drawing, bar, 8);
+        try { BarWithin(drawing, bar, opacity, lit); } finally { drawing.Pop(); }
+    }
+    private void BarWithin(DrawingContext drawing, Rect bar, double opacity, double lit)
     {
         drawing.PushOpacity(opacity);
         if (lit > .01)
@@ -288,6 +334,8 @@ internal sealed class ResizeGripLayer : RasterTextElement
         double length = vertical ? to.Y - from.Y : to.X - from.X;
         if (length < 8) return;
         var brush = Fade(Accent, vertical);
+        // The lines lie from 2.5 inside the edge to 4 outside it.
+        Bound(drawing, new Rect(from, to), 8);
         drawing.PushOpacity(lit);
         // Inside the edge a crisp line; outside, fainter lines further out.
         for (int i = 0; i <= 4; i++)
@@ -298,6 +346,7 @@ internal sealed class ResizeGripLayer : RasterTextElement
             drawing.DrawRectangle(brush, null, line);
             drawing.Pop();
         }
+        drawing.Pop();
         drawing.Pop();
     }
 
@@ -317,8 +366,10 @@ internal sealed class ResizeGripLayer : RasterTextElement
         geometry.Freeze();
         var pen = new Pen(UI.Brush(Accent), 2.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
         pen.Freeze();
+        Bound(drawing, new Rect(start, end), 6);
         drawing.PushOpacity(lit);
         drawing.DrawGeometry(null, pen, geometry);
+        drawing.Pop();
         drawing.Pop();
     }
 
@@ -341,10 +392,11 @@ internal sealed class ResizeGripLayer : RasterTextElement
         var box = new Rect(centre.X - width / 2, centre.Y - height / 2, width, height);
         drawing.PushTransform(new MatrixTransform(upright.M11, upright.M12, upright.M21, upright.M22,
             centre.X - (centre.X * upright.M11 + centre.Y * upright.M21), centre.Y - (centre.X * upright.M12 + centre.Y * upright.M22)));
+        Bound(drawing, box, 4);
         drawing.PushOpacity(opacity);
         drawing.DrawRoundedRectangle(UI.Brush(Look.Glass("tooltip")), new Pen(UI.Brush(Look.Hex("tooltipBorder")), 1), box, height / 2, height / 2);
         GlyphPaint.Draw(drawing, text, new Point(box.X + 8, box.Y + (height - text.Height) / 2), this, paintedBackground: true);
-        drawing.Pop(); drawing.Pop();
+        drawing.Pop(); drawing.Pop(); drawing.Pop();
     }
 
     private static T Frozen<T>(T freezable) where T : Freezable { freezable.Freeze(); return freezable; }
