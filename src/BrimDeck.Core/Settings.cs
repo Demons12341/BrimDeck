@@ -1609,6 +1609,14 @@ public sealed class DeckSettings
     ];
 }
 
+// The saved settings could not be read and could not be copied aside either (SettingsStore.KeepUnreadable). Starting with defaults
+// would replace the only copy at the first save, so BrimDeck asks to try again or exits with the file unchanged.
+public sealed class SettingsKeepException(string path, Exception reason, Exception inner) : IOException(inner.Message, inner)
+{
+    public string FilePath { get; } = path;
+    public Exception Reason { get; } = reason;
+}
+
 // appVersion is the running application's version; it defaults to the entry assembly's version.
 // settings.json holds the settings of the newest version that saved it, plus "Snapshots": the settings each earlier
 // version last saved, keyed by version. Upgrading keeps the older version's settings there; a downgraded BrimDeck reads
@@ -1692,28 +1700,37 @@ public sealed class SettingsStore(string directory, string? appVersion = null)
             return settings;
         }
         // Any exception, since a faulty migration step can throw anything. Defaults replace the file at the next save,
-        // so the file is copied aside first and can still be restored by hand.
-        catch (Exception)
+        // so the file is copied aside first and can still be restored by hand. Without that copy BrimDeck does not start
+        // (SettingsKeepException), so the file is never replaced while it is the only copy of the settings.
+        catch (Exception ex)
         {
-            var kept = KeepUnreadable();
-            _loadWarning = kept is null
-                ? () => Loc.T("无法读取已保存的设置，本次使用默认值。", "The saved settings could not be read. Default settings are used this time.")
-                : () => Loc.T($"无法读取已保存的设置，本次使用默认值。原文件已另存为 {kept}。", $"The saved settings could not be read. Default settings are used this time. The original file is kept as {kept}.");
-            return FirstStart();
+            var kept = KeepUnreadable(ex);
+            _loadWarning = () => Loc.T($"无法读取已保存的设置，本次使用默认值。原文件已另存为 {kept}。为避免删除数据，剪贴板历史和通知历史暂按最长时间保留，可以在设置中修改。",
+                $"The saved settings could not be read. Default settings are used this time. The original file is kept as {kept}. So that no data is deleted, the clipboard and notice histories are kept for the longest time for now; you can change this in the settings.");
+            return Recovered();
         }
     }
 
-    // Copies an unreadable settings file next to it and returns the copy's name, or null when there is nothing to copy.
-    private string? KeepUnreadable()
+    // The defaults after the saved settings could not be read. Those that delete data follow the defaults' side that keeps the
+    // most: with the ordinary defaults, a clipboard history the lost settings kept would go at start and notices older than a day
+    // would be dropped.
+    private DeckSettings Recovered()
     {
-        try
-        {
-            if (!File.Exists(FilePath)) return null;
-            var name = $"settings.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}.json";
-            File.Copy(FilePath, Path.Combine(DirectoryPath, name), true);
-            return name;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        var settings = FirstStart();
+        settings.ClipboardKeepHistory = true; settings.ClipboardKeepFor = HistoryLength.Month;
+        settings.NoticeHistory = true; settings.NoticeHistoryHours = 24 * 30;
+        settings.Normalize();
+        return settings;
+    }
+
+    // Copies an unreadable settings file next to it and returns the copy's name. A copy that cannot be made throws
+    // SettingsKeepException, which stops the start with the file unchanged.
+    private string KeepUnreadable(Exception reason)
+    {
+        var name = $"settings.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+        try { File.Copy(FilePath, Path.Combine(DirectoryPath, name), true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new SettingsKeepException(FilePath, reason, ex); }
+        return name;
     }
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 

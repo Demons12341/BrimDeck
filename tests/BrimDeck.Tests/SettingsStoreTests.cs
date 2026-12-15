@@ -33,6 +33,22 @@ internal static class SettingsStoreTests
         var unreadableCopies = Directory.GetFiles(store.DirectoryPath, "settings.unreadable-*.json");
         check("Corrupt settings are copied aside before defaults replace them", unreadableCopies.Length == 1 && File.ReadAllText(unreadableCopies[0]) == "broken json" &&
             store.LoadWarning!.Contains(Path.GetFileName(unreadableCopies[0])));
+        // A migration step that fails is handled the same way; the defaults then keep every history the lost settings may have kept.
+        File.WriteAllText(store.FilePath, "broken json");
+        var recovered = store.Load();
+        check("Unreadable settings start with defaults that delete no history",
+            recovered.ClipboardKeepHistory && recovered.ClipboardKeepFor == HistoryLength.Month && recovered.NoticeHistory && recovered.NoticeHistoryHours == 24 * 30
+            && !new DeckSettings().ClipboardKeepHistory);
+        // Without a copy aside the file would be the only one, so Load refuses to start with defaults and leaves it as it is.
+        var keepless = new SettingsStore(Path.Combine(root, "settings-keepless"));
+        Directory.CreateDirectory(keepless.DirectoryPath);
+        File.WriteAllText(keepless.FilePath, "{ broken");
+        for (int second = 0; second < 10; second++)
+            Directory.CreateDirectory(Path.Combine(keepless.DirectoryPath, $"settings.unreadable-{DateTime.Now.AddSeconds(second):yyyyMMdd-HHmmss}.json"));
+        bool refused = false;
+        try { keepless.Load(); } catch (SettingsKeepException ex) { refused = ex.FilePath == keepless.FilePath && ex is IOException; }
+        check("Unreadable settings that cannot be copied aside stop the start and stay unchanged",
+            refused && File.ReadAllText(keepless.FilePath) == "{ broken");
         var oldSettings = SettingsMigrations.Read("""{"Width":890,"Claude":false,"CodexHome":"obsolete","ClaudeHome":"obsolete","CursorDatabase":"obsolete","OnlineQuota":false}""");
         oldSettings.Normalize();
         var migrated = JsonSerializer.Serialize(oldSettings);

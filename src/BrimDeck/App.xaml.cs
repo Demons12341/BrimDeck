@@ -847,7 +847,10 @@ public partial class App : Application
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 Loc.Use(Loc.SystemLanguage());
-                string text = Loc.T($"无法打开设置文件：\n{store.FilePath}\n\n{ex.Message}\n\n文件可能正被其他程序占用，或当前用户没有读取权限。设置没有改动。取消将退出 BrimDeck。",
+                string text = ex is SettingsKeepException keep
+                    ? Loc.T($"无法读取设置文件：\n{keep.FilePath}\n\n{keep.Reason.Message}\n\n使用默认设置前需要先另存原文件，但另存失败：{keep.Message}\n\n为避免覆盖原有设置，BrimDeck 暂不启动。请检查磁盘空间和文件夹权限后重试。设置没有改动。取消将退出 BrimDeck。",
+                        $"The settings file cannot be read:\n{keep.FilePath}\n\n{keep.Reason.Message}\n\nBefore default settings are used, the original file must be copied aside, and that failed: {keep.Message}\n\nSo that your settings are not overwritten, BrimDeck does not start. Check the free disk space and the folder's permissions, then try again. Your settings have not been changed. Cancel exits BrimDeck.")
+                    : Loc.T($"无法打开设置文件：\n{store.FilePath}\n\n{ex.Message}\n\n文件可能正被其他程序占用，或当前用户没有读取权限。设置没有改动。取消将退出 BrimDeck。",
                     $"The settings file cannot be opened:\n{store.FilePath}\n\n{ex.Message}\n\nAnother program may be using it, or you may not have permission to read it. Your settings have not been changed. Cancel exits BrimDeck.");
                 if (MessageBox.Show(text, "BrimDeck", MessageBoxButton.RetryCancel, MessageBoxImage.Warning, MessageBoxResult.Retry) != MessageBoxResult.Retry) return false;
             }

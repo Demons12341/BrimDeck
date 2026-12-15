@@ -216,6 +216,8 @@ end;
 
 // Silent runs come from an in-app update, which starts Setup and then exits, so they wait for that exit.
 // Interactive runs ask the user to quit BrimDeck from the tray menu.
+// An in-app update (/RELAUNCH) waits however long BrimDeck takes: it has already been asked to exit, and giving up would leave
+// no version running, since only Setup starts it again. Other silent runs give up after 30 seconds.
 function EnsureAppClosed(Silent: Boolean): Boolean;
 var
   Waited: Integer;
@@ -226,13 +228,14 @@ begin
   begin
     if Silent then
     begin
-      if Waited >= 30000 then
+      if (Waited >= 30000) and not RelaunchRequested then
       begin
         Result := False;
         Exit;
       end;
       Sleep(250);
-      Waited := Waited + 250;
+      if Waited < 30000 then
+        Waited := Waited + 250;
     end
     else if MovingData then
     begin

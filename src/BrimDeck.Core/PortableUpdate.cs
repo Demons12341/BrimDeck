@@ -23,8 +23,9 @@ public static class PortableUpdate
     public const string HelperArgument = "--portable-update";
     public const string ElevatedArgument = "--portable-replace";
     private const string BackupPrefix = ".brimdeck-update-";
+    // Left in a backup whose files could not all be put back: it is then the only copy of them, and no later update deletes it.
+    public const string KeptMarker = "restore-incomplete.txt";
     private const int Cancelled = 1223;
-    private static readonly TimeSpan ExitTimeout = TimeSpan.FromMinutes(2);
 
     public static bool IsPortable(string directory) => File.Exists(Path.Combine(directory, ListFile));
 
@@ -71,7 +72,8 @@ public static class PortableUpdate
         foreach (var file in incoming)
             if (!File.Exists(Path.Combine(source, file))) throw new InvalidDataException("The portable package is missing " + file);
         var current = IsPortable(target) ? Files(target) : [];
-        foreach (var leftover in Directory.GetDirectories(target, BackupPrefix + "*")) TryDeleteTree(leftover);
+        foreach (var leftover in Directory.GetDirectories(target, BackupPrefix + "*"))
+            if (!File.Exists(Path.Combine(leftover, KeptMarker))) TryDeleteTree(leftover);
         var backup = Path.Combine(target, BackupPrefix + Guid.NewGuid().ToString("N"));
         var moved = new List<string>(); var copied = new List<string>();
         void MoveAside(string file)
@@ -94,15 +96,19 @@ public static class PortableUpdate
                 File.Copy(Path.Combine(source, file), path); copied.Add(file);
             }
         }
-        catch
+        catch (Exception error)
         {
             foreach (var file in copied) TryDelete(Path.Combine(target, file));
+            var stranded = new List<string>();
             foreach (var file in moved)
                 try { File.Move(Path.Combine(backup, file), Path.Combine(target, file), true); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { stranded.Add(file); }
             RemoveEmptyFolders(target, copied);
-            TryDeleteTree(backup);
-            throw;
+            if (stranded.Count == 0) { TryDeleteTree(backup); throw; }
+            // An old file that could not go back is only in the backup: the backup stays, marked so that no later update deletes it.
+            try { File.WriteAllLines(Path.Combine(backup, KeptMarker), stranded); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            throw new IOException($"The old files could not all be put back; {stranded.Count} of them are kept in {backup}.", error);
         }
         TryDeleteTree(backup);
         RemoveEmptyFolders(target, moved);
@@ -115,16 +121,18 @@ public static class PortableUpdate
         var source = AppContext.BaseDirectory;
         if (args is [ElevatedArgument, var replace])
         {
+            // Any failure: Apply has put back what it could, and the helper that started this one starts the old version again.
             try { Apply(source, replace); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { exitCode = 1; }
+            catch (Exception) { exitCode = 1; }
             return true;
         }
         if (args is not [HelperArgument, var target, var process, var failureFile] || !int.TryParse(process, out var processId)) return false;
         try
         {
+            // The old version was asked to exit before this started. However long it takes, the files are replaced only once it
+            // has, and a version is started afterwards either way: giving up here would leave none running.
             using var running = Process.GetProcessById(processId);
-            // The old version is still running: leave it alone; the next start offers the update again.
-            if (!running.WaitForExit(ExitTimeout)) { exitCode = 1; return true; }
+            running.WaitForExit();
         }
         catch (ArgumentException) { }
         string? failure = null; Exception? error = null;
@@ -133,7 +141,8 @@ public static class PortableUpdate
             if (CanWrite(target)) Apply(source, target);
             else failure = ReplaceElevated(target);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or Win32Exception) { failure = Failed; error = ex; }
+        // Any failure, so that the version in the folder is always started again below.
+        catch (Exception ex) { failure = Failed; error = ex; }
         if (failure is not null)
         {
             try { File.WriteAllText(failureFile, failure + Environment.NewLine + error); }
@@ -141,7 +150,8 @@ public static class PortableUpdate
             exitCode = 1;
         }
         // Started by this helper, which runs without administrator rights, so the app does not get them either.
-        Process.Start(new ProcessStartInfo(Path.Combine(target, Path.GetFileName(Environment.ProcessPath!))) { UseShellExecute = true, WorkingDirectory = target })?.Dispose();
+        try { Process.Start(new ProcessStartInfo(Path.Combine(target, Path.GetFileName(Environment.ProcessPath!))) { UseShellExecute = true, WorkingDirectory = target })?.Dispose(); }
+        catch (Exception ex) when (ex is Win32Exception or IOException or InvalidOperationException) { exitCode = 1; }
         return true;
     }
 
