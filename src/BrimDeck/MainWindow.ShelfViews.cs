@@ -579,7 +579,7 @@ public partial class MainWindow
         double width = Math.Round(Math.Clamp(height * shape, height * .75, Math.Max(height * .75, Math.Min(room, height * 3.2))));
         var thumb = new Border { Width = width, Height = height, CornerRadius = new CornerRadius(Look.Corner(4)), Background = UI.Brush(Look.Fill), ClipToBounds = true,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-        ShowThumb(thumb, clip.Id, width);
+        ShowThumb(thumb, clip, width, height);
         return thumb;
     }
     // A note's glyph: a pencil over a line.
@@ -775,7 +775,7 @@ public partial class MainWindow
         if (picture)
         {
             var art = new Border { CornerRadius = new CornerRadius(corner), Background = UI.Brush(Look.Fill), IsHitTestVisible = false };
-            ShowThumb(art, clip.Id, width);
+            ShowThumb(art, clip, width, layout.BlockHeight);
             Grid.SetRowSpan(art, 2); body.Children.Add(art);
             // The time is read on the picture: the block darkens toward its bottom edge.
             var shade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };

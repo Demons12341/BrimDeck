@@ -313,7 +313,8 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
 
     // Discovery reads the service files of the language servers and agy hubs, otherwise asks WMI for the language servers'
     // command lines. Its result is kept for as long as that process lives and still listens on the same ports, so each refresh
-    // then costs one read of the system's listener table.
+    // then costs one read of the system's listener table. Language servers inside WSL are looked for apart from these
+    // (FindWslAntigravityAsync).
     private (int Id, DateTime Started, IReadOnlyList<LocalEndpoint> Endpoints)[] _antigravity = [];
     public bool AntigravityUnreadable { get; private set; }
 
@@ -321,17 +322,29 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
     {
         AntigravityUnreadable = false;
         var listeners = TcpListeners.Read();
+        bool languageServer = false, agy = false;
+        var wslIds = new HashSet<int>();
+        int self = Environment.ProcessId;
+        ProcessSnapshot.ForEach((name, id, parent) =>
+        {
+            if (IsLanguageServer(name)) languageServer = true;
+            else if (IsAgy(name)) agy = true;
+            // The wsl.exe that BrimDeck starts itself (the notice bridge, the WSL scan below) are not the user's.
+            else if (name.Equals("wsl.exe", StringComparison.OrdinalIgnoreCase) && parent != self) wslIds.Add(id);
+        });
+        var windows = await FindWindowsAntigravityAsync(listeners, languageServer, agy, cancellation);
+        // Both are used: a Windows language server that answers without quotas must not hide one in WSL that has them
+        // (UsageService takes the first endpoint that answers with quotas).
+        var wsl = await FindWslAntigravityAsync(listeners, wslIds, cancellation);
+        return wsl.Count == 0 ? windows : [.. windows, .. wsl.Except(windows)];
+    }
+
+    private async Task<IReadOnlyList<LocalEndpoint>> FindWindowsAntigravityAsync(List<TcpListeners.Listener> listeners, bool languageServer, bool agy, CancellationToken cancellation)
+    {
         var known = _antigravity.Where(p => Alive(p.Id, p.Started) &&
             p.Endpoints.All(e => listeners.Any(l => l.ProcessId == p.Id && l.Port == e.Port))).ToArray();
         if (known.Length > 0 && known.Length == _antigravity.Length) return known.SelectMany(p => p.Endpoints).ToList();
         // No language server and no agy running (neither the Antigravity app nor Antigravity IDE runs): nothing to look for.
-        bool languageServer = false, agy = false;
-        ProcessSnapshot.Any(name =>
-        {
-            if (IsLanguageServer(name)) languageServer = true;
-            else if (IsAgy(name)) agy = true;
-            return languageServer;
-        });
         if (!languageServer && !agy) { _antigravity = []; return []; }
         var found = FromServiceFiles(listeners);
         // The command lines are asked for only for a language server: an agy hub always writes its service file, and a user who
@@ -370,12 +383,172 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
         {
             int pid = server.Key;
             var endpoints = server.SelectMany(s => new LocalEndpoint[] { new(s.HttpsPort, "https", s.Token), new(s.HttpPort, "http", s.Token) })
-                .Where(e => listeners.Any(l => l.ProcessId == pid && l.Port == e.Port)).Distinct().ToList();
+                .Where(e => e.Port > 0 && listeners.Any(l => l.ProcessId == pid && l.Port == e.Port)).Distinct().ToList();
             if (endpoints.Count == 0 || Path.GetFileName(AppIdentity.ImagePath(pid)) is var image && !IsLanguageServer(image) && !IsAgy(image)
                 || StartTime(pid) is not { } started) continue;
             found.Add((pid, started, endpoints));
         }
         return found;
+    }
+
+    // The Antigravity app connected to a WSL distribution runs its language server there through wsl.exe. The server writes its
+    // service file in the distribution's home folder, and its ports reach Windows' loopback through wslrelay.exe (or directly with
+    // mirrored networking). A scan costs a wsl.exe start, a WMI query and folder reads over \\wsl.localhost, so it runs only when
+    // the user's wsl.exe processes change, and again every AntigravityUsage.WslRetryGap for a while after that as long as nothing
+    // is found (the server writes its file a moment after its wsl.exe starts). It never starts a distribution. Between scans, what
+    // was found is kept while the wsl.exe it was found through runs and the server's /proc entry is still its own, and its ports
+    // are checked on every refresh against the listener table read then.
+    private sealed record WslAntigravity(int OwnerId, DateTime OwnerStarted, AntigravityUsage.WslLanguageServer Server);
+    private sealed record WslAntigravityScan(List<WslAntigravity> Servers, bool Mirrored);
+    private static readonly TimeSpan WslScanWait = TimeSpan.FromSeconds(15), WslCheckWait = TimeSpan.FromSeconds(3);
+    private HashSet<int> _wslIds = [];
+    private long _wslChangedAt, _wslScannedAt = long.MinValue / 2;
+    private bool _wslScanDue, _wslMirrored;
+    private List<WslAntigravity> _wslServers = [];
+    private Task<WslAntigravityScan>? _wslScan;
+    private Task<bool[]>? _wslCheck;
+
+    private async Task<IReadOnlyList<LocalEndpoint>> FindWslAntigravityAsync(List<TcpListeners.Listener> listeners, HashSet<int> wslIds, CancellationToken cancellation)
+    {
+        long now = Environment.TickCount64;
+        if (wslIds.Count == 0)
+        {
+            // Without the user's wsl.exe no language server runs in WSL. A scan still under way ends on its own; its result is not used.
+            _wslIds = []; _wslServers = []; _wslScan = null; _wslScanDue = false;
+            return [];
+        }
+        if (!wslIds.SetEquals(_wslIds)) { _wslIds = wslIds; _wslChangedAt = now; _wslScanDue = true; }
+        int had = _wslServers.Count;
+        _wslServers = _wslServers.Where(s => wslIds.Contains(s.OwnerId) && Alive(s.OwnerId, s.OwnerStarted)).ToList();
+        if (_wslServers.Count < had) _wslScanDue = true;
+
+        if (_wslScan is { IsCompleted: true } finished) TakeWslScan(finished);
+        else if (_wslScan is null && AntigravityUsage.WslScanDue(_wslScanDue, _wslServers.Count > 0, now, _wslChangedAt, _wslScannedAt))
+        {
+            _wslScanDue = false; _wslScannedAt = now;
+            var scan = Task.Run(ScanWslAntigravityAsync, CancellationToken.None);
+            _ = scan.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+            _wslScan = scan;
+            // A stalled \\wsl.localhost read must not hold the refresh: a scan that takes longer is taken by a later refresh.
+            if (await FinishedWithinAsync(scan, WslScanWait, cancellation)) TakeWslScan(scan);
+        }
+        else if (_wslServers.Count > 0) await CheckWslServersAsync(cancellation);
+        return WslEndpoints(listeners);
+    }
+
+    private void TakeWslScan(Task<WslAntigravityScan> scan)
+    {
+        _wslScan = null;
+        if (!scan.IsCompletedSuccessfully) { _wslServers = []; return; }
+        _wslServers = scan.Result.Servers.Where(s => _wslIds.Contains(s.OwnerId)).ToList();
+        _wslMirrored = scan.Result.Mirrored;
+    }
+
+    // A server that has ended may leave the wsl.exe it was found through running (agy --hub started in a WSL terminal), so its
+    // /proc entry is read too. That read goes over \\wsl.localhost: it is waited for only briefly, and while one is still under
+    // way no other starts and what was found stays.
+    private async Task CheckWslServersAsync(CancellationToken cancellation)
+    {
+        if (_wslCheck is { IsCompleted: false }) return;
+        var servers = _wslServers;
+        var check = Task.Run(() => servers.Select(s => AntigravityUsage.IsLiveWslLanguageServer(s.Server.ProcCmdlinePath)).ToArray(), CancellationToken.None);
+        _ = check.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+        _wslCheck = check;
+        if (!await FinishedWithinAsync(check, WslCheckWait, cancellation) || !check.IsCompletedSuccessfully) return;
+        var live = check.Result;
+        var kept = servers.Where((_, i) => live[i]).ToList();
+        if (kept.Count < servers.Count) { _wslServers = kept; _wslScanDue = true; }
+    }
+
+    // The ports of what was found that reach WSL now: forwarded by WSL and held by no other Windows program (AntigravityUsage.ReachesWsl).
+    private List<LocalEndpoint> WslEndpoints(List<TcpListeners.Listener> listeners)
+    {
+        var endpoints = new List<LocalEndpoint>();
+        if (_wslServers.Count == 0) return endpoints;
+        var images = new Dictionary<int, string>();
+        string Image(int pid) => images.TryGetValue(pid, out var image) ? image : images[pid] = Path.GetFileName(AppIdentity.ImagePath(pid));
+        foreach (var found in _wslServers)
+        {
+            var server = found.Server;
+            foreach (var (port, scheme) in new[] { (server.HttpsPort, "https"), (server.HttpPort, "http") })
+            {
+                if (port <= 0) continue;
+                var owners = listeners.Where(l => l.Port == port).Select(l => (l.ProcessId, Image(l.ProcessId))).ToList();
+                if (AntigravityUsage.ReachesWsl(owners, _wslMirrored)) endpoints.Add(new(port, scheme, server.Token));
+            }
+        }
+        return endpoints.Distinct().ToList();
+    }
+
+    // Whether the task finished within the wait; a cancelled refresh ends here. The task's own failure is not thrown.
+    private static async Task<bool> FinishedWithinAsync(Task task, TimeSpan wait, CancellationToken cancellation)
+    {
+        if (!task.IsCompleted)
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            await Task.WhenAny(task, Task.Delay(wait, stop.Token)).ConfigureAwait(false);
+            stop.Cancel();
+        }
+        cancellation.ThrowIfCancellationRequested();
+        return task.IsCompleted;
+    }
+
+    // Reads the service files inside the distributions that run already, for the distributions Antigravity's wsl.exe names.
+    private static async Task<WslAntigravityScan> ScanWslAntigravityAsync()
+    {
+        var servers = new List<WslAntigravity>();
+        bool mirrored = AntigravityUsage.MirroredNetworking(ReadWslConfig());
+        var running = await WslNoticeBridge.RunningDistributionsAsync(CancellationToken.None).ConfigureAwait(false);
+        if (running.Count == 0) return new(servers, mirrored);
+        var targets = AntigravityUsage.ResolveWslTargets(FindWslProcesses(), WslLocations.DefaultDistribution(), running,
+            guessFromAnyWsl: mirrored || ProcessSnapshot.Any("wslrelay.exe"));
+        foreach (var (distribution, (ownerId, _)) in targets)
+        {
+            if (StartTime(ownerId) is not { } started) continue;
+            foreach (var server in AntigravityUsage.ReadWslLanguageServers(@"\\wsl.localhost\" + distribution))
+                servers.Add(new(ownerId, started, server));
+        }
+        return new(servers, mirrored);
+    }
+
+    private static string? ReadWslConfig()
+    {
+        try { return File.ReadAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".wslconfig")); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    // The user's wsl.exe processes and their command lines; those BrimDeck started are left out.
+    private static List<(int Id, string Command)> FindWslProcesses()
+    {
+        var processes = new List<(int Id, string Command)>();
+        var locatorType = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");
+        if (locatorType is null) return processes;
+        dynamic locator = Activator.CreateInstance(locatorType)!;
+        dynamic? service = null, rows = null;
+        int self = Environment.ProcessId;
+        try
+        {
+            service = locator.ConnectServer(".", "root\\cimv2");
+            rows = service.ExecQuery("SELECT ProcessId, ParentProcessId, CommandLine FROM Win32_Process WHERE Name = 'wsl.exe'");
+            foreach (dynamic row in rows)
+            {
+                try
+                {
+                    int pid = Convert.ToInt32(WmiProperty(row, "ProcessId"));
+                    int parent = Convert.ToInt32(WmiProperty(row, "ParentProcessId"));
+                    string command = WmiProperty(row, "CommandLine") as string ?? "";
+                    if (command.Length > 0 && parent != self) processes.Add((pid, command));
+                }
+                finally { Marshal.FinalReleaseComObject(row); }
+            }
+        }
+        finally
+        {
+            if (rows is not null) Marshal.FinalReleaseComObject(rows);
+            if (service is not null) Marshal.FinalReleaseComObject(service);
+            Marshal.FinalReleaseComObject(locator);
+        }
+        return processes;
     }
 
     private static DateTime? StartTime(int pid)

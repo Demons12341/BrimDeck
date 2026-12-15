@@ -77,9 +77,11 @@ public static class MetricParser
 {
     public static ProviderResult Parse(JsonElement root)
     {
-        if (root.ValueKind == JsonValueKind.Array) return ParseText(root);
+        if (root.ValueKind == JsonValueKind.Array) return ParseText(root, "");
+        // The custom format may also come as an object: its items, with the plan shown beside the source's name.
+        if (root.ValueKind == JsonValueKind.Object && root.Get("items").ValueKind == JsonValueKind.Array) return ParseText(root.Get("items"), PlanText(root.Get("plan")));
         // Objects with metrics are the typed format the built-in services still use.
-        if (root.Get("metrics").ValueKind != JsonValueKind.Array) throw new InvalidDataException(Loc.T("fetchUsage 必须返回数组，每一项是一条配额。", "fetchUsage must return an array in which each item is one quota."));
+        if (root.Get("metrics").ValueKind != JsonValueKind.Array) throw new InvalidDataException(Loc.T("fetchUsage 必须返回数组，或带 items 数组的对象；每一项是一条配额。", "fetchUsage must return an array, or an object with an items array; each item is one quota."));
         var metrics = new List<UsageMetric>(); var warnings = new List<string>();
         int index = 0;
         foreach (var item in root.Get("metrics").EnumerateArray())
@@ -98,7 +100,13 @@ public static class MetricParser
         return new(metrics, Short(root.Get("plan").Text()), root.Get("scope").Text(), details, warnings);
     }
     // The custom format: an array whose items are shown as they are, in order, two per page.
-    private static ProviderResult ParseText(JsonElement root)
+    private static string PlanText(JsonElement plan)
+    {
+        if (plan.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return "";
+        if (plan.ValueKind != JsonValueKind.String) throw new InvalidDataException(Loc.T("plan 必须是字符串。", "plan must be a string."));
+        return Short(plan.GetString()!.Trim());
+    }
+    private static ProviderResult ParseText(JsonElement root, string plan)
     {
         if (root.GetArrayLength() == 0) throw new InvalidDataException(Loc.T("返回的数组为空，至少需要一项。", "The returned array is empty; at least one item is needed."));
         var metrics = new List<UsageMetric>(); var warnings = new List<string>();
@@ -111,7 +119,7 @@ public static class MetricParser
             index++;
         }
         if (metrics.Count == 0) throw new InvalidDataException(warnings[0]);
-        return new(metrics, "", "", [], warnings);
+        return new(metrics, plan, "", [], warnings);
     }
     private static UsageMetric ParseTextItem(JsonElement item, int index)
     {
