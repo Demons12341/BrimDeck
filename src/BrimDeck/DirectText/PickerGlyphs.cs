@@ -182,15 +182,12 @@ internal static class PickerGlyphs
         // Three times the size across and down, so a symbol wider than its em ("x²", "⟷") still fits.
         public Glyph? Render(Key key)
         {
-            long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            bool baked = false;
             try
             {
-                if (key.Emoji && EmojiPictures.Enabled && EmojiPictures.Find(key.Text) is { } found) { baked = true; return Decode(key, found.Data, found.Length); }
+                if (key.Emoji && EmojiPictures.Enabled && EmojiPictures.Find(key.Text) is { } found) return Decode(key, found.Data, found.Length);
                 return Draw(key);
             }
             catch (SharpGen.Runtime.SharpGenException) { return null; }
-            finally { Timing.Add(baked, System.Diagnostics.Stopwatch.GetTimestamp() - started); }
         }
 
         // Trial (#559): an emoji drawn ahead in a browser, its PNG in the program, scaled to the size asked for.
@@ -262,34 +259,6 @@ internal static class PickerGlyphs
             image.Freeze();
             return new Glyph(image, w / key.PixelsPerDip, h / key.PixelsPerDip);
         }
-    }
-
-    // Trial (#559): the time each picture took, made from a PNG or drawn, written to %LOCALAPPDATA%\BrimDeck\emoji-timing.log
-    // every 100 pictures.
-    internal static class Timing
-    {
-        private static readonly object Lock = new();
-        private static long _bakedTicks, _drawnTicks;
-        private static int _baked, _drawn, _since;
-        public static void Add(bool baked, long ticks)
-        {
-            string? line = null;
-            lock (Lock)
-            {
-                if (baked) { _baked++; _bakedTicks += ticks; } else { _drawn++; _drawnTicks += ticks; }
-                if (++_since < 100) return;
-                _since = 0;
-                line = $"{DateTime.Now:HH:mm:ss.fff} png={EmojiPictures.Enabled} made {_baked} from PNG ({Ms(_bakedTicks, _baked)} ms each), drew {_drawn} ({Ms(_drawnTicks, _drawn)} ms each)";
-            }
-            try { File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck", "emoji-timing.log"), line + Environment.NewLine); }
-            catch (IOException) { }
-        }
-        public static void Note(string line)
-        {
-            try { File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck", "emoji-timing.log"), $"{DateTime.Now:HH:mm:ss.fff} png={EmojiPictures.Enabled} {line}{Environment.NewLine}"); }
-            catch (IOException) { }
-        }
-        private static string Ms(long ticks, int count) => count == 0 ? "-" : (ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / count).ToString("0.000");
     }
 
     // Whether the emoji font draws an emoji as one picture. Windows draws most national flags as two letters and families and
