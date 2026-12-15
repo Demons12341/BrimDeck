@@ -66,10 +66,12 @@ Expand an app's row under Settings › Quotas and usage › Apps to set:
 
 ## Usage in WSL
 
-When "Include usage from WSL" is turned on in Settings › Quotas and usage, BrimDeck reads the Claude Code and Codex CLI session records inside installed WSL distributions and counts them in the tokens and cost of Claude and Codex. Only Claude and Codex support WSL at present.
+When "Include usage from WSL" is turned on in Settings › Quotas and usage, BrimDeck reads the Claude Code and Codex CLI session records inside installed WSL distributions and counts them in the tokens and cost of Claude and Codex. Only Claude and Codex session records are read at present.
 
 - The records of the root user and of every user under `/home` in each distribution are read. The distributions that Docker Desktop and Rancher Desktop add are not read.
 - Reading starts a distribution that is not running, so this option is off by default.
+
+When the Antigravity app connects to WSL, its local service runs inside the WSL distribution. BrimDeck reads Antigravity's quota from that service. This does not depend on the option above, reads only distributions that are already running, and never starts one. With WSL's default NAT networking, `localhostForwarding` must stay on (it is on by default).
 
 ## Fetch quota online for Claude and Grok Bot
 
@@ -315,6 +317,8 @@ Each item of the returned array is one quota, shown in order:
 | `value`, `suffix` | Optional. The large figure and the small text to its right, such as `"$12.30"` and `"used"` |
 | `note` | Optional. Shown at the right of the name's line |
 | `resetAt` | Optional. Shown at the right of the figure's line, as written, such as `"in 2h 13m"` |
+
+To show a plan tag beside the name, such as Pro, return an object instead: `{ plan: "Pro", items: [ … ] }`. `plan` is an optional string; `items` is the array of quotas described above.
 
 Items that do not meet these rules are skipped, and the result explains why. Errors thrown by the script are shown as they are.
 

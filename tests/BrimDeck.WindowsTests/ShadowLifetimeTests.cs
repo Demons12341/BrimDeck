@@ -8,6 +8,13 @@ using System.Windows.Threading;
 
 namespace BrimDeck;
 
+// The linked IslandBorder.cs asks the panel's row layer to hand its drawing back to WPF before the island moves. This test window
+// has no row layer, so there is nothing to hand back.
+internal static class RowLayer
+{
+    public static void Check(MainWindow window) { }
+}
+
 // A minimal window for the linked production MainWindow.Shadow.cs. No App, settings or account data is loaded.
 public partial class MainWindow : Window
 {

@@ -18,6 +18,8 @@
     <EmbeddedResource Include="Assets\Mail\*.png" LogicalName="BrimDeck.Mail.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\Agents\*.png" LogicalName="BrimDeck.Agents.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\MusicPlayers\*.png" LogicalName="BrimDeck.MusicPlayers.%(Filename)%(Extension)" />
+    <!-- Trial (#559): the picker's emoji as PNG, made by scripts/emoji-png/export.mjs. -->
+    <EmbeddedResource Include="Assets\EmojiPng.bin" LogicalName="BrimDeck.EmojiPng.bin" />
     <Content Include="ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

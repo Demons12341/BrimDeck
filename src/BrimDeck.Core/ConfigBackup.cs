@@ -119,7 +119,9 @@ public static class ConfigBackup
             var secrets = zip.GetEntry(ProtectedEntry) is { } protectedEntry ? Bytes(protectedEntry, MaximumEntryBytes) : null;
             return new BackupPackage(manifest, settings, themes, prices, keys, secrets) { Sounds = sounds };
         }
-        catch (Exception ex) when (ex is InvalidDataException or JsonException or IOException or NotSupportedException or ArgumentException or FormatException)
+        // Any other failure too, since a faulty migration step can throw anything: the import then says that the file cannot be used,
+        // and nothing has been written yet.
+        catch (Exception ex) when (ex is not BackupException and not OutOfMemoryException)
         { throw Damaged(); }
     }
 

@@ -1609,6 +1609,14 @@ public sealed class DeckSettings
     ];
 }
 
+// The saved settings could not be read and could not be copied aside either (SettingsStore.KeepUnreadable). Starting with defaults
+// would replace the only copy at the first save, so BrimDeck asks to try again or exits with the file unchanged.
+public sealed class SettingsKeepException(string path, Exception reason, Exception inner) : IOException(inner.Message, inner)
+{
+    public string FilePath { get; } = path;
+    public Exception Reason { get; } = reason;
+}
+
 // appVersion is the running application's version; it defaults to the entry assembly's version.
 // settings.json holds the settings of the newest version that saved it, plus "Snapshots": the settings each earlier
 // version last saved, keyed by version. Upgrading keeps the older version's settings there; a downgraded BrimDeck reads
@@ -1692,28 +1700,46 @@ public sealed class SettingsStore(string directory, string? appVersion = null)
             return settings;
         }
         // Any exception, since a faulty migration step can throw anything. Defaults replace the file at the next save,
-        // so the file is copied aside first and can still be restored by hand.
-        catch (Exception)
+        // so the file is copied aside first and can still be restored by hand. Without that copy BrimDeck does not start
+        // (SettingsKeepException), so the file is never replaced while it is the only copy of the settings.
+        catch (Exception ex)
         {
-            var kept = KeepUnreadable();
-            _loadWarning = kept is null
-                ? () => Loc.T("无法读取已保存的设置，本次使用默认值。", "The saved settings could not be read. Default settings are used this time.")
-                : () => Loc.T($"无法读取已保存的设置，本次使用默认值。原文件已另存为 {kept}。", $"The saved settings could not be read. Default settings are used this time. The original file is kept as {kept}.");
-            return FirstStart();
+            var kept = KeepUnreadable(ex);
+            _loadWarning = () => Loc.T($"无法读取已保存的设置，本次使用默认值。原文件已另存为 {kept}。剪贴板历史和通知历史的保留设置沿用原文件中能找到的值。",
+                $"The saved settings could not be read. Default settings are used this time. The original file is kept as {kept}. How long the clipboard and notice histories are kept follows the original file where it could be found.");
+            return Recovered(text);
         }
     }
 
-    // Copies an unreadable settings file next to it and returns the copy's name, or null when there is nothing to copy.
-    private string? KeepUnreadable()
+    // The defaults after the saved settings could not be read, with the settings that decide what history is kept taken from the
+    // file's text. With the ordinary defaults a clipboard history kept past an exit would be deleted at start and notices older than a
+    // day dropped; turning keeping on instead would save what the user chose not to keep. A value the text does not hold (a file
+    // made unreadable before it) keeps its default.
+    private DeckSettings Recovered(string text)
     {
-        try
-        {
-            if (!File.Exists(FilePath)) return null;
-            var name = $"settings.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}.json";
-            File.Copy(FilePath, Path.Combine(DirectoryPath, name), true);
-            return name;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        var settings = FirstStart();
+        if (Saved(text, nameof(DeckSettings.ClipboardKeepHistory), "true|false") is { } keep) settings.ClipboardKeepHistory = keep == "true";
+        if (Saved(text, nameof(DeckSettings.ClipboardKeepFor), @"\d+") is { } length && int.TryParse(length, out var days) && Enum.IsDefined((HistoryLength)days))
+            settings.ClipboardKeepFor = (HistoryLength)days;
+        if (Saved(text, nameof(DeckSettings.NoticeHistory), "true|false") is { } notices) settings.NoticeHistory = notices == "true";
+        if (Saved(text, nameof(DeckSettings.NoticeHistoryHours), @"\d+") is { } hours && int.TryParse(hours, out var number)) settings.NoticeHistoryHours = number;
+        settings.Normalize();
+        return settings;
+    }
+
+    // The first value of a member written as settings.json writes it. The current settings come before the profiles' copies and the
+    // earlier versions' snapshots, so the first is the one in use. A name inside a text value has its quotes escaped and is not found.
+    private static string? Saved(string text, string name, string value)
+        => System.Text.RegularExpressions.Regex.Match(text, $"(?<!\\\\)\"{name}\"\\s*:\\s*({value})(?![\\w.])") is { Success: true } match ? match.Groups[1].Value : null;
+
+    // Copies an unreadable settings file next to it and returns the copy's name. A copy that cannot be made throws
+    // SettingsKeepException, which stops the start with the file unchanged.
+    private string KeepUnreadable(Exception reason)
+    {
+        var name = $"settings.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+        try { File.Copy(FilePath, Path.Combine(DirectoryPath, name), true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new SettingsKeepException(FilePath, reason, ex); }
+        return name;
     }
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 

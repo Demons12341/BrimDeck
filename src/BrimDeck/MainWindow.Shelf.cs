@@ -830,12 +830,20 @@ public partial class MainWindow
         if (_flash is { } flash && flash.Id == clip.Id && flash.Until > Environment.TickCount64) ShowFlash(frame, aux, flash.Text);
         return frame;
     }
-    // An entry's picture in the frame given, which is `width` wide: decoded off this thread (ShelfService.Thumb), the frame shows
-    // it when it arrives, and what was read before meanwhile.
-    private void ShowThumb(Border frame, Guid id, double width)
+    // An entry's picture in the frame given, `width` by `height`: decoded off this thread (ShelfService.Thumb), the frame shows
+    // it when it arrives, and what was read before meanwhile. It is decoded at the device pixels it covers, the panel's scale
+    // included; filling the frame (UniformToFill), a picture wider than the frame's shape is as wide as the frame's height makes
+    // it, its sides cut. Decoded at twice the frame's width, it was stretched once the display's and the panel's scales came to
+    // more than two (150 % each), and down a wide picture cut to fill its frame.
+    private void ShowThumb(Border frame, ClipEntry clip, double width, double height)
     {
         void Show(System.Windows.Media.Imaging.BitmapSource? picture) { if (picture is not null) frame.Background = new ImageBrush(picture) { Stretch = Stretch.UniformToFill }; }
-        Show(_app.Shelf.Thumb(id, (int)Math.Ceiling(width * 2), Show));
+        double shape = clip.PixelHeight > 0 ? (double)clip.PixelWidth / clip.PixelHeight : 0;
+        double across = shape > 0 ? Math.Max(width, height * shape) : width;
+        int pixels = (int)Math.Ceiling(across * VisualTreeHelper.GetDpi(this).DpiScaleX * Math.Max(1, _scale));
+        // No more than the picture has.
+        if (clip.PixelWidth > 0) pixels = Math.Min(pixels, clip.PixelWidth);
+        Show(_app.Shelf.Thumb(clip.Id, Math.Max(1, pixels), Show));
     }
     private FrameworkElement ClipContent(ClipEntry clip, ShelfLayout layout, bool two, (string First, int More) firstLine)
     {
@@ -847,7 +855,7 @@ public partial class MainWindow
             {
                 var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 var thumb = new Border { Width = layout.Thumb, Height = layout.ThumbHeight, CornerRadius = new CornerRadius(Look.Corner(3)), Background = UI.Brush(Look.Fill), ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
-                ShowThumb(thumb, clip.Id, layout.Thumb);
+                ShowThumb(thumb, clip, layout.Thumb, layout.ThumbHeight);
                 panel.Children.Add(thumb);
                 panel.Children.Add(Label(Loc.T("图片", "Picture") + $"  {clip.PixelWidth}×{clip.PixelHeight}", layout.Aux, Look.Secondary, HorizontalAlignment.Left, left: 8));
                 return panel;
