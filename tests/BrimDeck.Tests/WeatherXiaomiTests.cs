@@ -7,6 +7,17 @@ static class WeatherXiaomiTests
 {
     private static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
 
+    // 合并按城市当地的“今天”区分预报与历史：录下的逐日只到 2026-12-14，按真实时钟合并时，过了这一天就都成了过去的日子。
+    // 合并时的时钟固定在录制当天。
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+    private static readonly TimeProvider Recorded = new FixedClock(DateTimeOffset.Parse("2026-12-01T09:00:00+08:00", CultureInfo.InvariantCulture));
+
+    private static Task<WeatherSnapshot> FetchAsync(City city, WeatherSettings settings, string sourceId)
+        => WeatherAggregator.FetchAsync(city, settings, sourceId, CancellationToken.None, null, Recorded);
+
     private sealed class FakeOpenMeteo : IWeatherSource
     {
         public int Calls, HourCalls;
@@ -202,7 +213,7 @@ static class WeatherXiaomiTests
         };
         WeatherCnGrid.Get = (_, _) => { Interlocked.Increment(ref grids); return Task.FromResult(new HttpResult(Fixture("weathercn-sk-dalang.json"), 200)); };
 
-        var snapshot = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None);
+        var snapshot = await FetchAsync(city, settings, WeatherSettings.AutoSource);
         Clear();
         var (part, sources) = await WeatherAggregator.FetchPartAsync(city, settings, WeatherSettings.AutoSource,
             [WeatherDomain.Current, WeatherDomain.Warning, WeatherDomain.Minutely], CancellationToken.None);
@@ -228,19 +239,19 @@ static class WeatherXiaomiTests
 
         Clear();
         WeatherCnGrid.Get = (_, _) => Task.FromResult(new HttpResult(null, 500));
-        var noGrid = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None);
+        var noGrid = await FetchAsync(city, settings, WeatherSettings.AutoSource);
         Clear();
         broken = true;
         int before = fake.Calls;
-        var fallback = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None);
+        var fallback = await FetchAsync(city, settings, WeatherSettings.AutoSource);
         int tried = alls;
         broken = false;
-        var paused = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None);
+        var paused = await FetchAsync(city, settings, WeatherSettings.AutoSource);
         var elsewhere = new City("大朗镇 · 东莞市 · 广东省 · 中国", 22.95, 113.95, "101281601") { CountryCode = "CN" };
         broken = true;
         Clear();
         var (bgPart, bgSources) = await WeatherAggregator.FetchPartAsync(elsewhere, settings, WeatherSettings.AutoSource, [WeatherDomain.Current], CancellationToken.None);
-        var chosen = await WeatherAggregator.FetchAsync(new City("Seattle", 47.61, -122.33) { CountryCode = "US" }, settings, "openmeteo", CancellationToken.None);
+        var chosen = await FetchAsync(new City("Seattle", 47.61, -122.33) { CountryCode = "US" }, settings, "openmeteo");
         check("Xiaomi degradation: grid failure uses Xiaomi current; Xiaomi failure pauses and falls back to Open-Meteo for full and background reads",
             noGrid.Temperature == 19 && noGrid.Sources.GetValueOrDefault("Current") == "小米天气"
             && fallback.Temperature == 15 && fallback.Sources.GetValueOrDefault("Current") == "Open-Meteo" && WeatherRoute.Paused(city) && fake.Calls > before
@@ -256,7 +267,7 @@ static class WeatherXiaomiTests
         XiaomiSource.Get = (url, token) => url.Contains("/weather/forecast/hourly?", StringComparison.Ordinal) ? Task.FromResult(new HttpResult(null, 500)) : hourlyBroken(url, token);
         var mixed = new City("大朗镇 · 东莞市 · 广东省 · 中国", 22.97, 113.97, "101281601") { CountryCode = "CN" };
         int hourCalls = fake.HourCalls;
-        var noHours = await WeatherAggregator.FetchAsync(mixed, settings, WeatherSettings.AutoSource, CancellationToken.None);
+        var noHours = await FetchAsync(mixed, settings, WeatherSettings.AutoSource);
         XiaomiSource.Get = hourlyBroken;
         check("Xiaomi hourly-only failure: fills hours from Open-Meteo while keeping Xiaomi daily/current without pausing",
             noHours.Sources.GetValueOrDefault("Hourly")?.StartsWith("Open-Meteo", StringComparison.Ordinal) == true && fake.HourCalls > hourCalls
