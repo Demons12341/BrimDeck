@@ -167,7 +167,7 @@ public partial class MainWindow
             Backdrop = Look.MarqueeBackdrop,
             InkFade = Look.InkFade,
             RenderTransform = currentShift,
-            PanelLayer = true,
+            PanelLayer = PanelLayerOn,
         };
         // The current line's top never moves, so which of its rows are level with the equalizer is known now.
         double top = LyricCurrentTop;
