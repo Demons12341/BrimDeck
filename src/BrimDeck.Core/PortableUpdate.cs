@@ -23,8 +23,14 @@ public static class PortableUpdate
     public const string HelperArgument = "--portable-update";
     public const string ElevatedArgument = "--portable-replace";
     private const string BackupPrefix = ".brimdeck-update-";
-    // Left in a backup whose files could not all be put back: it is then the only copy of them, and no later update deletes it.
+    // A backup is the only copy of the old files until they are back or the new ones are in place; then this file is written into it
+    // and it is deleted. A later update deletes only a leftover backup that has it: one without it (the helper ended part way, or the
+    // file could not be written) may hold old files found nowhere else, so it stays.
+    public const string DoneMarker = "no-longer-needed.txt";
+    // Lists, in a backup that stays, the old files that could not be put back.
     public const string KeptMarker = "restore-incomplete.txt";
+    // Tests: called before the old files are put back, with the backup folder.
+    internal static Action<string>? BeforeRestore;
     private const int Cancelled = 1223;
 
     public static bool IsPortable(string directory) => File.Exists(Path.Combine(directory, ListFile));
@@ -73,7 +79,7 @@ public static class PortableUpdate
             if (!File.Exists(Path.Combine(source, file))) throw new InvalidDataException("The portable package is missing " + file);
         var current = IsPortable(target) ? Files(target) : [];
         foreach (var leftover in Directory.GetDirectories(target, BackupPrefix + "*"))
-            if (!File.Exists(Path.Combine(leftover, KeptMarker))) TryDeleteTree(leftover);
+            if (File.Exists(Path.Combine(leftover, DoneMarker))) TryDeleteTree(leftover);
         var backup = Path.Combine(target, BackupPrefix + Guid.NewGuid().ToString("N"));
         var moved = new List<string>(); var copied = new List<string>();
         void MoveAside(string file)
@@ -99,19 +105,36 @@ public static class PortableUpdate
         catch (Exception error)
         {
             foreach (var file in copied) TryDelete(Path.Combine(target, file));
+            // The folders the new files needed go first, while empty: one may stand where an old file goes back (a file that became a
+            // folder in the new version). A folder an old file needs is made again for it.
+            RemoveEmptyFolders(target, incoming);
+            BeforeRestore?.Invoke(backup);
             var stranded = new List<string>();
             foreach (var file in moved)
-                try { File.Move(Path.Combine(backup, file), Path.Combine(target, file), true); }
+                try
+                {
+                    var path = Path.Combine(target, file);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.Move(Path.Combine(backup, file), path, true);
+                }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { stranded.Add(file); }
-            RemoveEmptyFolders(target, copied);
-            if (stranded.Count == 0) { TryDeleteTree(backup); throw; }
-            // An old file that could not go back is only in the backup: the backup stays, marked so that no later update deletes it.
+            if (stranded.Count == 0) { Discard(backup); throw; }
+            // An old file that could not go back is only in the backup, which stays (it has no DoneMarker).
             try { File.WriteAllLines(Path.Combine(backup, KeptMarker), stranded); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             throw new IOException($"The old files could not all be put back; {stranded.Count} of them are kept in {backup}.", error);
         }
-        TryDeleteTree(backup);
+        Discard(backup);
         RemoveEmptyFolders(target, moved);
+    }
+
+    // A backup no longer needed is marked so (DoneMarker), then deleted; what cannot be deleted now goes at the next update.
+    private static void Discard(string backup)
+    {
+        if (!Directory.Exists(backup)) return;
+        try { File.WriteAllText(Path.Combine(backup, DoneMarker), ""); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        TryDeleteTree(backup);
     }
 
     // Runs the update step that args ask for. Returns false when they ask for none, so the app starts normally.

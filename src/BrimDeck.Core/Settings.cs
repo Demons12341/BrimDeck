@@ -1705,23 +1705,32 @@ public sealed class SettingsStore(string directory, string? appVersion = null)
         catch (Exception ex)
         {
             var kept = KeepUnreadable(ex);
-            _loadWarning = () => Loc.T($"无法读取已保存的设置，本次使用默认值。原文件已另存为 {kept}。为避免删除数据，剪贴板历史和通知历史暂按最长时间保留，可以在设置中修改。",
-                $"The saved settings could not be read. Default settings are used this time. The original file is kept as {kept}. So that no data is deleted, the clipboard and notice histories are kept for the longest time for now; you can change this in the settings.");
-            return Recovered();
+            _loadWarning = () => Loc.T($"无法读取已保存的设置，本次使用默认值。原文件已另存为 {kept}。剪贴板历史和通知历史的保留设置沿用原文件中能找到的值。",
+                $"The saved settings could not be read. Default settings are used this time. The original file is kept as {kept}. How long the clipboard and notice histories are kept follows the original file where it could be found.");
+            return Recovered(text);
         }
     }
 
-    // The defaults after the saved settings could not be read. Those that delete data follow the defaults' side that keeps the
-    // most: with the ordinary defaults, a clipboard history the lost settings kept would go at start and notices older than a day
-    // would be dropped.
-    private DeckSettings Recovered()
+    // The defaults after the saved settings could not be read, with the settings that decide what history is kept taken from the
+    // file's text. With the ordinary defaults a clipboard history kept past an exit would be deleted at start and notices older than a
+    // day dropped; turning keeping on instead would save what the user chose not to keep. A value the text does not hold (a file
+    // made unreadable before it) keeps its default.
+    private DeckSettings Recovered(string text)
     {
         var settings = FirstStart();
-        settings.ClipboardKeepHistory = true; settings.ClipboardKeepFor = HistoryLength.Month;
-        settings.NoticeHistory = true; settings.NoticeHistoryHours = 24 * 30;
+        if (Saved(text, nameof(DeckSettings.ClipboardKeepHistory), "true|false") is { } keep) settings.ClipboardKeepHistory = keep == "true";
+        if (Saved(text, nameof(DeckSettings.ClipboardKeepFor), @"\d+") is { } length && int.TryParse(length, out var days) && Enum.IsDefined((HistoryLength)days))
+            settings.ClipboardKeepFor = (HistoryLength)days;
+        if (Saved(text, nameof(DeckSettings.NoticeHistory), "true|false") is { } notices) settings.NoticeHistory = notices == "true";
+        if (Saved(text, nameof(DeckSettings.NoticeHistoryHours), @"\d+") is { } hours && int.TryParse(hours, out var number)) settings.NoticeHistoryHours = number;
         settings.Normalize();
         return settings;
     }
+
+    // The first value of a member written as settings.json writes it. The current settings come before the profiles' copies and the
+    // earlier versions' snapshots, so the first is the one in use. A name inside a text value has its quotes escaped and is not found.
+    private static string? Saved(string text, string name, string value)
+        => System.Text.RegularExpressions.Regex.Match(text, $"(?<!\\\\)\"{name}\"\\s*:\\s*({value})(?![\\w.])") is { Success: true } match ? match.Groups[1].Value : null;
 
     // Copies an unreadable settings file next to it and returns the copy's name. A copy that cannot be made throws
     // SettingsKeepException, which stops the start with the file unchanged.

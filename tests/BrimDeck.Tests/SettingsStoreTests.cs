@@ -33,12 +33,25 @@ internal static class SettingsStoreTests
         var unreadableCopies = Directory.GetFiles(store.DirectoryPath, "settings.unreadable-*.json");
         check("Corrupt settings are copied aside before defaults replace them", unreadableCopies.Length == 1 && File.ReadAllText(unreadableCopies[0]) == "broken json" &&
             store.LoadWarning!.Contains(Path.GetFileName(unreadableCopies[0])));
-        // A migration step that fails is handled the same way; the defaults then keep every history the lost settings may have kept.
-        File.WriteAllText(store.FilePath, "broken json");
+        // A migration step that fails is handled the same way. What history is kept follows the file where its text says it, so the
+        // defaults neither delete a history the user kept nor start keeping one the user did not.
+        File.WriteAllText(store.FilePath, """
+            {
+              "Title": "\"ClipboardKeepFor\": 2",
+              "ClipboardKeepHistory": true,
+              "ClipboardKeepFor": 1,
+              "NoticeHistory": false,
+              "NoticeHistoryHours": 72,
+              "Profiles": [ { "Values": { "ClipboardKeepHistory": false, "NoticeHistoryHours": 1 } } ],
+            """);
         var recovered = store.Load();
-        check("Unreadable settings start with defaults that delete no history",
-            recovered.ClipboardKeepHistory && recovered.ClipboardKeepFor == HistoryLength.Month && recovered.NoticeHistory && recovered.NoticeHistoryHours == 24 * 30
-            && !new DeckSettings().ClipboardKeepHistory);
+        check("Unreadable settings keep the history settings their text holds",
+            recovered.ClipboardKeepHistory && recovered.ClipboardKeepFor == HistoryLength.Week && !recovered.NoticeHistory && recovered.NoticeHistoryHours == 72
+            && store.LoadWarning is not null);
+        File.WriteAllText(store.FilePath, "broken json");
+        var plain = store.Load();
+        check("Unreadable settings without those values take the ordinary defaults",
+            !plain.ClipboardKeepHistory && plain.ClipboardKeepFor == HistoryLength.Month && plain.NoticeHistory && plain.NoticeHistoryHours == 24);
         // Without a copy aside the file would be the only one, so Load refuses to start with defaults and leaves it as it is.
         var keepless = new SettingsStore(Path.Combine(root, "settings-keepless"));
         Directory.CreateDirectory(keepless.DirectoryPath);
