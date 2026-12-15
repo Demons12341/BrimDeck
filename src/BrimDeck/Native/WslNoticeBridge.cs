@@ -466,31 +466,15 @@ internal sealed class WslNoticeAgent(string distribution, Task? previous = null)
         {
             // A message that fails here is dropped and the next one read: any process in the distribution can send one, and
             // ending the loop would restart the agent again and again.
-            await NoticeFrames.ReadEachAsync(stream, message =>
+            await NoticeIntake.ReadAgentFramesAsync(stream, _intake, Send, message =>
             {
-                if (NoticeProtocol.Validate(message) is { } problem)
+                reported = true;
+                SetState(message.State switch
                 {
-                    // brim-notify waits for an answer: it hears why at once instead of "no-reply" after its wait (core-M2).
-                    if (message.Type == NoticeTypes.Notify && message.Origin == "cli" && message.EventId is { } id) Send(NoticeProtocol.Reply(NoticeResults.Rejected, problem, id));
-                    return;
-                }
-                if (message.Type == NoticeTypes.Status)
-                {
-                    reported = true;
-                    SetState(message.State switch
-                    {
-                        AgentStates.Server => WslAgentState.Server, AgentStates.Monitor => WslAgentState.Monitor,
-                        AgentStates.MonitorDenied => WslAgentState.MonitorDenied, AgentStates.NoBus => WslAgentState.NoBus, _ => WslAgentState.Failed
-                    }, message.Detail ?? "");
-                    return;
-                }
-                if (!NoticeIntake.AdmitFromAgent(_intake, message, Environment.TickCount64, out var refusal))
-                {
-                    if (refusal is not null) Send(refusal);
-                    return;
-                }
-                Received?.Invoke(message);
-            }, NoticeCenter.Log);
+                    AgentStates.Server => WslAgentState.Server, AgentStates.Monitor => WslAgentState.Monitor,
+                    AgentStates.MonitorDenied => WslAgentState.MonitorDenied, AgentStates.NoBus => WslAgentState.NoBus, _ => WslAgentState.Failed
+                }, message.Detail ?? "");
+            }, message => Received?.Invoke(message), NoticeCenter.Log);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ObjectDisposedException) { }
         catch (Exception ex) { NoticeCenter.Log(ex); }

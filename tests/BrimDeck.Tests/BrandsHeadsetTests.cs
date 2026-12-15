@@ -287,7 +287,10 @@ static class BrandsHeadsetTests
             && Names(aulaA9, "AULA headset").SequenceEqual(["aula.a9"]) && Untaken(aulaA9 with { Name = "AULA G9" }, "AULA headset")
             && AulaMice.AulaA9(Hex("55 65 63 04", 64)) == new BatteryRead(99, true) && AulaMice.AulaA9(Hex("55 65 50 1A", 64)) == new BatteryRead(null, Asleep: true)
             && Names(Shape(0x36F9, 0xF008, 0xFF90, 1, outputIds: [0x55]), "XIBERIA").SequenceEqual(["xiberia.battery"])
-            && BrimDeck.Core.Xiberia.Battery(Hex("55 65 00 4B", 64)) == new BatteryRead(75) && BrimDeck.Core.Xiberia.Battery(Hex("55 65 00 00", 64)) is null);
+            // Index 01 is the headset (Voltide's T7: 55 65 01 25, 37 %); index 00 is the receiver's constant 100, no reading.
+            && BrimDeck.Core.Xiberia.Request()[..4].SequenceEqual(Hex("55 65 01 00", 4))
+            && BrimDeck.Core.Xiberia.Battery(Hex("55 65 01 25", 64)) == new BatteryRead(37) && BrimDeck.Core.Xiberia.Battery(Hex("55 65 01 00", 64)) is null
+            && BrimDeck.Core.Xiberia.Battery(Hex("55 65 00 64", 64)) is null);
 
         // ASUS Strix Go 2.4, ASTRO Gen 4 & Gen 5, Lenovo VoIP, DARKRIM, EDIFIER Halo Space.
         var strixDongle = Shape(0x0B05, 0x18D6, 0xFF00, 1, 0, feature: 64, featureIds: [0xFF]);

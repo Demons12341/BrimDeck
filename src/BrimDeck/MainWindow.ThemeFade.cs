@@ -41,14 +41,15 @@ public partial class MainWindow
         _themeFade = null; _materialFade = null;
         // See-through now, or once the new settings apply: a profile switch changes the theme before the panel takes the new
         // profile's transparency (ApplySurface), and Settings already holds it.
-        if (Island.SurfaceOpacity < 1 || Settings.SurfaceTransparency > 0) return;
+        if (Island.SurfaceOpacity < 1 || Settings.SeeThrough) return;
         if (!IsVisible || !Animates || _preview || Island.ActualWidth < 1 || Island.ActualHeight < 1 || PresentationSource.FromVisual(Island) is null) return;
         if (Island.Child is not Panel content) return;
+        RowLayerBack(Math.Max(ThemeFadeMs, DaylightFadeMs));
         double width = Island.ActualWidth, height = Island.ActualHeight;
         // The material: a copy of the island's own shape, dressed as it is now, without its content.
         var material = new IslandBorder
         {
-            Width = width, Height = height, CornerRadius = Island.CornerRadius, ShoulderRadius = Island.ShoulderRadius, MaterialOpacity = Island.MaterialOpacity, SurfaceOpacity = Island.SurfaceOpacity, TopRimOpacity = Island.TopRimOpacity,
+            Width = width, Height = height, CornerRadius = Island.CornerRadius, ShoulderRadius = Island.ShoulderRadius, MaterialOpacity = Island.MaterialOpacity, SurfaceOpacity = Island.SurfaceOpacity, RimOpacity = Island.RimOpacity, TopRimOpacity = Island.TopRimOpacity,
             // The brush's opacity too, whatever it is, so the copy looks exactly as the surface does.
             Background = new SolidColorBrush(_surface.Color) { Opacity = _surface.Opacity }
         };

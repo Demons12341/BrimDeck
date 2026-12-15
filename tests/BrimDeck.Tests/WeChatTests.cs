@@ -104,6 +104,23 @@ internal static class WeChatTests
             && !WeChatRows.JustNow("昨天", noon)
             && WeChatRows.ChatOf(new Notice { AppKey = WeChatRows.AppKey, InstanceKey = "wechat:1:0:小林", Title = "小林" }) == "小林"
             && WeChatRows.ChatOf(new Notice { AppKey = WeChatRows.AppKey, InstanceKey = "flash:wechat:1", Title = "微信" }) is null);
+
+        // Several WeChats at once: the process a message was read from is in its key, and decides its conversation.
+        Notice Read(int account, string chat) => new()
+        {
+            AppKey = WeChatRows.AppKey, AppName = "微信", Origin = NoticeOrigin.Windows, Title = chat,
+            InstanceKey = WeChatRows.Key(account, noon.Ticks, 0, chat)
+        };
+        var first = new WeChatWatch("微信", 4242);
+        first.Observe([R("小林", 0, "早")], false, false, noon);
+        var told = first.Observe([R("小林", 1, "在吗")], false, false, noon).Incoming;
+        bool Together(Notice a, Notice b) => NoticeConversations.Key(a) == NoticeConversations.Key(b);
+        check("WeChat accounts: keys carry the WeChat's process, old keys read as none, and each WeChat's chat is its own conversation",
+            told.Count == 1 && told[0].InstanceKey.StartsWith("wechat:p4242:", StringComparison.Ordinal)
+            && WeChatRows.AccountOf(Read(4242, "小林:晚饭")) == 4242 && WeChatRows.ChatOf(Read(4242, "小林:晚饭")) == "小林:晚饭"
+            && WeChatRows.AccountOf(new Notice { AppKey = WeChatRows.AppKey, InstanceKey = "wechat:1:0:小林", Title = "小林" }) == 0
+            && WeChatRows.AccountOf(new Notice { AppKey = WeChatRows.AppKey, InstanceKey = "flash:wechat:p1:1", Title = "微信" }) == 0
+            && Together(Read(4242, "小林"), Read(4242, "小林")) && !Together(Read(4242, "小林"), Read(5151, "小林")));
     }
 
     private static WeChatRow R(string name, int unread, string summary, string time = "12:00", bool muted = false, bool mention = false, bool selected = false)

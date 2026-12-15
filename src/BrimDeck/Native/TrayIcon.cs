@@ -53,6 +53,8 @@ public sealed class TrayIcon : IDisposable
     private long _dpi;
     // An extra entry above Settings while dynamic notices are on: pausing or resuming them.
     public Func<(string Header, Action Click)?>? NoticeEntry { get; set; }
+    // An entry just above Settings that frees memory now (App.ReleaseMemoryNow).
+    public Action? ReleaseMemory { get; set; }
     // The notification area shows the small icon size at the primary monitor's scale. The executable's icon group carries
     // every size, so the exact one is extracted instead of scaling another.
     private static IntPtr LoadTrayIcon(out bool owned)
@@ -91,6 +93,12 @@ public sealed class TrayIcon : IDisposable
             {
                 var item = new MenuItem { Header = entry.Header }; item.Click += (_, _) => entry.Click();
                 menu.Items.Insert(_toggleHidden is null ? 0 : 1, item);
+            }
+            if (ReleaseMemory is { } release)
+            {
+                var item = new MenuItem { Header = Loc.T("回收内存", "Free memory") }; item.Click += (_, _) => release();
+                // Settings, the rule and Exit end the menu (CreateMenu).
+                menu.Items.Insert(menu.Items.Count - 3, item);
             }
             menu.Placement = PlacementMode.MousePoint;
             menu.IsOpen = true;

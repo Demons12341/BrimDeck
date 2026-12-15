@@ -21,11 +21,11 @@ public sealed class OpenMeteoSource : IWeatherSource
         bool onlyCurrent = need.Count == 1 && Want(WeatherDomain.Current);
         var forecast = onlyCurrent
             ? FetchParsed("v2|current|" + site, TimeSpan.FromMinutes(15),
-                $"https://api.open-meteo.com/v1/forecast?{location}&current=temperature_2m,weather_code,is_day&timeformat=unixtime",
+                $"https://api.open-meteo.com/v1/forecast?{location}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,rain,showers,snowfall,is_day&timeformat=unixtime",
                 ParseForecast, "current", token, allowStale: false)
             : wantForecast
                 ? FetchParsed("v2|forecast|" + site, TimeSpan.FromMinutes(15),
-                    $"https://api.open-meteo.com/v1/forecast?{location}&current=temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,precipitation,weather_code,pressure_msl,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,moonrise,moonset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,relative_humidity_2m_mean,pressure_msl_mean&past_days=10&forecast_days=14",
+                    $"https://api.open-meteo.com/v1/forecast?{location}&current=temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,precipitation,rain,showers,snowfall,weather_code,pressure_msl,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,temperature_2m_mean,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,moonrise,moonset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,relative_humidity_2m_mean,pressure_msl_mean,cloud_cover_mean&past_days=10&forecast_days=14",
                     ParseForecast, "forecast", token)
                 : Task.FromResult<WeatherPart?>(null);
         var hourly = Want(WeatherDomain.Hourly)
@@ -35,7 +35,7 @@ public sealed class OpenMeteoSource : IWeatherSource
             : Task.FromResult<WeatherPart?>(null);
         var air = Want(WeatherDomain.Air)
             ? FetchParsed("v2|air|" + site, TimeSpan.FromMinutes(30),
-                $"https://air-quality-api.open-meteo.com/v1/air-quality?{location}&current=pm2_5,pm10,us_aqi,european_aqi",
+                $"https://air-quality-api.open-meteo.com/v1/air-quality?{location}&current=pm2_5,pm10,us_aqi",
                 ParseAir, "air", token)
             : Task.FromResult<WeatherPart?>(null);
         // 分钟降水只取区域模型的真实数据，没有的地点不给（见 OpenMeteoMinutes）。
@@ -89,6 +89,9 @@ public sealed class OpenMeteoSource : IWeatherSource
     {
         var part = new WeatherPart { TimeZone = Json.Text(root, "timezone") };
         if (Json.Get(root, "current") is { } current)
+        {
+            double liquid = (Json.Number(current, "rain") ?? 0) + (Json.Number(current, "showers") ?? 0);
+            double snow = Json.Number(current, "snowfall") ?? 0;
             part.Current = new CurrentPart
             {
                 ObservedAt = Json.Get(current, "time") is { ValueKind: JsonValueKind.Number } time && time.TryGetInt64(out long unix)
@@ -97,16 +100,19 @@ public sealed class OpenMeteoSource : IWeatherSource
                         ? new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeSpan.FromSeconds(Json.Integer(root, "utc_offset_seconds") ?? 0)) : null,
                 Temperature = Json.Number(current, "temperature_2m"), FeelsLike = Json.Number(current, "apparent_temperature"),
                 Humidity = Json.Integer(current, "relative_humidity_2m"), DewPointC = Json.Number(current, "dew_point_2m"),
-                PrecipMm = Json.Number(current, "precipitation"), Code = Json.Integer(current, "weather_code"),
+                PrecipMm = Json.Number(current, "precipitation"),
+                PrecipType = snow > 0 && liquid > 0 ? "mixed" : snow > 0 ? "snow" : liquid > 0 ? "rain" : null,
+                Code = Json.Integer(current, "weather_code"),
                 PressureHpa = Json.Number(current, "pressure_msl"), CloudPercent = Json.Number(current, "cloud_cover"),
                 WindKmh = Json.Number(current, "wind_speed_10m"), WindDirDeg = Json.Number(current, "wind_direction_10m"),
                 WindGustKmh = Json.Number(current, "wind_gusts_10m"), VisibilityKm = Json.Number(current, "visibility") is { } visibility ? visibility / 1000 : null,
                 IsDay = Json.Integer(current, "is_day") is { } day ? day != 0 : null
             };
+        }
         if (Json.Get(root, "daily") is { } daily && Json.Get(daily, "time") is { } dates)
         {
             int count = dates.GetArrayLength();
-            string[] names = ["weather_code", "temperature_2m_max", "temperature_2m_min", "apparent_temperature_max", "apparent_temperature_min", "sunrise", "sunset", "moonrise", "moonset", "uv_index_max", "precipitation_sum", "precipitation_probability_max", "wind_speed_10m_max", "wind_gusts_10m_max", "wind_direction_10m_dominant", "relative_humidity_2m_mean", "pressure_msl_mean"];
+            string[] names = ["weather_code", "temperature_2m_max", "temperature_2m_min", "temperature_2m_mean", "apparent_temperature_max", "apparent_temperature_min", "sunrise", "sunset", "moonrise", "moonset", "uv_index_max", "precipitation_sum", "precipitation_probability_max", "wind_speed_10m_max", "wind_gusts_10m_max", "wind_direction_10m_dominant", "relative_humidity_2m_mean", "pressure_msl_mean", "cloud_cover_mean"];
             var arrays = names.ToDictionary(name => name, name => Json.Get(daily, name));
             double? At(string name, int index) => arrays[name] is { } array && index < array.GetArrayLength() && array[index].ValueKind == JsonValueKind.Number ? array[index].GetDouble() : null;
             string? TextAt(string name, int index) => arrays[name] is { } array && index < array.GetArrayLength() && array[index].ValueKind == JsonValueKind.String ? array[index].GetString() : null;
@@ -118,13 +124,14 @@ public sealed class OpenMeteoSource : IWeatherSource
                 part.Days.Add(new DayPoint
                 {
                     Date = date[..10], Code = (int?)(At("weather_code", i)), HighC = At("temperature_2m_max", i), LowC = At("temperature_2m_min", i),
+                    AvgTempC = At("temperature_2m_mean", i),
                     FeelsHighC = At("apparent_temperature_max", i), FeelsLowC = At("apparent_temperature_min", i),
                     Sunrise = TextAt("sunrise", i), Sunset = TextAt("sunset", i),
                     Moonrise = TextAt("moonrise", i), Moonset = TextAt("moonset", i), UvMax = At("uv_index_max", i),
                     PrecipMm = At("precipitation_sum", i), RainProb = (int?)At("precipitation_probability_max", i),
                     WindMaxKmh = At("wind_speed_10m_max", i), GustMaxKmh = At("wind_gusts_10m_max", i),
                     WindDirDeg = At("wind_direction_10m_dominant", i), Humidity = (int?)At("relative_humidity_2m_mean", i),
-                    PressureHpa = At("pressure_msl_mean", i)
+                    PressureHpa = At("pressure_msl_mean", i), CloudPercent = At("cloud_cover_mean", i)
                 });
             }
         }
@@ -160,16 +167,20 @@ public sealed class OpenMeteoSource : IWeatherSource
         if (Json.Get(root, "current") is not { } current
             || (Json.Integer(current, "us_aqi") is null && Json.Integer(current, "pm2_5") is null && Json.Integer(current, "pm10") is null)) return null;
         int? aqi = Json.Integer(current, "us_aqi");
-        return new WeatherPart
+        double? pm25Val = Json.Number(current, "pm2_5");
+        double? pm10Val = Json.Number(current, "pm10");
+        var air = new AirPart
         {
-            Air = new AirPart
-            {
-                Aqi = aqi, Pm25 = Json.Integer(current, "pm2_5"), Pm10 = Json.Integer(current, "pm10"),
-                Standard = "us_aqi",
-                Level = aqi is { } v ? WeatherCodes.AqiBand(v) : null,
-                Text = aqi is { } t ? WeatherCodes.UsAqiText(t) : null
-            }
+            Aqi = aqi,
+            Pm25 = pm25Val is { } p25 ? (int)Math.Round(p25) : null,
+            Pm10 = pm10Val is { } p10 ? (int)Math.Round(p10) : null,
+            Standard = "us_aqi",
+            Level = aqi is { } v ? WeatherCodes.AqiBand(v) : null,
+            Text = aqi is { } t ? WeatherCodes.UsAqiText(t) : null
         };
+        if (pm25Val is { } v25) air.Pollutants["pm2p5"] = v25;
+        if (pm10Val is { } v10) air.Pollutants["pm10"] = v10;
+        return new WeatherPart { Air = air };
     }
 
     // 按缓存键对应的请求类型检查必需数据段：失败时 fetch 返回 null，WeatherCache 保留旧缓存（或按 allowStale 返回空）。

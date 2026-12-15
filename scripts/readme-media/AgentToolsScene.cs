@@ -13,7 +13,7 @@ internal sealed partial class Renderer
 {
     private async Task AgentToolsScene()
     {
-        _settings.Animations = false; _settings.NoticeIsland = true; _settings.NoticesPage = true;
+        _settings.Animations = false; _settings.NoticesPage = true;
         var center = Activator.CreateInstance(Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!, Program.Any, null, [app], null)!;
         Program.SetProperty(app, "Notices", center);
         string[] all = [.. AgentHarnesses.All.Select(h => h.Id)];

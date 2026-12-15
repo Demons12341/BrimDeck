@@ -7,6 +7,11 @@ static class WeatherXiaomiTests
 {
     private static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
 
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     private sealed class FakeOpenMeteo : IWeatherSource
     {
         public int Calls, HourCalls;
@@ -119,12 +124,12 @@ static class WeatherXiaomiTests
         var cold = new CurrentPart { Temperature = 5.4, ObservedAt = at };
         var shifted = XiaomiSource.Parse(zhongjiang, null, cold, chinese: true)!.Current!;
         var noFeels = XiaomiSource.Parse(zhongjiang.Replace("\"current\":{\"feelsLike\":{\"unit\":\"℃\",\"value\":\"12\"},", "\"current\":{", StringComparison.Ordinal), null, cold, chinese: true)!.Current!;
-        check("Xiaomi Zhongjiang: orange fog warning, WMO 45, grid-shifted feels-like, and null when Xiaomi lacks feels-like",
+        check("Xiaomi Zhongjiang: orange fog warning, WMO 45, grid-shifted feels-like with the grid's time, and null when Xiaomi lacks feels-like",
             warning is { Level: "orange", Type: "大雾", Title: "中江大雾橙色预警", Sender: "" }
             && warning.IssuedAt == DateTimeOffset.Parse("2026-12-01T00:05:00+08:00", CultureInfo.InvariantCulture)
             && WeatherText.Tone(warning) == WarningTone.Orange && fog.Current!.Code == 45
             && fog.Current is { Temperature: 7, FeelsLike: 12 }
-            && shifted.Temperature == 5.4 && Math.Abs(shifted.FeelsLike!.Value - 10.4) < 1e-9
+            && shifted.Temperature == 5.4 && Math.Abs(shifted.FeelsLike!.Value - 10.4) < 1e-9 && shifted.ObservedAt == at
             && noFeels.Temperature == 5.4 && noFeels.FeelsLike is null);
 
         check("Xiaomi code mapping and response validation",
@@ -202,7 +207,8 @@ static class WeatherXiaomiTests
         };
         WeatherCnGrid.Get = (_, _) => { Interlocked.Increment(ref grids); return Task.FromResult(new HttpResult(Fixture("weathercn-sk-dalang.json"), 200)); };
 
-        var snapshot = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None);
+        var fixtureClock = new FixedClock(DateTimeOffset.Parse("2026-12-01T00:30:00+08:00", CultureInfo.InvariantCulture));
+        var snapshot = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None, null, fixtureClock);
         Clear();
         var (part, sources) = await WeatherAggregator.FetchPartAsync(city, settings, WeatherSettings.AutoSource,
             [WeatherDomain.Current, WeatherDomain.Warning, WeatherDomain.Minutely], CancellationToken.None);
@@ -214,6 +220,12 @@ static class WeatherXiaomiTests
             && sources.GetValueOrDefault("Current") == "中国天气网 + 小米天气" && alls == 2 && hourlies == 1 && grids == 2);
 
         var firstHour = new DateTimeOffset(2026, 12, 1, 1, 0, 0, TimeSpan.FromHours(8));
+        var allOnly = XiaomiSource.Parse(Fixture("xiaomi-all-dalang.json"), null, null, chinese: true)!;
+        var withHourly = XiaomiSource.Parse(Fixture("xiaomi-all-dalang.json"), Fixture("xiaomi-hourly-dalang.json"), null, chinese: true)!;
+        check("The combined response keeps its own next hours, and the hourly endpoint's hours replace them",
+            allOnly.Hours is { Count: > 0 } bundledHours && bundledHours[0].Time == "2026-12-01T01:00" && bundledHours.All(hour => hour.Temperature is not null)
+            && withHourly.Hours is { Count: > 0 } endpointHours && XiaomiSource.Parse(null, Fixture("xiaomi-hourly-dalang.json"), null, chinese: true)!.Hours is { } alone
+            && endpointHours.Select(hour => (hour.Time, hour.Temperature, hour.WindKmh)).SequenceEqual(alone.Select(hour => (hour.Time, hour.Temperature, hour.WindKmh))));
         check("The combined response caches the city's hourly temperature without a separate hourly request",
             XiaomiSource.CachedHour(city, firstHour.AddMinutes(59)) is { Temperature: 20, Code: 0 }
             && XiaomiSource.CachedHour(city, firstHour.AddHours(23)) is null
@@ -222,19 +234,19 @@ static class WeatherXiaomiTests
 
         Clear();
         WeatherCnGrid.Get = (_, _) => Task.FromResult(new HttpResult(null, 500));
-        var noGrid = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None);
+        var noGrid = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None, null, fixtureClock);
         Clear();
         broken = true;
         int before = fake.Calls;
-        var fallback = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None);
+        var fallback = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None, null, fixtureClock);
         int tried = alls;
         broken = false;
-        var paused = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None);
+        var paused = await WeatherAggregator.FetchAsync(city, settings, WeatherSettings.AutoSource, CancellationToken.None, null, fixtureClock);
         var elsewhere = new City("大朗镇 · 东莞市 · 广东省 · 中国", 22.95, 113.95, "101281601") { CountryCode = "CN" };
         broken = true;
         Clear();
         var (bgPart, bgSources) = await WeatherAggregator.FetchPartAsync(elsewhere, settings, WeatherSettings.AutoSource, [WeatherDomain.Current], CancellationToken.None);
-        var chosen = await WeatherAggregator.FetchAsync(new City("Seattle", 47.61, -122.33) { CountryCode = "US" }, settings, "openmeteo", CancellationToken.None);
+        var chosen = await WeatherAggregator.FetchAsync(new City("Seattle", 47.61, -122.33) { CountryCode = "US" }, settings, "openmeteo", CancellationToken.None, null, fixtureClock);
         check("Xiaomi degradation: grid failure uses Xiaomi current; Xiaomi failure pauses and falls back to Open-Meteo for full and background reads",
             noGrid.Temperature == 19 && noGrid.Sources.GetValueOrDefault("Current") == "小米天气"
             && fallback.Temperature == 15 && fallback.Sources.GetValueOrDefault("Current") == "Open-Meteo" && WeatherRoute.Paused(city) && fake.Calls > before
@@ -250,7 +262,7 @@ static class WeatherXiaomiTests
         XiaomiSource.Get = (url, token) => url.Contains("/weather/forecast/hourly?", StringComparison.Ordinal) ? Task.FromResult(new HttpResult(null, 500)) : hourlyBroken(url, token);
         var mixed = new City("大朗镇 · 东莞市 · 广东省 · 中国", 22.97, 113.97, "101281601") { CountryCode = "CN" };
         int hourCalls = fake.HourCalls;
-        var noHours = await WeatherAggregator.FetchAsync(mixed, settings, WeatherSettings.AutoSource, CancellationToken.None);
+        var noHours = await WeatherAggregator.FetchAsync(mixed, settings, WeatherSettings.AutoSource, CancellationToken.None, null, fixtureClock);
         XiaomiSource.Get = hourlyBroken;
         check("Xiaomi hourly-only failure: fills hours from Open-Meteo while keeping Xiaomi daily/current without pausing",
             noHours.Sources.GetValueOrDefault("Hourly")?.StartsWith("Open-Meteo", StringComparison.Ordinal) == true && fake.HourCalls > hourCalls

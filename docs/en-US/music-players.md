@@ -10,6 +10,7 @@ The music page and the collapsed view show the song that is playing and offer pl
 | KuGou Music | Track, cover<br>With full control: also the actual progress | Play, pause, previous and next |
 | Soda Music | The track, cover and progress the player shares with Windows media controls; Soda Music's own word-by-word lyrics come first | Play, pause, previous and next, seeking |
 | Other players | The track, cover and progress the player shares with Windows media controls | The play, pause, previous, next and seeking the player supports |
+| Cloudy | Track, progress and artwork supplied by the system media session | Play, pause, skip and seek through SMTC. Full control adds four playback modes and liking or unliking the current track |
 
 "Other players" are players that use Windows media controls, that is, players that appear in the media card of the Windows volume flyout while they play.
 
@@ -23,7 +24,7 @@ Full control needs NetEase Cloud Music to open a local debugging port, which car
 
 - **Always on**: turn on Always enable full control in Settings › Players › NetEase Cloud Music and confirm; NetEase Cloud Music restarts once. This changes 2 places in the `libcef.dll` in its install folder; after that, NetEase Cloud Music starts with full control every time, whatever starts it, with nothing to enable again. Turning the switch off restores the file; it does not close NetEase Cloud Music, which returns to normal mode at its next start. While the switch is on, if an update replaces the file, BrimDeck changes it again and restarts NetEase Cloud Music once.
 - When NetEase Cloud Music is installed in a folder that needs administrator rights, such as `C:\Program Files`, Windows asks for them to change the file.
-- To enable it just once instead, select Enable full control on the music page, or turn on Always show "Enable full control" in Settings › Players › NetEase Cloud Music.
+- To enable it just once instead, select Enable full control on the music page.
 
 ## Apple Music
 
@@ -44,6 +45,22 @@ Full control makes KuGou open a local debugging port. Read [Data and privacy](pr
 
 No setup is needed. Soda Music uses Windows media controls itself, and BrimDeck reads the track from them and controls playback through them. While it plays, BrimDeck reads Soda Music's play queue file on this PC to find the number of the song that is playing, asks Soda Music for that song's word-by-word lyrics, and uses them before the other lyrics sources; see [Data and privacy](privacy.md) for what is read.
 
+## Opening a player while nothing plays
+
+The music page shows icons for installed players above “Nothing is playing”. It supports NetEase Cloud Music, QQ Music, KuGou Music, Soda Music, Apple Music and Cloudy. Select an icon to open the player, even with full control turned off. BrimDeck sends no playback command. The player's own settings determine whether it resumes the last song or starts playing.
+
+When no player is found, the page shows the plain message as before.
+
+## Cloudy
+
+Turn on **Enable full control** under **Settings › Players › Cloudy**, or enable it on the music page while Cloudy is playing. Playback, skipping and seeking use Cloudy's Windows media session (SMTC). The panel enables each control when the session offers it.
+
+Full control uses Cloudy's local interface to sync the heart and playback mode when available. Both work even when the lyrics page hides its controls or Cloudy is minimized or in the tray. Changes in Cloudy also appear in the panel. The heart appears when you are signed in and the track supports likes.
+
+For commands missing from older versions of Cloudy, BrimDeck uses Windows accessibility controls. If the layout hides a button, widen Cloudy's main window or bring the playback controls back into view.
+
+With full control and lyrics enabled, BrimDeck prefers lyrics for the exact NetEase song ID reported by Cloudy, including for local files matched to a NetEase track. For tracks without a NetEase ID, BrimDeck searches by song metadata.
+
 ## Several players and ignored apps
 
 - When several players are playing or paused, switch between them or pin one in the source menu at the top right of the music page.
@@ -53,4 +70,4 @@ No setup is needed. Soda Music uses Windows media controls itself, and BrimDeck 
 
 On the music page, drag with the mouse to the left, right, up or down, or swipe left or right with two fingers on a touchpad, to go to the previous or next song, switch players, play or pause, or change the volume. The action for each direction is chosen under Settings › Quick actions.
 
-There are two kinds of volume actions. Volume up and Volume down change the system volume. Player volume up and Player volume down change only the current player's volume, which is the app's volume in the Windows volume mixer; the system volume stays the same. A drag changes the volume continuously as the mouse moves; a two-finger swipe changes the player's volume by 10%. All pages in a browser share one volume. A player that has not played any sound since it started may have no volume to change yet.
+There are two kinds of volume actions. Volume up and Volume down change the system volume. Player volume up and Player volume down change only the current player's volume, which is the app's volume in the Windows volume mixer; the system volume stays the same. Windows keeps an app's volume for each output device separately; only the device the player is using changes, and its volume on other devices stays as it was. A drag changes the volume continuously as the mouse moves; a two-finger swipe changes the player's volume by 10%. All pages in a browser share one volume. A player that has not played any sound since it started may have no volume to change yet.

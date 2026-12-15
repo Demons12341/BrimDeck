@@ -58,7 +58,7 @@ internal sealed class PhoneLinkBatteries(Dispatcher dispatcher, Action<DeviceSou
     }
 
     public void Refresh() => Read(force: true);
-    public void ReadNow() => Read(force: true);
+    public void ReadNow(bool woke) => Read(force: true);
 
     // Whether the card has been looked at since the source started; without one there is no phone to report.
     public bool Listed => _listed;

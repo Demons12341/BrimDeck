@@ -39,12 +39,13 @@ internal sealed partial class NoticeCenter
     }
     private bool _wechatChecked;
 
-    // A flash of a chat's taskbar button. While WeChat's list is read the reading says what arrived, and a ringing call has its
-    // own notice; otherwise the plain notice.
-    private void OnFlash(NoticeInput input)
+    // A flash of a chat's taskbar button; pid: the process of the window that flashed. While WeChat's list is read the reading
+    // says what arrived, and a ringing call has its own notice; otherwise the plain notice.
+    private void OnFlash(NoticeInput input, int pid)
     {
         if (!_enabled || _disposed) return;
-        if (input.AppKey == WeChatRows.AppKey && (_wechatCalls is { Ringing: true } || _wechat is { } source && source.Flashed(input))) return;
+        if (input.AppKey == WeChatRows.AppKey) KeepFlashWeChat(input.InstanceKey, pid);
+        if (input.AppKey == WeChatRows.AppKey && (_wechatCalls is { Ringing: true } || _wechat is { } source && source.Flashed(input, pid))) return;
         if (input.AppKey == DingTalkStore.AppKey && DingTalkCovers()) return;
         if (input.AppKey == FeishuBanners.AppKey && (_feishuCalls is { Ringing: true } || _feishu is { } feishu && feishu.Flashed(input))) return;
         Receive(WithIcon(input));
@@ -55,29 +56,66 @@ internal sealed partial class NoticeCenter
         => input.IconRef is null && (input.AppKey.StartsWith("flash:", StringComparison.Ordinal) ? "chat:" + input.AppKey : AppBrandIcons.Ref(input.AppKey)) is { } icon
             ? input with { IconRef = icon } : input;
 
-    // Brings WeChat's window forward and, for a notice that names a chat, opens that chat.
+    // Brings WeChat's window forward and, for a notice that names a chat, opens that chat in the WeChat it came from.
     private async Task<bool> OpenWeChatAsync(Notice notice)
     {
-        if (!ChatRestore.TryRestore(notice, true, new ProtocolRegistry(), new ProtocolLauncher())) return false;
-        if (WeChatRows.ChatOf(notice) is { } chat && _wechat is { } source) await source.OpenAsync(chat);
+        if (!RaiseWeChat(notice)) return false;
+        if (WeChatRows.ChatOf(notice) is { } chat && _wechat is { } source) await source.OpenAsync(WeChatRows.AccountOf(notice), chat);
         return true;
     }
 
-    // Whether the notices page offers to answer the notice: it names a chat and the list can be read now.
-    public bool CanReply(Notice notice) => WeChatRows.ChatOf(notice) is not null && _wechat is { State: WeChatState.Reading };
+    // The process of the WeChat whose taskbar button flashed for each plain "有新消息" notice, by its instance key, while BrimDeck
+    // runs (a notice kept from an earlier run is opened through WeChat's own address). The oldest are let go past FlashKept.
+    private readonly Dictionary<string, int> _flashWeChats = new(StringComparer.Ordinal);
+    private readonly Queue<string> _flashOrder = new();
+    private const int FlashKept = 200;
 
-    // Sends the words to a chat in WeChat, with its window left where it is. When the chat cannot be opened so (the window is
-    // minimized, say), WeChat is asked to bring its window forward and it is tried once more. The chat's notices are done with
-    // once it is sent.
-    public async Task<WeChatSend> ReplyAsync(string chat, string text)
+    private void KeepFlashWeChat(string instanceKey, int pid)
     {
-        if (_wechat is not { } source) return WeChatSend.NoWeChat;
-        var result = await source.SendAsync(chat, text);
-        if (result == WeChatSend.NotOpened && Hub.Notices.FirstOrDefault(n => WeChatRows.ChatOf(n) == chat) is { } notice
-            && ChatRestore.TryRestore(notice, true, new ProtocolRegistry(), new ProtocolLauncher()))
-            result = await source.SendAsync(chat, text, raised: true);
+        if (pid == 0) return;
+        if (!_flashWeChats.ContainsKey(instanceKey)) _flashOrder.Enqueue(instanceKey);
+        _flashWeChats[instanceKey] = pid;
+        while (_flashOrder.Count > FlashKept) _flashWeChats.Remove(_flashOrder.Dequeue());
+    }
+
+    // The main window of the WeChat a notice came from (a message read from its list, or a flash of its taskbar button), when
+    // more than one WeChat runs and that window is on the desktop (minimized or not, but not closed to the tray); else 0.
+    private nint OwnWeChatWindow(Notice notice)
+    {
+        int pid = WeChatRows.AccountOf(notice) is > 0 and var account ? account : _flashWeChats.GetValueOrDefault(notice.InstanceKey);
+        if (pid == 0) return 0;
+        var mains = WeChatReader.FindMains();
+        return mains.Count > 1 && mains.FirstOrDefault(window => window.Pid == pid) is { Handle: not 0, Visible: true } own ? own.Handle : 0;
+    }
+
+    // Brings forward the WeChat a notice came from. With one WeChat running, through WeChat's own address (ChatRestore); with
+    // several, that address reaches only one of them, so the notice's own window is brought forward. Called within the click
+    // (before any await), which lets BrimDeck set the foreground (AppWindowSystem.Foreground).
+    private bool RaiseWeChat(Notice notice)
+    {
+        if (OwnWeChatWindow(notice) is var own && own != 0)
+        {
+            try { if (new AppWindowSystem().Foreground(own, !WeChatReader.Shown(own))) return true; }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { Log(ex); }
+        }
+        return ChatRestore.TryRestore(notice, true, new ProtocolRegistry(), new ProtocolLauncher());
+    }
+
+    // Whether the notices page offers to answer the notice: it names a chat and the list of the WeChat it came from is read now.
+    public bool CanReply(Notice notice) => WeChatRows.ChatOf(notice) is not null && _wechat is { } source && source.Reads(WeChatRows.AccountOf(notice));
+
+    // Sends the words to a chat in the WeChat the notice came from, with its window left where it is. When the chat cannot be
+    // opened so (the window is minimized, say), that WeChat is brought forward and it is tried once more. The chat's notices
+    // from that WeChat are done with once it is sent.
+    public async Task<WeChatSend> ReplyAsync(Notice notice, string text)
+    {
+        if (_wechat is not { } source || WeChatRows.ChatOf(notice) is not { } chat) return WeChatSend.NoWeChat;
+        int account = WeChatRows.AccountOf(notice);
+        var result = await source.SendAsync(account, chat, text);
+        if (result is WeChatSend.NotOpened or WeChatSend.Minimized && RaiseWeChat(notice))
+            result = await source.SendAsync(account, chat, text, raised: true);
         if (result == WeChatSend.Sent && !_disposed)
-            foreach (var same in Hub.Notices.Where(n => WeChatRows.ChatOf(n) == chat && n.SourcePresent).ToList()) { Withdraw(same.Id); Hub.SourceRemoved(same.InstanceKey); }
+            foreach (var same in Hub.Notices.Where(n => WeChatRows.ChatOf(n) == chat && WeChatRows.AccountOf(n) == account && n.SourcePresent).ToList()) { Withdraw(same.Id); Hub.SourceRemoved(same.InstanceKey); }
         return result;
     }
 
@@ -88,6 +126,7 @@ internal sealed partial class NoticeCenter
         WeChatSend.NoChat => Loc.T("微信聊天列表里看不到这个会话", "This chat is not in view in WeChat's chat list"),
         WeChatSend.SameName => Loc.T("微信里有同名的会话，无法分辨", "WeChat has more than one chat of this name"),
         WeChatSend.NotOpened => Loc.T("未能在微信中打开这个会话", "Could not open this chat in WeChat"),
+        WeChatSend.Minimized => Loc.T("微信窗口已最小化，未能将它带到前台", "WeChat's window is minimized and could not be brought forward"),
         WeChatSend.Draft => Loc.T("微信输入框里有未发送的内容", "WeChat's input box holds unsent text"),
         _ => Loc.T("未能发送，请在微信中回复", "Could not send; reply in WeChat")
     };

@@ -212,6 +212,7 @@ internal sealed class DevicesView : RasterTextElement
     protected override void OnRender(DrawingContext drawing)
     {
         double w = ActualWidth, h = ActualHeight, now = Eased.Now, ppd = MonitorDraw.PixelsPerDip(this);
+        using var pixels = MonitorDraw.On(this, ppd);
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
         double cards = _cards.Count == 0 ? 0 : _cards.Max(card => Math.Clamp(card.Presence.At(now), 0, 1));
         Empty(drawing, w, h, ppd, Math.Clamp(_empty.At(now), 0, 1) * (1 - cards));

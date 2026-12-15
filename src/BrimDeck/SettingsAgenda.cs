@@ -48,7 +48,10 @@ public sealed partial class SettingsWindow
             Row(Loc.T("稍后提醒", "Remind again after"), ProfileCombo(Loc.T("稍后提醒", "Remind again after"),
                     [.. AgendaReminders.SnoozeChoices.Select(minutes => Loc.T($"{minutes} 分钟后", Loc.Count(minutes, "minute", "minutes")))],
                     Math.Max(0, AgendaReminders.SnoozeChoices.ToList().IndexOf(S.AgendaSnoozeMinutes)), index => Change(s => s.AgendaSnoozeMinutes = AgendaReminders.SnoozeChoices[index]), 150),
-                help: () => Loc.T("岛上“稍后提醒”按钮使用的时长。", "How long the island's \"Remind later\" button puts a reminder off.")));
+                help: () => Loc.T("岛上“稍后提醒”按钮使用的时长。", "How long the island's \"Remind later\" button puts a reminder off.")),
+            Toggle(Loc.T("提醒其他日历的日程", "Remind of other calendars' events"), S.AgendaRemindOthers, value => Change(s => s.AgendaRemindOthers = value),
+                help: Loc.T("同步工具放进计划文件夹的其他日历中的日程也发出提醒。关闭时只提醒在 BrimDeck 中添加的日程。",
+                    "Events of the other calendars a sync tool keeps in the planner's folder remind too. Off, only events added in BrimDeck remind.")));
 
         SectionTitle(Loc.T("待办", "To-dos"));
         Group(MusicChoice(Loc.T("以前未完成的待办", "Unfinished to-dos of earlier days"), S.AgendaLeftTodos,
@@ -154,7 +157,8 @@ public sealed partial class SettingsWindow
             index => choose(choices[index]), 200));
     }
 
-    // agenda.json: where it is, and copies of it out and in. Without the planner's data (the README renderer) the buttons are off.
+    // The planner's folder: where it is, and copies of everything out and in. Without the planner's data (the README renderer)
+    // the buttons are off.
     private void AgendaDataSection()
     {
         AgendaCenter? agenda = _app.Agenda;
@@ -163,8 +167,7 @@ public sealed partial class SettingsWindow
         var open = Action(Loc.T("打开文件夹", "Open folder"), () =>
         {
             if (agenda is null) return;
-            string file = agenda.FilePath;
-            OpenFolder(Path.GetDirectoryName(file)!, File.Exists(file) ? file : null);
+            OpenFolder(Directory.Exists(agenda.FolderPath) ? agenda.FolderPath : Path.GetDirectoryName(agenda.FolderPath)!);
         });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         buttons.Children.Add(Action(Loc.T("导出…", "Export…"), ExportAgenda));
@@ -176,9 +179,15 @@ public sealed partial class SettingsWindow
             result = TextLine(done.Text, 11.5, done.Problem ? _palette.Negative : TextSecondary);
             result.TextWrapping = TextWrapping.Wrap; result.Margin = new Thickness(0, 2, 0, 0);
         }
-        Group(Row(Loc.T("数据文件", "Data file"), open,
-                help: () => Loc.T("日程、待办和便签保存在这台电脑的 agenda.json 中，不包含在配置备份里。",
-                    "Events, to-dos and notes are kept in agenda.json on this PC, and are not part of the settings backup.")),
+        TextBlock? unreadable = null;
+        if (agenda is { Unreadable: > 0 } shown)
+        {
+            unreadable = TextLine(Loc.T($"有 {shown.Unreadable} 个文件无法读取，未显示", Loc.Count(shown.Unreadable, "file", "files") + " cannot be read and are not shown"), 11.5, _palette.Negative);
+            unreadable.TextWrapping = TextWrapping.Wrap; unreadable.Margin = new Thickness(0, 2, 0, 0);
+        }
+        Group(Row(Loc.T("数据文件夹", "Data folder"), open, unreadable,
+                help: () => Loc.T("日程、待办和便签保存在这台电脑的 agenda 文件夹中，采用标准日历格式（iCalendar），每条一个文件，可以用同步工具与日历服务器同步。不包含在配置备份里。",
+                    "Events, to-dos and notes are kept in the agenda folder on this PC in the standard calendar format (iCalendar), one file each, which a sync tool can keep in step with a calendar server. They are not part of the settings backup.")),
             Row(Loc.T("导出与导入", "Export and import"), buttons, result,
                 help: () => Loc.T("导入会与现有内容合并，不会删除已有的日程和待办。",
                     "Importing adds to what is here; no event or to-do already here is removed.")));
@@ -194,10 +203,10 @@ public sealed partial class SettingsWindow
     private void ExportAgenda()
     {
         if (_app.Agenda is not { } agenda) return;
-        var dialog = new SaveFileDialog { Title = Loc.T("导出日程与待办", "Export events and to-dos"), Filter = AgendaFilter, DefaultExt = "json", AddExtension = true,
-            OverwritePrompt = true, FileName = "BrimDeck-agenda-" + DateTime.Today.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".json" };
+        var dialog = new SaveFileDialog { Title = Loc.T("导出日程与待办", "Export events and to-dos"), Filter = ExportFilter, DefaultExt = "ics", AddExtension = true,
+            OverwritePrompt = true, FileName = "BrimDeck-agenda-" + DateTime.Today.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".ics" };
         if (dialog.ShowDialog(this) != true) return;
-        try { File.WriteAllText(dialog.FileName, AgendaStore.Serialize(agenda.Book.Snapshot()), new UTF8Encoding(false)); }
+        try { File.WriteAllText(dialog.FileName, AgendaIcsItems.Export(agenda.Book.Snapshot(), TimeZoneInfo.Local, DateTime.UtcNow, agenda.NotePicture), new UTF8Encoding(false)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { AgendaResult(Loc.T("无法写入这个文件", "The file could not be written"), true); return; }
         AgendaResult(Loc.T("已导出", "Exported"), false);
@@ -210,8 +219,15 @@ public sealed partial class SettingsWindow
         var dialog = new OpenFileDialog { Title = Loc.T("导入日程与待办", "Import events and to-dos"), Filter = AgendaFilter, CheckFileExists = true };
         if (dialog.ShowDialog(this) != true) return;
         AgendaData data;
-        // The same failures AgendaStore.Read catches: the file cannot be read, or its text is not the planner's layout.
-        try { data = AgendaStore.Parse(File.ReadAllText(dialog.FileName)); }
+        // An iCalendar file (an export, another application's calendar) or an earlier version's agenda.json. The failures: the file
+        // cannot be read, or its text is neither.
+        try
+        {
+            var bytes = File.ReadAllBytes(dialog.FileName);
+            data = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF', ' ', '\r', '\n', '\t').StartsWith("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase)
+                ? AgendaIcsItems.Import(bytes, TimeZoneInfo.Local)
+                : AgendaStore.Parse(Encoding.UTF8.GetString(bytes));
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException
             or JsonException or InvalidOperationException or FormatException or ArgumentException)
         { AgendaResult(Loc.T("无法读取这个文件", "The file could not be read"), true); return; }
@@ -219,7 +235,8 @@ public sealed partial class SettingsWindow
         AgendaResult(taken.Any ? ImportedText(taken) : Loc.T("没有新的内容", "Nothing new"), false);
     }
 
-    private static string AgendaFilter => Loc.T("JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*", "JSON files (*.json)|*.json|All files (*.*)|*.*");
+    private static string ExportFilter => Loc.T("日历文件 (*.ics)|*.ics|所有文件 (*.*)|*.*", "Calendar files (*.ics)|*.ics|All files (*.*)|*.*");
+    private static string AgendaFilter => Loc.T("日历文件或 JSON 文件 (*.ics;*.json)|*.ics;*.json|所有文件 (*.*)|*.*", "Calendar or JSON files (*.ics;*.json)|*.ics;*.json|All files (*.*)|*.*");
 
     // "已导入 2 个日程、3 条待办、1 天的便签"; the kinds of which nothing was added are left out.
     private static string ImportedText(AgendaImport taken)

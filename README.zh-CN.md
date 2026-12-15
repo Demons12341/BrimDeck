@@ -256,7 +256,7 @@ BrimDeck 平时位于屏幕顶部中央，提供刘海（默认）、胶囊和�
 设备需要处于连接状态，并且属于[设备电量支持](docs/zh-CN/devices.md)中列出的连接方式或型号。没有列出的设备，欢迎在 [Issues](https://github.com/MoFeng2223/BrimDeck/issues) 中反馈型号。
 
 **动画或律动条一直没有效果？**
-BrimDeck 的动画与律动条需要同时打开两个设置：BrimDeck 的“设置 › 常规 › 悬停与动画 › 启用展开与收起动画”，以及 Windows 的“设置 › 辅助功能 › 视觉效果 › 动画效果”。任意一个关闭，展开动画、律动条与文字滚动都会停止。
+请确认 BrimDeck 的“设置 › 常规 › 悬停与动画 › 启用动画”已打开。关闭它，或 Windows 使用高对比度时，展开动画、律动条与文字滚动都会停止。Windows 自己的“动画效果”开关不影响 BrimDeck。
 
 **收不到某个应用的通知？**
 BrimDeck 读取的是应用发给 Windows 的通知。请确认该应用自己的桌面通知已开启，并在 Windows 的“设置 › 系统 › 通知”中允许它发送通知、关闭“请勿打扰”。微信、钉钉、飞书不发送 Windows 通知，提示方式见[通知](docs/zh-CN/notices.md#常用聊天应用)。
@@ -286,5 +286,6 @@ BrimDeck 交流群：1132738200
 BrimDeck 采用 [Apache License 2.0](LICENSE)。第三方组件的许可证见 [ThirdPartyNotices.txt](src/BrimDeck/ThirdPartyNotices.txt)。
 
 - 系统监控页参考并改编自 Nongfsq 的 [ftop](https://github.com/Nongfsq/ftop)，ftop 采用 MIT 许可证，感谢原作者。
+- 天气页点阵天空样式与 7×7 点阵图标移植自 jiuyang5354 的 [bilibili-margin](https://github.com/jiuyang5354/bilibili-margin)（MIT 许可证），其本身改编自 vijayksingh 在 21st.dev 发布的 [Weather Widget](https://21st.dev/@vijayksingh/components/weather)（MIT 许可证），感谢各位作者。
 - 设备电量的部分协议移植自多个开源项目，名单见[设备电量支持](docs/zh-CN/devices.md#致谢)，感谢各位作者。
 - BrimDeck 内置的第三方应用、邮箱服务与 AI 编程工具图标（如微信、QQ、Gmail、Outlook、Claude、Cursor）是各自所有者的商标，只用于标明所属的应用或服务，不在 Apache License 2.0 的许可范围内。

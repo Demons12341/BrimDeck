@@ -21,6 +21,9 @@ public sealed class AttentionItem
     public int Count { get; set; } = 1;
     // An update that should keep the item on screen a little longer, such as a task's progress.
     public bool Refresh { get; init; }
+    // A new event that takes the item's place, such as the next copy: it shows for its whole duration from now, not for what
+    // was left of the one before (a copy near the end of the last one's time showed for a fraction of a second).
+    public bool Restart { get; init; }
     // An alarm, a countdown that ended or an event's reminder (NoticeClock.Alerting): it never shows subdued, and is held
     // back only by UrgentLimit.
     public bool Urgent { get; init; }
@@ -41,12 +44,13 @@ public sealed class AttentionItem
     internal DateTimeOffset SubmittedAt { get; set; }
     internal DateTimeOffset StartedAt { get; set; }
     internal TimeSpan Remaining { get; set; }
-    // Lower comes first: high priority notices, then other notices and summaries, then track changes.
+    // High priority first, then flashes and summaries, then subtle notices, then track changes.
     // The user's own interaction (rank 1 in the design) is not an item: it holds the lane instead.
     public int Rank => Kind switch
     {
-        AttentionKind.Notice or AttentionKind.Summary => Priority == NoticePriority.High ? 2 : 3,
-        _ => 4
+        AttentionKind.Notice or AttentionKind.Summary when Priority == NoticePriority.High => 2,
+        AttentionKind.Notice or AttentionKind.Summary => Level == NoticeLevel.Plain ? 4 : 3,
+        _ => 5
     };
     // A track change is only worth showing as it happens; everything else can wait its turn.
     public bool Queueable => Kind != AttentionKind.Track;
@@ -60,11 +64,11 @@ public readonly record struct AttentionChange(string Lane, AttentionItem? Ended,
 //
 // Notices show as they arrive. One of the conversation that already shows or waits merges into it (the latest words, a
 // count). Any other takes the island over once the notice that shows has been up for MinimumShown and its presenter has
-// played its motion to the end (Playing; an urgent one at once), unless that one is persistent, more important (a lower
-// Rank) or held by the user (Hold); what it replaces is not shown again. Several that wait take over in the order they
-// came. A notice that waited longer than Staleness is not shown at all (it stays in the recent notices).
+// played its motion to the end (Playing). Urgent notices and upgrades from Subtle take over at once. A persistent, higher
+// ranked or held notice cannot be replaced. Queued notices of equal rank take turns in arrival order. A notice that
+// waited longer than Staleness is not shown at all (it stays in the recent notices).
 //
-// More than RateLimit notices per RateWindow still show at once, but subdued: as plain notices, so the island does not
+// More than RateLimit flashes per RateWindow still show at once, but subdued: as plain notices, so the island does not
 // keep flashing. Urgent ones (an alarm) are never subdued and are held back beyond UrgentLimit per UrgentWindow. A notice
 // shown on several lanes counts once.
 //
@@ -148,13 +152,17 @@ public sealed class AttentionCoordinator
             if (lane.Current is { Urgent: false } quiet && quiet.Key == item.Key && !lane.Held && CanStart(item, now)) End(lane, now, changes);
             lane.Queue.RemoveAll(q => q.Key == item.Key && !q.Urgent);
         }
+        // An update from Subtle to Flash starts its own effect and duration even for the same event.
+        if (lane.Current is { } previous && previous.Key == item.Key && !lane.Held && Promotes(item, previous) && CanStart(item, now))
+            End(lane, now, changes);
         if (lane.Current is { } current && current.Key == item.Key)
         {
             bool persisted = current.Persistent;
             current.Payload = item.Payload;
-            if (item.IsNotice) { current.Level = item.Level; current.Limit = item.Limit; }
-            // The next song's title shows for its whole time, not what was left of the one before (the panel times it from now).
-            if (item.Kind == AttentionKind.Track)
+            if (item.IsNotice) { current.Level = item.Level; current.Style = item.Style; current.Limit = item.Limit; }
+            // The next song's title shows for its whole time, not what was left of the one before (the panel times it from now);
+            // so does a new event that takes a notice's place (Restart).
+            if (item.Kind == AttentionKind.Track || item.Restart && !current.Persistent)
             {
                 if (lane.Held) current.Remaining = item.Duration; else lane.Ends = now + item.Duration;
             }
@@ -172,15 +180,20 @@ public sealed class AttentionCoordinator
         }
         if (lane.Queue.FirstOrDefault(q => q.Key == item.Key) is { } waiting)
         {
-            waiting.Payload = item.Payload;
-            if (item.IsNotice) waiting.Level = item.Level;
-            return changes;
+            if (waiting.Rank == item.Rank)
+            {
+                waiting.Payload = item.Payload;
+                if (item.IsNotice) { waiting.Level = item.Level; waiting.Style = item.Style; waiting.Limit = item.Limit; }
+                return changes;
+            }
+            // Submit at its new rank, including a possible immediate takeover.
+            lane.Queue.Remove(waiting);
         }
         if (Merges(item))
         {
             // Another message of the conversation that shows: the notice counts it and shows the latest, however long ago the
             // one before came.
-            if (lane.Current is { } shown && Merges(shown) && shown.Group == item.Group)
+            if (lane.Current is { } shown && Merges(shown) && shown.Group == item.Group && shown.Rank == item.Rank)
             {
                 Merge(shown, item);
                 // A source that keeps sending does not keep the island: a merged notice stays at most twice its duration.
@@ -188,7 +201,7 @@ public sealed class AttentionCoordinator
                 changes.Add(new(item.Lane, null, null, shown));
                 return changes;
             }
-            if (lane.Queue.FirstOrDefault(q => Merges(q) && q.Group == item.Group) is { } queued) { Merge(queued, item); return changes; }
+            if (lane.Queue.FirstOrDefault(q => Merges(q) && q.Group == item.Group && q.Rank == item.Rank) is { } queued) { Merge(queued, item); return changes; }
         }
         item.SubmittedAt = now; item.Remaining = item.Duration;
         if (lane.Busy)
@@ -254,7 +267,7 @@ public sealed class AttentionCoordinator
             // Waiting for the notice that shows to have been up long enough.
             if (lane.Current is { } shown && Yielding(lane))
                 foreach (var item in lane.Queue)
-                    if (Takes(item, shown)) { var from = StartsFrom(item, now); Consider(item.Urgent || from > lane.Yields ? from : lane.Yields); }
+                    if (Takes(item, shown)) { var from = StartsFrom(item, now); Consider(Immediate(item, shown) || from > lane.Yields ? from : lane.Yields); }
             foreach (var item in lane.Queue) if (StaleAfter(item) is { } limit) Consider(item.SubmittedAt + limit);
         }
         return next;
@@ -395,7 +408,7 @@ public sealed class AttentionCoordinator
 
     private static void Merge(AttentionItem target, AttentionItem item)
     {
-        target.Key = item.Key; target.Payload = item.Payload; target.Level = item.Level; target.Count += item.Count;
+        target.Key = item.Key; target.Payload = item.Payload; target.Level = item.Level; target.Style = item.Style; target.Count += item.Count;
     }
 
     // An item that just changed stays long enough to be read, but never much past twice its duration.
@@ -423,13 +436,18 @@ public sealed class AttentionCoordinator
     // Whether a waiting item may take the place of the notice that shows: a notice that is not less important.
     private static bool Takes(AttentionItem item, AttentionItem shown) => item.IsNotice && item.Rank <= shown.Rank;
 
+    // A copy or other subtle confirmation must not delay a flash, even mid-rebound.
+    private static bool Promotes(AttentionItem item, AttentionItem shown)
+        => shown is { IsNotice: true, Level: NoticeLevel.Plain } && item.IsNotice && item.Level > NoticeLevel.Plain;
+    private static bool Immediate(AttentionItem item, AttentionItem shown) => item.Urgent || Promotes(item, shown);
+
     // The notice that shows has been up long enough and another waits: that one takes its place. The one replaced is not
     // shown again (it stays in the recent notices). An alarm or a call does not wait for the notice to have been read.
     private void TakeOver(Lane lane, DateTimeOffset now, List<AttentionChange> changes)
     {
         if (!Yielding(lane)) return;
         var shown = lane.Current!;
-        bool Ready(AttentionItem item) => Takes(item, shown) && (item.Urgent || now >= lane.Yields) && CanStart(item, now);
+        bool Ready(AttentionItem item) => Takes(item, shown) && (Immediate(item, shown) || now >= lane.Yields) && CanStart(item, now);
         lane.Queue.RemoveAll(item => Stale(item, now) || Ready(item) && CanShow?.Invoke(item) == false);
         if (lane.Queue.FirstOrDefault(Ready) is not { } next) return;
         lane.Queue.Remove(next);
@@ -492,7 +510,8 @@ public sealed class AttentionCoordinator
         item.StartedAt = now;
         lane.Yields = now + MinimumShown;
         lane.Ends = now + (item.Persistent ? item.StaysFor : Positive(item.Remaining > TimeSpan.Zero ? item.Remaining : item.Duration));
-        if (item.IsNotice) Count(item, now);
+        // Subtle notices have neither light nor ripples. They never spend a flash, even with Rebound.
+        if (item.IsNotice && (item.Level != NoticeLevel.Plain || item.Urgent)) Count(item, now);
         changes.Add(new(item.Lane, null, item, null));
     }
 

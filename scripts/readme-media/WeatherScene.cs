@@ -76,7 +76,7 @@ internal sealed partial class Renderer
 
         // ---- The states at the default size ----
         await Open(760, 350);
-        await Shot("w1-main", Main(), after: view => LayoutReport((FrameworkElement)view, "w1-main"));
+        await Shot("w1-main", SampleWeather(), after: view => LayoutReport((FrameworkElement)view, "w1-main"));
         // The page switch: the weather icon's ink against its neighbours'.
         var usage = (FrameworkElement)Program.Field(_deck, "AIUsageButton")!;
         await Align("weather-page-switch", (FrameworkElement)System.Windows.Media.VisualTreeHelper.GetParent(System.Windows.Media.VisualTreeHelper.GetParent(usage)));
@@ -98,20 +98,20 @@ internal sealed partial class Renderer
         }
         await Open(760, 350);
         await Shot("w3-warning", Warning(), before: view => { Set(view, "_warning", 0); Set(view, "_hourShift", int.MinValue); }, after: view => LayoutReport((FrameworkElement)view, "w3-warning"));
-        await Shot("w15-earlier", Main(), before: view => Set(view, "_hourShift", -14), after: view => LayoutReport((FrameworkElement)view, "w15-earlier"));
-        await Shot("w15-yesterday", Main(), before: view => Set(view, "_hourShift", -38));
-        await Shot("w15-last", Main(), before: view => Set(view, "_hourShift", 100));
-        await Shot("w15-earlier-hover", Main(), before: view => Set(view, "_hourShift", -14), after: view => ((Action<int>)Program.GetProperty(view, "HoverHour")!)(10));
-        await Shot("w15-later", Main(), before: view => Set(view, "_hourShift", 12));
+        await Shot("w15-earlier", SampleWeather(), before: view => Set(view, "_hourShift", -14), after: view => LayoutReport((FrameworkElement)view, "w15-earlier"));
+        await Shot("w15-yesterday", SampleWeather(), before: view => Set(view, "_hourShift", -38));
+        await Shot("w15-last", SampleWeather(), before: view => Set(view, "_hourShift", 100));
+        await Shot("w15-earlier-hover", SampleWeather(), before: view => Set(view, "_hourShift", -14), after: view => ((Action<int>)Program.GetProperty(view, "HoverHour")!)(10));
+        await Shot("w15-later", SampleWeather(), before: view => Set(view, "_hourShift", 12));
         // Cached hours that all lie before now: no hour is marked as now and no line is drawn at now.
-        var past = Main();
+        var past = SampleWeather();
         past.Hours = [.. past.Hours.Select(hour => { hour.Time = Hour(DateTime.Parse(hour.Time, CultureInfo.InvariantCulture).AddHours(-38)); return hour; }).Where(hour => string.CompareOrdinal(hour.Time, "2026-11-25T14:00") < 0)];
         past.Earlier = [];
         await Shot("w15-past-hours", past);
         // Half way through a drag of the chart half its width towards yesterday: the hours, icons, figures and marks that slide in
         // come with the curve. A picture only: a strip caught moving is not measured for alignment.
         _settings.Weather.Pane = WeatherPane.Hours;
-        Present(Main());
+        Present(SampleWeather());
         await Settle();
         {
             var view = View()!;
@@ -133,10 +133,10 @@ internal sealed partial class Renderer
         await Settle();
         await Save("weather-w15-sliding", scale);
         Set(View()!, "_drag", null); Set(View()!, "_chartMoving", false);
-        await Shot("w4-days", Main(), WeatherPane.Days, after: view => ((Action<int>)Program.GetProperty(view, "HoverDay")!)(5));
-        await Shot("w5-detail", Main(), WeatherPane.Details);
-        await Shot("w6-cities", Main(), WeatherPane.Days);
-        await WeatherMenu(View()!, Main());
+        await Shot("w4-days", SampleWeather(), WeatherPane.Days, after: view => ((Action<int>)Program.GetProperty(view, "HoverDay")!)(5));
+        await Shot("w5-detail", SampleWeather(), WeatherPane.Details);
+        await Shot("w6-cities", SampleWeather(), WeatherPane.Days);
+        await WeatherMenu(View()!, SampleWeather());
         _settings.Weather.LocationChosen = false; Located(false);
         await Shot("w7-firstuse", FirstUse());
         _settings.Weather.LocationChosen = true; Located(true);
@@ -152,7 +152,7 @@ internal sealed partial class Renderer
         await Shot("w14-loading", null, fetching: true);
         // Fahrenheit, as the English page is set.
         _settings.Weather.Temperature = TemperatureUnit.Fahrenheit; _settings.Weather.Wind = WindUnit.Mph;
-        await Shot("w10-units", Main(), WeatherPane.Details);
+        await Shot("w10-units", SampleWeather(), WeatherPane.Details);
         await Shot("w10-units-hours", Extreme());
         _settings.Weather.Temperature = TemperatureUnit.Celsius; _settings.Weather.Wind = WindUnit.Scale;
 
@@ -160,10 +160,10 @@ internal sealed partial class Renderer
         foreach (var (width, height) in new (double, double)[] { (440, 300), (440, 220), (440, 170), (440, 140), (760, 170), (760, 140), (1200, 400), (600, 220) })
         {
             await Open(width, height);
-            await Shot($"size-{width}x{height}-hours", Main());
+            await Shot($"size-{width}x{height}-hours", SampleWeather());
             await Shot($"size-{width}x{height}-extreme", Extreme(), before: view => Set(view, "_warning", null));
-            await Shot($"size-{width}x{height}-days", Main(), WeatherPane.Days);
-            await Shot($"size-{width}x{height}-details", Main(), WeatherPane.Details);
+            await Shot($"size-{width}x{height}-days", SampleWeather(), WeatherPane.Days);
+            await Shot($"size-{width}x{height}-details", SampleWeather(), WeatherPane.Details);
             await Shot($"size-{width}x{height}-rain", rain);
         }
 
@@ -178,7 +178,7 @@ internal sealed partial class Renderer
             // The "现在" button away from now, under the pointer and pressed, in the dark and the light theme.
             if (theme.Id is "dark" or "light")
                 foreach (var (state, events) in new[] { ("hover", new[] { System.Windows.Input.Mouse.MouseEnterEvent }), ("pressed", new[] { System.Windows.Input.Mouse.MouseEnterEvent, (RoutedEvent)UIElement.PreviewMouseLeftButtonDownEvent }) })
-                    await Shot($"theme-{theme.Id}-now-{state}", Main(), before: view => Set(view, "_hourShift", -14), after: view =>
+                    await Shot($"theme-{theme.Id}-now-{state}", SampleWeather(), before: view => Set(view, "_hourShift", -14), after: view =>
                     {
                         var back = FindNamed((FrameworkElement)view, "回到现在", "Back to now");
                         foreach (var routed in events)
@@ -190,7 +190,7 @@ internal sealed partial class Renderer
         HighContrast(true);
         await Shot("theme-high-contrast", Rain(), after: view => ((Action<int>)Program.GetProperty(view, "HoverHour")!)(2));
         await Shot("theme-high-contrast-warning", Extreme());
-        await Shot("theme-high-contrast-details", Main(), WeatherPane.Details);
+        await Shot("theme-high-contrast-details", SampleWeather(), WeatherPane.Details);
         HighContrast(false);
         _settings.PanelTheme = PanelThemes.Dark;
         use.Invoke(null, [_settings, true, false]); Refresh();
@@ -625,7 +625,7 @@ internal sealed partial class Renderer
         new() { Type = "7", Category = Loc.T("不易发", "Unlikely"), Text = "" }
     ];
 
-    private static WeatherSnapshot Main()
+    private static WeatherSnapshot SampleWeather()
     {
         var s = Base(Loc.T("五常街道 · 余杭区 · 杭州市 · 浙江省 · 中国", "Wuchang · Yuhang · Hangzhou · Zhejiang · China"), 13, 2);
         // 72 hours ahead, the source's last.
@@ -645,7 +645,7 @@ internal sealed partial class Renderer
 
     private static WeatherSnapshot FirstUse()
     {
-        var s = Main();
+        var s = SampleWeather();
         s.Name = Loc.T("杭州市 · 浙江省 · 中国", "Hangzhou · Zhejiang · China");
         return s;
     }
@@ -680,7 +680,7 @@ internal sealed partial class Renderer
 
     private static WeatherSnapshot Warning()
     {
-        var s = Main();
+        var s = SampleWeather();
         s.Days[1].LowC = 4;
         s.Current.WindScale = 5; s.Current.WindDirDeg = 0; s.Current.Humidity = 52;
         s.Warnings =
@@ -699,7 +699,7 @@ internal sealed partial class Renderer
 
     private static WeatherSnapshot Stale()
     {
-        var s = Main();
+        var s = SampleWeather();
         s.FetchedAt = WeatherNow.AddMinutes(-135);
         s.Current.Temperature = 14; s.Current.FeelsLike = 13; s.Current.Humidity = 55;
         s.Air = Air(48);

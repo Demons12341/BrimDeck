@@ -130,47 +130,94 @@ public static class WeatherClock
 // 各来源的天气代码统一成 Open-Meteo 使用的 WMO code，界面图标与配色只认这一套。
 public static class WeatherCodes
 {
-    // 中文天气文本（中国天气网）→ WMO。取“转”之前的第一种天气作为当日主天气。
-    public static int FromText(string? text)
+    // 中文天气文本（中国天气网等）→ WMO。取“转”之前的第一种天气作为主天气；无法识别时返回 null，不强行伪装成阴天。
+    public static int? FromText(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text)) return 3;
+        if (string.IsNullOrWhiteSpace(text)) return null;
         string value = text.Split('转')[0].Trim();
-        if (value.Contains("雷")) return 95;
-        if (value.Contains("冻雨")) return 66;
+        if (value.Length == 0 || value is "无" or "未知" or "N/A" or "Unknown") return null;
+        if (value.Contains("冰雹", StringComparison.Ordinal)) return 96;
+        if (value.Contains("强雷阵雨", StringComparison.Ordinal)) return 97;
+        if (value.Contains("雷", StringComparison.Ordinal)) return 95;
+        if (value.Contains("冻雨", StringComparison.Ordinal)) return 66;
+        if (value.Contains("冻雾", StringComparison.Ordinal) || value.Contains("雾凇", StringComparison.Ordinal)) return 48;
         // 雨夹雪/雨雪是混合降水，必须排在通用「雨」「雪」之前：否则先命中 Contains("雨") 变成普通雨。
-        if (value.Contains("雨夹雪") || value.Contains("雨雪")) return 68;
-        if (value.Contains("暴雨")) return 65;
-        if (value.Contains("大雨")) return 63;
-        if (value.Contains("中雨")) return 63;
-        if (value.Contains("阵雨")) return 80;
-        if (value.Contains("雨")) return 61;
-        if (value.Contains("暴雪") || value.Contains("大雪")) return 75;
-        if (value.Contains("中雪")) return 73;
-        if (value.Contains("阵雪")) return 85;
-        if (value.Contains("雪")) return 71;
-        if (value.Contains("雾")) return 45;
-        if (value.Contains("霾")) return 5;
-        if (value.Contains("浮尘") || value.Contains("扬沙") || value.Contains("沙尘")) return 7;
-        if (value.Contains("阴")) return 3;
-        if (value.Contains("多云")) return 2;
-        if (value.Contains("晴")) return 0;
-        return 3;
+        if (value.Contains("雨夹雪", StringComparison.Ordinal) || value.Contains("雨雪", StringComparison.Ordinal)) return 68;
+        if (value.Contains("强阵雨", StringComparison.Ordinal)) return 82;
+        if (value.Contains("阵雨", StringComparison.Ordinal)) return 80;
+        if (value.Contains("暴雨", StringComparison.Ordinal) || value.Contains("大雨", StringComparison.Ordinal)) return 65;
+        if (value.Contains("中雨", StringComparison.Ordinal)) return 63;
+        if (value.Contains("毛毛雨", StringComparison.Ordinal) || value.Contains("细雨", StringComparison.Ordinal)) return 51;
+        if (value.Contains("雨", StringComparison.Ordinal)) return 61;
+        if (value.Contains("暴雪", StringComparison.Ordinal)) return 38;
+        if (value.Contains("大雪", StringComparison.Ordinal)) return 75;
+        if (value.Contains("中雪", StringComparison.Ordinal)) return 73;
+        if (value.Contains("阵雪", StringComparison.Ordinal)) return 85;
+        if (value.Contains("米雪", StringComparison.Ordinal)) return 77;
+        if (value.Contains("雪", StringComparison.Ordinal)) return 71;
+        if (value.Contains("强浓雾", StringComparison.Ordinal) || value.Contains("特强浓雾", StringComparison.Ordinal)
+            || value.Contains("浓雾", StringComparison.Ordinal) || value.Contains("大雾", StringComparison.Ordinal)) return 47;
+        if (value.Contains("薄雾", StringComparison.Ordinal) || value.Contains("轻雾", StringComparison.Ordinal)) return 10;
+        if (value.Contains("雾", StringComparison.Ordinal)) return 45;
+        if (value.Contains("霾", StringComparison.Ordinal)) return 5;
+        if (value.Contains("强沙尘暴", StringComparison.Ordinal)) return 34;
+        if (value.Contains("沙尘暴", StringComparison.Ordinal)) return 9;
+        if (value.Contains("扬沙", StringComparison.Ordinal)) return 7;
+        if (value.Contains("浮尘", StringComparison.Ordinal)) return 6;
+        if (value.Contains("沙尘", StringComparison.Ordinal)) return 7;
+        if (value.Contains("飑", StringComparison.Ordinal)) return 18;
+        if (value.Contains("阴", StringComparison.Ordinal)) return 3;
+        if (value.Contains("少云", StringComparison.Ordinal)) return 1;
+        if (value.Contains("多云", StringComparison.Ordinal)) return 2;
+        if (value.Contains("晴", StringComparison.Ordinal)) return 0;
+        return null;
     }
 
-    // 和风天气图标代码 → WMO。
-    public static int FromHeFeng(string? code) => code switch
+    // 和风天气图标代码（含全部夜间代码 150-153 / 350-351 / 456-457 与特殊代码 900/901/999）→ 扩展 WMO 4677。
+    // 303（强雷阵雨）对应 WMO 97（强雷暴无冰雹），避免误判成 96 冰雹；999 与未知代码返回 null。
+    public static int? FromHeFeng(string? code) => code?.Trim() switch
     {
-        "100" => 0, "101" or "102" or "103" => 2, "104" => 3,
-        "300" or "301" => 80, "302" => 95, "303" or "304" => 96, "305" or "309" => 61,
-        "306" or "314" => 63, "307" or "315" => 65, "308" or "316" => 65, "310" or "317" => 65,
-        "311" or "312" or "318" => 65, "313" => 66,
-        "399" => 61, "499" => 73, "400" or "408" => 71, "401" or "409" => 73, "402" or "410" or "403" => 75,
-        // 404 雨夹雪 / 405 雨雪 / 406 阵雨夹雪是雨雪混合：并进 77（米雪）或 71（雪）都会把雨雪天气画成纯雪。
-        "404" or "405" or "406" => 68, "407" => 85,
-        // 雾归 45；霾与沙尘不是 WMO 天气码的一档，借用地面观测的 05（霾）与 07（扬沙）区分，图标与名称随之不同。
-        "500" or "501" or "509" or "510" or "514" or "515" => 45,
-        "502" or "511" or "512" or "513" => 5, "503" or "504" or "507" or "508" => 7,
-        "900" => 0, "901" => 0, "999" => 3, _ => 3
+        "100" or "150" => 0,
+        "102" or "152" => 1,
+        "101" or "103" or "151" or "153" => 2,
+        "104" => 3,
+        "300" or "350" => 80,
+        "301" or "351" => 82,
+        "302" => 95,
+        "303" => 97,
+        "304" => 96,
+        "305" or "399" => 61,
+        "309" => 51,
+        "306" or "314" => 63,
+        "307" or "308" or "310" or "311" or "312" or "315" or "316" or "317" or "318" => 65,
+        "313" => 66,
+        "400" => 71,
+        "401" or "408" or "499" => 73,
+        "402" or "409" or "410" => 75,
+        "403" => 38,
+        // 404 雨夹雪 / 405 雨雪 / 406/456 阵雨夹雪是雨雪混合：不并入纯雪。
+        "404" or "405" or "406" or "456" => 68,
+        "407" or "457" => 85,
+        // 500 薄雾 / 501 雾 / 509,510,514,515 浓雾系；502,511-513 霾；504 浮尘 / 503 扬沙 / 507 沙尘暴 / 508 强沙尘暴。
+        "500" => 10,
+        "501" => 45,
+        "509" or "510" or "514" or "515" => 47,
+        "502" or "511" or "512" or "513" => 5,
+        "504" => 6,
+        "503" => 7,
+        "507" => 9,
+        "508" => 34,
+        "900" or "901" => 0,
+        "999" or null or "" => null,
+        _ => null
+    };
+
+    // 和风昼夜专属代码直接表明昼夜，通用代码返回 null 交由太阳高度角/日出日落判定。
+    public static bool? HeFengIsDay(string? code) => code?.Trim() switch
+    {
+        "150" or "151" or "152" or "153" or "350" or "351" or "456" or "457" => false,
+        "100" or "101" or "102" or "103" or "300" or "301" or "406" or "407" => true,
+        _ => null
     };
 
     // 蒲福风级（"3-4" 级）→ 风速 km/h，取区间的中值。解析不出风级（串里没有数字）返回 null 视为缺失：

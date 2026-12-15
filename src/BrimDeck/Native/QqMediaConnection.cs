@@ -15,6 +15,9 @@ internal sealed class QqMediaConnection : IMediaPlayerConnection
 {
     private const string PipeName = @"y.qq.com\QQMusicTransportServer";
     private const int MaximumMessageBytes = 65_536;
+    // How far short of a clip's end a seek stops. Measured on a 60 s preview: 59.5 s leaves QQ reporting 0/0 and never
+    // moving on, while 59.0 s plays the clip out and plays the next song.
+    private const double SeekEnd = 1000;
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _send = new(1, 1);
     private readonly object _lifecycle = new();
@@ -240,7 +243,8 @@ internal sealed class QqMediaConnection : IMediaPlayerConnection
         var snapshot = Snapshot;
         if (snapshot is not { CanSeek: true, Duration: { } duration } || duration.TotalMilliseconds < 1 ||
             position < TimeSpan.Zero) return Task.FromResult(DesktopCommandResult.Unavailable);
-        int milliseconds = (int)Math.Clamp(position.TotalMilliseconds, 0, duration.TotalMilliseconds - 1);
+        double last = Math.Max(0, duration.TotalMilliseconds - SeekEnd);
+        int milliseconds = (int)Math.Clamp(position.TotalMilliseconds, 0, last);
         return SendAsync("seek", milliseconds);
     }
 

@@ -54,11 +54,14 @@ internal sealed partial class PlannerPage
     // The month a to-do's "改日期" opens, and the to-do it is open for.
     private AgendaDatePopup? _dayPopup;
     private string? _dayFor;
-    // The note: one box for the page, holding the day it was filled for; typed words are saved a moment after the typing stops.
+    // The note: one editor for the page (NoteEditor), holding the day it was filled for and the note as it was filled; what was typed
+    // or changed is saved a moment after the typing stops.
     private Grid? _noteHost;
-    private TextBox? _noteBox;
+    private NoteEditor? _noteEditor;
+    private FrameworkElement? _noteHint;
     private DateOnly? _noteDay;
-    private bool _noteDirty, _noteLoading;
+    private AgendaNote? _noteLoaded;
+    private bool _noteDirty;
     // Typing in the note where the week is over it (AgendaLayout.Narrow): the week folds away and the head shows the day and "完成".
     private bool _noteTyping;
     private readonly System.Windows.Threading.DispatcherTimer _noteSave;
@@ -157,7 +160,7 @@ internal sealed partial class PlannerPage
         _addChip?.Popup.Close();
         Detach(_todoBar); Detach(_noteHost);
         _todoBar = null; _todoInput = null; _addChip = null;
-        _noteHost = null; _noteBox = null; _noteDay = null;
+        _noteHost = null; _noteEditor = null; _noteHint = null; _noteDay = null; _noteLoaded = null; _noteFull = null;
         if (typed.Length > 0) { TodoBar(); _todoInput!.Text = typed; }
         _eventScroll = _todoScroll = _blockScroll = null;
         _blocksFast = null;
@@ -278,7 +281,7 @@ internal sealed partial class PlannerPage
         text.Children.Add(AgendaDraw.Words(item.Title, 12.5, 17, past ? Look.Secondary : Look.Primary, past ? null : FontWeights.SemiBold));
         var phase = AgendaQuery.Phase(segment, now);
         string? status = AgendaText.Status(segment, now);
-        string? repeat = item.Repeat == AgendaRepeat.None ? null : AgendaText.Repeat(item.Repeat, item.FirstDay);
+        string? repeat = AgendaText.Repeat(item);
         // The reminder, while it is still to come for this time of the event.
         string? remind = item.RemindAt > now ? AgendaReminders.Text(item.Remind, item.AllDay) : null;
         string? body = item.Detail is { } detail ? NoticeText.Summary(detail) : null;
@@ -526,7 +529,7 @@ internal sealed partial class PlannerPage
         {
             editor.FillEvent(series.Title, series.Detail, series.Start, series.End, series.AllDay, series.Repeat, series.Remind);
             _editorTime = item!.FirstDay;
-            editor.Series = series.Repeat != AgendaRepeat.None;
+            editor.Series = series.Repeats;
             editor.SeriesHasEarlier = series.OccursBefore(_editorTime);
         }
         else
@@ -798,7 +801,8 @@ internal sealed partial class PlannerPage
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         var check = AgendaFields.Check(Look, todo.Done, Loc.T("完成：", "Done: ") + todo.Text);
         string id = todo.Id;
-        check.Checked += (_, _) => Book.SetDone(id, true, Now);
+        // Done on the day shown: a "长期" one ticked on another day's list stays on that day (AgendaBook.SetDone).
+        check.Checked += (_, _) => Book.SetDone(id, true, Now, _day);
         check.Unchecked += (_, _) => Book.SetDone(id, false, Now);
         var text = new StackPanel();
         TextBlock firstLine;
@@ -1008,41 +1012,40 @@ internal sealed partial class PlannerPage
     {
         if (_noteHost is null)
         {
-            var box = AgendaFields.Box(Look, _deck.AgendaKeyboard, 13, ring: false);
-            box.AcceptsReturn = true; box.TextWrapping = TextWrapping.Wrap; box.VerticalContentAlignment = VerticalAlignment.Top;
-            box.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            TextBlock.SetLineHeight(box, 21); TextBlock.SetLineStackingStrategy(box, LineStackingStrategy.BlockLineHeight);
-            box.Margin = new Thickness(-2, 0, -2, 0);
-            AutomationProperties.SetName(box, Loc.T("便签", "Note"));
-            var hint = AgendaDraw.Words(Loc.T("写点什么", "Write something"), 13, 21, Look.Tertiary);
+            var editor = new NoteEditor(Look, 13);
+            _deck.AgendaKeyboard(editor.Box);
+            var hint = AgendaDraw.Words(Loc.T("写点什么，或粘贴图片", "Write something, or paste a picture"), 13, NoteEditor.LineHeight, Look.Tertiary);
             hint.IsHitTestVisible = false; hint.VerticalAlignment = VerticalAlignment.Top;
-            box.TextChanged += (_, _) =>
+            editor.Changed += () =>
             {
-                hint.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-                if (_noteLoading) return;
+                hint.Visibility = editor.Empty ? Visibility.Visible : Visibility.Collapsed;
                 _noteDirty = true;
                 _noteSave.Stop(); _noteSave.Start();
             };
+            editor.Opened += OpenPicture;
+            var box = editor.Box;
             box.LostKeyboardFocus += (_, _) => { if (!_rebuilding) SaveNote(); };
             // Where the week is over the note, it folds away while the note is typed in, leaving the note the room (ShowHeads).
             box.GotKeyboardFocus += (_, _) => { if (_layout == AgendaLayout.Narrow && !_noteTyping) { _noteTyping = true; ShowHeads(); } };
             box.LostKeyboardFocus += (_, _) => { if (_noteTyping && !_rebuilding) { _noteTyping = false; ShowHeads(); } };
-            _noteHost = new Grid { Margin = new Thickness(0, 2, 0, 0), Children = { box, hint }, Background = Brushes.Transparent, Cursor = Cursors.IBeam };
-            _noteBox = box;
+            var words = new Grid { Children = { editor, hint }, Background = Brushes.Transparent, Cursor = Cursors.IBeam };
+            _noteHost = new Grid { Margin = new Thickness(0, 2, 0, 0), Children = { words } };
+            _noteEditor = editor; _noteHint = hint;
         }
-        var note = _noteBox!;
-        string kept = Book.Note(_day) ?? "";
+        var note = _noteEditor!;
+        var kept = Book.DayNote(_day);
         if (_noteDay != _day) { SaveNote(); Load(); }
-        // Changed elsewhere (another panel) while not being typed in here: the box shows it.
-        else if (!_noteDirty && !note.IsKeyboardFocusWithin && note.Text != kept) Load();
+        // Changed elsewhere (another panel, another program) while not being typed in here: the editor shows it.
+        else if (!_noteDirty && !note.IsKeyboardFocusWithin && !AgendaNote.Same(kept, _noteLoaded)) Load();
         return _noteHost;
 
         void Load()
         {
-            _noteLoading = true;
-            try { note.Text = kept; note.CaretIndex = note.Text.Length; note.ScrollToHome(); }
-            finally { _noteLoading = false; }
-            _noteDay = _day; _noteDirty = false;
+            ClosePicture();
+            var bytes = kept is { Pictures.Count: > 0 } ? Center.NotePictures(_day) : new Dictionary<string, byte[]>();
+            note.Load(kept?.Text ?? "", kept?.Pictures ?? [], bytes);
+            _noteHint!.Visibility = note.Empty ? Visibility.Visible : Visibility.Collapsed;
+            _noteDay = _day; _noteLoaded = kept; _noteDirty = false;
         }
     }
 
@@ -1055,13 +1058,15 @@ internal sealed partial class PlannerPage
         if (_noteTyping) { _noteTyping = false; ShowHeads(); }
     }
 
-    // Saves the note being typed (a blank one is removed).
+    // Saves the note being typed: its words and pictures (a blank one is removed).
     private void SaveNote()
     {
         _noteSave.Stop();
-        if (!_noteDirty || _noteBox is null || _noteDay is not { } day) return;
+        if (!_noteDirty || _noteEditor is null || _noteDay is not { } day) return;
         _noteDirty = false;
-        Book.SetNote(day, _noteBox.Text);
+        var content = _noteEditor.Read();
+        Book.SetNoteContent(day, content.Text, content.Pictures, content.Bytes);
+        _noteLoaded = Book.DayNote(day);
     }
 }
 

@@ -34,18 +34,45 @@ internal readonly record struct PixelGrid(double X, double Y, double PhaseX, dou
                 if (retained is { X: > 0 } previous) return previous;
                 animating = true;
             }
-            if (translated)
-            {
-                if (placement != null && !placement.Value.IsIdentity || VisualTreeHelper.GetEffect(root) != null)
-                    translated = false;
-                else location += VisualTreeHelper.GetOffset(root);
-            }
+            if (translated) translated = AddOffset(root, placement, ref location);
             root = parent;
         }
+        return FromRoot(visual, root, VisualTreeHelper.GetDpi(root), dpi, translated, location, animating);
+    }
+
+    // Whether Of would now give the grid of a moving ancestor, which leaves out the scale of the transforms above the visual.
+    public static bool Animating(Visual visual)
+    {
+        for (Visual root = visual; VisualTreeHelper.GetParent(root) is Visual parent; root = parent)
+        {
+            if (root is FrameworkElement { Parent: System.Windows.Controls.Primitives.Popup,
+                LayoutTransform.Value.IsIdentity: true, RenderTransform: TranslateTransform { HasAnimatedProperties: true } }) return false;
+            if (VisualTreeHelper.GetTransform(root) is { HasAnimatedProperties: true }) return true;
+        }
+        return false;
+    }
+
+    // A translation (including the identity) and a layout offset add directly in the parent's
+    // coordinates. Keep WPF's full transform for scaling, rotation and effects.
+    internal static bool AddOffset(Visual visual, Transform? transform, ref Vector location)
+    {
+        if (VisualTreeHelper.GetEffect(visual) != null) return false;
+        if (transform != null)
+        {
+            var m = transform.Value;
+            if (m.M11 != 1 || m.M22 != 1 || m.M12 != 0 || m.M21 != 0) return false;
+            location += new Vector(m.OffsetX, m.OffsetY);
+        }
+        location += VisualTreeHelper.GetOffset(visual);
+        return true;
+    }
+
+    internal static PixelGrid FromRoot(Visual visual, Visual root, DpiScale rootDpi, double dpi,
+        bool translated, Vector location, bool animating = false)
+    {
         // Newly realized template children of a detached DPI root can still report 96 DPI.
         // The composition target's device scale is the scale of the root, including in
         // RenderTargetBitmap. A standalone measurement visual can supply its own DPI.
-        var rootDpi = VisualTreeHelper.GetDpi(root);
         if (rootDpi.DpiScaleX == 1 && rootDpi.DpiScaleY == 1 && dpi != 1 && PresentationSource.FromVisual(root) == null)
             rootDpi = new DpiScale(dpi, dpi);
         if (animating) return new PixelGrid(rootDpi.DpiScaleX, rootDpi.DpiScaleY, 0, 0);
@@ -62,6 +89,11 @@ internal readonly record struct PixelGrid(double X, double Y, double PhaseX, dou
     }
 
     internal static double Phase(double x) => Math.Round(x - Math.Floor(x), 6) % 1;
+    // A text's start across, on the quarter of a device pixel its first glyph is drawn at (BrowserRaster.Runs, as Skia places
+    // glyphs). A text that moves by layout lands somewhere new on every frame; on the quarter it keeps one of four bitmaps
+    // instead of making a new one each frame (2026-12-08: a notice or a lyric resizing the collapsed row redrew all its text
+    // on every frame of the motion). Down the baseline is rounded to a whole pixel by where it lies, so that stays exact.
+    internal static double Quarter(double x) => Math.Floor(x * 4 + .5) / 4;
 }
 
 internal sealed class DirectLayout(IDWriteTextLayout native) : IDisposable
@@ -90,6 +122,7 @@ internal sealed class DirectTextRenderer
     private readonly IDWriteTypography _tabular;
     private readonly Dictionary<TextStyle, IDWriteTextFormat1> _formats = [];
     private readonly Dictionary<LayoutRequest, DirectLayout> _layouts = [];
+    private readonly Queue<LayoutRequest> _layoutOrder = [];
     private readonly Dictionary<string, IDWriteFontFallback> _fallbacks = [];
     private int _version = -1;
     private string _locale = "";
@@ -156,6 +189,7 @@ internal sealed class DirectTextRenderer
         if (!Shared.IsValueCreated) return;
         var renderer = Shared.Value;
         Clear(renderer._layouts); renderer._layouts.TrimExcess(0);
+        renderer._layoutOrder.Clear(); renderer._layoutOrder.TrimExcess();
         Clear(renderer._formats); renderer._formats.TrimExcess(0);
         Clear(renderer._fallbacks); renderer._fallbacks.TrimExcess(0);
         renderer._rasters.Clear(); renderer._rasters.TrimExcess(0);
@@ -173,17 +207,22 @@ internal sealed class DirectTextRenderer
         renderer._rasterOrder.Clear(); renderer._rasterOrder.TrimExcess();
         renderer._bytes = 0;
         Clear(renderer._layouts); renderer._layouts.TrimExcess(0);
+        renderer._layoutOrder.Clear(); renderer._layoutOrder.TrimExcess();
     }
 
     public DirectLayout Layout(LayoutRequest request)
     {
         if (_version != Fonts.Version || _locale != CultureInfo.CurrentUICulture.Name || _formats.Count >= 192)
         {
-            Clear(_layouts); Clear(_formats); Clear(_fallbacks);
+            Clear(_layouts); _layoutOrder.Clear(); Clear(_formats); Clear(_fallbacks);
             _version = Fonts.Version; _locale = CultureInfo.CurrentUICulture.Name;
         }
         if (_layouts.TryGetValue(request, out var layout)) return layout;
-        if (_layouts.Count >= 256) Clear(_layouts);
+        while (_layouts.Count >= 256 && _layoutOrder.Count > 0)
+        {
+            var oldest = _layoutOrder.Dequeue();
+            if (_layouts.Remove(oldest, out var evicted)) evicted.Dispose();
+        }
 #if MEM_BENCH
         MemBench.RecordLayout();
 #endif
@@ -204,7 +243,10 @@ internal sealed class DirectTextRenderer
             native.SetFontSize(tail.Style.Size, range);
             native.SetFontWeight((DWeight)tail.Style.Weight, range);
         }
-        return _layouts[request] = new DirectLayout(native);
+        var created = new DirectLayout(native);
+        _layouts[request] = created;
+        _layoutOrder.Enqueue(request);
+        return created;
     }
 
 #if MEM_BENCH
@@ -253,7 +295,7 @@ internal readonly record struct TextImage(DirectTextRenderer.RasterKey Key, Rect
         Color color, bool aliased, Color tail = default, bool compact = false)
     {
         var ink = layout.Overhang;
-        double px = x * grid.X + grid.PhaseX, py = y * grid.Y + grid.PhaseY;
+        double px = PixelGrid.Quarter(x * grid.X + grid.PhaseX), py = y * grid.Y + grid.PhaseY;
         // Ink bounds include fallback glyphs, italic overhang and all wrapped lines. One guard pixel for antialiasing.
         double left = Math.Floor(px - ink.Left * grid.X) - 1, top = Math.Floor(py - ink.Top * grid.Y) - 1;
         int width = Math.Max(1, (int)(Math.Ceiling(px + (layout.Metrics.LayoutWidth + ink.Right) * grid.X) + 1 - left));

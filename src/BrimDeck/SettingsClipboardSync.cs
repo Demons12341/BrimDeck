@@ -131,11 +131,9 @@ public sealed partial class SettingsWindow
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var labels = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
         labels.Children.Add(TextLine(title, 14, TextPrimary, FontWeights.SemiBold));
-        var dot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 1, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        var dot = new Ellipse { Width = 7, Height = 7 };
         var status = TextLine("", 12, TextSecondary); status.TextTrimming = TextTrimming.CharacterEllipsis;
-        var state = new DockPanel { Margin = new Thickness(0, 5, 0, 0) };
-        state.Children.Add(dot); state.Children.Add(status);
-        labels.Children.Add(state);
+        labels.Children.Add(new MarkedLine(dot, status, 6) { Margin = new Thickness(0, 5, 0, 0) });
         // Not connected: what this way of syncing is. Connected: what the other side shows, when there is something to say.
         var detail = TextLine(connected ? "" : description, 12, TextSecondary);
         detail.TextWrapping = TextWrapping.Wrap; detail.Margin = new Thickness(0, 6, 0, 0);

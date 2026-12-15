@@ -77,6 +77,7 @@ internal static class CompactRaster
 
     private static readonly ConditionalWeakTable<Visual, Images> Owners = new();
     internal static long BitmapBytes(Visual owner) => Owners.TryGetValue(owner, out var images) ? images.Bytes : 0;
+    internal static void Release(Visual owner) { if (Owners.TryGetValue(owner, out var images)) images.Clear(); }
     private static Images For(Visual owner) => Owners.GetValue(owner, visual =>
     {
         var images = new Images(visual);
@@ -86,9 +87,12 @@ internal static class CompactRaster
 
     internal static PixelGrid Grid(Visual owner, double dpi) => For(owner).Placement?.At(dpi) ?? PixelGrid.Of(owner, dpi);
 
-    // Vertical baseline snaps to whole device pixels in BrowserRaster, so the ink middle offset relative
-    // to the snapped baseline depends only on the sample, scale and aliasing — never on subpixel x/y phase.
-    private readonly record struct Calibration(LayoutRequest Sample, double Sx, double Sy, bool Aliased);
+    // Vertical baseline snaps to whole device pixels in BrowserRaster, so the ink middle offset relative to the snapped baseline
+    // depends on the sample, scale, aliasing and the quarter of a device pixel the text starts on across (PixelGrid.Quarter): a
+    // slanted stroke, as in 天 or 分, covers its first and last rows by more or less as it moves across, and the ink's middle moves
+    // with it by a few hundredths of a pixel. Measured on the quarter the text is drawn on, a piece whose ideal baseline lies about
+    // half a pixel between two rows takes the upper row while that keeps its ink within the tolerance of its line (Higher).
+    private readonly record struct Calibration(LayoutRequest Sample, double Sx, double Sy, double Across, bool Aliased);
     private static readonly Dictionary<Calibration, double> Rises = [];
     private static int _fontVersion = -1;
 #if MEM_BENCH
@@ -106,16 +110,17 @@ internal static class CompactRaster
     internal static double Rise(LayoutRequest request, InkKind kind, PixelGrid grid, double x, double middle, bool aliased)
     {
         if (_fontVersion != Fonts.Version) { ClearRises(); _fontVersion = Fonts.Version; }
-        var sample = request with { Text = kind switch { InkKind.Wide => request.Text.Trim(), InkKind.Digits => "0123456789", _ => "HEXZ" } };
+        var sample = request with { Text = CompactText.Sample(kind) };
         double yPhase = PixelGrid.Phase(middle * grid.Y + grid.PhaseY);
-        var key = new Calibration(sample, grid.X, grid.Y, aliased);
+        double across = PixelGrid.Phase(PixelGrid.Quarter(x * grid.X + grid.PhaseX));
+        var key = new Calibration(sample, grid.X, grid.Y, across, aliased);
         if (!Rises.TryGetValue(key, out double inkOffsetFromBaseline))
         {
             var renderer = DirectTextRenderer.Current;
             var layout = renderer.Layout(sample);
             var phase = new PixelGrid(grid.X, grid.Y, 0, 0);
             double top = (layout.Overhang.Top - (layout.Metrics.LayoutHeight + layout.Overhang.Bottom)) / 2;
-            var image = TextImage.At(layout, sample, phase, 0, top, Colors.White, aliased, compact: true);
+            var image = TextImage.At(layout, sample, phase, across / grid.X, top, Colors.White, aliased, compact: true);
             double inkMidPx = BrowserRaster.MeasureInkMiddle(image.Key, layout);
             double baseline0 = Math.Round((top + layout.Baseline) * grid.Y);
             double topPx0 = image.Destination.Y * grid.Y;
@@ -124,15 +129,28 @@ internal static class CompactRaster
             Rises[key] = inkOffsetFromBaseline;
         }
         if (double.IsFinite(inkOffsetFromBaseline))
-            return (Math.Round(yPhase - inkOffsetFromBaseline, MidpointRounding.AwayFromZero) - yPhase) / grid.Y;
+            return (Higher(yPhase - inkOffsetFromBaseline) - yPhase) / grid.Y;
         var fallback = DirectTextRenderer.Current.Layout(sample);
         return (fallback.Overhang.Top - (fallback.Metrics.LayoutHeight + fallback.Overhang.Bottom)) / 2 + fallback.Baseline;
+    }
+
+    // The whole-pixel baseline for an ideal one (in device pixels, down the screen). Ink an odd number of rows tall, as most
+    // Chinese at the row's sizes, has its middle between two rows, so on a line on a pixel's edge it lies half a pixel off
+    // whichever row it takes. Rounded down there, "工具调用" reached two rows below the digits beside it and one above them, and
+    // looked lower than "Claude 5h" next to it. A baseline whose pixel above keeps the ink within the tolerance takes that pixel:
+    // the characters then reach one row past the Latin words above and below. A hundredth of a pixel is kept back from the
+    // tolerance, as the ink is measured on a sample drawn apart from the row.
+    internal static double Higher(double ideal)
+    {
+        double below = Math.Floor(ideal);
+        return ideal - below <= CompactText.Tolerance - .01 ? below : below + 1;
     }
 
     internal static double Draw(DrawingContext dc, Visual owner, LayoutRequest request, InkKind kind, Brush brush,
         double x, double middle, PixelGrid grid, IReadOnlyList<(int Start, int Length, Brush Brush)>? ranges)
     {
-        bool aliased = TextOptions.GetTextRenderingMode(owner) == TextRenderingMode.Aliased;
+        bool aliased = TextOptions.GetTextRenderingMode(owner) == TextRenderingMode.Aliased
+            || (owner is not FrameworkElement && VisualTreeHelper.GetParent(owner) is DependencyObject parent && TextOptions.GetTextRenderingMode(parent) == TextRenderingMode.Aliased);
         double baseline = CompactText.Place(request, kind, grid, x, middle, aliased);
         var layout = DirectTextRenderer.Current.Layout(request);
         var solid = ranges is null ? brush as SolidColorBrush : null;

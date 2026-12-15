@@ -29,6 +29,12 @@ Installing changes the tool's user settings file:
 
 ## Supported tools
 
+The table lists default locations. For TRAE and Cursor, `--user-data-dir` changes the editor profile. Global hooks remain in the user’s home directory. BrimDeck checks running editor profiles for discovery and uses the tool’s global configuration for hook installation, status checks and removal.
+
+- OpenCode uses `OPENCODE_CONFIG_DIR\plugins` first, then `XDG_CONFIG_HOME\opencode\plugins`.
+- MiMo Code uses `MIMOCODE_HOME\config\plugins` first, then `XDG_CONFIG_HOME\mimocode\plugins`.
+- WorkBuddy and WorkBuddy AI support `WORKBUDDY_CONFIG_DIR`, followed by `CODEBUDDY_CONFIG_DIR`. BrimDeck identifies the edition from the app’s product snapshots in that directory. When the edition is unclear, each uses its own default directory. The same rules apply to session statistics and hooks.
+
 | Tool | Settings file | What the island can do |
 |---|---|---|
 | Claude Code (CLI, desktop app, IDE extensions) | `%USERPROFILE%\.claude\settings.json` (or `CLAUDE_CONFIG_DIR`) | State, finished notices, approvals (allow, deny, and what Claude Code offers beyond, such as always allow), answering questions |
@@ -44,6 +50,7 @@ Installing changes the tool's user settings file:
 | OpenCode (CLI, desktop app) | Plugin `%USERPROFILE%\.config\opencode\plugins\brimdeck.js` | State, finished notices, approvals (once, always, reject); answering questions in 1.x, a reminder for a question in 2.x |
 | MiMo Code (CLI) | Plugin `%USERPROFILE%\.config\mimocode\plugins\brimdeck.js` | State, finished notices, approvals, answering questions |
 | Command Code (CLI, desktop app) | Mod `%USERPROFILE%\.commandcode\mods\brimdeck.ts` | State, finished notices, approvals (allow, deny), answering questions (both need their switch) |
+| DeepSeek Harness (desktop app, web, headless) | Plugin `%USERPROFILE%\.dsh\brimdeck.mjs` (or `DSH_HOME`), plus a row in `cordis.patch.yml` beside it | State, finished notices, approvals (allow, deny), answering questions (both need their switch) |
 | Kimi Code (desktop app, CLI) | `%USERPROFILE%\.kimi-code\config.toml` (or `KIMI_CODE_HOME`) | State, finished notices; a reminder when it waits for approval or an answer |
 | TRAE (with TRAE SOLO) | `%USERPROFILE%\.trae\hooks.json` | State, finished notices; a reminder when it waits for approval or an answer |
 | TRAE CN (with TRAE SOLO CN) | `%USERPROFILE%\.trae-cn\hooks.json` | State, finished notices; a reminder when it waits for approval or an answer |
@@ -53,7 +60,7 @@ Installing changes the tool's user settings file:
 Notes:
 
 - **Claude Code** asks a question through its approval hook, as it asks for an approval: Claude Code's own prompt shows as usual, the island can answer too, and the first answer counts.
-- **Codex** runs only hooks you have reviewed. After installing, enter `/hooks` in Codex (in the desktop app, Settings › Hooks) and trust BrimDeck's hooks before they run. Changed hooks (after "Update", for example) need another review. "Allow similar commands" in Codex's prompt cannot be chosen by a hook; with "approve on the island" switched on, choose "Handle in Codex" on the island and pick it in Codex. The requests the Codex desktop app sends by itself after a turn do not show as sessions.
+- **Codex** runs only hooks you have reviewed. After installing, enter `/hooks` in Codex (in the desktop app, Settings › Hooks) and trust BrimDeck's hooks before they run. Changed hooks (after "Update", for example) need another review. "Allow similar commands" in Codex's prompt cannot be chosen by a hook; with "approve on the island" switched on, choose "Handle in Codex" on the island and pick it in Codex. With "Approve for me" (auto review) selected in Codex, its automatic reviewer decides each approval, and none is shown on the island. The requests the Codex desktop app sends by itself after a turn do not show as sessions.
 - **Antigravity**'s desktop app, IDE and CLI read one hooks file, so they count as one tool. Its hooks have no approval event, so approvals stay in Antigravity; for a question the island shows a reminder, which closes once you answered in Antigravity.
 - **Cursor** hooks have no approval event of their own, so Cursor's approvals stay in Cursor.
 - **Cursor** also runs the hooks in Claude Code's settings file by default. BrimDeck shows a Cursor session only from Cursor's own hooks, so install the hooks of the Cursor row to see its sessions.
@@ -63,6 +70,7 @@ Notes:
 - **OpenCode** has no command hooks. BrimDeck writes the plugin `brimdeck.js` into its plugin folder, which OpenCode loads when it starts; removing deletes the file. Restart OpenCode after installing. OpenCode's own prompt and the island's buttons work at the same time and the first answer counts; answered in OpenCode first, the notice on the island closes. The same file serves OpenCode 2.x and 1.x from 1.18.29. Whether the OpenCode desktop app loads this plugin is not verified yet. A plugin of OpenCode 2.x cannot answer a question: the island shows a reminder for one, which closes once you answered in OpenCode.
 - **MiMo Code** is built on OpenCode 1.x and is connected with the same plugin. The Xiaomi MiMo desktop app empties its own plugin folder at each start and loads no user plugins, so only sessions of the MiMo Code CLI show.
 - **Command Code**'s command hooks have no approval event, so BrimDeck writes a mod, `brimdeck.ts`, which the CLI and the desktop app load in new sessions; removing deletes the file. Command Code waits for the mod before it shows its own prompt, so by default the island only tells of its approvals and questions; with the switches on they wait on the island first, and handed back, Command Code asks as it always does. A prompt Command Code forces for safety takes no "allow" from a mod and is always confirmed in Command Code.
+- **DeepSeek Harness** has no command hooks. BrimDeck writes a plugin, `brimdeck.mjs`, and adds a row that loads it at the end of `cordis.patch.yml` beside it (DeepSeek Harness's personal startup configuration, read by its desktop app, web and headless runs); removing takes out the row and deletes the plugin. Restart DeepSeek Harness after installing. DeepSeek Harness waits for the plugin before it shows its own approval and question cards, so by default the island only tells of its approvals and questions; with the switches on they wait on the island first, and handed back, DeepSeek Harness asks as it always does. A question that presents a plan for review or asks for a permission does not come to the island and is answered in DeepSeek Harness. Subagents do not show on their own; their work counts toward the session that started them. DeepSeek Harness lets no subagent ask for approval or ask a question: such a request is refused at once and shows neither on the island nor in DeepSeek Harness.
 - **Kimi Code**'s hooks are `[[hooks]]` tables at the end of `config.toml`; restart Kimi Code after installing. Its hooks decide nothing: when it needs approval or asks a question, the island shows a reminder that stays, and closes it once you answered in Kimi Code.
 - **TRAE and TRAE CN** each have a `hooks.json` of their own and are installed separately. After installing, turn on the configured global hooks in TRAE's Settings › Hooks, and change how hook commands run from the default, the sandbox, to running locally: in the sandbox the hooks do not run, and nothing says so. A hook cannot answer TRAE's own prompt: while TRAE waits for approval or an answer, the island shows a reminder that stays, and closes it once you answered in TRAE. When you stop a turn in TRAE, no hook runs: the session keeps showing as working, and is dropped after 30 minutes without a message.
 - **ZCode**'s settings-file hooks are off by default. Installing turns on `enabled` in that file's `hooks`; removing takes it out again only when no other hooks are left there. Installing covers ZCode's own agent; the built-in agents you can pick in ZCode, such as Claude Code and Codex, use settings of their own and are not affected.
@@ -73,7 +81,6 @@ These tools are not supported yet, and looking for tools does not list them:
 
 | Tool | Why |
 |---|---|
-| DeepSeek Harness | No command hooks; only plugins added to its startup configuration |
 | QwenWork, QwenWork CN | User hooks run only with some of its engines, and a hook cannot answer an approval |
 
 ## Approvals and questions
@@ -91,11 +98,11 @@ This covers the approvals of Claude Code, CodeAgent, the Qoder and Qoder CN desk
 
 ### The tool shows no prompt while the island waits
 
-This covers the approvals of Codex, WorkBuddy, WorkBuddy AI and the Qoder and Qoder CN IDEs, the approvals and questions of Command Code, and the questions of CodeAgent, the Qoder and Qoder CN desktop apps and ZCode. These tools wait for the hook to return before they show their own prompt.
+This covers the approvals of Codex, WorkBuddy, WorkBuddy AI and the Qoder and Qoder CN IDEs, the approvals and questions of Command Code and DeepSeek Harness, and the questions of CodeAgent, the Qoder and Qoder CN desktop apps and ZCode. These tools wait for the hook to return before they show their own prompt.
 
 - By default the island only tells, without buttons or options; the tool shows its own prompt as usual, and the reminder closes once you answered there.
 - With the tool's "Approvals" or "Questions" item changed from "Notice only" to "Island only" in the table of Settings › Notices › Agents, you answer on the island instead, and the tool shows no prompt of its own meanwhile. The tool asks as it always does when:
-  - The notice leaves the island: a flashing notice's time is over (3 seconds in the "Default" style), or a staying notice's longest stay is over (with the general style, "Stays at most" under "Stay" in Settings › Notices › General, 60 seconds by default; with settings of its own, that moment's own longest stay). To leave time to answer on the island, set the moment to stay. If the panel is open at that time, the tool asks once the panel has closed.
+  - It is not answered within 30 minutes. The notice leaving the island (a flash that ended, or a staying notice that reached its longest stay) does not hand it back: the tool keeps waiting, the collapsed bar shows the session waiting, and you answer it on the notices page of the open panel.
   - The moment is set to "None" in the notice styles. The tool then shows its own prompt at once.
   - You close the notice, or choose "Handle in <tool>" or "Answer in <tool>", such as "Handle in Codex". Codex's "Allow similar commands" and Command Code's "Allow in this session / project" cannot be chosen by a hook; use this button to pick them in the tool.
   - BrimDeck is not running. The hook then ends at once, and the tool does not wait.
@@ -111,11 +118,11 @@ The approvals and questions of Kimi Code, TRAE and TRAE CN, and the questions of
 "Notice styles" in Settings › Notices › Agents decides how each moment shows on the island. A style holds four moments: a new prompt, a turn is finished, a tool needs approval, a tool asks a question. "New prompt" shows each time the tool gets a new prompt, with the prompt; a session's first prompt is titled "Session started". For each you choose:
 
 - None: nothing shows on the island. The notice still goes to the notices page.
-- Text only: the island shows the icon and the words for a few seconds, without an effect or a sound.
+- Text only: the island shows the icon and the words for a few seconds, without a flash or a sound; its motion and display time are those of Subtle on the notices' General page.
 - General · Flash or General · Stay: as "Flash" or "Stay" is set in Settings › Notices › General.
 - Its own · Flash or Its own · Stay: its own time, effect, glow color and sound.
 
-In the "Default" style a new prompt shows as text only, and a finished turn, an approval and a question flash for 3 seconds with settings of their own and the effect "Glow + liquid", so that they are told apart from apps' notices: a finished turn with a green glow and the sound "Finished", an approval with an amber glow and "Request", a question with a blue glow and "Query". Each tool uses one style, and a tool that was just turned on uses "Default". To make one tool differ from the others, choose "New style", then "Add a tool" beside "Tools using this style"; to put it back on "Default", choose × after its name. A tool turned off or removed is not listed, and uses its style again once it is turned on. When a style is deleted, the tools that used it use "Default" again. While "Default" is the only style, the styles' tabs and the list of tools do not show.
+In the "Default" style a new prompt shows as text only, and a finished turn, an approval and a question flash for 3 seconds with settings of their own and the motion "Liquid" with Glow on, so that they are told apart from apps' notices: a finished turn with a green glow and the sound "Finished", an approval with an amber glow and "Request", a question with a blue glow and "Query". Each tool uses one style, and a tool that was just turned on uses "Default". To make one tool differ from the others, choose "New style", then "Add a tool" beside "Tools using this style"; to put it back on "Default", choose × after its name. A tool turned off or removed is not listed, and uses its style again once it is turned on. When a style is deleted, the tools that used it use "Default" again. While "Default" is the only style, the styles' tabs and the list of tools do not show.
 
 The play button at the right of each moment (Send an example) sends the island an example notice of that moment, to see how it looks.
 
@@ -140,6 +147,7 @@ If the tool's hooks receive JSON on standard input with `hook_event_name` and `s
 ```
 
 - `--name` is the name BrimDeck shows; `--id` sets an id of its own, made from the name when not given.
+- `--icon` sets the icon the sessions show, as `--icon` of `brim agent report` below does.
 - Approvals (`PermissionRequest`) and questions (`AskUserQuestion` in `PreToolUse`) wait for an answer, so give those hooks a timeout of 30 minutes or more; the other events can run in the background.
 - Whether the tool accepts the approval and the answers the hook returns depends on the tool.
 
@@ -163,7 +171,11 @@ brim agent report --tool "Tool name" --session SESSION_ID --state working --proj
 | `idle` | Idle, waiting for the next prompt |
 | `ended` | The session ended; it leaves the collapsed row |
 
-Optional: `--title` for the current task, `--message` for the last reply.
+Optional: `--title` for the current task, `--message` for the last reply, `--icon` for the session's icon.
+
+`--icon` takes the path of a picture file on a local drive: PNG, ICO, JPEG or BMP, at most 2 MB and 1024 pixels a side. Web addresses and files on network shares are not taken. BrimDeck scales the picture down to at most 128 pixels a side, keeps a copy, and uses only the copy from then on: moving or deleting the file does not change the session's icon. Later reports of the session without `--icon` keep its icon; after the picture at the same path changes, the next report with `--icon` updates it; `none` takes the session's icon away. A session without an icon shows the tool's first letter.
+
+When the file is missing or of another kind, the command says why, and the state is still reported.
 
 To approve on the island, send a notice with buttons that waits for the result, and go on by the key it prints:
 

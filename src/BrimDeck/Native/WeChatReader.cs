@@ -9,7 +9,8 @@ using BrimDeck.Core.Notices;
 namespace BrimDeck.Native;
 
 // NoList: WeChat shows another page than its chats. NoChat: no row in view has the chat's name. SameName: two rows have it.
-internal enum WeChatSend { Sent, NoWeChat, NoList, NoChat, SameName, NotOpened, Draft, NotTyped, NotSent }
+// Minimized: the window is minimized, where its send button cannot be clicked.
+internal enum WeChatSend { Sent, NoWeChat, NoList, NoChat, SameName, NotOpened, Minimized, Draft, NotTyped, NotSent }
 
 // Reads desktop WeChat's main window through UI Automation, once Qt's accessibility is on in it (WeChatGate): the rows of the
 // chat list, and for a reply the open chat's input box and its send button. Nothing is read from WeChat's files or memory, the
@@ -37,15 +38,18 @@ internal sealed partial class WeChatReader
         return new Window(cached.Handle, cached.Pid, IsWindowVisible(cached.Handle));
     }
 
-    // WeChat's main window: a top-level Qt window of Weixin.exe or WeChat.exe with WeChat's title, as large as the main window
-    // is (the sign-in window and WeChat's helper windows carry the same title). A visible one before a hidden one.
-    public static Window? FindMain()
+    // The main windows of the WeChats that run, one for each process (several may run at once, each signed in to its own
+    // account), in the order Windows lists them. A main window is a top-level Qt window of Weixin.exe or WeChat.exe with WeChat's
+    // title, as large as the main window is (the sign-in window and WeChat's helper windows carry the same title); of one
+    // process, a visible one before a hidden one. The title is read from what Windows keeps (InternalGetWindowText), which does
+    // not wait for a WeChat that hangs.
+    public static IReadOnlyList<Window> FindMains()
     {
         var pids = new HashSet<int>();
         foreach (string name in new[] { "Weixin", "WeChat" })
             foreach (var process in Process.GetProcessesByName(name)) { pids.Add(process.Id); process.Dispose(); }
-        if (pids.Count == 0) return null;
-        Window? found = null;
+        if (pids.Count == 0) return [];
+        var found = new List<Window>();
         var text = new StringBuilder(64);
         EnumWindows((window, _) =>
         {
@@ -54,12 +58,14 @@ internal sealed partial class WeChatReader
             text.Clear(); GetClassName(window, text, text.Capacity);
             string kind = text.ToString();
             if (!kind.StartsWith("Qt", StringComparison.Ordinal) || kind.Contains("Tray", StringComparison.Ordinal)) return true;
-            text.Clear(); GetWindowText(window, text, text.Capacity);
+            text.Clear(); InternalGetWindowText(window, text, text.Capacity);
             if (!Titles.Contains(text.ToString())) return true;
             var placement = new WINDOWPLACEMENT { Length = Marshal.SizeOf<WINDOWPLACEMENT>() };
             if (!GetWindowPlacement(window, ref placement) || placement.Normal.Right - placement.Normal.Left < 400 || placement.Normal.Bottom - placement.Normal.Top < 300) return true;
             bool visible = IsWindowVisible(window);
-            if (found is null || visible && !found.Value.Visible) found = new Window(window, (int)pid, visible);
+            int same = found.FindIndex(other => other.Pid == (int)pid);
+            if (same < 0) found.Add(new Window(window, (int)pid, visible));
+            else if (visible && !found[same].Visible) found[same] = new Window(window, (int)pid, visible);
             return true;
         }, 0);
         return found;
@@ -139,11 +145,13 @@ internal sealed partial class WeChatReader
 
     // Sends a text to a chat in the list: opens the chat, puts the text into the input box, checks that it is there and that the
     // box is still that chat's, and clicks WeChat's send button (its Invoke does nothing either). A box that already holds words
-    // the user typed is left alone.
+    // the user typed is left alone. A minimized window is left at once: a click posted to it does nothing, so the send button
+    // could not be clicked even with the chat open and the words typed (the caller brings the window forward and tries again).
     public WeChatSend Send(nint window, string chat, string text)
     {
         try
         {
+            if (IsIconic(window)) return WeChatSend.Minimized;
             if (Open(window, chat) is { } failed) return failed;
             if (Input(window) is not { } input || !input.TryGetCurrentPattern(ValuePattern.Pattern, out object pattern) || pattern is not ValuePattern box || box.Current.IsReadOnly) return WeChatSend.NotTyped;
             if (box.Current.Value.Length > 0) return WeChatSend.Draft;
@@ -208,7 +216,7 @@ internal sealed partial class WeChatReader
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint relation);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint window, StringBuilder text, int count);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint window, StringBuilder text, int count);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int InternalGetWindowText(nint window, StringBuilder text, int count);
     [DllImport("user32.dll")] private static extern bool GetWindowPlacement(nint window, ref WINDOWPLACEMENT placement);
     [DllImport("user32.dll")] private static extern bool IsWindow(nint window);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);

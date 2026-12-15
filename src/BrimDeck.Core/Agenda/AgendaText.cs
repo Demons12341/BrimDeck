@@ -148,6 +148,106 @@ public static class AgendaText
         _ => Loc.T("不重复", "Does not repeat")
     };
 
+    // How an event repeats, for its row: the planner's rule (Repeat) or another application's (Rule); null when it does not repeat.
+    public static string? Repeat(AgendaEvent item) => item.Rule is { } rule ? Rule(rule, item.FirstDay) : item.Repeats ? Repeat(item.Repeat, item.FirstDay) : null;
+
+    // How a rule of another calendar application repeats: "每两周的周一、三", "每月第二个周二", "每月最后一个工作日", "每年 3月第二个周日"
+    // ("Every 2 weeks on Mon, Wed", "Monthly on the 2nd Tue", "Monthly on the last weekday", "Yearly on the 2nd Sun of Mar").
+    // One it cannot put in a few words is "按自定义规则重复" ("Custom repeat").
+    public static string Rule(AgendaRule rule, DateOnly first)
+    {
+        string custom = Loc.T("按自定义规则重复", "Custom repeat");
+        bool plainDays = rule.Days.All(each => each.Nth == 0);
+        var days = rule.Days.Select(each => each.Day).Distinct().OrderBy(day => ((int)day + 6) % 7).ToList();
+        switch (rule.Frequency)
+        {
+            case AgendaFrequency.Daily:
+                if (rule.MonthDays.Count > 0 || rule.Months.Count > 0 || rule.Positions.Count > 0) return custom;
+                if (days.Count == 0) return Every(rule.Interval, AgendaFrequency.Daily, null);
+                return rule.Interval == 1 ? Loc.T("每" + Weekdays(days), "Weekly on " + Weekdays(days)) : custom;
+            case AgendaFrequency.Weekly:
+                if (rule.Months.Count > 0 || rule.Positions.Count > 0) return custom;
+                return Every(rule.Interval, AgendaFrequency.Weekly, Weekdays(days.Count == 0 ? [first.DayOfWeek] : days));
+            case AgendaFrequency.Monthly:
+                if (rule.Months.Count > 0) return custom;
+                return InMonth(rule, first, days, plainDays) is { } inMonth ? Every(rule.Interval, AgendaFrequency.Monthly, inMonth) : custom;
+            default:
+                if (rule.Months.Count == 0)
+                    return rule.Days.Count == 0 && rule.MonthDays.Count == 0 && rule.Positions.Count == 0
+                        ? Every(rule.Interval, AgendaFrequency.Yearly, Loc.T(" " + Date(first, false), Date(first, false))) : custom;
+                var months = string.Join(Loc.T("、", ", "), rule.Months.Order().Select(month => Loc.T($"{month}月", EnglishMonths[month - 1])));
+                if (InMonth(rule, first, days, plainDays) is not { } day) return custom;
+                return Every(rule.Interval, AgendaFrequency.Yearly, Loc.T(" " + months + day.Replace(" ", ""), $"{day} of {months}"));
+        }
+    }
+
+    // Which days of a month a rule takes, in words, or null for one too involved to say.
+    private static string? InMonth(AgendaRule rule, DateOnly first, List<DayOfWeek> days, bool plainDays)
+    {
+        bool workdays = days.Count == 5 && !days.Contains(DayOfWeek.Saturday) && !days.Contains(DayOfWeek.Sunday);
+        if (rule.Positions.Count > 0)
+        {
+            if (rule.MonthDays.Count > 0 || !plainDays || rule.Positions.Count != 1 || !(workdays || days.Count == 1)) return null;
+            return Ordinal(rule.Positions[0]) + (workdays ? Loc.T("工作日", "weekday") : Weekday(days[0]));
+        }
+        if (rule.MonthDays.Count > 0)
+        {
+            if (rule.Days.Count > 0) return null;
+            var numbered = rule.MonthDays.Where(day => day > 0).Order().ToList();
+            var fromEnd = rule.MonthDays.Where(day => day < 0).OrderDescending().Select(day => day == -1 ? Loc.T("最后一天", "the last day") : Loc.T($"倒数第 {-day} 天", $"day {-day} from the end"));
+            var parts = new List<string>();
+            if (numbered.Count > 0) parts.Add(Loc.T($" {string.Join("、", numbered)} 日", "day " + string.Join(", ", numbered)));
+            parts.AddRange(fromEnd);
+            return string.Join(Loc.T("、", ", "), parts);
+        }
+        if (rule.Days.Count == 0) return Loc.T($" {first.Day} 日", $"day {first.Day}");
+        if (plainDays) return Loc.T("每个" + Weekdays(days), "every " + Weekdays(days));
+        if (rule.Days.Any(each => each.Nth == 0)) return null;
+        return string.Join(Loc.T("、", ", "), rule.Days.Select(each => Ordinal(each.Nth) + Weekday(each.Day)));
+    }
+
+    // "每两周的" + what, "每月" + what, "Every 2 weeks on " + what.
+    private static string Every(int interval, AgendaFrequency unit, string? what)
+    {
+        string zh = interval == 1
+            ? unit switch { AgendaFrequency.Daily => "每天", AgendaFrequency.Weekly => "每周", AgendaFrequency.Monthly => "每月", _ => "每年" }
+            : "每" + (interval == 2 ? "两" : $" {interval} ") + unit switch { AgendaFrequency.Daily => "天", AgendaFrequency.Weekly => "周", AgendaFrequency.Monthly => "个月", _ => "年" };
+        string en = interval == 1
+            ? unit switch { AgendaFrequency.Daily => "Daily", AgendaFrequency.Weekly => "Weekly", AgendaFrequency.Monthly => "Monthly", _ => "Yearly" }
+            : $"Every {interval} " + unit switch { AgendaFrequency.Daily => "days", AgendaFrequency.Weekly => "weeks", AgendaFrequency.Monthly => "months", _ => "years" };
+        if (what is null) return Loc.T(zh, en);
+        // "每周一、三" rather than "每周周一、三"; "每两周的周一".
+        if (unit == AgendaFrequency.Weekly && interval == 1) return Loc.T("每" + what, en + " on " + what);
+        return Loc.T(interval == 1 ? zh + what : zh + "的" + what, en + " on " + what);
+    }
+
+    // "周一、三、五" / "Mon, Wed, Fri".
+    private static string Weekdays(IReadOnlyList<DayOfWeek> days)
+        => Loc.T(string.Join("、", days.Select((day, index) => index == 0 ? Weekday(day) : Weekday(day)[1..])), string.Join(", ", days.Select(Weekday)));
+
+    // "第二个" / "the 2nd "; "最后一个" / "the last ".
+    private static string Ordinal(int nth)
+    {
+        string[] chinese = ["", "一", "二", "三", "四", "五"];
+        string zh = nth switch
+        {
+            > 0 and <= 5 => $"第{chinese[nth]}个",
+            > 5 => $"第 {nth} 个",
+            -1 => "最后一个",
+            >= -5 => $"倒数第{chinese[-nth]}个",
+            _ => $"倒数第 {-nth} 个"
+        };
+        string en = nth switch
+        {
+            -1 => "the last ",
+            < -1 => $"the {EnglishOrdinal(-nth)} to last ",
+            _ => $"the {EnglishOrdinal(nth)} "
+        };
+        return Loc.T(zh, en);
+    }
+
+    private static string EnglishOrdinal(int n) => n + (n % 100 is 11 or 12 or 13 ? "th" : (n % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" });
+
     // The day a to-do goes to or is on, as its day button writes it: "今天", "明天", "12月5日 周六"; null is "长期".
     public static string TodoDay(DateOnly? day, DateOnly today) => day switch
     {

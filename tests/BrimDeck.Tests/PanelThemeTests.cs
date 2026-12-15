@@ -224,14 +224,23 @@ internal static class PanelThemeTests
                 faintLevels.All(color => palette.Readable(color, PanelThemes.LevelContrast).MinimumContrast(palette.SurfaceStops) >= PanelThemes.TextContrast - .001)
                 && new[] { palette.WarningDefault, palette.CriticalDefault }.All(color => color is null || color.Value.MinimumContrast(palette.SurfaceStops) >= PanelThemes.TextContrast - .001)));
 
-        // SurfaceTransparency setting (merged from SurfaceTransparencyTests).
+        // The transparencies, collapsed and expanded: surface, rim and content (merged from SurfaceTransparencyTests).
         var oldT = JsonSerializer.Deserialize<DeckSettings>("{}")!; oldT.Normalize();
-        var highT = new DeckSettings { SurfaceTransparency = 150 }; highT.Normalize();
-        var lowT = new DeckSettings { SurfaceTransparency = -20 }; lowT.Normalize();
-        var keptT = new DeckSettings { SurfaceTransparency = 35 }; keptT.Normalize();
-        check("SurfaceTransparency defaults to opaque, clamps to valid range and copies",
-            new DeckSettings().SurfaceTransparency == 0 && oldT.SurfaceTransparency == 0
-            && highT.SurfaceTransparency == DeckSettings.MaxSurfaceTransparency && lowT.SurfaceTransparency == 0
-            && keptT.SurfaceTransparency == 35 && keptT.Copy().SurfaceTransparency == 35);
+        var highT = new DeckSettings { CompactSurfaceTransparency = 150, ExpandedRimTransparency = 120, ExpandedContentTransparency = 95 }; highT.Normalize();
+        var lowT = new DeckSettings { ExpandedSurfaceTransparency = -20, CompactContentTransparency = -5 }; lowT.Normalize();
+        var keptT = new DeckSettings { CompactSurfaceTransparency = 35, ExpandedContentTransparency = 20 }; keptT.Normalize();
+        check("Transparencies default to opaque, clamp to their ranges, copy, and count as see-through by surface or content only",
+            !new DeckSettings().SeeThrough && !oldT.SeeThrough && oldT.ExpandedRimTransparency == 0
+            && highT.CompactSurfaceTransparency == 100 && highT.ExpandedRimTransparency == 100 && highT.ExpandedContentTransparency == DeckSettings.MaxContentTransparency
+            && lowT.ExpandedSurfaceTransparency == 0 && lowT.CompactContentTransparency == 0
+            && keptT.SurfaceTransparencyOf(false) == 35 && keptT.SurfaceTransparencyOf(true) == 0 && keptT.ContentTransparencyOf(true) == 20
+            && keptT.Copy().CompactSurfaceTransparency == 35 && keptT.SeeThrough && new DeckSettings { CompactRimTransparency = 50 }.SeeThrough == false
+            && !JsonSerializer.Serialize(keptT).Contains("SeeThrough"));
+        // A file with the one transparency of before, in its settings and in a profile, gives it to both surfaces; rims and content stay opaque.
+        var split = SettingsMigrations.Read("""{ "AppVersion": "1.4.1", "SurfaceTransparency": 40, "Profiles": [ { "Name": "B", "Values": { "SurfaceTransparency": 70 } } ] }""");
+        var profileValues = split.Profiles.Single(profile => profile.Name == "B").Values!;
+        check("The one surface transparency of before becomes the collapsed and the expanded one, in profiles too",
+            split.CompactSurfaceTransparency == 40 && split.ExpandedSurfaceTransparency == 40 && split.CompactRimTransparency == 0 && split.ExpandedContentTransparency == 0
+            && (int)profileValues["CompactSurfaceTransparency"]! == 70 && (int)profileValues["ExpandedSurfaceTransparency"]! == 70 && !profileValues.ContainsKey("SurfaceTransparency"));
     }
 }

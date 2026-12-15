@@ -11,7 +11,7 @@ namespace BrimDeck;
 // hidden (FeishuWatch); with the banner off in Feishu a message still only flashes, so the flash stays on as well.
 public sealed partial class SettingsWindow
 {
-    private FrameworkElement FeishuModes(NoticeCenter center, NoticeAppRule? rule, string name)
+    private FrameworkElement FeishuModes(NoticeCenter center, NoticeAppRule? rule, string name, Action changed)
     {
         bool reading = rule?.ReadContent == true;
         var panel = new StackPanel { Margin = new Thickness(0, 12, 0, 8) };
@@ -23,8 +23,8 @@ public sealed partial class SettingsWindow
             Loc.T("读取飞书弹出的消息横幅，显示会话名和消息，并隐藏飞书自己的横幅。",
                 "Reads the message banners Feishu shows, for the chat's name and the message, and hides Feishu's own banner."), null);
         flash.IsChecked = !reading; read.IsChecked = reading;
-        flash.Checked += (_, _) => { EditRule(FeishuBanners.AppKey, name, r => r.ReadContent = false); ShowPage(_page); };
-        read.Checked += (_, _) => { EditRule(FeishuBanners.AppKey, name, r => r.ReadContent = true); ShowPage(_page); };
+        flash.Checked += (_, _) => { EditRule(FeishuBanners.AppKey, name, r => r.ReadContent = false); changed(); };
+        read.Checked += (_, _) => { EditRule(FeishuBanners.AppKey, name, r => r.ReadContent = true); changed(); };
         panel.Children.Add(flash); panel.Children.Add(read);
         var stack = new StackPanel();
         stack.Children.Add(new Border { Child = panel, BorderBrush = UI.Brush(_palette.RowDivider), BorderThickness = new Thickness(0, 1, 0, 0) });

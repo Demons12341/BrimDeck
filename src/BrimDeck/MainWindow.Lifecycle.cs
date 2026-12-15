@@ -191,6 +191,7 @@ public partial class MainWindow
         int boot = ++_boot; _bootWaiting = false; _bootEnds = 0; _bootDot = false;
         _noticeWindow?.Vanish();
         if (_expanded) SetExpanded(false, instant: true);
+        CancelCompactFade(restoreContent: true);
         _hover.Stop(); _leave.Stop(); _pointerInside = false; _cursorInCompact = false;
         _poweringOff = true; _whenGone = gone; Island.SettledClip = false;
         UpdateGrips();
@@ -244,7 +245,7 @@ public partial class MainWindow
         double width = DotMotion.Size * 4, height = DotMotion.Size * 2 + DropMerge.WaterBelow, floor = DotTop(shape) + DotMotion.Size;
         _merge.Width = width; _merge.Height = height;
         _merge.Margin = new Thickness(DotLeft(shape) + DotMotion.Size / 2 - width / 2, floor - (height - DropMerge.WaterBelow), 0, 0);
-        // As see-through as the surface (DeckSettings.SurfaceTransparency).
+        // As see-through as the surface (DeckSettings.CompactSurfaceTransparency).
         var fill = _surface.Color; fill.A = (byte)Math.Round(fill.A * Island.SurfaceOpacity);
         _merge.Fill = fill;
         _merge.Visibility = Visibility.Visible;

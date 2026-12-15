@@ -85,14 +85,14 @@ public partial class MainWindow
     private Notice SessionNotice(AgentSession session)
     {
         string key = SessionNoticeKey(session);
-        var state = session.PageState;
+        var state = session.State;
         string look = string.Join('\u0001', session.Shown, session.Name, session.Project, state, session.UpdatedAt.UtcTicks, session.Since.UtcTicks, session.Prompt,
-            session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running);
+            session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running, session.Icon);
         if (_sessionNotices.TryGetValue(key, out var kept) && kept.Look == look) return kept.Notice;
         var notice = kept.Notice ?? new Notice { Id = key, ReplaceKey = key, InstanceKey = key, Origin = NoticeOrigin.Internal, Viewed = true, Category = NoticeCategory.Info };
         notice.AppKey = "cli:" + session.Name; notice.AppName = session.Name; notice.AppId = session.Harness;
         notice.Title = session.Shown; notice.Context = session.Project; notice.Body = "";
-        notice.IconRef = AgentIcons.Ref(session.Harness);
+        notice.IconRef = session.Icon ?? AgentIcons.Ref(session.Harness);
         notice.CreatedAt = session.StartedAt; notice.ReceivedAt = notice.UpdatedAt = session.UpdatedAt;
         notice.Revision++;
         _sessionNotices[key] = (notice, look);
@@ -109,13 +109,14 @@ public partial class MainWindow
         foreach (var (key, session) in sessions)
         {
             if (filter.UnreadOnly && !_sessionsUnread.GetValueOrDefault(key).Listed) continue;
+            if (filter.Family == NoticeFamily.Agents && !ShownRank(session)) continue;
             var notice = SessionNotice(session);
             if (terms.Count > 0 && !NoticeSearch.Matches(notice, terms, filter.CodesHidden)) continue;
             if (!_sessionPlaces.TryGetValue(key, out var place)) _sessionPlaces[key] = place = (SessionRank(session), session.UpdatedAt.UtcTicks);
             listed.Add((notice, place.Rank, place.Time));
         }
         if (filter.Family == NoticeFamily.Agents)
-            return [.. listed.OrderBy(s => s.Rank).ThenByDescending(s => s.Time).Select(s => s.Notice), .. heads];
+            return [.. listed.OrderBy(s => s.Rank).ThenByDescending(s => s.Time).Select(s => s.Notice), .. StatesChosen ? [] : heads];
         // Both are newest first: the sessions go in among the notices by time.
         var merged = new List<Notice>(heads.Count + listed.Count);
         var queue = new Queue<(Notice Notice, int Rank, long Time)>(listed.OrderByDescending(s => s.Time));
@@ -128,15 +129,16 @@ public partial class MainWindow
         return merged;
     }
 
-    // The order of "Agent": waiting for the user, working, finished, the rest.
-    private static int SessionRank(AgentSession session) => session.PageState switch
+    // The order of "Agent": waiting for the user, working, finished, idle, and history last (idle for a day: AgentSessions.
+    // RecordAfter), which the head's counts leave out.
+    private static int SessionRank(AgentSession session) => session.State switch
     {
-        AgentState.Approval or AgentState.Question => 0, AgentState.Working => 1, AgentState.Done => 2, _ => 3
+        AgentState.Approval or AgentState.Question => 0, AgentState.Working => 1, AgentState.Done => 2, AgentState.Ended => 4, _ => 3
     };
 
     // The session's state in the words of the collapsed row (AgentStateName) and its color: waiting yellow, working blue,
     // finished green, the rest grey.
-    private static (string Text, string Color) SessionWord(AgentSession session) => SessionWord(session.PageState);
+    private static (string Text, string Color) SessionWord(AgentSession session) => SessionWord(session.State);
 
     private static (string Text, string Color) SessionWord(AgentState state) => (AgentStateName(state), state switch
     {
@@ -152,7 +154,7 @@ public partial class MainWindow
         AgentTurnEnd.Done => (AgentStateName(AgentState.Done), CallColor),
         AgentTurnEnd.Stopped => (Loc.T("已停止", "Stopped"), UI.Tertiary),
         AgentTurnEnd.Unknown => (Loc.T("结果未知", "Ending unknown"), UI.Tertiary),
-        _ => SessionWord(session.PageState is AgentState.Done or AgentState.Idle ? AgentState.Working : session.PageState)
+        _ => SessionWord(session.State is AgentState.Done or AgentState.Idle or AgentState.Ended ? AgentState.Working : session.State)
     };
 
     // A length of time in whole minutes: "不到 1 分钟", "9 分钟", "1 小时 5 分钟", and from a day on "3 天 4 小时".
@@ -165,11 +167,11 @@ public partial class MainWindow
     }
 
     // What the focus's status line says on the right: how long it has waited, worked, or took.
-    private string SessionMeta(AgentSession session, DateTimeOffset now) => session.PageState switch
+    private string SessionMeta(AgentSession session, DateTimeOffset now) => session.State switch
     {
         AgentState.Approval or AgentState.Question => Loc.T("已等待 ", "Waiting for ") + Minutes(now - session.UpdatedAt),
         AgentState.Working => Loc.T("已运行 ", "Running for ") + Minutes(now - session.Since),
-        AgentState.Done when session.Turns.Count > 0 && session.Turns[^1].EndedAt is { } ended => Loc.T("用时 ", "Took ") + Minutes(ended - session.Turns[^1].StartedAt),
+        AgentState.Done or AgentState.Idle or AgentState.Ended when session.Turns.Count > 0 && session.Turns[^1] is { End: AgentTurnEnd.Done, EndedAt: { } ended } => Loc.T("用时 ", "Took ") + Minutes(ended - session.Turns[^1].StartedAt),
         _ => ""
     };
 
@@ -230,9 +232,9 @@ public partial class MainWindow
         var shown = turn ?? (turns.Count > 0 ? turns[0] : null);
         // The current turn's prompt: the session's last words from its tool may be what it asks ("需要你选择"), not the prompt.
         string prompt = shown?.Prompt is { Length: > 0 } asked ? asked : turn is null ? session.Prompt : "";
-        bool ended = turn is not null ? turn.End != AgentTurnEnd.Running : session.PageState is AgentState.Done or AgentState.Idle;
+        bool ended = turn is not null ? turn.End != AgentTurnEnd.Running : session.State is AgentState.Done or AgentState.Idle or AgentState.Ended;
         string reply = shown?.Reply is { Length: > 0 } said ? said : turn is null && ended ? session.Message : "";
-        if (turn is null && session.PageState == AgentState.Started && prompt.Length == 0)
+        if (turn is null && session.State == AgentState.Started && prompt.Length == 0)
             words.Children.Add(SelectableWords(Loc.T("会话已开始，尚未收到指令。", "The session started; no prompt yet."), 13, 21, UI.Primary, line: false));
         if (prompt.Length > 0) Words(Loc.T("指令", "Prompt"), prompt);
         if (ended)
@@ -352,27 +354,59 @@ public partial class MainWindow
 
     // ----- The list's head and the turns -----
 
-    // Under the head of "Agent": how many sessions are in each state, in the states' colors; only states that have any.
-    private static FrameworkElement SessionSummary(IEnumerable<AgentSession> sessions)
+    // The state chosen in the head of "Agent" (a SessionRank from 0 to 3), or none. "Agent" then lists only the sessions in it, not
+    // the agents' notices of no session; it lasts in memory, as "未读" does.
+    private int? _sessionRank;
+
+    private bool StatesChosen => _noticeFamily == NoticeFamily.Agents && _sessionRank is not null;
+
+    private bool ShownRank(AgentSession session) => _sessionRank is not { } rank || SessionRank(session) == rank;
+
+    // The states counted in the head, in their order (SessionRank) and colors.
+    private static (string Text, string Color) RankWord(int rank) => rank switch
     {
-        var line = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
+        0 => (Loc.T("待处理", "waiting"), WaitColor),
+        1 => (AgentStateName(AgentState.Working), WorkColor),
+        2 => (AgentStateName(AgentState.Done), CallColor),
+        _ => (AgentStateName(AgentState.Idle), UI.Tertiary)
+    };
+
+    // What the list says when a chosen state has no session to list.
+    private static string NoSessionsIn(int rank, bool unread)
+    {
+        string text = RankWord(rank).Text;
+        return unread ? Loc.T($"没有未读的{text}会话", $"No unread {text.ToLowerInvariant()} sessions") : Loc.T($"没有{text}的会话", $"No {text.ToLowerInvariant()} sessions");
+    }
+
+    // Under the head of "Agent": how many sessions are in each state, in the states' colors; only states that have any, and the
+    // one chosen. A click on a state lists only its sessions, a click on it again all of them; the chosen one keeps the selected
+    // fill, as "未读" does. The words keep their place: each state's fill reaches 4 beyond them on each side.
+    private FrameworkElement SessionSummary(IEnumerable<AgentSession> sessions)
+    {
+        var line = new WrapPanel { Margin = new Thickness(-4, 2, 0, 0) };
         DockPanel.SetDock(line, System.Windows.Controls.Dock.Top);
         var all = sessions.ToList();
-        (string Text, string Color, int Count)[] groups =
-        [
-            (Loc.T("待处理", "waiting"), WaitColor, all.Count(s => SessionRank(s) == 0)),
-            (AgentStateName(AgentState.Working), WorkColor, all.Count(s => SessionRank(s) == 1)),
-            (AgentStateName(AgentState.Done), CallColor, all.Count(s => SessionRank(s) == 2)),
-            (AgentStateName(AgentState.Idle), UI.Tertiary, all.Count(s => SessionRank(s) == 3))
-        ];
         var spoken = new List<string>();
-        foreach (var (text, color, count) in groups)
+        for (int rank = 0; rank <= 3; rank++)
         {
-            if (count == 0) continue;
-            var item = DotWords($"{count} {text}", 11, 16, color, UI.Secondary, 4);
-            item.Margin = new Thickness(0, 0, 10, 0);
-            line.Children.Add(item);
-            spoken.Add($"{count} {text}");
+            int count = all.Count(s => SessionRank(s) == rank);
+            bool on = _sessionRank == rank;
+            if (count == 0 && !on) continue;
+            var (text, color) = RankWord(rank);
+            string words = $"{count} {text}";
+            var item = DotWords(words, 11, 16, color, on ? Look.Primary : UI.Secondary, 4);
+            var face = new Border { CornerRadius = new CornerRadius(5), Padding = new Thickness(4, 1, 4, 1), Background = on ? UI.Brush(Look.FillSelected) : Brushes.Transparent, Child = item };
+            var button = new Button { Content = face, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 2, 0), FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"), Template = NoticeButtonTemplate };
+            Feel(button, (over, down) => face.Background = down ? UI.Brush(Look.Hex("pressed")) : on ? UI.Brush(Look.FillSelected) : over ? UI.Brush(Look.Hex("hover")) : Brushes.Transparent);
+            int chosen = rank;
+            button.Click += (_, _) => { _shownFilter = null; ChangeNoticeList(() => _sessionRank = on ? null : chosen); };
+            if (rank == 3)
+                button.ToolTip = Loc.T("已完成超过 10 分钟、运行中超过 30 分钟无响应，以及已停止或尚未收到指令的会话。超过 24 小时无响应后不再计入。",
+                    "Finished over 10 minutes ago, silent for 30 minutes while working, stopped, or not prompted yet. After 24 hours of silence it is no longer counted.");
+            AutomationProperties.SetName(button, words);
+            if (on) AutomationProperties.SetItemStatus(button, Loc.T("已选中", "Selected"));
+            line.Children.Add(button);
+            spoken.Add(words);
         }
         AutomationProperties.SetName(line, string.Join(", ", spoken));
         return line;
@@ -411,7 +445,7 @@ public partial class MainWindow
         }
         var scroll = new ScrollViewer { Content = list, Margin = new Thickness(-8, NoticeListGap, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, PanningMode = PanningMode.VerticalOnly };
         _pageScroll = PassWheel(scroll);
-        NoticeFade.Foot(scroll, FadeHeight);
+        NoticeFade.Rows(scroll, list, FadeHeight);
         column.Children.Add(scroll);
         return border;
     }
@@ -438,6 +472,7 @@ public partial class MainWindow
             string? fill = down ? "pressed" : selected ? "fillSelected" : over ? "hover" : null;
             row.Background = UI.Brush(fill is null ? "Transparent" : PanelTheme.Hex(fill));
             when.Foreground = UI.Brush(fill is null ? UI.Tertiary : UI.Secondary);
+            BrowserLabel.RefreshBackground(texts);
         }
         Paint();
         void Pick() { if (_turnShown == index) return; _turnShown = index; RenderNotices(); }

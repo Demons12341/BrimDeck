@@ -13,11 +13,36 @@ internal static partial class NoticeEventLogTests
         TriggerAndParsing(check);
         BatchingAndReading(check);
         ListObservations(check);
+        DataUpdates(check);
         LoopLifecycle(check);
         DatabaseProbe(check);
+        IndexUnavailable(check);
         LoopFailures(check);
         CompletionAndCoalescing(check);
         ChoiceAndPace(check);
+    }
+
+    private static void DataUpdates(Action<string, bool> check)
+    {
+        var list = new WindowsNoticeList(TimeSpan.FromSeconds(15));
+        list.Compare([], _ => null);
+        var first = Input(42) with { WindowsVersion = new(100, 0) };
+        var update = first with { Body = "updated", WindowsVersion = new(100, 1) };
+        var old = list.BeginRead();
+        list.Observe(42, first);
+        var updates = new Dictionary<uint, NoticeInput?> { [42] = update };
+        var stale = list.Compare([42], _ => null, old, updates);
+        check("A snapshot started before direct delivery cannot overwrite it", stale.Missed.Count == 0);
+        var changed = list.Compare([42], _ => null, list.BeginRead(), updates);
+        check("An in-place update refreshes the existing toast silently once",
+            changed.Arrived.Count == 0 && changed.Missed is [{ Redelivery: true, Missed: true, Body: "updated" }]
+            && list.Compare([42], _ => null, list.BeginRead(), updates).Missed.Count == 0);
+        var reused = first with { InstanceKey = "windows:other:42:200", Title = "other", WindowsVersion = new(200, 0) };
+        updates[42] = reused;
+        var replaced = list.Compare([42], _ => null, list.BeginRead(), updates);
+        check("Reusing an id with a new arrival time delivers a new instance",
+            replaced.Arrived.Single().InstanceKey == reused.InstanceKey && replaced.Removed.Single() == first.InstanceKey);
+        check("A revised notification can still be withdrawn", list.Compare([], _ => null).Removed.Single() == reused.InstanceKey);
     }
 
     private static void TriggerAndParsing(Action<string, bool> check)
@@ -188,8 +213,53 @@ internal static partial class NoticeEventLogTests
             && hub.Notices is [{ InstanceKey: var rk }] && rk == Key(21) && repHost.Shown == 2);
     }
 
+    private static void IndexUnavailable(Action<string, bool> check)
+    {
+        var (loop, run, host) = Started(1);
+        host.Unavailable();
+        loop.Step(run, host, default);
+        check("An unavailable startup index keeps the log open without spinning",
+            host.LogOpen && host.ListReads == 1 && loop.NextWait(run, host) > TimeSpan.Zero);
+        host.Listed[2] = Input(2);
+        Log(loop, run, 2);
+        loop.Step(run, host, default);
+        host.Now += WindowsNoticeLoop.EventSafetyInterval;
+        loop.Step(run, host, default);
+        host.Finish();
+        loop.Step(run, host, default);
+        check("Events still deliver while the index is unavailable and recovery absorbs older notifications",
+            host.Lookups == 1 && Keys(host.Arrived).SequenceEqual([Key(2)]) && host.Removed.Count == 0);
+        host.Now += WindowsNoticeLoop.EventSafetyInterval;
+        loop.Step(run, host, default);
+        host.Unavailable();
+        loop.Step(run, host, default);
+        check("A lost index is not a clear", host.Removed.Count == 0 && loop.List.Contains(2));
+    }
+
     private static void DatabaseProbe(Action<string, bool> check)
     {
+        var (probe, burst, db) = Settled(20, 21);
+        int priorLookups = db.Lookups;
+        db.Candidates = [];
+        for (int i = 0; i < 13; i++)
+        {
+            WindowsNoticeLoop.DatabaseChanged(burst);
+            probe.Step(burst, db, default);
+        }
+        check("Database maintenance without new ids never asks the notification listener", db.Lookups == priorLookups);
+        db.Candidates = [22];
+        db.Listed[22] = Input(22);
+        WindowsNoticeLoop.DatabaseChanged(burst);
+        probe.Step(burst, db, default);
+        check("The next probe sees a newly committed notification immediately and only looks it up once",
+            db.Lookups == priorLookups + 1 && Keys(db.Arrived).SequenceEqual([Key(22)]));
+        db.Candidates = null;
+        db.Listed[23] = Input(23);
+        WindowsNoticeLoop.DatabaseChanged(burst);
+        probe.Step(burst, db, default);
+        check("An unavailable notification database preserves the original listener probe",
+            Keys(db.Arrived).SequenceEqual([Key(22), Key(23)]));
+
         var (loop, run, host) = Settled(10, 11);
         int reads = host.ListReads, lookups = host.Lookups;
         host.Listed[12] = Input(12);
@@ -376,6 +446,8 @@ internal static partial class NoticeEventLogTests
         private int _wakes;
         public WindowsNoticeAccess Access = WindowsNoticeAccess.Allowed;
         public Func<uint, WindowsNoticeNotificationRead>? Lookup;
+        public HashSet<uint>? Candidates;
+        public IReadOnlySet<uint>? DatabaseCandidates(uint newest) => Candidates;
         public Action? OnPublish;
         public bool Listening, LogOpen;
         public int ListenerOpens, LogOpens, Lookups, ListReads, Pumped, PumpedRemoved, Shown;
@@ -402,11 +474,11 @@ internal static partial class NoticeEventLogTests
 
         public bool Probe(IEnumerable<uint> ids) => ids.Any(Listed.ContainsKey);
 
-        public Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlySet<uint> known, CancellationToken token)
+        public Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlyDictionary<uint, WindowsNoticeVersion> known, bool baseline, CancellationToken token)
         {
             ListReads++;
             var read = new TaskCompletionSource<WindowsNoticeReadSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _reads.Add((read, known));
+            _reads.Add((read, known.Keys.ToHashSet()));
             return read.Task;
         }
 
@@ -416,6 +488,13 @@ internal static partial class NoticeEventLogTests
             _reads.RemoveAt(_reads.Count - 1);
             var listed = (ids ?? Listed.Keys).ToList();
             read.SetResult(new(listed, listed.Where(id => !known.Contains(id)).ToDictionary(id => id, id => (NoticeInput?)Listed.GetValueOrDefault(id))));
+        }
+
+        public void Unavailable()
+        {
+            var (read, _) = _reads[^1];
+            _reads.RemoveAt(_reads.Count - 1);
+            read.SetResult(WindowsNoticeReadSnapshot.Unavailable);
         }
 
         public void Fail(Exception error)

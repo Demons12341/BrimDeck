@@ -66,13 +66,12 @@ internal static class PanelMotionTests
         check("A lyric line stays centered while resizing, and unusable scale preserves starting geometry",
             centered && SurfaceSnap.Width(100, 200, .5, 0, 200) == 100 && SurfaceSnap.Left(10, 20, 100, 200, .5, double.NaN, 200) == 10);
 
-        // Touch press, motion conditions (app/Windows/high-contrast), glyph growth recency and NaN stretch guard.
+        // Touch press, motion conditions (app/high-contrast), glyph growth recency and NaN stretch guard.
         check("A touch press shows feedback without leaving a mouse hover",
             !PressFeedback.Hovers(true, true) && PressFeedback.FillShown(0, true) == 1 && PressFeedback.Hovers(true, false));
-        check("Motion and scrolling respect app, Windows and high-contrast animation settings",
-            MotionConditions.Allowed(true, true, false) && !MotionConditions.Allowed(false, true, false)
-            && !MotionConditions.Allowed(true, false, false) && !MotionConditions.Allowed(true, true, true)
-            && MotionConditions.Scrolls(true, true) && !MotionConditions.Scrolls(false, true) && !MotionConditions.Scrolls(true, false));
+        check("Motion and scrolling follow the app's setting and high contrast, not Windows' animation effects",
+            MotionConditions.Allowed(true, false) && !MotionConditions.Allowed(false, false) && !MotionConditions.Allowed(true, true)
+            && MotionConditions.Scrolls(true) && !MotionConditions.Scrolls(false));
         const long now = 1_000_000;
         check("Only a recent click animates a changed glyph, and a missing width cannot start a stretch",
             GlyphGrowth.Grows(now - 1, now) && !GlyphGrowth.Grows(null, now) && !GlyphGrowth.Grows(now + 5, now)

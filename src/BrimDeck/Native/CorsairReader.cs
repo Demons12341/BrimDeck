@@ -6,6 +6,7 @@ namespace BrimDeck.Native;
 // below normal priority: their answer can take six seconds and is asked twice, which would hold every other device's reading
 // if the battery worker (HidBatteries) waited for it. Each receiver is read at most once every DevicePolling.Slow, and at once
 // when it arrives or the worker reads everything again (ReadNow); a reading is handed back to the worker, which lists it. A
+// device read before is asked on the timer only once it has been used since it was last asked (DeviceUse). A
 // receiver that does not answer keeps the last reading it gave, asleep (it cannot tell a resting device from one switched
 // off). Only get-property requests are sent. Handles of its own.
 internal sealed class CorsairReader(Action<string, DeviceBattery> received) : IDisposable
@@ -13,7 +14,8 @@ internal sealed class CorsairReader(Action<string, DeviceBattery> received) : ID
     private readonly object _gate = new();
     private readonly AutoResetEvent _wake = new(false);
     private IReadOnlyList<HidInfo> _wanted = [];
-    private bool _stopped = true, _now, _disposed;
+    // _atOnce: the next read asks every device whatever its use (one came, the computer woke).
+    private bool _stopped = true, _now, _atOnce, _disposed;
     private Thread? _thread;
     private int _activeThreads;
     // The reader's own: each device's last reading, by its key.
@@ -34,7 +36,7 @@ internal sealed class CorsairReader(Action<string, DeviceBattery> received) : ID
                 return;
             }
             bool added = collections.Any(info => _wanted.All(known => known.Path != info.Path));
-            if (added) _now = true;
+            if (added) _now = _atOnce = true;
             _wanted = collections; _stopped = false;
             if (_thread is null)
             {
@@ -46,12 +48,14 @@ internal sealed class CorsairReader(Action<string, DeviceBattery> received) : ID
         }
     }
 
-    public void ReadNow()
+    // atOnce: every device whatever its use; otherwise the devices used since they were last asked (DeviceUse).
+    public void ReadNow(bool atOnce)
     {
         lock (_gate)
         {
             if (_disposed) return;
             _now = true;
+            if (atOnce) _atOnce = true;
             if (_thread is not null) _wake.Set();
         }
     }
@@ -85,6 +89,7 @@ internal sealed class CorsairReader(Action<string, DeviceBattery> received) : ID
             while (true)
             {
                 IReadOnlyList<HidInfo> wanted;
+                bool atOnce;
                 lock (_gate)
                 {
                     if (_stopped || _wanted.Count == 0)
@@ -95,7 +100,8 @@ internal sealed class CorsairReader(Action<string, DeviceBattery> received) : ID
                     }
                     bool due = _now || DevicePolling.Slow.Due(at);
                     wanted = due ? _wanted : [];
-                    if (due) _now = false;
+                    atOnce = due && _atOnce;
+                    if (due) _now = _atOnce = false;
                 }
                 if (wanted.Count > 0)
                 {
@@ -107,6 +113,13 @@ internal sealed class CorsairReader(Action<string, DeviceBattery> received) : ID
                         var first = group.First();
                         // A headset's receiver and its cable share the key (the receiver's product), so they are one device.
                         string key = $"corsair:{first.Vendor:X4}:{(model.Receiver >= 0 ? model.Receiver : model.Product):X4}";
+                        // Read before and not used since it was last asked: sent nothing, its reading standing with the worker.
+                        if (_last.ContainsKey(key) && DeviceUses.Of(model.Kind) is not null)
+                        {
+                            string? physical = DeviceUse.Of(first.Path);
+                            if (atOnce) DeviceUse.Asked(physical, InputFrom.Any, "corsair");
+                            else if (!DeviceUse.Due(physical, InputFrom.Any, "corsair")) { round.Add(key); continue; }
+                        }
                         DeviceBattery? device = null;
                         try
                         {

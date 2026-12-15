@@ -48,6 +48,8 @@ public sealed record MediaTrack
     public double Rate { get; init; } = 1;
     public TimeSpan Duration => End > Start ? End - Start : TimeSpan.Zero;
     public string SongKey => $"{Title}\n{Artist}\n{Album}\n{Math.Round(Duration.TotalSeconds)}";
+    // Recordings can share all displayed metadata but need different lyrics and button callbacks.
+    public string SongCacheKey => $"{SongId}\n{SongKey}";
     public string Caption => CaptionFor(MusicCaptionOrder.TitleArtist);
     public string CaptionFor(MusicCaptionOrder order)
     {
@@ -190,11 +192,11 @@ public sealed record CompactMusicLayout(double MiddleWidth, double RingSize, dou
     public const double FollowSlotMin = 48;
     // The room for text textWidth DIPs wide (its drawn width), at this scale, in whole DIPs: one DIP is added so rounding never
     // makes fitting text scroll.
+    public static double MeasuredTextSlot(double textWidth)
+        => double.IsFinite(textWidth) && textWidth > 0 ? Math.Ceiling(textWidth - 1e-9) + 1 : 0;
+
     public static double FollowSlot(double textWidth, double scale)
-    {
-        double s = SafeScale(scale), wanted = double.IsFinite(textWidth) && textWidth > 0 ? Math.Ceiling(textWidth - 1e-9) + 1 : 0;
-        return Math.Max(wanted, Whole(FollowSlotMin * s));
-    }
+        => Math.Max(MeasuredTextSlot(textWidth), Whole(FollowSlotMin * SafeScale(scale)));
     // The content width an auto-width surface takes with the middle text following its length: natural, the width with the
     // text's room (NaturalWidth with FollowSlot); steady, the width with the fixed slot (TextSlot); limit, the content width of
     // the widest surface the style may be on its monitor (the screen for the notch, the work area for the capsule). Text that
@@ -213,17 +215,17 @@ public sealed record CompactMusicLayout(double MiddleWidth, double RingSize, dou
     // that is not a whole number of DIPs) would leave the readings a fraction short of the room they asked for, and they would scroll.
     // ring: the rings' diameter at scale 1 (QuotaRing.Diameter). textSlot: the middle text's room in DIPs at this scale (FollowSlot); 0
     // for the fixed slot (TextSlot).
-    public static double NaturalWidth(double scale, bool media, int rings, bool text, double clockFace, double monitorFace, double dpi = 0, bool? equalizer = null, int bars = DefaultBars, bool cover = true, double ring = QuotaRing.Nested, double textSlot = 0)
-        => dpi > 0 ? DevicePixels.Up(Natural(scale, media, rings, text, clockFace, monitorFace, equalizer ?? media, bars, cover, ring, textSlot), dpi) : Natural(scale, media, rings, text, clockFace, monitorFace, equalizer ?? media, bars, cover, ring, textSlot);
+    public static double NaturalWidth(double scale, bool media, int rings, bool text, double clockFace, double monitorFace, double dpi = 0, bool? equalizer = null, int bars = DefaultBars, bool cover = true, double ring = QuotaRing.Nested, double textSlot = 0, double ringsWidth = 0)
+        => dpi > 0 ? DevicePixels.Up(Natural(scale, media, rings, text, clockFace, monitorFace, equalizer ?? media, bars, cover, ring, textSlot, ringsWidth), dpi) : Natural(scale, media, rings, text, clockFace, monitorFace, equalizer ?? media, bars, cover, ring, textSlot, ringsWidth);
 
-    private static double Natural(double scale, bool media, int rings, bool text, double clockFace, double monitorFace, bool equalizer, int count, bool cover, double ring, double textSlot)
+    private static double Natural(double scale, bool media, int rings, bool text, double clockFace, double monitorFace, bool equalizer, int count, bool cover, double ring, double textSlot, double ringsWidth = 0)
     {
         double s = SafeScale(scale), face = Safe(clockFace), monitor = Safe(monitorFace), bars = BarsWidth(count, s);
         rings = Math.Max(0, rings);
         // Media without the cover shows only its text and the equalizer, which are counted on their own.
         media &= cover;
         double width = media ? Whole(20 * s) + Whole(8 * s) : 0;
-        width += RingsAndText(s, rings, text, RingSizeFor(ring, s), textSlot);
+        width += RingsAndText(s, rings, text, RingSizeFor(ring, s), textSlot, ringsWidth);
         bool alone = monitor > 0 && !media && !equalizer && rings == 0 && !text && face == 0;
         width += monitor == 0 ? 0 : alone ? monitor : monitor + Whole(8 * s);
         // The bars hold the gap toward the middle, the clock the gap toward whatever is before it.
@@ -243,12 +245,17 @@ public sealed record CompactMusicLayout(double MiddleWidth, double RingSize, dou
     }
 
     // The width the rings and the lyric's fixed slot take without cutting or rotating the rings.
-    private static double RingsAndText(double s, int rings, bool text, double size, double textSlot = 0)
+    private static double RingsAndText(double s, int rings, bool text, double size, double textSlot = 0, double ringsWidth = 0)
     {
-        double ringSpan = rings == 0 ? 0 : rings * size + (rings - 1) * Whole(8 * s);
-        // Beside a lyric the rings may take at most 40 % of the middle (Calculate), so the middle is wide enough for that too.
         double desired = double.IsFinite(textSlot) && textSlot > 0 ? Whole(textSlot) : Whole(TextSlot * s);
-        return !text ? ringSpan : rings == 0 ? desired : Math.Max(Math.Ceiling(ringSpan / .4), ringSpan + Whole(8 * s) + desired);
+        if (rings == 0) return text ? desired : 0;
+        double gap = Gap(s);
+        // The detail strip already includes every ring, label and internal gap.
+        if (double.IsFinite(ringsWidth) && ringsWidth > 0)
+            return text ? ringsWidth + gap + desired : ringsWidth;
+        double ringSpan = rings * size + (rings - 1) * gap;
+        // Calculate limits plain rings to 40% of the middle beside a lyric.
+        return text ? Math.Max(Math.Ceiling(ringSpan / .4), ringSpan + gap + desired) : ringSpan;
     }
 
     // contentWidth here excludes the clock, as before custom sizes: the cover, middle and equalizer share it.

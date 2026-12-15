@@ -16,7 +16,8 @@ public sealed record AgendaRead(AgendaReadState State, AgendaData Data, string? 
     public bool Writable => State is AgendaReadState.Empty or AgendaReadState.Loaded or AgendaReadState.Recovered;
 }
 
-// agenda.json in BrimDeck's data folder: plain UTF-8 JSON, not encrypted, since it is personal data to keep for years and
+// agenda.json in BrimDeck's data folder, as versions before the planner's folder (AgendaFolder) kept the planner: read to move it
+// into the folder and to import it; its item layout is also the index's. Plain UTF-8 JSON, not encrypted, since it is personal data to keep for years and
 // Windows' per-account encryption cannot be read back after Windows is reinstalled. "format" is the version of the layout.
 // Reading keeps fields it does not know and writes them back; an item that does not make sense is dropped alone.
 public sealed class AgendaStore(string directory)
@@ -110,8 +111,8 @@ public sealed class AgendaStore(string directory)
         return data;
     }
 
-    // "repeat", "until" and "skipped" stay last: an unknown rule keeps them (EventKeys[..^3]).
-    private static readonly string[] EventKeys = ["id", "title", "start", "end", "allDay", "detail", "source", "created", "remind", "repeat", "until", "skipped"];
+    // "rule", "changes", "repeat", "until" and "skipped" stay last: an unknown rule keeps them (EventKeys[..^5]).
+    private static readonly string[] EventKeys = ["id", "title", "start", "end", "allDay", "detail", "source", "created", "remind", "rule", "changes", "repeat", "until", "skipped"];
     // How "repeat" is written; an event that does not repeat has no "repeat", "until" or "skipped".
     private static readonly Dictionary<AgendaRepeat, string> RepeatNames = new()
     {
@@ -120,7 +121,7 @@ public sealed class AgendaStore(string directory)
     private static readonly string[] TodoKeys = ["id", "text", "day", "due", "done", "doneAt", "source", "created"];
     private static readonly string[] SourceKeys = ["notice", "app", "appName", "sender", "icon"];
 
-    private static JsonObject Node(AgendaEvent item)
+    internal static JsonObject Node(AgendaEvent item)
     {
         var node = item.Extra?.DeepClone().AsObject() ?? [];
         node["id"] = item.Id; node["title"] = item.Title;
@@ -129,16 +130,29 @@ public sealed class AgendaStore(string directory)
         node["allDay"] = item.AllDay; node["detail"] = item.Detail; node["source"] = Node(item.Source); node["created"] = AgendaTime.Text(item.Created);
         // Only an event with a reminder has "remind": minutes before its start.
         if (item.Remind is { } remind) node["remind"] = remind; else node.Remove("remind");
-        if (RepeatNames.TryGetValue(item.Repeat, out var repeat))
+        // A rule of another calendar application: "repeat" is "rule" and "rule" has its RRULE parts (AgendaRule.Text).
+        if (RepeatNames.TryGetValue(item.Repeat, out var repeat) || item.Rule is not null)
         {
-            node["repeat"] = repeat;
+            node["repeat"] = item.Rule is { } rule ? "rule" : repeat;
+            if (item.Rule is not null) node["rule"] = item.Rule.Text;
+            if (item.Changes.Count > 0) node["changes"] = new JsonArray([.. item.Changes.OrderBy(change => change.Day).Select(change => (JsonNode)Node(change))]);
             node["until"] = item.Until is { } until ? AgendaTime.Text(until) : null;
             node["skipped"] = new JsonArray([.. item.Skipped.Order().Select(day => (JsonNode)AgendaTime.Text(day))]);
         }
         return node;
     }
 
-    private static JsonObject Node(AgendaTodo item)
+    private static JsonObject Node(AgendaChange change)
+    {
+        var node = new JsonObject { ["day"] = AgendaTime.Text(change.Day), ["title"] = change.Title, ["detail"] = change.Detail };
+        node["start"] = change.AllDay ? AgendaTime.Text(DateOnly.FromDateTime(change.Start)) : AgendaTime.Text(change.Start);
+        node["end"] = change.AllDay ? AgendaTime.Text(DateOnly.FromDateTime(change.End)) : AgendaTime.Text(change.End);
+        node["allDay"] = change.AllDay;
+        if (change.Remind is { } remind) node["remind"] = remind;
+        return node;
+    }
+
+    internal static JsonObject Node(AgendaTodo item)
     {
         var node = item.Extra?.DeepClone().AsObject() ?? [];
         node["id"] = item.Id; node["text"] = item.Text;
@@ -159,7 +173,7 @@ public sealed class AgendaStore(string directory)
 
     // An event that makes sense, put in shape (AgendaBook.Shape), or null. A missing id is made up; a missing creation time
     // takes the start's.
-    private static AgendaEvent? Event(JsonObject node)
+    internal static AgendaEvent? Event(JsonObject node)
     {
         if (Text(node["title"]) is not { } title || AgendaTime.Parse(Text(node["start"])) is not { } start) return null;
         bool allDay = node["allDay"] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
@@ -169,15 +183,30 @@ public sealed class AgendaStore(string directory)
         // A rule this version does not know leaves the event shown once, at its first time, and the rule is written back as it was
         // read. Skipped days that cannot be read are left out.
         var repeat = RepeatNames.FirstOrDefault(pair => pair.Value == Text(node["repeat"])).Key;
-        bool unknown = repeat == AgendaRepeat.None && node["repeat"] is not null;
+        var rule = Text(node["repeat"]) == "rule" && Text(node["rule"]) is { } ruleText && AgendaRule.Parse(ruleText) is { } parsed ? parsed.Rule : null;
+        bool unknown = repeat == AgendaRepeat.None && rule is null && node["repeat"] is not null;
+        var changes = new List<AgendaChange>();
+        foreach (var each in node["changes"] as JsonArray ?? [])
+            if (each is JsonObject change && Change(change) is { } one) changes.Add(one);
         var skipped = (node["skipped"] as JsonArray ?? []).Select(day => AgendaTime.ParseDay(Text(day))).OfType<DateOnly>().Distinct().ToList();
         // A reminder that cannot be read, or one out of range (AgendaReminders.Normalize), is dropped: the event stays, without one.
         int? remind = node["remind"] is System.Text.Json.Nodes.JsonValue minutes && minutes.TryGetValue<int>(out var read) ? read : null;
-        var item = AgendaBook.Shape(Id(node), title, start, end, allDay, Text(node["detail"]), Source(node["source"]), created, repeat, AgendaTime.ParseDay(Text(node["until"])), skipped, remind);
-        return item is null ? null : item with { Extra = Rest(node, unknown ? EventKeys[..^3] : EventKeys) };
+        var item = AgendaBook.Shape(Id(node), title, start, end, allDay, Text(node["detail"]), Source(node["source"]), created, repeat, AgendaTime.ParseDay(Text(node["until"])), skipped, remind,
+            rule, changes);
+        return item is null ? null : item with { Extra = Rest(node, unknown ? EventKeys[..^5] : EventKeys) };
     }
 
-    private static AgendaTodo? Todo(JsonObject node)
+    private static AgendaChange? Change(JsonObject node)
+    {
+        if (AgendaTime.ParseDay(Text(node["day"])) is not { } day || Text(node["title"]) is not { } title || AgendaTime.Parse(Text(node["start"])) is not { } start
+            || AgendaTime.Parse(Text(node["end"])) is not { } end) return null;
+        bool allDay = node["allDay"] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+        int? remind = node["remind"] is System.Text.Json.Nodes.JsonValue minutes && minutes.TryGetValue<int>(out var read) ? read : null;
+        if (AgendaBook.Shape("change", title, start, end, allDay, Text(node["detail"]), null, start, remind: remind) is not { } shaped) return null;
+        return new AgendaChange { Day = day, Title = shaped.Title, Detail = shaped.Detail, Start = shaped.Start, End = shaped.End, AllDay = shaped.AllDay, Remind = shaped.Remind };
+    }
+
+    internal static AgendaTodo? Todo(JsonObject node)
     {
         if (Text(node["text"]) is not { } text || string.IsNullOrWhiteSpace(text)) return null;
         bool done = node["done"] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<bool>(out var flag) && flag;

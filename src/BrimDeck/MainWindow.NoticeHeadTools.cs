@@ -29,7 +29,7 @@ public partial class MainWindow
         return tools;
     }
 
-    // What the list covers under its family and search, the unread filter aside: the notices (a session's own among them, for
+    // What the list covers under its family, its search and the state chosen under "Agent", the unread filter aside: the notices (a session's own among them, for
     // each session it lists), how many of its rows are unread (a session once), and what clearing it takes: every notice but one
     // still waited on, a reminder to come or a stopwatch running (NoticeHub.KeptByClearing), and the sessions that have ended.
     private sealed record NoticeScope(List<Notice> Notices, int Unread, List<Notice> Clearable, List<AgentSession> Ended, int Kept)
@@ -45,7 +45,7 @@ public partial class MainWindow
         var chosen = new List<AgentSession>();
         if (filter.Family is NoticeFamily.All or NoticeFamily.Agents)
             foreach (var session in sessions.Values)
-                if (terms.Count == 0 || NoticeSearch.Matches(SessionNotice(session), terms, filter.CodesHidden)) chosen.Add(session);
+                if (ShownRank(session) && (terms.Count == 0 || NoticeSearch.Matches(SessionNotice(session), terms, filter.CodesHidden))) chosen.Add(session);
         var chosenKeys = chosen.Select(SessionNoticeKey).ToHashSet(StringComparer.Ordinal);
         var notices = new List<Notice>();
         var own = new List<Notice>();
@@ -62,13 +62,13 @@ public partial class MainWindow
                 if (fresh && unreadSessions.Add(key)) unread++;
                 continue;
             }
-            if (!NoticePageFocus.Listed(notice, filter, _freshNotices, terms)) continue;
+            if (StatesChosen || !NoticePageFocus.Listed(notice, filter, _freshNotices, terms)) continue;
             notices.Add(notice); own.Add(notice);
             if (fresh) unread++;
         }
         var now = DateTimeOffset.UtcNow;
         var clearable = own.Where(notice => !NoticeHub.KeptByClearing(notice, now)).ToList();
-        var ended = chosen.Where(session => session.PageState is AgentState.Done or AgentState.Idle or AgentState.Ended).ToList();
+        var ended = chosen.Where(session => session.State is AgentState.Done or AgentState.Idle or AgentState.Ended).ToList();
         return new(notices, unread, clearable, ended, own.Count - clearable.Count + chosen.Count - ended.Count);
     }
 
@@ -77,7 +77,7 @@ public partial class MainWindow
     // in a face the line's height, or one device pixel taller where that centres them (InkCentredText.FitHeight; NoticeHead).
     private Button UnreadToggle()
     {
-        bool on = _noticeUnread;
+        bool on = NoticeUnread;
         string name = Loc.T("未读", "Unread");
         string? rest = on ? Look.FillSelected : null;
         var words = AgendaDraw.Label(name, 11, on ? Look.Primary : Look.Secondary);
@@ -91,7 +91,7 @@ public partial class MainWindow
             face.Background = down ? UI.Brush(Look.Hex("pressed")) : rest is not null ? UI.Brush(rest) : over ? UI.Brush(Look.Hex("hover")) : Brushes.Transparent;
             words.Text.Foreground = UI.Brush(on || over ? Look.Primary : Look.Secondary);
         });
-        button.Click += (_, _) => { if (on) { _noticeUnread = false; RenderNotices(); } else ShowUnreadOnly(); };
+        button.Click += (_, _) => { if (on) { NoticeUnread = false; RenderNotices(); } else ShowUnreadOnly(); };
         AutomationProperties.SetName(button, name);
         if (on) AutomationProperties.SetItemStatus(button, Loc.T("已打开", "On"));
         return button;
@@ -134,7 +134,7 @@ public partial class MainWindow
             if (!notice.Viewed) ids.Add(notice.Id);
         }
         center.Hub.MarkViewed(ids);
-        if (_noticeUnread) ShowUnreadOnly(); else RenderNotices();
+        if (NoticeUnread) ShowUnreadOnly(); else RenderNotices();
     }
 
     private Button HeadMoreButton(NoticeCenter center, bool sessions)

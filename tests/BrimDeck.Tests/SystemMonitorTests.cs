@@ -318,10 +318,10 @@ static class SystemMonitorTests
             largestAll && DeckPages.Largest(sizes) == (Math.Max(500, sizes.MinimumWidth), 150)
             && DeckPages.Opening(DefaultDeckPage.Monitor) == DeckPage.Monitor && DeckPages.Opening(DefaultDeckPage.Last) is null && DeckPages.Opening(DefaultDeckPage.Hover) is null);
 
-        var saved = new DeckSettings { MonitorWidth = 5000, MonitorHeight = double.NaN, MonitorInterval = 9, MonitorPalette = (MonitorPalette)42, MonitorSort = (ProcessSort)7, LastPage = (DeckPage)9 };
+        var saved = new DeckSettings { MonitorWidth = 5000, MonitorHeight = double.NaN, MonitorPalette = (MonitorPalette)42, MonitorSort = (ProcessSort)7, LastPage = (DeckPage)9 };
         saved.Normalize();
         check("Pages: monitor settings normalize out-of-range and invalid values",
-            saved is { MonitorWidth: 1200, MonitorInterval: 2, MonitorPalette: MonitorPalette.Theme, MonitorSort: ProcessSort.Cpu, LastPage: DeckPage.Usage }
+            saved is { MonitorWidth: 1200, MonitorPalette: MonitorPalette.Theme, MonitorSort: ProcessSort.Cpu, LastPage: DeckPage.Usage }
             && saved.MonitorHeight == MonitorSizes.Default.Height);
     }
 

@@ -28,8 +28,18 @@ public static class MiMoUsage
     public const string DesktopProvider = "mimo-desktop";
     private static readonly TimeSpan ChinaTime = TimeSpan.FromHours(8);
 
-    public static string Database(string home, string? xdgData) =>
-        Path.Combine(!string.IsNullOrWhiteSpace(xdgData) && Path.IsPathFullyQualified(xdgData) ? xdgData : Path.Combine(home, ".local", "share"), "mimocode", "mimocode.db");
+    internal static string DataFolder(string home, string? xdgData, string? mimoHome) =>
+        DataLocations.AbsolutePath(mimoHome) is { } root ? Path.Combine(root, "data")
+            : Path.Combine(DataLocations.AbsolutePath(xdgData) ?? Path.Combine(home, ".local", "share"), "mimocode");
+
+    internal static string DatabasePath(string data, string? custom)
+    {
+        if (custom == ":memory:") return "";
+        if (!string.IsNullOrWhiteSpace(custom) && DataLocations.AbsolutePath(Path.Combine(data, custom)) is { } path) return path;
+        return Path.Combine(data, "mimocode.db");
+    }
+
+    public static string Database(string home, string? xdgData) => DatabasePath(DataFolder(home, xdgData, null), null);
 
     // What BrimDeck keeps of a sign-in (encrypted, IDesktopSources.ReadMiMoSession): Cookie is the Cookie header for the MiMo server,
     // and Account the one for account.xiaomi.com, which holds the Xiaomi account's longer sign-in (passToken, userId, cUserId) next
@@ -234,9 +244,9 @@ public static class MiMoUsage
 
     public static IReadOnlyList<LinkedKey> ReadLinkedKeys(string database) => ReadLinkedKeys(database, null);
 
-    internal static IReadOnlyList<LinkedKey> ReadLinkedKeys(string database, SqliteUsageCache? cache)
+    internal static IReadOnlyList<LinkedKey> ReadLinkedKeys(string database, SqliteUsageCache? cache, string? data = null)
     {
-        var path = Path.Combine(Path.GetDirectoryName(database) ?? "", "auth.json");
+        var path = Path.Combine(data ?? Path.GetDirectoryName(database) ?? "", "auth.json");
         var stamp = cache is not null ? SqliteUsageCache.ReadFileStamp(path) : null;
         var slot = "mimo:linked:" + path;
         if (cache is not null && stamp is { } s && cache.TryGet(slot, s, out IReadOnlyList<LinkedKey> cached)) return cached;

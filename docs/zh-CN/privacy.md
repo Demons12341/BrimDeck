@@ -4,6 +4,10 @@ BrimDeck 仅读取应用已有的登录状态与用量记录，不会修改、�
 
 ## 读取的数据
 
+下表列出默认位置。同步 TRAE、Cursor、千问办公、QwenWork 或 Grok Bot 时，BrimDeck 会在当前 Windows 会话中检查对应应用的启动参数，识别 `--user-data-dir` 指定的本地绝对路径。BrimDeck 只在内存中缓存识别出的目录和进程编号，不保存完整命令行。应用退出或同时使用多个无法区分的目录时，BrimDeck 按环境变量或默认目录查找。
+
+TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`。BrimDeck 只能读取自己启动时继承的环境变量。ZCode 的会话数据库也可由 `ZCODE_SESSION_DB_PATH`、`ZCODE_SESSION_DB` 或 `cli\config.json` 中的 `storage.sessionDbPath` 指定。
+
 | 工具 | 配额 | Token 用量与费用 |
 | --- | --- | --- |
 | Claude | 读取 Claude Code 的登录（`%USERPROFILE%\.claude\.credentials.json`），不可用时改用 Claude 桌面版的登录，向 Anthropic 查询账户用量。账户同时属于多个组织（例如个人 Pro 与 Team）时，用桌面版为各组织保存的登录分别查询。每一行可以单独关闭"联网获取额度"：关闭的行不读取登录、不联网，只显示 Claude 桌面版在本机记录的额度（`plan-usage-history.json`） | 读取 Claude Code 的本地会话记录（`projects\**\*.jsonl`），不含 Claude 桌面版的普通聊天 |
@@ -23,7 +27,7 @@ BrimDeck 仅读取应用已有的登录状态与用量记录，不会修改、�
 | Xiaomi MiMo | 读取 Xiaomi MiMo 桌面版与 MiMo Code CLI 保存的开放平台密钥（`%USERPROFILE%\.local\share\mimocode\auth.json`），向 api.xiaomimimo.com 查询余额与本月扣费，向对应集群的 token-plan 地址查询 Token Plan 额度；不修改这个文件 | 使用 Xiaomi MiMo 的本机记录 |
 | Qoder、Qoder CN | 读取 Qoder 桌面版的登录（`%APPDATA%\com.qoder.app.stable\auth.v1.dat`，按 Windows 当前用户解密），用其中的令牌向 Qoder 的服务器（`openapi.qoder.sh`）查询积分与套餐；令牌只发往这个服务器。没有可用的桌面版登录时，在后台启动本机的 Qoder CLI，使用 CLI 的登录（`%USERPROFILE%\.qoder\.auth\user`，由 CLI 自己读取）查询；都不可用时，向正在运行的 Qoder IDE 的本机端口查询（端口记录在 `%APPDATA%\Qoder\SharedClientCache\.info.json`）。不续期登录，不修改这些文件。Qoder CN 对应 `.qoder-cn`、`com.qodercn.app.stable`、`QoderCN` 与 `openapi.qoder.com.cn` | 以只读方式读取 Qoder IDE 的本地数据库（`%APPDATA%\Qoder\SharedClientCache\cache\db\local.db`）与模型列表（`User\globalStorage\state.vscdb`），以及 CLI 与桌面版的会话记录（`%USERPROFILE%\.qoder\projects`）；在设置中开启“CLI 与桌面版 Token”时，为当前用户设置环境变量 `QODER_EXPOSE_TOKEN_USAGE`（Qoder CN 为 `QODERCN_EXPOSE_TOKEN_USAGE`）；设置中显示这一行时，每隔几秒读取正在运行的 Qoder CLI 与桌面版进程是否带有这个变量 |
 | 千问办公、QwenWork | 读取桌面版保存的登录（千问办公为 `%APPDATA%\QwenWorkCN\auth-v2.dat`，QwenWork 为 `%APPDATA%\QwenWork\auth-v2.dat`，按 Windows 当前用户解密），只向登录中记录的服务地址查询剩余积分与套餐：千问办公只发往 qwenwork.cn 下的地址（gateway.qwenwork.cn），QwenWork 只发往 qwenwork.ai 下的地址（gateway.qwenwork.ai）；不续期登录，不修改这个文件 | 以只读方式读取对话引擎的数据库（千问办公为 `%USERPROFILE%\.qwenworkcn\.harness\` 下各引擎目录中的 `qwenwork\qwenwork.db`，QwenWork 为 `%USERPROFILE%\.qwenwork\.harness\` 下的同名文件）与档位名称（`%APPDATA%\QwenWorkCN\data\dynamic-text\qwenwork.json`，QwenWork 为 `%APPDATA%\QwenWork` 下的同名文件） |
-| TRAE、TRAE CN | 读取客户端保存的登录（TRAE 为 `%APPDATA%\Trae` 或 `TRAE SOLO` 下 `User\globalStorage\storage.json` 中的 `iCubeAuthInfo://icube.cloudide`，TRAE CN 为 `Trae CN` 或 `TRAE SOLO CN` 下的同名键），只向登录中记录的服务地址查询套餐与用量：TRAE 只发往 trae.ai 下的地址，TRAE CN 只发往 trae.cn 下的地址；不续期登录，不修改客户端文件 | 以只读方式在内存中解密读取本机对话数据库（`ModularData\ai-agent\database.db` 及同目录 `-wal`）中的模型与 Token 记录，不向磁盘写入解密后的文件 |
+| TRAE、TRAE CN | 读取客户端保存的登录（TRAE 为 `%APPDATA%\Trae` 或 `TRAE SOLO` 下 `User\globalStorage\storage.json` 中的 `iCubeAuthInfo://icube.cloudide` 或其他以 `iCubeAuthInfo://` 开头的登录键，TRAE CN 为 `Trae CN` 或 `TRAE SOLO CN` 下的同名键），只向登录中记录的服务地址查询套餐与用量：TRAE 只发往 trae.ai 下的地址，TRAE CN 只发往 trae.cn 下的地址；不续期登录，不修改客户端文件 | 以只读方式在内存中解密读取本机对话数据库（`ModularData\ai-agent\database.db` 及同目录 `-wal`）中的模型与 Token 记录，不向磁盘写入解密后的文件 |
 | 千问、QwenCloud | 使用在设置中通过浏览器登录获得的凭据（加密保存在 BrimDeck 设置目录的 `secrets.dat`）查询 Token Plan、账户余额与本月扣费。千问的凭据只发往 t.qianwenai.com、cli.qianwenai.com 与 cs-data.qianwenai.com；QwenCloud 的凭据只发往 t.qwencloud.com 与 cli.qwencloud.com。凭据不续期 | 不提供 |
 | 豆包、Dola | 使用在设置中通过独立浏览器窗口登录获得的会话（分别加密保存在 BrimDeck 设置目录的 `doubao-quota-session.dat` 与 `dola-quota-session.dat`），向 www.doubao.com 或 www.dola.com 查询个人、团队与企业订阅额度及额度包；登录窗口使用独立临时目录，登录后删除 | 不提供 |
 | 火山方舟、BytePlus ModelArk | 使用在设置中填写的 AK/SK，或通过浏览器登录获得的临时凭据（均加密保存在 BrimDeck 设置目录的 `secrets.dat`；登录经 signin.volcengine.com / signin.byteplus.com 授权与自动续期），向 ark.cn-beijing.volcengineapi.com 与 open.volcengineapi.com（火山方舟）或 ark.ap-southeast-1.byteplusapi.com 与 billing.byteplusapi.com（BytePlus ModelArk）查询个人与团队/企业的 Coding Plan、Agent Plan 额度与账户余额。AK/SK 只用于对请求签名，Secret Access Key 不以明文传输 | 不提供 |
@@ -33,10 +37,18 @@ BrimDeck 仅读取应用已有的登录状态与用量记录，不会修改、�
 - 这些账户接口与本地数据格式并非公开的稳定接口。无法读取时，面板显示实际状态，不会显示虚构的数值。
 - QueMusic 播放本地歌曲时，BrimDeck 从 QueMusic 的设置文件（`%LOCALAPPDATA%\BroNekoX\QueMusic.ini`）的播放记录中找到正在播放的文件，读取该文件的标签，以及同一目录下同名的 `.lrc`、`.txt` 文件，用来显示歌词。这些文件只在本机读取，不修改，也不上传。QueMusic 在线播放网易云音乐、酷狗音乐或 QQ 音乐的歌曲时，BrimDeck 从同一播放记录中读取歌曲编号，发送给对应平台的歌词服务以查询这首歌的歌词。
 - 汽水音乐播放时，BrimDeck 读取汽水音乐的播放队列文件（`%APPDATA%\SodaMusic\LunaStorage\QueueCache`），按歌名、歌手和时长找到正在播放的歌曲编号，再把编号发送给汽水音乐（api.qishui.com）查询这首歌的歌词。该文件只在本机读取，不修改，也不上传。
+- 同时开启 Cloudy 完整控制和歌词时，如果 Cloudy 提供了当前曲目的网易云歌曲 ID，BrimDeck 会将该 ID 发送给网易云音乐（music.163.com），查询这一版本的歌词。
 
 ## 本机保存的文件
 
-文件保存在 `%LOCALAPPDATA%\BrimDeck`：
+文件默认保存在 `%LOCALAPPDATA%\BrimDeck`。在“设置 › 关于 › 数据存储”中可以把数据位置改到其他文件夹，也可以把日程、剪贴板记录、通知历史、更新下载、自定义主题和配置备份分别放到单独的文件夹；数据直接存放在所选或输入的文件夹中，文件夹不存在时自动新建。数据位置必须是空文件夹、新文件夹或已有的 BrimDeck 数据文件夹，因为其中的所有文件都会随数据迁移，卸载时也会一并删除；可以使用 BrimDeck 安装目录中的文件夹，但不能使用安装目录本身。迁移时 BrimDeck 先关闭，复制并逐个核对文件后切换到新位置，再删除原位置的文件（可以选择保留）；迁移失败时数据保持在原位置。无论数据放在哪里，以下两个文件始终留在 `%LOCALAPPDATA%\BrimDeck`：`data-location.json`（数据位置与各项单独设置的位置，以及迁移后未能删除的原位置文件，只含路径）和下表中的 `notice-banners.json`。卸载时选择删除用户数据，会同时删除迁移到其他位置的数据。
+
+| 文件 | 内容 |
+| --- | --- |
+| `data-location.json` | 数据位置与各项单独设置的位置；迁移后原位置有文件未能删除时，记录这些文件的路径与原因。数据都在默认位置时不存在 |
+| `data-move.json`、`data-move-result.json` | 迁移进行时的请求与结果，只含新旧位置与出错的文件名；BrimDeck 重新打开并读取结果后删除 |
+
+除上面两行外，下表中的文件都保存在数据位置（单独设置了位置的项目保存在所选的文件夹中）：
 
 | 文件 | 内容 |
 | --- | --- |
@@ -52,8 +64,8 @@ BrimDeck 仅读取应用已有的登录状态与用量记录，不会修改、�
 | `update-prompt.txt`、`updates\` | 已提示过的版本号、下载的安装包或免安装压缩包（免安装版更新时还有解压出的新版本文件） |
 | `cursor-prices.json` | Cursor 合并套餐每周已含用量的读数（金额与各类 Token 数），用于估算该套餐下的费用 |
 | `apple-music-lyrics.json` | Apple Music 中每首歌匹配到的歌词编号，重启后再次播放时直接使用 |
-| `agenda.json` | “计划”页的日程、待办和便签；从通知加入的条目另记来源应用、发送者（或标题）与图标，不含通知正文。不加密，以便重装 Windows 后仍能读取；文件损坏时改名为 `agenda.broken-<时间>.json` 保留，从空白开始 |
-| `shelf.dat`、`shelf\` | 剪贴板记录、文件中转的文件路径和两者的分类，以及复制的图片和网页、Word 等附带的格式（每条一个文件），不加密。普通的剪贴板记录在退出 BrimDeck 时清除（异常退出的，在下次启动时清除），开启“退出后保留历史”时改为保留，超过所选保存时长后删除；“常用”和一直保留的分类中的内容保留到手动删除 |
+| `agenda\` | “计划”页的日程、待办和便签（包括便签中的图片），标准日历格式（`.ics`），每条一个文件；从通知加入的条目另记来源应用、发送者（或标题）与图标，不含通知正文。不加密，以便重装 Windows 后仍能读取。用同步工具同步这个文件夹时，这些内容（包括来源信息）会随文件上传到你选择的日历服务器 |
+| `shelf.dat`、`shelf\` | 剪贴板记录、文件中转的文件路径和两者的分类、最近使用的表情与符号，以及复制的图片和网页、Word 等附带的格式（每条一个文件），不加密。普通的剪贴板记录在退出 BrimDeck 时清除（异常退出的，在下次启动时清除），开启“退出后保留历史”时改为保留，超过所选保存时长后删除；“常用”和一直保留的分类中的内容保留到手动删除 |
 | `themes\` | 自定义的面板主题文件 |
 | `backups\` | 导入配置前自动保存的备份（最近 5 份），内容与导出的配置文件相同；其中的 API 密钥与邮箱授权码是 `secrets.dat` 的原样副本，仍按当前用户加密，只能在本机本账户导入 |
 | `sensor-stops.json`、`sensor-pending.json` | 系统监控因电脑卡住而停止读取的项目（硬盘或显卡的型号、主板型号与 BIOS 版本），以及正在读取的项目，用于在下次启动时发现上次卡住的读取；在设置中重新开启后删除对应记录 |
@@ -63,12 +75,13 @@ BrimDeck 仅读取应用已有的登录状态与用量记录，不会修改、�
 | `notice-banners.json` | 打开“统一关闭其他应用的通知横幅”时：BrimDeck 关掉了横幅的应用 ID 和改动前 `ShowBanner` 的原值，用于原样恢复；以及你在 Windows 里重新打开了横幅、BrimDeck 不再改动的应用 ID。全部恢复且开关关闭后删除 |
 | `wechat-gate.json` | 打开微信的“读取消息内容”时：微信程序文件中那 1 个字节的位置（每个微信版本查找一次后记下），以及 BrimDeck 改动过的微信进程的编号和启动时间，用于改回原样；不含聊天内容。读到的消息与其他通知一样进入通知历史 |
 | `monitor.log` | 系统监控读取失败的记录（错误信息，以及读取没有回应的硬盘、显卡或主板的名称），同一项失败十分钟内只记一次，不含读数；超过 1 MB 时清空 |
+| `weather.log` | 后台读取天气没有取到新数据、恢复读取、当前位置移动（只记距离）与网络恢复的记录，只含时间、次数与原因，不含地名、坐标和密钥；同类记录十分钟内只记一次；超过 256 KB 时清空 |
 
 ## 导出的配置文件
 
 在“设置 › 显示器与配置 › 备份”中导出的 `.brimbackup` 文件是普通的 ZIP 压缩包，不加密，保存在你选择的位置，BrimDeck 不会上传。它包含全部设置（所有配置、自动切换规则、每台显示器使用的配置），以及导出时选择的自定义主题、设置中正在使用的导入提示音、手动添加的模型单价和手动填写的 API 密钥。选择导出 API 密钥时，密钥以明文写入文件，请自行妥善保管，需要时可以用压缩软件加密。
 
-以下内容不会导出：WorkBuddy 与小米账号的登录、邮箱的授权码与微软账号登录、剪贴板同步的连接与配对、剪贴板记录、文件中转、通知记录与 Agent 会话记录、缓存的额度与价格、日志。日程、待办和便签保存在 `agenda.json` 中，在“设置 › 日程与待办”中单独导出。自定义来源的脚本按原样导出，写在脚本里的内容也会一起导出。
+以下内容不会导出：WorkBuddy 与小米账号的登录、邮箱的授权码与微软账号登录、剪贴板同步的连接与配对、剪贴板记录、文件中转、通知记录与 Agent 会话记录、缓存的额度与价格、日志。日程、待办和便签保存在 `agenda` 文件夹中，在“设置 › 日程与待办”中单独导出。自定义来源的脚本按原样导出，写在脚本里的内容也会一起导出。
 
 导入时，这台电脑上各 Agent 工具是否开启（Hooks 写在各工具自己的设置文件中），以及微信、钉钉是否读取消息内容，保持这台电脑原来的状态，需要时在这台电脑上重新开启。
 
@@ -86,9 +99,9 @@ BrimDeck 仅读取应用已有的登录状态与用量记录，不会修改、�
 - 设备电量只在设备电量页、收起行的“设备电量”或“设置 › 显示与设备”显示时读取，不保存、不上传，也不联网。蓝牙设备的电量来自 Windows 自己读取的数值（与“Windows 设置 › 蓝牙和其他设备”一致），必要时读取设备的蓝牙电池服务；使用 2.4G 接收器或数据线的设备通过其 HID 接口发送只读查询；Xbox 手柄通过 Windows 游戏控制器接口；AirPods 与 Beats 只在已连接时从近距离的蓝牙广播中读取；手机的电量优先来自 Phone Link 在本机保存的“开始”面板卡片（只读该文件，不通过它联网），未连接时回退到蓝牙。支持的品牌见[设备电量支持](devices.md)。不会配对、断开或改动任何设备与 Windows 设置，不需要管理员权限，不安装驱动。在设置中调整过顺序、名称、颜色或显示位置的设备记在 `settings.json` 里（设备标识、名称、类型、自定义名称、颜色与显示位置）。
 - 剪贴板记录只在“记录剪贴板”开启时读取系统剪贴板中的文字和图片，连同复制它的应用的进程名一起保存在本机，不上传。“不记录的应用”中的应用，以及密码管理器等应用声明不希望被剪贴板历史保存的内容，不会记录。文件中转只记录文件的路径，并读取文件的图标、大小和修改时间用于显示，不读取文件内容，也不复制文件。详见[剪贴板与文件中转](clipboard.md)。
 - 律动条所用的声音仅在内存中分析，不会保存。
-- 天气：开启天气页、收起时显示天气或天气提醒后，BrimDeck 把所显示地点的坐标发给天气服务（中国大陆用小米天气与中国天气网，其他地区用 Open-Meteo，美国的预警用美国国家气象局；选用和风天气时发给和风天气，并带上你自己的 API Key）。定位当前位置时坐标还会发给 BigDataCloud，没有系统定位时网络地址由中国天气网或 ipwho.is 查询；添加城市时，输入的地名发给小米天气、中国天气网或 Open-Meteo 的地点搜索。这些服务都不需要账号。在设置中关闭天气页、收起时不显示天气并关闭两种天气提醒后，不再发出这些请求。详见[天气](weather.md#数据来源)。
+- 天气：开启天气页、收起时显示天气或天气提醒后，BrimDeck 把所显示地点的坐标发给天气服务（中国大陆用小米天气与中国天气网，其他地区用 Open-Meteo，美国的预警用美国国家气象局；选用和风天气时发给和风天气，并带上你自己的 API Key）。使用点阵天空的自动背景或手动选择经典双丘以外的背景时，无论地点和天气来源，BrimDeck 还会向 Open-Meteo 查询周边海拔。查询以取整到 0.05° 网格的坐标为中心，结果缓存在本机。定位当前位置时坐标还会发给 BigDataCloud，没有系统定位时网络地址由中国天气网或 ipwho.is 查询；添加城市时，输入的地名发给小米天气、中国天气网或 Open-Meteo 的地点搜索。这些服务都不需要账号。在设置中关闭天气页、收起时不显示天气并关闭两种天气提醒后，不再发出这些请求。详见[天气](weather.md#数据来源)。
 - 通知（默认打开）只读取当前用户的 Windows 通知、经本地通道由 `brim` 命令（以及旧名称 `BrimDeck.Notify.exe`、`brim-notify`）发来的通知，以及已开启的 WSL 发行版里的桌面通知，不联网；只有打开“统一关闭其他应用的通知横幅”时才会改动 Windows 设置（当前用户各应用的 `ShowBanner`），并在关闭、退出或卸载时按记录恢复；本地通道只接受当前用户在本机的连接。WSL 通知默认关闭，按发行版开启后才在其中安装代理。时间类通知（闹钟、邮件、日程提醒）只按应用 ID 和通知文字在本机分类，不读取邮箱、日历或时钟应用的数据；设置中的时间类来源列表只检查这些应用是否安装。详见[通知](notices.md#隐私)。
-- 邮箱（默认没有连接）：在 设置 › 通知 › 邮箱 中连接邮箱后，BrimDeck 直接连接该邮箱自己的 IMAP 服务器（993 端口，加密连接），以只读方式读取收件箱中新邮件的发件人、主题、时间和正文开头，用来显示通知。查看邮件详情时按需读取完整正文，通知历史只保留正文预览。不下载附件，不改变已读状态，不发送或删除邮件。授权码或应用专用密码用 DPAPI 加密保存在本机的 `secrets.dat`，只发往邮箱自己的服务器；移除邮箱时一并删除。详见[邮箱](mail.md)。
+- 邮箱（默认没有连接）：在 设置 › 通知 › 邮箱 中连接邮箱后，BrimDeck 直接连接该邮箱自己的 IMAP 服务器（993 端口，加密连接），以只读方式读取收件箱中新邮件的发件人、主题、时间和完整正文，用来显示通知；全文随通知保存在通知历史中。不下载附件，不改变已读状态，不发送或删除邮件。授权码或应用专用密码用 DPAPI 加密保存在本机的 `secrets.dat`，只发往邮箱自己的服务器；移除邮箱时一并删除。详见[邮箱](mail.md)。
 
 ## 网易云音乐完整控制
 

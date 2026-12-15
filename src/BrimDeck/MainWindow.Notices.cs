@@ -18,7 +18,6 @@ namespace BrimDeck;
 // island), the notice shown on its island (IslandNotice), and the notices page.
 public partial class MainWindow
 {
-    private static readonly TimeSpan TrackNoticeTime = TimeSpan.FromSeconds(4);
     internal static readonly ControlTemplate NoticeButtonTemplate = BuildNoticeButtonTemplate();
     private static readonly FontFamily NoticeIconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     private IslandNotice? _noticeWindow;
@@ -57,8 +56,9 @@ public partial class MainWindow
     internal string NoticeLane => _lead is null ? "main" : "display:" + (Display?.Id ?? "");
     // ui-2: nothing starts while the panel powers off; it draws back into the dot in sight (PowerOff ends a shown notice).
     internal bool CanShowNotices => IsVisible && !IsSuppressed && !_preview && !_poweringOff;
-    // Arriving notices show on this panel: the switch of the profile it shows ("提示新通知" under 收起外观).
-    internal bool ShowsNewNotices => Settings.NoticeIsland;
+    // Arriving notices show on this panel: either switch of the profile it shows, "显示通知" under 展开外观 or the collapsed
+    // notices' part (DeckSettings.NoticesOn).
+    internal bool ShowsNewNotices => Settings.NoticesOn;
     private bool NoticeCovering => _noticeWindow?.Covering == true;
 
     private void SubscribeNotices()
@@ -82,15 +82,17 @@ public partial class MainWindow
     // ones). It is built a few seconds after the panel has started, while nothing moves, with no window shown.
     private void PrepareNoticeWindow()
     {
-        if (!Settings.NoticesEnabled || !Settings.NoticeIsland || !_app.MemoryPlan.WarmAtStart) return;
+        if (!Settings.NoticesOn || !_app.MemoryPlan.WarmAtStart) return;
         _prepareNoticeTimer?.Stop();
         var timer = _prepareNoticeTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.ApplicationIdle, Dispatcher) { Interval = TimeSpan.FromSeconds(6) };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
             if (ReferenceEquals(_prepareNoticeTimer, timer)) _prepareNoticeTimer = null;
-            if (_noticesSubscribed && _noticeWindow is null && !_expanded && !_booting && !_bootWaiting && CanShowNotices && Settings.NoticesEnabled && Settings.NoticeIsland && _app.MemoryPlan.WarmAtStart)
-                (_noticeWindow = new IslandNotice(this, _app)).Prepare();
+            if (!_noticesSubscribed || _expanded || _booting || _bootWaiting || !CanShowNotices || !Settings.NoticesOn || !_app.MemoryPlan.WarmAtStart) return;
+            if (_noticeWindow is null) (_noticeWindow = new IslandNotice(this, _app)).Prepare();
+            if (_lead is null && _noticeFilter is null && !NoticeCovering)
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, PrepareNoticeControls);
         };
         timer.Start();
     }
@@ -102,8 +104,7 @@ public partial class MainWindow
         _noticeForm = null;
         _freshNotices.Clear();
         _readOnPage.Clear();
-        _noticePrebuild?.Stop();
-        _noticePrebuildAt = 0;
+        _noticesStale = false;
         _noticesPrebuilt = false;
         _noticeSyncTimer?.Stop();
         _noticeBadgeState = null;
@@ -113,13 +114,17 @@ public partial class MainWindow
 
     internal void ReleaseNoticeWindowIfDisabled()
     {
-        bool needed = Settings.NoticesEnabled && Settings.NoticeIsland || Settings.MusicTrackNotice && !TrackInPartPossible;
+        bool needed = Settings.NoticesOn || Settings.MusicTrackNotice && !TrackInPartPossible;
         if (needed) return;
         _prepareNoticeTimer?.Stop(); _prepareNoticeTimer = null;
         if (_noticeWindow is { Item: null } window) { window.Close(); _noticeWindow = null; }
     }
 
-    internal void TrimNoticeWindowGpuCaches() => _noticeWindow?.ReleaseGpuCaches();
+    internal void TrimNoticeWindowGpuCaches()
+    {
+        if (!_compactSnapshotFading) { _compactSnapshotRtb = null; _compactSnapshotKey = default; }
+        _noticeWindow?.ReleaseGpuCaches();
+    }
 
     private void CloseNotices()
     {
@@ -136,9 +141,11 @@ public partial class MainWindow
         UnsubscribeAgenda();
         UnsubscribeAgents();
         UnsubscribeSessions();
-        _noticePrebuild?.Stop(); _noticePrebuildAt = 0;
+        _noticesStale = false; _noticesPrebuilt = false;
         if (_app.Notices is not null) { _liveRows.Clear(); WatchPageLive(); }
+        CancelCompactFade(restoreContent: false);
         _noticeWindow?.Close(); _noticeWindow = null;
+        _compactSnapshotRtb = null; _compactSnapshotKey = default;
         _bootNotice?.Stop(); _noticeAfterBoot = null;
         _app.Notices?.DeckRetired(this);
     }
@@ -233,7 +240,8 @@ public partial class MainWindow
     private bool HoldsNotices => BootHoldsPointer || MovingIsland || Environment.TickCount64 < Math.Max(_collapseEnds, _contentResizeEnds);
     // From the double click that starts move mode until the island has settled where it was dropped, on another edge too
     // (MainWindow.Move.cs, MainWindow.Edge.cs). No limit applies: the notice shows once the move is over.
-    private bool MovingIsland => _moveArmed || _moveOverlay is not null || _edgeClearing || _edgeArriving;
+    // Resizing the collapsed island holds notices the same way (BeginResize).
+    private bool MovingIsland => _moveArmed || _moveOverlay is not null || _edgeClearing || _edgeArriving || Resizing && _resizeCompact;
 
     // Shows the item once the boot has played and the panel has closed; ended or updated meanwhile (AttentionEnded,
     // AttentionUpdated), the latest wins.
@@ -281,34 +289,250 @@ public partial class MainWindow
     // panel closes (SetExpanded's compact track), instead of appearing all at once.
     // ui-2: being covered is its own state, shown through HoverZone's Visibility; the boot and the power-off own its Opacity.
     // The island shows only when both allow it, and neither undoes the other.
-    private bool _islandCovered;
-    internal void SetIslandCovered(bool covered, bool reveal = false)
+    private bool _islandCovered, _compactFaded;
+    // Whether a notice covers the island now (IslandNotice.Begin covers it once, for a notice that follows another too).
+    internal bool IslandCovered => _islandCovered;
+    internal void SetIslandCovered(bool covered, bool reveal = false, bool instantReveal = false)
     {
         bool wasCovered = _islandCovered;
         _islandCovered = covered;
+        if (covered) { CancelCompactFade(restoreContent: false); RowLayer.Check(this); }
         HoverZone.Visibility = covered ? Visibility.Hidden : Visibility.Visible;
+        // A notice over the island offers no resize handles: they would resize the island underneath it (UpdateGrips).
+        if (wasCovered != covered) UpdateGrips();
         if (covered) return;
         if (wasCovered && !_expanded && SurfaceOnScreen) RefreshCompactCounts();
         // The width the content asked for while the notice showed (FitCompactToContent) is taken once this call is done: it is
         // reached from inside SetExpanded (the panel opening over the notice) and ApplySettings, which a fit must not run within.
         if (_fitAfterNotice) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, FitCompactToContent);
-        if (!_compactFaded) return;
-        // The island's own content faded out for the notice (FadeIslandContent) comes back: by its opacity alone once the notice ran
-        // out, at once when the panel opens over it (its opening moves the content itself).
+        bool faded = _compactFaded;
         _compactFaded = false;
-        bool fade = reveal && Soft.Enabled && !_expanded && !_poweringOff && !BootHoldsPointer;
-        if (fade) Animate(Compact, OpacityProperty, 1, IslandNotice.FadeIn, new Track(0, 1), Soft.Out);
-        else SetImmediate(Compact, OpacityProperty, 1d);
+        // The island's own content faded out for the notice (FadeIslandContent / HoldIslandContent) comes back: fade a single
+        // 1:1 snapshot of IslandContent (Compact + music wash) instead of animating Compact.Opacity across 100+ live elements in
+        // software rendering, which allocated full-width offscreen surfaces and re-rasterized every child at display refresh rate.
+        bool fade = faded && reveal && !instantReveal && Soft.Enabled && !_expanded && !_poweringOff && !BootHoldsPointer;
+        if (fade)
+        {
+            if (CanSnapshotCompactFade())
+            {
+                if (wasCovered || faded) SyncMusicWash(instant: true);
+                if (TryStartCompactSnapshotFade(0, 1, IslandNotice.FadeIn, Soft.Out, null, captureFresh: true)) return;
+                if (_musicWash is { } wash) Soft.Glide(wash, OpacityProperty, 0, false);
+            }
+            if (wasCovered || faded) SyncMusicWash(instant: false);
+            Animate(Compact, OpacityProperty, 1, IslandNotice.FadeIn, new Track(0, 1), Soft.Out);
+            return;
+        }
+        CancelCompactFade(restoreContent: false);
+        // The music's backdrop, faded with the content (FadeIslandContent) or held back while the island was covered (SyncMusicWash),
+        // follows the music as it is now: a cover that loaded meanwhile shows as well.
+        if ((wasCovered || faded) && !_expanded) SyncMusicWash(instant: instantReveal);
+        if (!faded) return;
+        SetImmediate(Compact, OpacityProperty, 1d);
+    }
+
+    // The panel opens over a notice that sprang to a width of its own (IslandNotice.CoveringWidth): the island takes that width,
+    // round the same middle, so that the panel grows from the island as it showed. Its own content, faded for the notice, stays
+    // out: it would show for the first frames at a width it was not laid out for.
+    private void TakeNoticeWidth(double width)
+    {
+        double from = Island.ActualWidth;
+        if (!(width > 0) || !double.IsFinite(width) || !(from > 0) || Math.Abs(width - from) < .5) return;
+        CancelCompactFade(restoreContent: false);
+        double left = Math.Clamp(HoverZone.Margin.Left + (from - width) / 2, 0, Math.Max(0, FrameWidth - width));
+        SetImmediate(Island, WidthProperty, width);
+        SetImmediate(HoverZone, MarginProperty, new Thickness(left, 0, 0, 0));
+        SetImmediate(Compact, OpacityProperty, 0d);
+    }
+
+    private System.Windows.Media.Imaging.RenderTargetBitmap? _compactSnapshotRtb;
+    private (int W, int H, int DpiQ) _compactSnapshotKey;
+    private Image? _compactFadeImage;
+    private int _compactFadeGen;
+    private bool _compactSnapshotFading;
+    private double _compactFadeTarget;
+    private long _compactFadeEnds;
+
+    private bool CanSnapshotCompactFade() =>
+        !_frame.Across && CompactScale.ScaleX == 1 && CompactScale.ScaleY == 1
+        && Island.ActualWidth > 0 && Island.ActualHeight > 0;
+
+    private bool TryStartCompactSnapshotFade(double from, double to, int durationMs, System.Windows.Media.Animation.IEasingFunction easing, Action? done, bool captureFresh)
+    {
+        if (!CanSnapshotCompactFade()) return false;
+        double dpi = VisualTreeHelper.GetDpi(Island).DpiScaleX;
+        if (!(dpi > 0)) return false;
+
+        Image? image = _compactFadeImage;
+        System.Windows.Media.Imaging.BitmapSource? snap = !captureFresh && image?.Source is System.Windows.Media.Imaging.BitmapSource existing
+            ? existing
+            : CaptureCompactSnapshot(dpi);
+        if (snap is null) return false;
+
+        if (image is null)
+        {
+            image = new Image
+            {
+                IsHitTestVisible = false,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+                Stretch = Stretch.None,
+                SnapsToDevicePixels = true,
+                Visibility = Visibility.Collapsed,
+            };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
+            IslandContent.Children.Add(image);
+            _compactFadeImage = image;
+        }
+
+        int gen = ++_compactFadeGen;
+        _compactSnapshotFading = true;
+        _compactFadeTarget = to;
+        _compactFadeEnds = Environment.TickCount64 + Math.Max(1, durationMs);
+
+        SetImmediate(Compact, OpacityProperty, 0d);
+        if (_musicWash is { } wash) Soft.Glide(wash, OpacityProperty, 0, false);
+
+        image.Source = snap;
+        image.Visibility = Visibility.Visible;
+        SetImmediate(image, OpacityProperty, from);
+
+        var anim = new System.Windows.Media.Animation.DoubleAnimation
+        {
+            From = from,
+            To = to,
+            Duration = TimeSpan.FromMilliseconds(Math.Max(1, durationMs)),
+            EasingFunction = easing,
+        };
+        IslandNotice.LimitFrames(anim);
+        anim.Completed += (_, _) =>
+        {
+            if (gen != _compactFadeGen) return;
+            _compactSnapshotFading = false;
+            image.BeginAnimation(OpacityProperty, null);
+            image.Visibility = Visibility.Collapsed;
+            image.Source = null;
+            if (to >= 0.999)
+            {
+                SetImmediate(Compact, OpacityProperty, 1d);
+                if (!_expanded) SyncMusicWash(instant: true);
+            }
+            done?.Invoke();
+        };
+        image.BeginAnimation(OpacityProperty, anim, System.Windows.Media.Animation.HandoffBehavior.SnapshotAndReplace);
+        return true;
+    }
+
+    private void CancelCompactFade(bool restoreContent, bool handOffFade = false)
+    {
+        if (!_compactSnapshotFading) return;
+        double current = _compactFadeImage?.Opacity ?? _compactFadeTarget;
+        double target = _compactFadeTarget;
+        int remaining = (int)Math.Max(0, _compactFadeEnds - Environment.TickCount64);
+        ++_compactFadeGen;
+        _compactSnapshotFading = false;
+        if (_compactFadeImage is { } image)
+        {
+            image.BeginAnimation(OpacityProperty, null);
+            image.Visibility = Visibility.Collapsed;
+            image.Source = null;
+        }
+        if (!restoreContent) return;
+        if (handOffFade && target >= 0.999 && remaining > 16 && !_expanded && Soft.Enabled)
+        {
+            SetImmediate(Compact, OpacityProperty, current);
+            Animate(Compact, OpacityProperty, 1, remaining, new Track(0, 1), Soft.Out);
+            SyncMusicWash(instant: false);
+        }
+        else
+        {
+            SetImmediate(Compact, OpacityProperty, current);
+            if (current > 0.01 && !_expanded) SyncMusicWash(instant: true);
+        }
+    }
+
+    internal System.Windows.Media.Imaging.BitmapSource? CaptureCompactSnapshot(double dpi)
+    {
+        if (_expanded || _poweringOff || BootHoldsPointer || Collapsed.Style == CompactStyle.Line
+            || Compact.Visibility != Visibility.Visible || Island.ActualWidth <= 0 || Island.ActualHeight <= 0 || !(dpi > 0))
+            return null;
+        if (_islandCovered || SurfaceOnScreen) RefreshCompactCounts();
+        if (_islandCovered && _compactClock is not null) _compactClock.Time = DateTime.Now;
+        var fadeImg = _compactFadeImage;
+        bool hideFade = fadeImg is { Visibility: Visibility.Visible };
+        double prevCompact = Compact.Opacity;
+        var wash = _musicWash is { Visibility: Visibility.Visible } ? _musicWash : null;
+        double prevWash = wash?.Opacity ?? 0;
+        double washTarget = wash is not null && MusicWashWanted ? MusicWashTargetOpacity(MusicWashMode) : 0;
+        bool needCompactRestore = prevCompact < 0.999;
+        bool needWashAdjust = wash is not null && washTarget > 0 && Math.Abs(prevWash - washTarget) > 0.005;
+        try
+        {
+            // The picture is of the row as WPF draws it: what the row's layer draws (RowLayer) goes back to WPF first.
+            RowLayerBack(400);
+            if (hideFade) fadeImg!.Visibility = Visibility.Collapsed;
+            if (needCompactRestore) SetImmediate(Compact, OpacityProperty, 1d);
+            if (needWashAdjust) Soft.Glide(wash!, OpacityProperty, washTarget, false);
+            if (!IslandContent.IsMeasureValid || !IslandContent.IsArrangeValid || !Compact.IsMeasureValid || !Compact.IsArrangeValid)
+                IslandContent.UpdateLayout();
+            int pxW = Math.Max(1, (int)Math.Ceiling(Island.ActualWidth * dpi));
+            int pxH = Math.Max(1, (int)Math.Ceiling(Island.ActualHeight * dpi));
+            int dpiQ = (int)Math.Round(dpi * 100);
+            if (_compactSnapshotRtb is null || _compactSnapshotKey != (pxW, pxH, dpiQ))
+            {
+                _compactSnapshotRtb = new System.Windows.Media.Imaging.RenderTargetBitmap(pxW, pxH, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
+                _compactSnapshotKey = (pxW, pxH, dpiQ);
+            }
+            else
+            {
+                _compactSnapshotRtb.Clear();
+            }
+            _compactSnapshotRtb.Render(IslandContent);
+            return _compactSnapshotRtb;
+        }
+        finally
+        {
+            if (hideFade && _compactSnapshotFading) fadeImg!.Visibility = Visibility.Visible;
+            bool keepHidden = _compactFaded || _compactSnapshotFading;
+            if (needCompactRestore || keepHidden)
+                SetImmediate(Compact, OpacityProperty, keepHidden ? prevCompact : 1d);
+            if (needWashAdjust || (wash is not null && keepHidden))
+                Soft.Glide(wash!, OpacityProperty, !keepHidden && washTarget > 0 ? washTarget : prevWash, false);
+        }
+    }
+
+    // The rebound fades in a snapshot while the live row stays hidden. If no snapshot is available,
+    // SetIslandCovered fades in the live row when the notice leaves.
+    internal void HoldIslandContent()
+    {
+        if (_expanded || _poweringOff || BootHoldsPointer || !Soft.Enabled || Compact.Visibility != Visibility.Visible || Collapsed.Style == CompactStyle.Line) return;
+        CancelCompactFade(restoreContent: false);
+        _compactFaded = true;
+        SetImmediate(Compact, OpacityProperty, 0d);
+        RowLayer.Check(this);
+        if (_musicWash is { } wash) Soft.Glide(wash, OpacityProperty, 0, false);
     }
 
     // The island's own content fades out before a notice takes the island, so the notice's words come in after it rather than over
     // it; done follows once it has gone (at once when nothing fades: the indicator has no content, an open panel, no animations).
-    private bool _compactFaded;
-    internal void FadeIslandContent(Action done)
+    internal void FadeIslandContent(Action done, int durationMs = IslandNotice.FadeOut)
     {
         if (_expanded || _poweringOff || BootHoldsPointer || !Soft.Enabled || Compact.Visibility != Visibility.Visible || Collapsed.Style == CompactStyle.Line) { done(); return; }
         _compactFaded = true;
-        Animate(Compact, OpacityProperty, 0, IslandNotice.FadeOut, new Track(0, 1), Soft.InOut, done);
+        RowLayer.Check(this);
+        int ms = Math.Max(1, durationMs);
+        if (_compactSnapshotFading && _compactFadeImage is { Visibility: Visibility.Visible, Source: not null } existing)
+        {
+            if (TryStartCompactSnapshotFade(existing.Opacity, 0, ms, Soft.InOut, done, captureFresh: false)) return;
+            CancelCompactFade(restoreContent: true);
+        }
+        else if (TryStartCompactSnapshotFade(Compact.Opacity, 0, ms, Soft.InOut, done, captureFresh: true))
+        {
+            return;
+        }
+        if (_musicWash is { Visibility: Visibility.Visible } wash && wash.Opacity > 0)
+            Soft.Glide(wash, OpacityProperty, 0, true, Math.Max(50, durationMs), .02);
+        Animate(Compact, OpacityProperty, 0, ms, new Track(0, 1), Soft.InOut, done);
     }
 
     // The island moved or changed style, or the theme changed: a shown notice follows.
@@ -344,11 +568,13 @@ public partial class MainWindow
         try
         {
             if (_expanded) { SelectPage(DeckPage.Notices); if (focus is not null) RenderNotices(fresh: true); return; }
-            SelectPage(DeckPage.Notices, remember: false);
+            // Keep the layout and any rows prepared on approach. ShowNoticesOnOpening
+            // still checks the new focus, even when the page hasn't changed.
+            if (_page != DeckPage.Notices) SelectPage(DeckPage.Notices, remember: false);
             // Opening marks the list seen before it draws the page (SetExpanded): marked here afterwards, the page was built a second
             // time in the middle of the opening.
             _keepPageOnOpen = true;
-            try { OpenFromHotkey(byKey: byKey); } finally { _keepPageOnOpen = false; }
+            try { OpenPanel(byKey); } finally { _keepPageOnOpen = false; }
         }
         finally { _openingFocus = null; }
     }
@@ -379,7 +605,11 @@ public partial class MainWindow
             return;
         }
         var (picked, filter) = NoticePageFocus.Settle(center.Hub.Notices, _noticeFocus, _openingFocus, NoticeFilter, _freshNotices, Row);
-        _noticeFocus = picked; _noticeUnread = filter.UnreadOnly; _noticeFamily = filter.Family;
+        _noticeFocus = picked;
+        // Opening for a notice the family chosen does not list moves to "全部", whose own "未读" is turned off as Settle turned the
+        // family's off: when that notice is not unread.
+        if (filter.Family != _noticeFamily) { _noticeFamily = filter.Family; if (picked is not null && !_freshNotices.Contains(picked)) NoticeUnread = false; }
+        else NoticeUnread = filter.UnreadOnly;
         // A search that would hide the notice the panel opened for closes.
         if (filter.Query != NoticeQuery) ResetNoticeSearch();
     }
@@ -465,41 +695,23 @@ public partial class MainWindow
         _readOnPage.Clear();
     }
 
-    // ----- Building the page while the panel is closed -----
+    // ----- Building the page on pointer approach while the panel is closed -----
     //
-    // Every other page is built while the panel is closed, so its opening only shows it. The notices page was built as the panel
-    // opened, and building and laying it out held the opening's first frame for 70 to 270 ms (ReadmeMedia notice-perf,
-    // 2026-11-25): the surface appeared most of the way open instead of growing. It is now built a while after what it shows
-    // changed, while the panel is closed on it, without marking anything seen; the opening shows it when nothing changed since.
+    // Building the notices page on the first frame of an opening held that frame for 70 to 270 ms (ReadmeMedia notice-perf,
+    // 2026-11-25), while rebuilding it on a background timer after every notice and every minute across all monitors pulled
+    // tens of MB back into the working set while the user was not interacting with the island. While collapsed, changes only
+    // mark the page stale; when the pointer enters a single island's approach halo, only that monitor builds its notices page
+    // at background priority ahead of expanding (QueueApproachPrebuild).
 
     // The page on screen was built while the panel was closed, and has not been shown since.
-    private bool _noticesPrebuilt;
-    private System.Windows.Threading.DispatcherTimer? _noticePrebuild;
-    private long _noticePrebuildAt;
-    // After a notice arrives the page waits for its motion on the island (about 1.8 s), which the build would hold up for a few
-    // frames; after the panel closes, for the closing.
-    private static readonly TimeSpan PrebuildAfterNotice = TimeSpan.FromSeconds(2), PrebuildAfterClosing = TimeSpan.FromMilliseconds(600);
-
-    private void QueueNoticePrebuild(TimeSpan after)
-    {
-        if (_expanded || _preview || CurrentPage != DeckPage.Notices || !DeckPages.Shown(Settings, DeckPage.Notices)) return;
-        long now = Environment.TickCount64, at = Math.Max(_noticePrebuildAt, now + (long)after.TotalMilliseconds);
-        if (_noticePrebuild is null)
-        {
-            _noticePrebuild = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.ApplicationIdle, Dispatcher);
-            _noticePrebuild.Tick += (_, _) => PrebuildNotices();
-        }
-        _noticePrebuildAt = at;
-        _noticePrebuild.Stop();
-        _noticePrebuild.Interval = TimeSpan.FromMilliseconds(Math.Max(1, at - now));
-        _noticePrebuild.Start();
-    }
+    private bool _noticesPrebuilt, _noticesStale;
+    private bool NeedsNoticesApproachPrebuild =>
+        _noticesStale && !_expanded && !_preview && CurrentPage == DeckPage.Notices && _app.Notices is not null && DeckPages.Shown(Settings, DeckPage.Notices);
 
     private void PrebuildNotices()
     {
-        _noticePrebuild?.Stop();
-        _noticePrebuildAt = 0;
         if (_expanded || _preview || CurrentPage != DeckPage.Notices || _app.Notices is null || !DeckPages.Shown(Settings, DeckPage.Notices)) return;
+        _noticesStale = false;
         // What the opening resets (NoticesPageShown), without marking anything seen.
         TakeFreshNotices();
         ResetNoticePages();
@@ -521,6 +733,7 @@ public partial class MainWindow
         NoticesPageShown();
         bool ready = _noticesPrebuilt && NoticesContent.Visibility == Visibility.Visible && FitNoticeLayout() && UpdateNoticeRows();
         _noticesPrebuilt = false;
+        _noticesStale = false;
         // Opened again before the page was built after the closing: the page it showed then, at the top again (ShowKeptNotices).
         if (!ready && ShowKeptNotices()) { WatchPageLive(); return; }
         if (!ready) { RenderNotices(fresh: true); return; }
@@ -530,13 +743,14 @@ public partial class MainWindow
         if (!_listAtFocus) ScrollListToFocus();
     }
 
-    // The panel closed: the page is built again for the next opening, at the top of its list and without what was opened on it;
-    // the opening moves the list to the selected row (ShowNoticesOnOpening).
+    // The panel closed: mark the page stale so the next pointer approach or opening resets it to the top without a background
+    // rebuild while idle.
     private void NoticesPanelClosed()
     {
         ResetNoticeSearch();
         ResetSessionPlaces();
-        QueueNoticePrebuild(PrebuildAfterClosing);
+        _noticesStale = true;
+        _noticesPrebuilt = false;
     }
 
     private void NoticesChanged()
@@ -547,8 +761,8 @@ public partial class MainWindow
         int? unread = _app.Notices is { } center ? UnreadCount(center.Hub) : null;
         UpdateNoticeBadge(unread);
         NoticeStripChanged(unread);
-        if (!_expanded) QueueNoticePrebuild(PrebuildAfterNotice);
-        if (!_expanded || CurrentPage != DeckPage.Notices || _noticesRenderQueued) return;
+        if (!_expanded) { _noticesStale = true; return; }
+        if (CurrentPage != DeckPage.Notices || _noticesRenderQueued) return;
         // Several changes in a row (a burst, icons arriving) are drawn once.
         _noticesRenderQueued = true;
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
@@ -566,7 +780,7 @@ public partial class MainWindow
     // (_freshNotices): it decides which rows have a dot, which their keys hold (RowKey), and which rows the unread list holds,
     // which UpdateNoticeRows compares; in the key, the page coming back into view after new notices had been seen was built whole.
     private string NoticePageKey(NoticeCenter center) => NoticePageKey(center, FocusedNotice(center));
-    private string NoticePageKey(NoticeCenter center, Notice? focus) => string.Join('|', center.Paused, center.Quiet, center.Epoch, _noticeUnread, focus?.Id,
+    private string NoticePageKey(NoticeCenter center, Notice? focus) => string.Join('|', center.Paused, center.Quiet, center.Epoch, NoticeUnread, _sessionRank, focus?.Id,
         Loc.Language, center.WindowsState, DateTime.Today, _noticeSyncSaid,
         _noticeFamily, string.Join(',', ShownFamilies(center)), _turnsOf, _turnShown);
 
@@ -630,7 +844,7 @@ public partial class MainWindow
     // builds it again only when what it shows changed, and a new size only fits it (FitNoticeLayout).
     private void RenderNoticesPage()
     {
-        if (!_expanded && !_preview) { QueueNoticePrebuild(PrebuildAfterClosing); return; }
+        if (!_expanded && !_preview) { _noticesStale = true; _noticesPrebuilt = false; return; }
         // The clock's words may change width with the minute: the header's filter fits the room again.
         if (NoticesContent.Visibility == Visibility.Visible && FitNoticeLayout() && UpdateNoticeRows()) { RefreshStatus(); RenderNoticeToolbar(); return; }
         bool arriving = NoticesContent.Visibility != Visibility.Visible;
@@ -742,6 +956,8 @@ public partial class MainWindow
         bool focused = row.IsKeyboardFocused;
         ForgetPageParts(row);
         var (rebuilt, select, retime) = Row(notice, now, RowSelected(notice));
+        // Replacing a fixed-height row does not raise ScrollChanged or SizeChanged.
+        rebuilt.OpacityMask = row.OpacityMask;
         int at = list.Children.IndexOf(row);
         list.Children.RemoveAt(at);
         list.Children.Insert(at, rebuilt);
@@ -827,7 +1043,14 @@ public partial class MainWindow
     // The notice put in front (by a click in the list, or from the island); the list shows only unread ones, from each start on,
     // until "未读" is clicked off, so that a notice read leaves the list.
     private string? _noticeFocus;
-    private bool _noticeUnread = true;
+    // "未读": "Agent" keeps its own, off as BrimDeck starts, so that its sessions all show; the other families share one, on as
+    // BrimDeck starts. Each lasts in memory: closing the panel or choosing another family and coming back keeps it.
+    private bool _noticeUnread = true, _agentsUnread;
+    private bool NoticeUnread
+    {
+        get => _noticeFamily == NoticeFamily.Agents ? _agentsUnread : _noticeUnread;
+        set { if (_noticeFamily == NoticeFamily.Agents) _agentsUnread = value; else _noticeUnread = value; }
+    }
 
     // How many of the listed rows the list shows: a page as the page comes into view, a page more each time it is scrolled to its
     // end (ShowMoreNotices). The rows shown (built, or still to build) and the filter they were listed under.
@@ -943,7 +1166,7 @@ public partial class MainWindow
         // A sender that waits for an answer (an approval, a question) comes before the newest notice, the newest of them first.
         if (notices.FirstOrDefault(n => n.Awaited && center.Awaits(n)) is { } waiting) return Shown(waiting);
         // Then the newest: under "Agent" the most urgent session, else the newest notice or session.
-        var newestSession = sessions.Values.OrderBy(s => _noticeFamily == NoticeFamily.Agents ? SessionRank(s) : 0).ThenByDescending(s => s.UpdatedAt).FirstOrDefault();
+        var newestSession = sessions.Values.Where(s => _noticeFamily != NoticeFamily.Agents || ShownRank(s)).OrderBy(s => _noticeFamily == NoticeFamily.Agents ? SessionRank(s) : 0).ThenByDescending(s => s.UpdatedAt).FirstOrDefault();
         var newest = notices.FirstOrDefault(n => SessionOfHook(n, sessions) is null);
         if (newestSession is not null && (newest is null || _noticeFamily == NoticeFamily.Agents || newestSession.UpdatedAt > newest.ReceivedAt)) return SessionNotice(newestSession);
         return newest ?? (notices.Count > 0 ? notices[0] : null);
@@ -953,7 +1176,7 @@ public partial class MainWindow
     private void RenderNotices(bool fresh = false)
     {
         if (CurrentPage != DeckPage.Notices) return;
-        _noticesPrebuilt = false; _listAtFocus = false; _scrollToFocusPending = false;
+        _noticesPrebuilt = false; _noticesStale = false; _listAtFocus = false; _scrollToFocusPending = false;
         fresh |= NoticesContent.Visibility != Visibility.Visible;
         if (fresh) ResetSessionPlaces();
         // Coming into view on the open panel, the page moves in: the panel takes its size (PanelMotion.Reshape), or opens.
@@ -1045,7 +1268,7 @@ public partial class MainWindow
             _freshNotices = _freshNotices.Where(id => !read.Contains(id)).ToHashSet();
             _readOnPage.Clear();
         }
-        _noticeUnread = true;
+        NoticeUnread = true;
         RenderNotices();
     }
 
@@ -1819,7 +2042,9 @@ public partial class MainWindow
         if (holdHeight > 0 && batches.Pending) list.MinHeight = holdHeight;
         if (listed.Count == 0)
         {
-            var none = UI.Fixed(searching ? NothingFound(family, label) : _noticeUnread ? (family == NoticeFamily.Agents ? Loc.T("没有未读的会话", "No unread sessions") : Loc.T("没有未读的通知", "No unread notices")) : NothingListed(family), 12, 18, UI.Tertiary);
+            string nothing = searching ? NothingFound(family, label) : family == NoticeFamily.Agents && _sessionRank is { } rank ? NoSessionsIn(rank, NoticeUnread)
+                : NoticeUnread ? (family == NoticeFamily.Agents ? Loc.T("没有未读的会话", "No unread sessions") : Loc.T("没有未读的通知", "No unread notices")) : NothingListed(family);
+            var none = UI.Fixed(nothing, 12, 18, UI.Tertiary);
             none.TextTrimming = TextTrimming.CharacterEllipsis;
             none.Margin = new Thickness(8, 6, 0, 0); list.Children.Add(none);
             // Nothing in one family: the same words looked for in every notice, the query kept.
@@ -1850,7 +2075,7 @@ public partial class MainWindow
         };
         // The list fades out at its foot into the panel, by a mask that is the same on every material (NoticeFade); the free
         // space under the last row is as high as the fade.
-        NoticeFade.Foot(scroll, FadeHeight);
+        NoticeFade.Rows(scroll, list, FadeHeight);
         column.Children.Add(scroll);
         return border;
     }
@@ -1985,6 +2210,9 @@ public partial class MainWindow
         return empty;
     }
 
+    // The room a row's bin takes at the right of the title line: its 22 DIP, less the 3 it reaches into the row's padding.
+    private const double BinRoom = 19;
+
     // The most characters of a row's preview: more than the widest list fits at its narrowest letters (about 3 DIP at 12).
     private const int PreviewLength = 160;
 
@@ -2039,11 +2267,22 @@ public partial class MainWindow
         if (NoticeClock.Live(notice.Timing, now, TimeZoneInfo.Local) is { } live) second.Inlines.Add(new System.Windows.Documents.Run(live + " · ") { Foreground = UI.Brush(UI.Reminder) });
         AddNoticeAgendaMark(second, notice, now);
         if (hit is not null) AddMarked(second.Inlines, hit.Preview, hit.PreviewMarks);
-        else if (second.Text.Length == 0) second.Text = preview;
+        // Text reads empty while the line holds only runs added above (a state, a live time, an agenda mark): setting it would
+        // replace them, so the preview goes in as a run after them.
+        else if (second.Inlines.Count == 0) second.Text = preview;
         else second.Inlines.Add(new System.Windows.Documents.Run(preview));
         IslandNotice.Directed(second);
         if (codeWords.HasCode && notice.Body.Length > 0) AutomationProperties.SetName(second, (status.Length > 0 ? status + ", " : "") + NoticeText.Summary(codeWords.SpokenBody));
         texts.Children.Add(second);
+        // Under the pointer a bin stands at the right end of the title line, in the time's place: it deletes what the row stands
+        // for, as the delete of its menu does. The title leaves it room (NoticeRowTexts.EndRoom), also where the time sits under it.
+        var binGlyph = MenuGlyph(BinIcon, UI.Secondary); binGlyph.Margin = new Thickness(0); binGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+        binGlyph.LayoutTransform = new ScaleTransform(13 / 16.0, 13 / 16.0);
+        var bin = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(PanelTheme.Corner(6)), Child = binGlyph, Cursor = Cursors.Hand,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, (NoticeLines.RowTitleLine - 22) / 2, -3, 0),
+            Visibility = Visibility.Collapsed };
+        Grid.SetColumnSpan(bin, 2); grid.Children.Add(bin);
+        AutomationProperties.SetName(bin, Loc.T("删除", "Delete"));
         // The row's states: the chosen one has the selected fill, one under the pointer the hover fill, one being pressed the pressed
         // fill. Its time is drawn in the secondary text on any of them (the tertiary text is not held to 4.5:1 on those fills).
         bool over = false, down = false;
@@ -2055,11 +2294,25 @@ public partial class MainWindow
             row.Background = UI.Brush(fill is null ? "Transparent" : PanelTheme.Hex(fill));
             when.Foreground = UI.Brush(fill is null ? UI.Tertiary : UI.Secondary);
             dot?.Stroke = UI.Brush(RowGround(fill));
+            bool shown = over && heldBy is null;
+            bin.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+            bin.Background = bin.IsMouseOver ? UI.Brush(PanelTheme.Hex("pressed")) : Brushes.Transparent;
+            binGlyph.Stroke = UI.Brush(bin.IsMouseOver ? UI.Primary : UI.Secondary);
+            texts.EndRoom = shown ? BinRoom : 0;
+            BrowserLabel.RefreshBackground(texts);
         }
         Paint();
+        bin.MouseEnter += (_, _) =>
+        {
+            AutomationProperties.SetName(bin, RowDeleteName(notice));
+            Paint();
+        };
+        bin.MouseLeave += (_, _) => Paint();
+        bin.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        bin.MouseLeftButtonUp += (_, e) => { e.Handled = true; DeleteFromRow(notice); };
         row.MouseEnter += (_, _) => { over = true; Paint(); };
         row.MouseLeave += (_, _) => { over = heldBy is not null; down = false; Paint(); };
-        row.PreviewMouseLeftButtonDown += (_, _) => { down = true; Paint(); };
+        row.PreviewMouseLeftButtonDown += (_, _) => { if (bin.IsMouseOver) return; down = true; Paint(); };
         row.MouseLeftButtonUp += (_, e) => { down = false; Paint(); PickNotice(notice); e.Handled = true; };
         // From the keyboard, once a hotkey gave the panel the keyboard (MainWindow.Hotkeys.cs): Enter or Space puts the notice in front.
         row.Focusable = true;
@@ -2165,7 +2418,7 @@ public partial class MainWindow
         if (!FillPlate(plate, notice))
             foreach (var reference in new[] { notice.IconRef, NoticeLetter.ShowsPicture(notice, Settings) ? notice.Picture : null })
             {
-                if (reference is null) continue;
+                if (reference is null || NoticeGlyphs.IsGlyphRef(reference)) continue;
                 if (!_waitingPlates.TryGetValue(reference, out var plates)) _waitingPlates[reference] = plates = [];
                 plates.Add((plate, notice));
             }
@@ -2208,7 +2461,7 @@ public partial class MainWindow
         var image = _app.Notices.Icons.Get(notice.IconRef, out _);
         if (image is null)
         {
-            plate.Children.Add(NoticeLetter.Plate(notice.AppName, size, PanelTheme.Readable(_app.Notices.Icons.AccentFor(notice, Settings.NoticeRule(notice.AppKey))), iconRef: notice.IconRef));
+            plate.Children.Add(NoticeLetter.Plate(notice.AppName, size, PanelTheme.Readable(_app.Notices.Icons.AccentFor(notice, Settings.NoticeRule(notice.AppKey))), iconRef: notice.IconRef, look: Look));
             return false;
         }
         // The icon itself at the plate's size, with nothing behind it: on a plate of its own it read as an icon boxed into another.

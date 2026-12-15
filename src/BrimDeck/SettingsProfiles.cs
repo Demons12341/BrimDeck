@@ -72,10 +72,8 @@ public sealed partial class SettingsWindow
     // A line above the profiles: a colored dot and what it is about.
     private void ProfileNotice(string color, string text)
     {
-        var words = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, MinHeight = 36 };
-        words.Children.Add(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = UI.Brush(color), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 10, 0) });
-        var label = TextLine(text, 12.5, TextPrimary); label.VerticalAlignment = VerticalAlignment.Center; label.TextTrimming = TextTrimming.CharacterEllipsis;
-        words.Children.Add(label);
+        var dot = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = UI.Brush(color) };
+        var words = new MarkedLine(dot, TextLine(text, 12.5, TextPrimary), 10) { MinHeight = 36 };
         var frame = new Border { Child = words, CornerRadius = new CornerRadius(10), BorderBrush = UI.Brush(Divider), BorderThickness = new Thickness(1),
             Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(0, 0, 0, 20) };
         frame.SetResourceReference(Border.BackgroundProperty, "SettingsInset");

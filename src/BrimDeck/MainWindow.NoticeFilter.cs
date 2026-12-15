@@ -10,8 +10,8 @@ using Path = System.Windows.Shapes.Path;
 namespace BrimDeck;
 
 // The notices page's part of the header, between the clock and the gear: the source filter ("全部 / 应用 / Agent / 邮箱") and the
-// magnifier, which opens the search box leftward over the filter (NoticeToolbarFit). The chosen family lasts as "未读" does, in
-// memory; the search closes as the panel closes or the page is left. Choosing a family or typing builds the list again, never the
+// magnifier, which opens the search box leftward over the filter (NoticeToolbarFit). The chosen family lasts as "未读" does (each
+// family's own: MainWindow.Notices.cs), in memory; the search closes as the panel closes or the page is left. Choosing a family or typing builds the list again, never the
 // focus column, and the box keeps the keyboard while the list follows it.
 public partial class MainWindow
 {
@@ -37,7 +37,7 @@ public partial class MainWindow
     private string NoticeQuery => _noticeSearching ? _noticeQuery : "";
 
     // What the list shows: the day (or all), unread or not, the family, and the query.
-    private NoticeListFilter NoticeFilter => new(_noticeUnread, _noticeFamily, NoticeQuery, Settings.CodesHidden);
+    private NoticeListFilter NoticeFilter => new(NoticeUnread, _noticeFamily, NoticeQuery, Settings.CodesHidden);
 
     private (bool Agents, bool Mail, IReadOnlyList<NoticeFamily> Items)? _shownNoticeFamilies;
     private (int Families, string Language, FontFamily Font, System.Globalization.CultureInfo Culture, double Dpi)? _familyTextKey;
@@ -84,6 +84,22 @@ public partial class MainWindow
 
     // ----- The header -----
 
+    // The first WPF text box and segmented filter are expensive to create on the opening
+    // frame. Exercise their templates off-tree once in Smooth mode, without reading notices
+    // or retaining a hidden page. Yield to input between the two controls.
+    private void PrepareNoticeControls()
+    {
+        bool Idle() => _noticesSubscribed && !_expanded && !_preview && !NoticeCovering &&
+            !_app.Exiting && Settings.NoticesPage && _app.MemoryPlan.WarmAtStart && _noticeFilter is null;
+        if (!Idle()) return;
+        var text = new TextBox { Style = (Style)FindResource("PanelSelectableText"), Text = "BrimDeck" };
+        text.Measure(new Size(240, 40));
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () =>
+        {
+            if (Idle()) FamilyFilter([NoticeFamily.All], NoticeFilterForm.Text).Measure(new Size(240, 40));
+        });
+    }
+
     // Shows the filter or the search box for the page as it is now. The box is made once and only moved and sized, so that it keeps
     // the keyboard; the filter is drawn again only when what it shows changed.
     private void RenderNoticeToolbar(bool opening = false)
@@ -108,9 +124,8 @@ public partial class MainWindow
         NoticeSearchButton.ToolTip = searchName;
         AutomationProperties.SetName(NoticeSearchButton, searchName);
 
-        var host = NoticeSearchHost();
         // A shrink whose box is gone (the page's parts were released) is over.
-        if (_noticeSearchClosing && host.Visibility != Visibility.Visible) _noticeSearchClosing = false;
+        if (_noticeSearchClosing && _noticeSearchHost?.Visibility != Visibility.Visible) _noticeSearchClosing = false;
         // The filter is drawn under an open box too: the box covers it as it grows and uncovers it as it shrinks (ClipNoticeFilter),
         // so nothing appears or goes at once.
         string key = string.Join('|', plan.Form, string.Join(',', families), _noticeFamily, _header.ButtonHeight, PanelTheme.Generation, Loc.Language);
@@ -124,6 +139,7 @@ public partial class MainWindow
             {
                 if (_noticeFilter is not null) NoticeToolbar.Children.Remove(_noticeFilter);
                 _noticeFilter = FamilyFilter(families, plan.Form);
+                _familyDrawn = _noticeFamily;
                 _noticeFilter.SizeChanged += (_, _) => ClipNoticeFilter();
                 NoticeToolbar.Children.Add(_noticeFilter);
             }
@@ -134,6 +150,7 @@ public partial class MainWindow
 
         if (_noticeSearching)
         {
+            var host = NoticeSearchHost();
             NoticeSearchButton.Visibility = Visibility.Collapsed;
             bool wasShown = host.Visibility == Visibility.Visible;
             host.Visibility = Visibility.Visible;
@@ -150,7 +167,11 @@ public partial class MainWindow
                 Soft.Glide(host, WidthProperty, plan.BoxWidth, opening && Animates && !_preview, SearchGrow);
         }
         else if (_noticeSearchClosing) NoticeSearchButton.Visibility = Visibility.Collapsed;
-        else { host.Visibility = Visibility.Collapsed; NoticeSearchButton.Visibility = Visibility.Visible; }
+        else
+        {
+            if (_noticeSearchHost is { } existing) existing.Visibility = Visibility.Collapsed;
+            NoticeSearchButton.Visibility = Visibility.Visible;
+        }
         ClipNoticeFilter();
     }
 
@@ -216,7 +237,6 @@ public partial class MainWindow
         }
         int chosen = families.ToList().IndexOf(_noticeFamily);
         int? from = _familyDrawn is { } drawn && drawn != _noticeFamily && families.Contains(drawn) ? families.ToList().IndexOf(drawn) : null;
-        _familyDrawn = _noticeFamily;
         var group = AgendaDraw.Segments(Look, segments, chosen, from, Animates && !_preview, fit: true, gap: form == NoticeFilterForm.Icons ? NoticeToolbarFit.IconGap : 0);
         group.HorizontalAlignment = HorizontalAlignment.Right;
         AutomationProperties.SetName(group, Loc.T("通知来源", "Notice source"));

@@ -20,7 +20,7 @@ internal sealed partial class Renderer
         Program.SetProperty(app, "Exiting", true);
         _settings.Animations = false;
         var saved = (_settings.Style, _settings.CapsuleMonitor, _settings.CapsuleDevices, _settings.DeviceFigures, _settings.CapsuleSummary, _settings.CapsuleMusic,
-            _settings.CapsuleEqualizer, _settings.CapsuleTransfer, _settings.CapsuleClock, _settings.CapsuleOffsetX, _settings.CapsuleTop, _settings.PanelTheme, _settings.SurfaceTransparency);
+            _settings.CapsuleEqualizer, _settings.CapsuleTransfer, _settings.CapsuleClock, _settings.CapsuleOffsetX, _settings.CapsuleTop, _settings.PanelTheme, _settings.CompactSurfaceTransparency);
         var theme = Type.GetType("BrimDeck.PanelTheme, BrimDeck")!;
         var use = theme.GetMethod("Use", Program.Any)!;
         var snapshot = MonitorSample();
@@ -33,7 +33,7 @@ internal sealed partial class Renderer
         // The taskbar beside it shows the time.
         _settings.CapsuleClock = false;
         _settings.PanelTheme = PanelThemes.Light; use.Invoke(null, [_settings, false, false]);
-        _settings.SurfaceTransparency = TaskbarClear;
+        _settings.CompactSurfaceTransparency = TaskbarClear;
         Refresh(); await Settle(); Feed(); await Settle();
         // Placed in the taskbar as a drag there leaves it: 5 DIP above the screen's bottom edge (CollapsedMove.Capsule), so the
         // panel draws it as it does in the taskbar.
@@ -46,7 +46,7 @@ internal sealed partial class Renderer
         await Save("compact-taskbar", scale);
 
         (_settings.Style, _settings.CapsuleMonitor, _settings.CapsuleDevices, _settings.DeviceFigures, _settings.CapsuleSummary, _settings.CapsuleMusic,
-            _settings.CapsuleEqualizer, _settings.CapsuleTransfer, _settings.CapsuleClock, _settings.CapsuleOffsetX, _settings.CapsuleTop, _settings.PanelTheme, _settings.SurfaceTransparency) = saved;
+            _settings.CapsuleEqualizer, _settings.CapsuleTransfer, _settings.CapsuleClock, _settings.CapsuleOffsetX, _settings.CapsuleTop, _settings.PanelTheme, _settings.CompactSurfaceTransparency) = saved;
         use.Invoke(null, [_settings, false, false]);
         Refresh();
         Program.SetProperty(app, "Exiting", false);

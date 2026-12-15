@@ -1,3 +1,4 @@
+using BrimDeck.Core.Notices;
 using BrimDeck.Protocol;
 
 namespace BrimDeck.Core.Agents;
@@ -13,6 +14,25 @@ public static class AgentAsks
     public static bool OnlyTold(DeckSettings settings, NoticeMessage ask)
         => ask is { Wait: true, Holds: true } && AgentKeys.Ask(ask.ReplaceId) is var (harness, _) && AgentHarnesses.Find(harness) is not null
             && !(ask.Questions is { Count: > 0 } ? settings.AgentQuestionsHeld : settings.AgentApprovalsHeld).Contains(harness);
+
+    // A notice as BrimDeck takes it in over the pipe, with how its sender is answered when it is a coding agent's approval or
+    // question that waits (AgentShows.Wait): only told, it becomes the notice that only tells (Tell); and a hook names no
+    // icon, so the notice carries the tool's own (icon: AgentIcons.ForNotice, by the notice's key).
+    public static (NoticeInput Input, AgentWait? Wait) FromPipe(NoticeMessage message, DeckSettings settings, Func<string?, string?> icon)
+        => Intake(message, ask => NoticeIntake.FromPipe(ask), settings, icon);
+
+    // The same through a distribution's agent (brim inside WSL while the agent runs).
+    public static (NoticeInput Input, AgentWait? Wait) FromAgent(NoticeMessage message, string distro, bool agentIsServer, DeckSettings settings, Func<string?, string?> icon)
+        => Intake(message, ask => NoticeIntake.FromAgent(ask, distro, agentIsServer), settings, icon);
+
+    private static (NoticeInput Input, AgentWait? Wait) Intake(NoticeMessage message, Func<NoticeMessage, NoticeInput> read, DeckSettings settings, Func<string?, string?> icon)
+    {
+        var input = read(message);
+        var wait = AgentShows.Wait(settings, message, settings.NoticeRule(input.AppKey));
+        if (wait?.Kind == AgentWaitKind.Tell) { Tell(message); input = read(message); }
+        if (input.IconRef is null && icon(input.ReplaceKey) is { } agentIcon) input = input with { IconRef = agentIcon };
+        return (input, wait);
+    }
 
     // Makes of the ask the notice that only tells.
     public static void Tell(NoticeMessage ask)

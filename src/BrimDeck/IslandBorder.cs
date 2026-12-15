@@ -16,11 +16,18 @@ public sealed class IslandBorder : Border
     public static readonly DependencyProperty MaterialOpacityProperty = DependencyProperty.Register(
         nameof(MaterialOpacity), typeof(double), typeof(IslandBorder),
         new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
-    // The surface's own opacity (DeckSettings.SurfaceTransparency): the base color and the theme's layers are drawn this opaque,
-    // the rim and the content as they are.
+    // The surface's own opacity (DeckSettings.CompactSurfaceTransparency, ExpandedSurfaceTransparency): the base color and the
+    // theme's layers are drawn this opaque, the rim (RimOpacity) and the content as they are.
     public static readonly DependencyProperty SurfaceOpacityProperty = DependencyProperty.Register(
         nameof(SurfaceOpacity), typeof(double), typeof(IslandBorder),
         new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsRender));
+    // The rim's own opacity (DeckSettings.CompactRimTransparency, ExpandedRimTransparency), apart from the surface's.
+    public static readonly DependencyProperty RimOpacityProperty = DependencyProperty.Register(
+        nameof(RimOpacity), typeof(double), typeof(IslandBorder),
+        new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsRender));
+    // The least a see-through surface is drawn with: Windows lets clicks through the fully transparent pixels of a layered window,
+    // and a surface drawn at all keeps catching them, as at any other amount. Two levels in 255 cannot be seen.
+    internal const double LeastSurface = 2 / 255d;
     // Opacity of the rim along the top edge (y = 0), from 0 (omitted for a surface docked to a screen edge) to 1 (full rim for
     // a floating surface). NaN (the default) derives 0 or 1 from the shape itself (IsTopDocked), so static previews and tests
     // need not set it while animated transitions in MainWindow can hold it at 0 or fade it cleanly before touching the edge.
@@ -81,6 +88,7 @@ public sealed class IslandBorder : Border
         set => SetValue(MaterialOpacityProperty, value);
     }
     public double SurfaceOpacity { get => (double)GetValue(SurfaceOpacityProperty); set => SetValue(SurfaceOpacityProperty, value); }
+    public double RimOpacity { get => (double)GetValue(RimOpacityProperty); set => SetValue(RimOpacityProperty, value); }
     public double TopRimOpacity { get => (double)GetValue(TopRimOpacityProperty); set => SetValue(TopRimOpacityProperty, value); }
     public Brush? Gradient { get => (Brush?)GetValue(GradientProperty); set => SetValue(GradientProperty, value); }
     public Brush? Pattern { get => (Brush?)GetValue(PatternProperty); set => SetValue(PatternProperty, value); }
@@ -94,11 +102,15 @@ public sealed class IslandBorder : Border
     protected override void OnRender(DrawingContext drawingContext)
     {
         var outline = Outline();
-        double material = Math.Clamp(MaterialOpacity, 0, 1), surface = Math.Clamp(SurfaceOpacity, 0, 1);
+        double material = Math.Clamp(MaterialOpacity, 0, 1), surface = Math.Clamp(SurfaceOpacity, LeastSurface, 1), rim = Math.Clamp(RimOpacity, 0, 1);
         // Only a fading material needs the opacity layer; fully shown, the layers draw straight onto the surface.
         bool fading = material < 1;
-        if (surface >= 1)
+        if (surface >= 1 && rim >= 1)
         {
+            if (_settledClip && !fading && Pixel <= 0 && Gradient is null && Pattern is null && Decor is null
+                && Background is SolidColorBrush bg && bg.Color.A == 255 && bg.Opacity >= 1
+                && TryDrawSettledSolid(drawingContext, outline))
+                return;
             drawingContext.DrawGeometry(Background, null, outline);
             if (material <= 0) return;
             if (fading) drawingContext.PushOpacity(material);
@@ -107,9 +119,9 @@ public sealed class IslandBorder : Border
             if (fading) drawingContext.Pop();
             return;
         }
-        // See-through: the base color and the layers together take the surface's opacity, and the rim keeps its own strength so
-        // the outline stays readable.
-        drawingContext.PushOpacity(surface);
+        // See-through: the base color and the layers together take the surface's opacity, and the rim its own, so the outline can
+        // stay readable over a clear surface or go with it.
+        if (surface < 1) drawingContext.PushOpacity(surface);
         drawingContext.DrawGeometry(Background, null, outline);
         if (material > 0)
         {
@@ -117,11 +129,12 @@ public sealed class IslandBorder : Border
             Layers(drawingContext, outline);
             if (fading) drawingContext.Pop();
         }
-        drawingContext.Pop();
-        if (material <= 0) return;
-        if (fading) drawingContext.PushOpacity(material);
+        if (surface < 1) drawingContext.Pop();
+        double edge = material * rim;
+        if (edge <= 0) return;
+        if (edge < 1) drawingContext.PushOpacity(edge);
         Rim(drawingContext, outline);
-        if (fading) drawingContext.Pop();
+        if (edge < 1) drawingContext.Pop();
     }
 
     private void Layers(DrawingContext drawingContext, Geometry outline)
@@ -204,7 +217,13 @@ public sealed class IslandBorder : Border
     public bool SettledClip
     {
         get => _settledClip;
-        set { if (_settledClip == value) return; _settledClip = value; InvalidateArrange(); InvalidateVisual(); }
+        set
+        {
+            if (_settledClip == value) return;
+            _settledClip = value; InvalidateArrange(); InvalidateVisual();
+            // The island is about to move: what the row's layer draws goes back to WPF first (RowLayer).
+            if (!value && Window.GetWindow(this) is MainWindow window) RowLayer.Check(window);
+        }
     }
     // The rim's inner half as a filled ring, for the outline it was made from; made only at rest, so never on an animation's frames.
     private Geometry? _ring, _ringOutline;
@@ -224,7 +243,66 @@ public sealed class IslandBorder : Border
         var widened = topEdge.GetWidenedPathGeometry(new Pen(Brushes.Black, RimWidth * 2));
         return StreamedGeometry.From(Geometry.Combine(outline, widened, GeometryCombineMode.Intersect, null));
     }
-    private RectangleGeometry? _bounds;
+    private RectangleGeometry? _bounds, _leftCapClip, _rightCapClip;
+    private (Size Size, double Left, double Right)? _capClipKey;
+
+    // Fast path for a settled solid opaque surface: splits the wide capsule/notch into two small rounded end caps
+    // plus an opaque axis-aligned center rectangle (with axis-aligned top/bottom rim rectangles). This eliminates
+    // per-frame Bezier StreamGeometry and Ring tessellation across the interior where all the row clock's compact animations
+    // live, and lets WPF's opaque-occluder pass skip shadow/hover blending behind the center span.
+    private bool TryDrawSettledSolid(DrawingContext dc, Geometry outline)
+    {
+        double w = RenderSize.Width, h = RenderSize.Height;
+        if (w <= 0 || h <= 0 || Inset > 0) return false;
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        if (!(dpi > 0) || !double.IsFinite(dpi)) dpi = 1;
+        if (OutlineFrame.Of(w, h, ShoulderRadius, CornerRadius, 0) is not { } f) return false;
+        // Each cap must hold every curve of its side. With shoulders the side edge stands at x = Shoulder and the bottom corner
+        // curves from there, so the curves reach Shoulder + Bl, not the larger of the two: a cap of only the larger left the
+        // rectangle's square corner showing past the rounded bottom corner.
+        double capL = f.Left + Math.Max(f.Bl, f.Shoulder > 0 ? 0 : f.Tl) + Math.Max(0, RimWidth);
+        double capR = (f.W - f.Right) + Math.Max(f.Br, f.Shoulder > 0 ? 0 : f.Tr) + Math.Max(0, RimWidth);
+        // Snap cap boundaries up to exact whole device pixels so there is zero subpixel seam against the center rect.
+        capL = Math.Ceiling(capL * dpi) / dpi;
+        capR = Math.Ceiling(capR * dpi) / dpi;
+        double midW = w - capL - capR;
+        if (midW < 8) return false;
+
+        if (_capClipKey != (RenderSize, capL, capR) || _leftCapClip is null || _rightCapClip is null)
+        {
+            _capClipKey = (RenderSize, capL, capR);
+            _leftCapClip = new RectangleGeometry(new Rect(0, 0, capL, h)); _leftCapClip.Freeze();
+            _rightCapClip = new RectangleGeometry(new Rect(w - capR, 0, capR, h)); _rightCapClip.Freeze();
+        }
+
+        // Opaque axis-aligned center body + axis-aligned top/bottom rim strips.
+        dc.DrawRectangle(Background, null, new Rect(capL, 0, midW, h));
+        double topRim = EffectiveTopRim();
+        if (RimWidth > 0)
+        {
+            dc.DrawRectangle(RimBrush, null, new Rect(capL, h - RimWidth, midW, RimWidth));
+            if (topRim >= 1) dc.DrawRectangle(RimBrush, null, new Rect(capL, 0, midW, RimWidth));
+            else if (topRim > 0)
+            {
+                dc.PushOpacity(topRim);
+                dc.DrawRectangle(RimBrush, null, new Rect(capL, 0, midW, RimWidth));
+                dc.Pop();
+            }
+        }
+
+        // Curved left & right caps (outside the animated interior span).
+        dc.PushClip(_leftCapClip);
+        dc.DrawGeometry(Background, null, outline);
+        Rim(dc, outline);
+        dc.Pop();
+
+        dc.PushClip(_rightCapClip);
+        dc.DrawGeometry(Background, null, outline);
+        Rim(dc, outline);
+        dc.Pop();
+        return true;
+    }
+
     private Geometry Bounds()
     {
         var rect = new Rect(RenderSize);

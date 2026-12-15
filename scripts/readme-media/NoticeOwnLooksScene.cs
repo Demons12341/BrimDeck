@@ -12,7 +12,7 @@ internal sealed partial class Renderer
 {
     private async Task NoticeOwnLooksScene()
     {
-        _settings.Animations = false; _settings.NoticeIsland = true; _settings.NoticesPage = true;
+        _settings.Animations = false; _settings.NoticesPage = true;
         foreach (var listed in DeckSettings.DefaultNoticeApps()) if (_settings.NoticeRule(listed.Key) is null) _settings.NoticeApps.Add(listed);
         _settings.NoticeAppsListed = true;
         Program.SetProperty(app, "Notices", Activator.CreateInstance(Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!, Program.Any, null, [app], null)!);
@@ -25,7 +25,7 @@ internal sealed partial class Renderer
         }
         var dingTalk = Rule(DingTalkPopups.AppKey, Loc.T("钉钉", "DingTalk"));
         dingTalk.ReadContent = true;
-        dingTalk.Styles = new() { Flash = new() { Color = "#EC7B7B", Liquid = true, Seconds = 3 }, Call = new() { Liquid = true } };
+        dingTalk.Styles = new() { Flash = new() { Color = "#EC7B7B", Liquid = true, Seconds = 3 }, Call = new() { Liquid = true, Color = "#E68AC8" } };
         var wechat = Rule(WeChatRows.AppKey, Loc.T("微信", "WeChat"));
         wechat.ReadContent = true; wechat.Calls = false; wechat.Styles = new() { Flash = new() { Seconds = 5 } };
         Rule("windows:Outlook", "Outlook").Styles = new() { Flash = new() { Liquid = true, Light = false, Seconds = .5 } };

@@ -12,7 +12,7 @@ using BrimDeck.Native;
 namespace BrimDeck;
 
 // The clipboard history and the file transfer, shared by every panel. Kept in the data folder beside settings.json: shelf.dat
-// holds the entries as JSON, shelf\<id>.dat each picture as PNG and shelf\<id>.html and .rtf a text entry's rich forms, which
+// holds the entries as JSON, shelf\<id>.dat each picture as PNG and shelf\<id>.formats the original clipboard formats, which
 // are read only to paste. Only the list is held in memory; pictures are read to be shown. Earlier versions encrypted both for the current Windows user
 // (DPAPI); such files are still read, and the list is written plain at its next save. Encrypting the whole list took from a
 // tenth of a second to seconds once it held thousands of entries, on the panel's thread, at every save.
@@ -25,6 +25,12 @@ internal sealed class ShelfService : IDisposable
     private readonly DispatcherTimer _save;
     private ClipboardWatch? _watch;
     private bool _unreadable;
+    // Kept in a folder the user chose (DataHome) that is not there now, such as a drive not plugged in: nothing is recorded or
+    // saved, so no empty history is written over the one in that folder. It is looked for every half minute and read once back.
+    private readonly bool _apart;
+    private readonly DispatcherTimer _lookForFolder;
+    public bool Offline { get; private set; }
+    public event Action? OfflineChanged;
     public ShelfData Data { get; private set; } = new();
     // A copy was recorded, an entry changed, files were added: the panels show the page again.
     public event Action? Changed;
@@ -43,10 +49,13 @@ internal sealed class ShelfService : IDisposable
     }
     private Func<DeckSettings> _settings = () => new();
 
-    public ShelfService(string folder, Dispatcher dispatcher)
+    public ShelfService(string folder, Dispatcher dispatcher) : this(folder, dispatcher, false) { }
+    public ShelfService(string folder, Dispatcher dispatcher, bool apart)
     {
         _folder = folder; _file = Path.Combine(folder, "shelf.dat"); _pictures = Path.Combine(folder, "shelf");
-        _dispatcher = dispatcher;
+        _dispatcher = dispatcher; _apart = apart;
+        _lookForFolder = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromSeconds(30) };
+        _lookForFolder.Tick += (_, _) => LookForFolder();
         _save = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(600) };
         _save.Tick += (_, _) => { _save.Stop(); Save(); };
         // The history kept past an exit is looked over every ten minutes for what has grown older than its length.
@@ -77,23 +86,38 @@ internal sealed class ShelfService : IDisposable
         else if (!record && _watch is not null) { _watch.Dispose(); _watch = null; }
     }
 
-    private void Copied(ClipCopy copy)
+    private (Guid Id, uint Sequence) _original;
+
+    internal void Copied(ClipCopy copy, ClipFormats formats)
     {
+        if (Offline) return;
         if (BrimDeck.Core.ClipboardSync.LanClipboardLink.ContainsInvitation(copy.Text)) return;
         var now = DateTimeOffset.Now;
         ClipEntry entry;
+        bool replaced = false;
         if (copy.Png is { } png)
         {
+            if (Shelf.RecentPicture(Data, copy.PixelWidth, copy.PixelHeight, now) is { } recent && PictureBytes(recent.Id) is { } known && known.AsSpan().SequenceEqual(png))
+            {
+                _original = (recent.Id, copy.Sequence);
+                WriteRich(recent.Id, formats);
+                return;
+            }
+            if (CameBack(copy, png, now)) return;
             entry = new ClipEntry { Kind = ClipKind.Image, PixelWidth = copy.PixelWidth, PixelHeight = copy.PixelHeight, Copied = now, Source = copy.Source };
             if (!WritePicture(entry.Id, png)) return;
             Data.Clips.Insert(0, entry);
         }
         else
         {
-            entry = Shelf.Add(Data, new ClipEntry { Kind = Shelf.Classify(copy.Text), Text = copy.Text, Copied = now, Source = copy.Source });
-            // The same text copied again keeps the rich forms it had, unless this copy brings its own.
-            if (copy.Html.Length > 0 || copy.Rtf.Length > 0) WriteRich(entry.Id, copy.Html, copy.Rtf);
+            var incoming = new ClipEntry { Kind = Shelf.Classify(copy.Text), Text = copy.Text, Copied = now, Source = copy.Source };
+            entry = Shelf.Add(Data, incoming);
+            replaced = entry != incoming;
         }
+        _original = (entry.Id, copy.Sequence);
+        // A later plain copy of the same words must not bring back formatting from an older one.
+        if (replaced || !formats.Empty) WriteRich(entry.Id, formats);
+        RecentCopies.Store.Link(copy, entry.Id);
         // The categories whose rules it meets take it, the same text copied again too.
         ShelfRules.Apply(Data, entry);
         Changed?.Invoke();
@@ -105,13 +129,33 @@ internal sealed class ShelfService : IDisposable
         if (_settings().ClipboardKeepHistory || entry.Kind == ClipKind.Image || Data.Kept(entry)) QueueSave();
     }
 
+    // A picture an input method's own client wrote to the clipboard that is one copied here lately: with that client syncing
+    // as well as BrimDeck, the service handed it back the copy BrimDeck sent. It is not a new copy: the entry it was stays,
+    // brought back to the top. (The same text is one entry already: Shelf.Add.)
+    private bool CameBack(ClipCopy copy, byte[] png, DateTimeOffset now)
+    {
+        if (!RecentCopies.FromInputMethod(copy.SourcePath) || !RecentCopies.Store.HasPicture(copy.PixelWidth, copy.PixelHeight)) return false;
+        if (!RecentCopies.Store.FindPicture(copy.PixelWidth, copy.PixelHeight, known => PicturePixels.Same(known, png), out var id)) return false;
+        if (Data.Clips.FirstOrDefault(clip => clip.Id == id) is { } same && Data.Clips.IndexOf(same) > 0)
+        {
+            Data.Clips.Remove(same);
+            same.Copied = now;
+            Data.Clips.Insert(0, same);
+            Changed?.Invoke();
+            QueueSave();
+        }
+        return true;
+    }
+
     // html: the text's formatting in the clipboard's HTML form, when the other device sent it.
     internal void AcceptRemoteText(string text, string source, string html = "")
     {
-        var data = TextData(text);
-        if (html.Length > 0) data.SetData(DataFormats.Html, html);
+        var formats = ClipFormats.FromText(html, "");
+        var data = new DataObject();
+        formats.Apply(data);
+        data.SetText(text, TextDataFormat.UnicodeText);
         if (!Put(Synced(data))) throw new ExternalException("The clipboard is busy.");
-        if (_settings().ClipboardRecord) Copied(new ClipCopy(text, html, "", null, 0, 0, source));
+        if (_settings().ClipboardRecord) Copied(new ClipCopy(text, html, null, 0, 0, source), formats);
     }
 
     internal static BitmapSource DecodeRemoteImage(BrimDeck.Core.ClipboardSync.LanPng png)
@@ -187,7 +231,7 @@ internal sealed class ShelfService : IDisposable
     internal bool AcceptRemoteImage(BrimDeck.Core.ClipboardSync.LanPng png, BitmapSource image, string source)
     {
         if (!Put(Synced(ImageData(png.Bytes, image)))) return false;
-        if (_settings().ClipboardRecord) Copied(new ClipCopy("", "", "", png.Bytes, png.Width, png.Height, source));
+        if (_settings().ClipboardRecord) Copied(new ClipCopy("", "", png.Bytes, png.Width, png.Height, source), new ClipFormats());
         return true;
     }
 
@@ -215,13 +259,9 @@ internal sealed class ShelfService : IDisposable
                 _thumbs.Remove(entry.Id);
                 filesToDelete.Add(PicturePath(entry.Id));
             }
-            else
-            {
-                _pendingRich.TryRemove((entry.Id, "html"), out _);
-                _pendingRich.TryRemove((entry.Id, "rtf"), out _);
-                filesToDelete.Add(RichPath(entry.Id, "html"));
-                filesToDelete.Add(RichPath(entry.Id, "rtf"));
-            }
+            _pendingRich.TryRemove(entry.Id, out _);
+            filesToDelete.AddRange(FormatPaths(entry.Id));
+            if (_original.Id == entry.Id) _original = default;
         }
         if (ids.Count > 0) Data.Clips.RemoveAll(clip => ids.Contains(clip.Id));
         if (filesToDelete.Count > 0) QueueFileIo(() => DeleteFiles(filesToDelete));
@@ -247,7 +287,7 @@ internal sealed class ShelfService : IDisposable
     private readonly Dictionary<Guid, (BitmapSource? Image, int Width, long Tick)> _thumbs = [];
     private readonly Dictionary<Guid, (int Width, List<Action<BitmapSource?>> Waiting)> _decoding = [];
     private readonly ConcurrentDictionary<Guid, byte[]> _pendingPictures = new();
-    private readonly ConcurrentDictionary<(Guid Id, string Format), string> _pendingRich = new();
+    private readonly ConcurrentDictionary<Guid, ClipFormats> _pendingRich = new();
     private readonly object _fileIoGate = new();
     private Task _fileIo = Task.CompletedTask;
     private long _thumbClock;
@@ -410,51 +450,54 @@ internal sealed class ShelfService : IDisposable
     }
 
     // ---- Rich forms ----
-    // A text entry's HTML and RTF, beside its pictures' files: shelf\<id>.html and shelf\<id>.rtf, each only when the copy had it.
     private string RichPath(Guid id, string format) => Path.Combine(_pictures, id.ToString("N") + "." + format);
-    private void WriteRich(Guid id, string html, string rtf)
+    private List<string> FormatPaths(Guid id) => [RichPath(id, "formats"), RichPath(id, "html"), RichPath(id, "rtf")];
+
+    private void WriteRich(Guid id, ClipFormats formats)
     {
         if (_unreadable) return;
-        _pendingRich[(id, "html")] = html;
-        _pendingRich[(id, "rtf")] = rtf;
+        _pendingRich[id] = formats;
         QueueFileIo(() =>
         {
             try
             {
+                DeleteFiles(FormatPaths(id));
+                if (formats.Empty) return;
                 Directory.CreateDirectory(_pictures);
-                WriteOrDeleteRich(id, "html", html);
-                WriteOrDeleteRich(id, "rtf", rtf);
+                using var file = File.Create(RichPath(id, "formats"));
+                formats.Write(file);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            finally
-            {
-                _pendingRich.TryRemove(new KeyValuePair<(Guid, string), string>((id, "html"), html));
-                _pendingRich.TryRemove(new KeyValuePair<(Guid, string), string>((id, "rtf"), rtf));
-            }
+            finally { _pendingRich.TryRemove(new KeyValuePair<Guid, ClipFormats>(id, formats)); }
         });
     }
-    private void WriteOrDeleteRich(Guid id, string format, string text)
+
+    private void ApplyRich(Guid id, DataObject data)
     {
-        if (text.Length > 0) File.WriteAllText(RichPath(id, format), text);
-        else File.Delete(RichPath(id, format));
+        if (_pendingRich.TryGetValue(id, out var pending)) { pending.Apply(data); return; }
+        try
+        {
+            var path = RichPath(id, "formats");
+            if (File.Exists(path))
+            {
+                using var stream = File.OpenRead(path);
+                ClipFormats.Read(stream).Apply(data);
+                return;
+            }
+            // Earlier versions stored UTF-8 text in two sidecars.
+            foreach (var (suffix, format) in new[] { ("html", DataFormats.Html), ("rtf", DataFormats.Rtf) })
+            {
+                path = RichPath(id, suffix);
+                if (File.Exists(path) && File.ReadAllText(path) is { Length: > 0 } text) data.SetData(format, text);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
-    private string ReadRich(Guid id, string format)
-    {
-        if (_pendingRich.TryGetValue((id, format), out var pending)) return pending;
-        try { return File.Exists(RichPath(id, format)) ? File.ReadAllText(RichPath(id, format)) : ""; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return ""; }
-    }
-    // The text was changed by hand: what is pasted is the text alone.
+
     public void DropRich(Guid id)
     {
-        _pendingRich[(id, "html")] = "";
-        _pendingRich[(id, "rtf")] = "";
-        QueueFileIo(() =>
-        {
-            DeleteFiles([RichPath(id, "html"), RichPath(id, "rtf")]);
-            _pendingRich.TryRemove(new KeyValuePair<(Guid, string), string>((id, "html"), ""));
-            _pendingRich.TryRemove(new KeyValuePair<(Guid, string), string>((id, "rtf"), ""));
-        });
+        if (_original.Id == id) _original = default;
+        WriteRich(id, new ClipFormats());
     }
 
     // The page is switched off: the thumbnails and the files' icons it showed are let go (App.ReleaseUnused); the entries stay, as
@@ -471,16 +514,23 @@ internal sealed class ShelfService : IDisposable
     // ---- Saving ----
     private void Load()
     {
+        if (_apart && !Directory.Exists(_folder))
+        {
+            Offline = true; Data = new(); _lookForFolder.Start();
+            return;
+        }
         try
         {
-            if (!File.Exists(_file)) return;
-            var bytes = File.ReadAllBytes(_file);
+            byte[] bytes;
+            try { bytes = File.ReadAllBytes(_file); }
+            catch (FileNotFoundException) { return; }
+            catch (DirectoryNotFoundException) when (!_apart) { return; }
             // The JSON starts with "{"; a list saved encrypted by an earlier version does not.
             Data = ShelfData.Deserialize(bytes is [(byte)'{', ..] ? bytes : ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser));
             // A history saved with the rich forms in it: they move to their own files, and the list is saved without them.
             if (Shelf.TakeRich(Data) is { Count: > 0 } rich)
             {
-                foreach (var (clip, html, rtf) in rich) WriteRich(clip.Id, html, rtf);
+                foreach (var (clip, html, rtf) in rich) WriteRich(clip.Id, ClipFormats.FromText(html, rtf));
                 QueueSave();
             }
             RemoveStrays();
@@ -504,16 +554,31 @@ internal sealed class ShelfService : IDisposable
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
     public void QueueSave() { _save.Stop(); _save.Start(); }
-    // The list is turned into bytes here, on the thread that changes it, so what is written is whole; the writing itself is done
-    // on a worker thread, one write after another, so a later save never lands before an earlier one. wait: written before this
-    // returns (leaving BrimDeck).
+
+    private void LookForFolder()
+    {
+        bool there;
+        try { there = Directory.Exists(_folder); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { there = false; }
+        if (!there) return;
+        _lookForFolder.Stop();
+        Offline = false;
+        Load();
+        if (_applied && _settings().ClipboardKeepHistory) Expire(raise: false);
+        OfflineChanged?.Invoke();
+        Changed?.Invoke();
+    }
+    // A shallow snapshot is taken here, on the thread that changes the lists, so what is written is whole; streaming JSON
+    // serialization and file I/O run on a worker thread, one write after another, avoiding LOH byte[] buffers on the UI thread.
+    // wait: written before this returns (leaving BrimDeck).
+    internal Func<bool>? CanTrimAfterSave { get; set; }
     private Task _writing = Task.CompletedTask;
     public void Save(bool wait = false)
     {
         _save.Stop();
-        if (_unreadable) return;
-        var bytes = Data.Serialize();
-        _writing = _writing.ContinueWith(_ => Write(bytes), TaskScheduler.Default);
+        if (_unreadable || Offline) return;
+        var snapshot = Data.SnapshotForSave();
+        bool trimAfter = !wait && HeapPages.Out && CanTrimAfterSave?.Invoke() == true;
+        _writing = _writing.ContinueWith(_ => Write(snapshot, trimAfter), TaskScheduler.Default);
         if (wait)
         {
             Task fileIo;
@@ -521,16 +586,19 @@ internal sealed class ShelfService : IDisposable
             Task.WaitAll(fileIo, _writing);
         }
     }
-    private void Write(byte[] bytes)
+    private void Write(ShelfData snapshot, bool trimAfter)
     {
         try
         {
             Directory.CreateDirectory(_folder);
             var temp = _file + ".tmp";
-            File.WriteAllBytes(temp, bytes);
+            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 16384))
+                snapshot.SerializeTo(stream);
             File.Move(temp, _file, true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        // Re-unlock heap pages touched while serializing history if panels are still collapsed and no pointer approached.
+        if (trimAfter && HeapPages.Out) HeapPages.Trim();
     }
     // Leaving BrimDeck: the history goes, unless it is kept past an exit (then only what has grown too old); what is kept
     // (ShelfData.Kept) stays. The pictures written for dragging go too.
@@ -568,28 +636,24 @@ internal sealed class ShelfService : IDisposable
     public DataObject ClipData(ClipEntry entry, bool plain = false)
     {
         var data = new DataObject();
+        if (!plain) ApplyRich(entry.Id, data);
         if (entry.Kind == ClipKind.Image)
         {
             if (PictureBytes(entry.Id) is { } png)
             {
                 var image = BitmapFrame.Create(new MemoryStream(png), BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                return ImageData(png, image);
+                return ImageData(png, image, data);
             }
         }
-        else
-        {
-            data.SetText(entry.Text, TextDataFormat.UnicodeText);
-            if (!plain && ReadRich(entry.Id, "html") is { Length: > 0 } html) data.SetData(DataFormats.Html, html);
-            if (!plain && ReadRich(entry.Id, "rtf") is { Length: > 0 } rtf) data.SetData(DataFormats.Rtf, rtf);
-        }
+        else data.SetText(entry.Text, TextDataFormat.UnicodeText);
         return data;
     }
     // A picture for the clipboard in two forms: PNG, for the applications that keep transparency, and a device-independent
     // bitmap, which every application reads (Windows makes the other bitmap forms from it). The bitmap WPF's own SetImage
     // puts there could not be read back by other WPF and Windows Forms programs.
-    internal static DataObject ImageData(byte[] png, BitmapSource image)
+    internal static DataObject ImageData(byte[] png, BitmapSource image, DataObject? data = null)
     {
-        var data = new DataObject();
+        data ??= new DataObject();
         data.SetData(DataFormats.Dib, new MemoryStream(Dib(image)), false);
         data.SetData("PNG", new MemoryStream(png, writable: false), false);
         return data;
@@ -641,6 +705,20 @@ internal sealed class ShelfService : IDisposable
         catch (ExternalException) { return false; }
     }
 
+    // While the source still owns this exact copy, leave its data object intact, including delayed
+    // formats that only the source can supply. Never infer identity from equal text or list position.
+    internal bool IsOriginal(ClipEntry entry, uint sequence) =>
+        sequence != 0 && _original == (entry.Id, sequence);
+
+    public bool Copy(ClipEntry entry, bool plain = false) =>
+        (!plain && IsOriginal(entry, ClipboardWatch.GetClipboardSequenceNumber())) || Put(ClipData(entry, plain));
+
+    public void Paste(ClipEntry entry, bool plain, Action<PasteResult> done)
+    {
+        if (!Copy(entry, plain)) { done(PasteResult.Busy); return; }
+        PasteCurrent(done);
+    }
+
     // The window to paste into after the panel took the focus for typing (MainWindow.ShelfTyping).
     public IntPtr TypingTarget { get; set; }
 
@@ -656,6 +734,12 @@ internal sealed class ShelfService : IDisposable
     public void Paste(DataObject data, Action<PasteResult> done)
     {
         if (!Put(data)) { done(PasteResult.Busy); return; }
+        PasteCurrent(done);
+    }
+
+    private void PasteCurrent(Action<PasteResult> done)
+    {
+        uint sequence = ClipboardWatch.GetClipboardSequenceNumber();
         var target = PasteInput.IsOther(PasteInput.Foreground) ? PasteInput.Foreground : TypingTarget;
         // A click on a capturable panel can leave no window, or the panel itself, in front (WindowsHost.ForegroundForRules): the paste
         // goes to the window that was in front before.
@@ -677,8 +761,41 @@ internal sealed class ShelfService : IDisposable
             }
             if (PasteInput.ModifiersDown) { if (late) { wait.Stop(); Tried(false); } return; }
             wait.Stop();
+            // Never paste another application's newer copy while waiting for focus.
+            if (sequence != ClipboardWatch.GetClipboardSequenceNumber()) { done(PasteResult.Busy); return; }
             if (helped) PasteThroughHelper(target, done);
             else Tried(PasteInput.SendPaste());
+        };
+        wait.Start();
+    }
+
+    // An emoji or symbol of the clipboard page's "表情" and "符号": typed into the window being typed in as characters
+    // (PasteInput.SendText), so what the user copied stays on the clipboard and nothing new is recorded; a window run as
+    // administrator gets it from the paste helper. With no window to type into it is put on the clipboard (Copied), unrecorded.
+    public void Type(string text, Action<PasteResult> done)
+    {
+        var target = PasteInput.IsOther(PasteInput.Foreground) ? PasteInput.Foreground : TypingTarget;
+        if (!PasteInput.IsOther(target)) target = WindowsHost.LastForeground;
+        if (!PasteInput.IsOther(target)) { done(Put(TextData(text)) ? PasteResult.Copied : PasteResult.Busy); return; }
+        bool helped = PasteInput.HasMoreRights(target);
+        long started = Environment.TickCount64;
+        bool asked = false;
+        var wait = new DispatcherTimer(DispatcherPriority.Input, _dispatcher) { Interval = TimeSpan.FromMilliseconds(20) };
+        void Copy() => done(Put(TextData(text)) ? PasteResult.Copied : PasteResult.Busy);
+        wait.Tick += (_, _) =>
+        {
+            bool late = Environment.TickCount64 - started > 1000;
+            if (PasteInput.Foreground != target)
+            {
+                if (!asked) { asked = true; PasteInput.Activate(target); }
+                if (late) { wait.Stop(); Copy(); }
+                return;
+            }
+            if (PasteInput.ModifiersDown) { if (late) { wait.Stop(); Copy(); } return; }
+            wait.Stop();
+            if (helped) TypeThroughHelper(target, text, done);
+            else if (PasteInput.SendText(text)) done(PasteResult.Pasted);
+            else Copy();
         };
         wait.Start();
     }
@@ -690,6 +807,16 @@ internal sealed class ShelfService : IDisposable
         bool pasted = await _pasteHelper.PasteAsync(target);
         _ = _dispatcher.BeginInvoke(() => done(pasted ? PasteResult.Pasted : PasteResult.Elevated));
     }
+    private async void TypeThroughHelper(IntPtr target, string text, Action<PasteResult> done)
+    {
+        _pasteHelper ??= new PasteHelper();
+        bool typed = await _pasteHelper.TypeAsync(target, text);
+        _ = _dispatcher.BeginInvoke(() =>
+        {
+            if (typed) { done(PasteResult.Pasted); return; }
+            done(Put(TextData(text)) ? PasteResult.Elevated : PasteResult.Busy);
+        });
+    }
 
-    public void Dispose() { _expire.Stop(); _watch?.Dispose(); _watch = null; _pasteHelper?.Dispose(); _pasteHelper = null; }
+    public void Dispose() { _expire.Stop(); _lookForFolder.Stop(); _watch?.Dispose(); _watch = null; _pasteHelper?.Dispose(); _pasteHelper = null; }
 }

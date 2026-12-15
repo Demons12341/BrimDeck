@@ -256,7 +256,7 @@ On many PCs Windows does not provide either. Turn on enhanced sensors under Sett
 The device has to be connected and be one of the connections or models listed in [Supported devices](docs/en-US/devices.md). For a device that is not listed, you are welcome to report its model in [Issues](https://github.com/MoFeng2223/BrimDeck/issues).
 
 **Animations or the equalizer bars never move. Why?**
-BrimDeck's animations and equalizer bars need two settings turned on: BrimDeck's Settings › General › Hover and animation › Animate expanding and collapsing, and Windows Settings › Accessibility › Visual effects › Animation effects. If either is off, the expand animation, the equalizer bars and scrolling text all stop.
+Check that Settings › General › Hover and animation › Animations is on in BrimDeck. With it off, or with Windows in high contrast, the expand animation, the equalizer bars and scrolling text all stop. Windows' own Animation effects setting does not affect BrimDeck.
 
 **Notices from an app never arrive. Why?**
 BrimDeck reads the notifications apps send to Windows. Make sure the app's own desktop notifications are on, that Windows Settings › System › Notifications allows it, and that Do not disturb is off. WeChat, DingTalk and Feishu send no Windows notifications; for how they are noticed, see [Notices](docs/en-US/notices.md#common-chat-apps).
@@ -282,5 +282,6 @@ You are welcome to report problems, suggest features or ask for more tools, play
 BrimDeck is licensed under the [Apache License 2.0](LICENSE). Third-party licenses are listed in [ThirdPartyNotices.txt](src/BrimDeck/ThirdPartyNotices.txt).
 
 - The system monitor page is adapted from [ftop](https://github.com/Nongfsq/ftop) by Nongfsq, licensed under the MIT License; thanks to its author.
+- The weather page's dot-matrix sky style and 7×7 weather glyphs are ported from [bilibili-margin](https://github.com/jiuyang5354/bilibili-margin) by jiuyang5354 (MIT License), which adapts [Weather Widget](https://21st.dev/@vijayksingh/components/weather) by vijayksingh on 21st.dev (MIT License); thanks to their authors.
 - Parts of the device battery protocols are ported from several open-source projects, listed in [Supported devices](docs/en-US/devices.md#acknowledgements); thanks to their authors.
 - The icons of third-party apps, mail services and AI coding tools built into BrimDeck (such as WeChat, QQ, Gmail, Outlook, Claude and Cursor) are trademarks of their respective owners. They are used only to show which app or service something belongs to, and are not covered by the Apache License 2.0.

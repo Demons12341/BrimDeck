@@ -42,12 +42,56 @@ internal static partial class AgentHookTests
         sessions.Apply(Report("done", body: "Ok."), T0.AddMinutes(4));
         bool aged = sessions.Age(T0.AddMinutes(4) + AgentSessions.DoneFor, Keep) && sessions.All.First(s => s.Id == "s1").State == AgentState.Idle
             && sessions.Age(T0.AddMinutes(3) + AgentSessions.WorkingSilence, Keep) && sessions.All.First(s => s.Id == "s2") is { State: AgentState.Idle } quiet && quiet.Turns[^1].End == AgentTurnEnd.Unknown
-            && sessions.Age(T0.AddMinutes(3) + Keep + TimeSpan.FromMinutes(2), Keep) && sessions.All.Count == 0;
-        sessions.Apply(Report("working"), T0);
-        bool ended = sessions.Apply(Report("ended"), T0.AddSeconds(1)) && sessions.All.Count == 0;
-        for (int i = 0; i < AgentSessions.Limit + 5; i++) sessions.Apply(Report("working", session: "x" + i), T0.AddSeconds(i));
-        check("Sessions: ages done/silent sessions to idle then evicts, removes ended immediately, and enforces Limit",
-            aged && ended && sessions.All.Count == AgentSessions.Limit && sessions.All.All(s => s.Id != "x0"));
+            && sessions.Age(T0.AddMinutes(3) + Keep + TimeSpan.FromMinutes(2), Keep) && sessions.All.Count == 0 && sessions.TakeDropped().Count == 3;
+        // An ended session stays as idle, its open turn stopped; one not known is not added. Idle for a day it is history (listed
+        // last), and it leaves, reported as dropped, only once the notices are no longer kept.
+        sessions.Apply(Report("working", title: "go"), T0);
+        var week = TimeSpan.FromDays(7);
+        bool ended = sessions.Apply(Report("ended"), T0.AddSeconds(1)) && sessions.Find("claude", "s1") is { State: AgentState.Idle, Turns: [.., { End: AgentTurnEnd.Stopped }] }
+            && !sessions.Apply(Report("ended", session: "nobody"), T0.AddSeconds(1)) && sessions.All.Count == 1
+            && !sessions.Age(T0.AddHours(23), week) && sessions.Age(T0.AddHours(25), week) && sessions.Find("claude", "s1")?.State == AgentState.Ended
+            && sessions.Active(T0.AddHours(25)).Count == 0 && sessions.TakeDropped().Count == 0
+            && sessions.Age(T0 + week + TimeSpan.FromHours(1), week) && sessions.All.Count == 0 && sessions.TakeDropped() is [{ Id: "s1" }];
+        var reviving = new AgentSessions();
+        reviving.Apply(Report("idle"), T0);
+        reviving.Age(T0.AddHours(25), week);
+        bool revived = reviving.Apply(Report("started"), T0.AddHours(26)) && reviving.Find("claude", "s1")?.State == AgentState.Started;
+        var clearing = new AgentSessions();
+        clearing.Apply(Report("working", session: "w"), T0); clearing.Apply(Report("approval", session: "a"), T0); clearing.Apply(Report("done", session: "d"), T0); clearing.Apply(Report("idle", session: "i"), T0);
+        bool clearedRecords = clearing.ClearRecords() && clearing.All.Select(s => s.Id).Order().SequenceEqual(["a", "w"]) && !clearing.ClearRecords();
+        // There is no limit on how many sessions are listed; one the page deleted leaves no notices to take along (AgentCenter).
+        for (int i = 0; i < 100; i++) sessions.Apply(Report("working", session: "x" + i), T0.AddSeconds(i));
+        bool unlimited = sessions.All.Count == 100 && sessions.TakeDropped().Count == 0 && sessions.Forget("claude", "x10") && sessions.TakeDropped().Count == 0;
+        var icons = new AgentSessions();
+        icons.Apply(Report("working", harness: "dsh"), T0);
+        bool given = icons.Iconed("dsh", "s1", "agent-icon:AAA") && !icons.Iconed("dsh", "s1", "agent-icon:AAA") && !icons.Iconed("dsh", "nobody", "agent-icon:AAA");
+        icons.Apply(Report("done", harness: "dsh"), T0.AddMinutes(1));
+        bool kept = icons.Find("dsh", "s1")?.Icon == "agent-icon:AAA";
+        icons.Apply(Report("working", session: "s2", harness: "dsh"), T0.AddMinutes(2));
+        bool last = icons.LastIcon("dsh") == "agent-icon:AAA" && icons.LastIcon("claude") is null && icons.Find("dsh", "s2")?.Icon is null;
+        var none = Report("working", harness: "dsh"); none.HideIcon = true;
+        bool cleared = icons.Apply(none, T0.AddMinutes(3)) && icons.Find("dsh", "s1")?.Icon is null;
+        icons.Iconed("dsh", "s1", "agent-icon:BBB");
+        var started = Report("started", harness: "dsh"); started.HideIcon = true;
+        bool startCleared = icons.Apply(started, T0.AddMinutes(4)) && icons.Find("dsh", "s1")?.Icon is null;
+        var carried = new AgentSessions();
+        var withIcon = Report("working", harness: "dsh"); withIcon.Icon = "agent-icon:EEE";
+        bool firstReport = carried.Apply(withIcon, T0) && carried.Find("dsh", "s1")?.Icon == "agent-icon:EEE";
+        bool stays = !carried.Apply(Report("working", harness: "dsh"), T0.AddSeconds(1)) && carried.Find("dsh", "s1")?.Icon == "agent-icon:EEE";
+        var again = Report("started", harness: "dsh"); again.Icon = "agent-icon:FFF";
+        bool onStart = carried.Apply(again, T0.AddSeconds(2)) && carried.Find("dsh", "s1")?.Icon == "agent-icon:FFF";
+        check("Sessions: a report's icon is the session's from its first report on, also from a report that only says it started",
+            firstReport && stays && onStart);
+        var restored = new AgentSessions();
+        restored.Apply(Report("working", harness: "dsh"), T0.AddMinutes(5));
+        restored.Restore([new AgentSession("dsh", "DSH", "s1", AgentState.Done, "app", "", "", T0, T0) { Icon = "agent-icon:CCC", Title = "t" }], T0.AddMinutes(5), Keep);
+        var back = new AgentSessions();
+        back.Restore([new AgentSession("dsh", "DSH", "s9", AgentState.Done, "app", "", "", T0, T0) { Icon = "agent-icon:DDD" }], T0.AddMinutes(5), Keep);
+        check("Sessions: an icon stays with its session across reports, none takes it away, and a restart brings it back",
+            given && kept && last && cleared && startCleared && restored.Find("dsh", "s1")?.Icon == "agent-icon:CCC" && back.Find("dsh", "s9")?.Icon == "agent-icon:DDD");
+
+        check("Sessions: ages done/silent sessions to idle, idle for a day to history, evicts past the notices' keep, keeps ended as idle, clears records with the history, and keeps any number",
+            aged && ended && revived && clearedRecords && unlimited && sessions.All.Count == 99);
 
         var waits = new AgentSessions();
         waits.Apply(Report("working", title: "go"), T0);
@@ -87,10 +131,10 @@ internal static partial class AgentHookTests
         sessions.Answered("claude", "s1", T0.AddMinutes(2));
         sessions.Apply(Report("done", body: "Did it."), T0.AddMinutes(5));
         bool doneTurn = sessions.All.Single() is { Turns: [{ Prompt: "first", End: AgentTurnEnd.Done, Reply: "Did it." }], FirstPrompt: "first", Shown: "first" };
-        bool pageDone = sessions.Age(T0.AddMinutes(5) + AgentSessions.DoneFor, Keep) && sessions.All.Single() is { State: AgentState.Idle, PageState: AgentState.Done };
+        bool pageDone = sessions.Age(T0.AddMinutes(5) + AgentSessions.DoneFor, Keep) && sessions.All.Single() is { State: AgentState.Idle, Turns: [{ End: AgentTurnEnd.Done }] };
         sessions.Apply(Report("working", title: "second"), T0.AddMinutes(20));
         sessions.Interrupted("claude", "s1", T0.AddMinutes(22));
-        bool stoppedTurn = sessions.All.Single() is { Turns: [_, { Prompt: "second", End: AgentTurnEnd.Stopped }], PageState: AgentState.Idle, Shown: "first" };
+        bool stoppedTurn = sessions.All.Single() is { Turns: [_, { Prompt: "second", End: AgentTurnEnd.Stopped }], State: AgentState.Idle, Shown: "first" };
         sessions.Apply(Report("working", title: "third"), T0.AddMinutes(30));
         sessions.Apply(Report("working", title: "fourth"), T0.AddMinutes(31));
         bool overlapped = sessions.All.Single().Turns is { Count: 4 } four && four[2].End == AgentTurnEnd.Done && four[3].End == AgentTurnEnd.Running;
@@ -98,7 +142,7 @@ internal static partial class AgentHookTests
         for (int i = 0; i < AgentSessions.TurnLimit + 3; i++) sessions.Apply(Report("working", title: "p" + i), T0.AddHours(1).AddMinutes(i));
         var late = new AgentSessions();
         late.Apply(Report("done", body: "Ok."), T0);
-        check("Turns: records lifecycle, PageState, Interrupted, Titled, TurnLimit, late-seen turn, and Forget",
+        check("Turns: records lifecycle, idle after DoneFor, Interrupted, Titled, TurnLimit, late-seen turn, and Forget",
             doneTurn && pageDone && stoppedTurn && overlapped && titled
             && sessions.All.Single().Turns.Count == AgentSessions.TurnLimit
             && late.All.Single().Turns is [{ End: AgentTurnEnd.Done, Reply: "Ok." }] && late.Forget("claude", "s1") && late.All.Count == 0);
@@ -132,7 +176,7 @@ internal static partial class AgentHookTests
             live.Restore(agents, T0.AddMinutes(21), Keep);
             check("Kept sessions: persist via NoticeHistory, drop expired on restore, and merge ahead of live turns",
                 written && read && restored && back.All.Count == 2
-                && back.Find("claude", "s1") is { Title: "Named", PageState: AgentState.Done, FirstPrompt: "first", Turns: [{ Reply: "Did it." }] }
+                && back.Find("claude", "s1") is { Title: "Named", State: AgentState.Done, FirstPrompt: "first", Turns: [{ Reply: "Did it." }] }
                 && back.Find("claude", "s2") is { State: AgentState.Working, Call: null }
                 && !new AgentSessions().Restore(agents, T0.AddMinutes(10) + Keep + TimeSpan.FromHours(1), Keep)
                 && live.Find("claude", "s1") is { Title: "Named" } merged && merged.Turns.Select(t => t.Prompt).SequenceEqual(["first", "third"]));

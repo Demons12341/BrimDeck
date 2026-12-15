@@ -49,7 +49,7 @@ public partial class App
 
     private void NetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
     {
-        if (e.IsAvailable) Dispatcher.BeginInvoke(CheckUpdatesIfDue);
+        if (e.IsAvailable) Dispatcher.BeginInvoke(() => { CheckUpdatesIfDue(); WeatherLive.Wake(network: true); });
     }
 
     private void PowerModeChanged(object? sender, PowerModeChangedEventArgs e)

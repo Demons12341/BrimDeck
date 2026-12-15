@@ -55,6 +55,20 @@ internal static class NoticeFlashTests
             && after5s.InstanceKey != nextRound.InstanceKey && clockBack.InstanceKey != after5s.InstanceKey
             && arrived is { Receipt: NoticeReceipt.Accepted, Present: true } && merged is { Receipt: NoticeReceipt.Updated, Present: false }
             && hub.Receive(nextRound, T0.AddMinutes(4)).Present && restarted.InstanceKey != first.InstanceKey);
+
+        // Two WeChats (each its own process) flashing within one round are two notices; each copy still groups its own bursts.
+        var copies = new World();
+        var pids = new Dictionary<nint, int> { [10] = 100, [11] = 200 };
+        var two = new ChatFlashFilter(handle => copies.Images.GetValueOrDefault(handle), copies.Front.Contains, () => copies.Now, process: handle => pids[handle]);
+        var a1 = two.OnFlash(10)!;
+        copies.Now = T0.AddSeconds(1);
+        var b1 = two.OnFlash(11)!;
+        copies.Now = T0.AddSeconds(2);
+        var a2 = two.OnFlash(10)!;
+        copies.Now = T0.AddSeconds(30);
+        var a3 = two.OnFlash(10)!;
+        check("Flash coalescing: each running copy of an application gets notices of its own, with keys that never collide",
+            a1.InstanceKey == a2.InstanceKey && b1.InstanceKey != a1.InstanceKey && a3.InstanceKey != a1.InstanceKey && a3.InstanceKey != b1.InstanceKey);
     }
 
     private static void TableAndSetting(Action<string, bool> check)
@@ -65,7 +79,7 @@ internal static class NoticeFlashTests
         try
         {
             var store = new SettingsStore(folder);
-            store.Save(new DeckSettings { NoticeIsland = true, NoticeAppsListed = true, NoticeApps = [] });
+            store.Save(new DeckSettings { NoticeAppsListed = true, NoticeApps = [] });
             check("Flash table & settings: validates catalog, parses InstalledPath safely, and respects user removal",
                 ChatFlashApps.All.Where(a => a.Enabled).Select(a => a.Id).SequenceEqual(["wechat", "feishu", "dingtalk"])
                 && ChatFlashApps.Find(@"D:\x\Weixin.exe")?.Id == "wechat" && ChatFlashApps.Find(null) is null

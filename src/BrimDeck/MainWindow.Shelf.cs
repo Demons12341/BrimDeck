@@ -26,8 +26,11 @@ public partial class MainWindow
     private string _shelfQuery = "";
     private bool _shelfSearching;
     private (ShelfSide Side, Guid Id)? _shelfDetail;
-    // The text entry being edited in place of the list (MainWindow.ShelfDetail.cs).
+    // The text entry being edited in place of the list, or the entry whose note is being written (_editingNote), and the details
+    // to go back to after (MainWindow.ShelfDetail.cs).
     private Guid? _shelfEdit;
+    private bool _editingNote;
+    private (ShelfSide Side, Guid Id)? _editReturn;
     private readonly HashSet<Guid> _picked = [];
     private Guid? _pickAnchor;
     // The row that was just pasted: its time reads "已粘贴" on a blue background for a moment.
@@ -62,7 +65,12 @@ public partial class MainWindow
         Action changed = ShelfChanged, icons = FileIconsChanged, folders = FolderFiguresChanged;
         _app.Shelf.Changed += changed;
         // Another panel chose a category: this one shows it the next time its page is built (the panel that chose builds at once).
-        Action tab = () => { _shelfStale = true; if (IsShelfPage && _expanded && !_preview) Dispatcher.BeginInvoke(() => RenderShelf(lazy: true)); };
+        Action tab = () =>
+        {
+            _shelfStale = true;
+            if (IsShelfPage && _expanded && !_preview)
+                Dispatcher.BeginInvoke(() => { if (_shelfStale && IsShelfPage) RenderShelf(lazy: true); });
+        };
         _app.Shelf.TabChanged += tab;
         ShelfFiles.IconsChanged += icons;
         ShelfFiles.FoldersChanged += folders;
@@ -92,7 +100,7 @@ public partial class MainWindow
         // Typing ends when the user goes to another window; the panel then closes as usual once the pointer is away.
         Deactivated += (_, _) =>
         {
-            if (_shelfEdit is not null && !_editCommitting) { _shelfEdit = null; if (IsShelfPage) RenderShelf(); }
+            if (_shelfEdit is not null && !_editCommitting) { LeaveEdit(); if (IsShelfPage) RenderShelf(); }
             if (_expanded && !_pointerInside && !ShelfHolds) PointerChanged(false);
         };
     }
@@ -102,34 +110,19 @@ public partial class MainWindow
     private bool _shelfStale;
     private void ShelfChanged()
     {
-        if (IsShelfPage && _expanded && !_preview) RenderShelf(); else { _shelfStale = true; QueueShelfPrebuild(); }
+        if (IsShelfPage && _expanded && !_preview) RenderShelf(); else _shelfStale = true;
         int count = Settings.ShowsTransfer(EffectiveStyle) ? ShelfData.Files.Count : 0;
         if (count != _transferShown && !_expanded) RenderCompact();
     }
-    // The smooth memory mode builds the page a while after a copy or a file arrived while the panel is closed on it, as the notices
-    // page is built while closed (PrebuildNotices): built as the panel opened, the page held the opening's first frame for about
-    // 80 ms more than the page kept (ReadmeMedia page-switch-perf, 2026-11-30). After the last of a burst of copies, at idle.
-    private System.Windows.Threading.DispatcherTimer? _shelfPrebuild;
-    private static readonly TimeSpan ShelfPrebuildAfter = TimeSpan.FromSeconds(1.5);
-    private void QueueShelfPrebuild()
-    {
-        if (_expanded || _preview || !IsShelfPage || !_app.MemoryPlan.WarmAtStart) return;
-        if (_shelfPrebuild is null)
-        {
-            _shelfPrebuild = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.ApplicationIdle, Dispatcher) { Interval = ShelfPrebuildAfter };
-            _shelfPrebuild.Tick += (_, _) =>
-            {
-                _shelfPrebuild!.Stop();
-                if (!_expanded && !_preview && IsShelfPage && _shelfStale && !_dropping && DeckPages.Shown(Settings, DeckPage.Clipboard)) RenderShelf();
-            };
-        }
-        _shelfPrebuild.Stop(); _shelfPrebuild.Start();
-    }
+    // While collapsed, clipboard changes only mark the page stale instead of rebuilding across every monitor on a background
+    // timer (which paged tens of MB back into the working set after every copy). When the pointer approaches one island's halo,
+    // only that monitor builds its stale clipboard page at background priority ahead of expanding (QueueApproachPrebuild).
+    private bool NeedsShelfApproachPrebuild =>
+        _shelfStale && !_expanded && !_preview && IsShelfPage && !_dropping && _app.MemoryPlan.WarmAtStart && DeckPages.Shown(Settings, DeckPage.Clipboard);
 
     // Stops Shelf-owned timers and clears selection/transient state when the Clipboard page is released or the window closes.
     internal void ReleaseShelfPageState()
     {
-        _shelfPrebuild?.Stop(); _shelfPrebuild = null;
         _shareSettle?.Stop(); _shareSettle = null;
         _flashTimer?.Stop(); _flashTimer = null; _flash = null;
         _fileClickWait?.Stop(); _fileClickWait = null; _fileClickPending = null;
@@ -137,6 +130,7 @@ public partial class MainWindow
         _movingTimer?.Stop(); _movingTimer = null; _movingOut.Clear(); _movingChecking = false;
         _searchDebounce?.Stop(); _searchDebounce = null;
         _shelfNoticeTimer?.Stop(); _shelfNoticeTimer = null;
+        _pickerNoteTimer?.Stop(); _pickerNoteTimer = null; _pickerNoteText = null; _pickerNote = null;
         _wholeNameTimer?.Stop(); _wholeNameTimer = null; _wholeNameTarget = null;
         if (_wholeNameTip is not null) { _wholeNameTip.IsOpen = false; _wholeNameTip = null; }
         _picked.Clear(); _pickAnchor = null; _clipAnchor = null;
@@ -196,7 +190,8 @@ public partial class MainWindow
     // minute, and each read used to build this page again, twice, whether or not the panel was open. A lazy render keeps the rows
     // while what they were built for is the same; while the panel is closed it builds nothing, and the page is built as the panel
     // opens (ApplyDefaultMusicPage), as it is after a copy made meanwhile.
-    private void RenderShelf(bool lazy = false)
+    private void RenderShelf(bool lazy = false) => BuildShelf(lazy, null);
+    private void BuildShelf(bool lazy, ShelfSide? resetScroll)
     {
         RefreshStatus();
         ShowPageContent(DeckPage.Clipboard);
@@ -219,6 +214,8 @@ public partial class MainWindow
             _shelfStale = false; _shelfBuilt = build;
             // The pointer may have left a row that is about to be replaced; its scroll positions are kept.
             RememberShelfScroll();
+            if (resetScroll == ShelfSide.Clipboard) _clipOffset = 0;
+            if (resetScroll == ShelfSide.Files) _fileOffset = 0;
             ShelfContent.Children.Clear();
             ClearShelfRows();
         }
@@ -283,8 +280,10 @@ public partial class MainWindow
 
     private object? Find(ShelfSide side, Guid id) => side == ShelfSide.Clipboard ? ShelfData.Clips.FirstOrDefault(clip => clip.Id == id) : ShelfData.Files.FirstOrDefault(file => file.Id == id);
     private bool Searching => _shelfSearching && _shelfQuery.Trim().Length > 0;
-    private List<ClipEntry> VisibleClips() => Searching
-        ? ShelfData.Clips.Where(clip => clip.Kind != ClipKind.Image && Shelf.Matches(clip.Text, _shelfQuery)).ToList()
+    // "表情" and "符号" show no entries (MainWindow.ShelfPicker.cs).
+    private List<ClipEntry> VisibleClips() => PickerShown is not null ? []
+        : Searching
+        ? ShelfData.Clips.Where(clip => Shelf.Matches(clip, _shelfQuery)).ToList()
         : ShelfData.Clips.Where(clip => _clipTab is not { } id || clip.Categories.Contains(id)).ToList();
     private List<TransferFile> VisibleFiles() => Searching
         ? ShelfData.Files.Where(file => Shelf.Matches(file.Name, _shelfQuery)).ToList()
@@ -299,15 +298,21 @@ public partial class MainWindow
         column.RowDefinitions.Add(new RowDefinition { Height = new GridLength(layout.Header + ListGap) });
         column.RowDefinitions.Add(new RowDefinition());
         column.Children.Add(ColumnHeader(ShelfSide.Clipboard, layout.ClipColumn, layout, clips, null));
+        AddClipBody(column, layout, clips);
+        return column;
+    }
+    private void AddClipBody(Grid column, ShelfLayout layout, List<ClipEntry> clips)
+    {
         FrameworkElement body;
         if (_shelfEdit is not null) body = TextEditor(layout);
+        else if (PickerShown is { } page) body = PickerBody(page, layout);
         else
         {
             // In the way the settings choose for the clipboard (MainWindow.ShelfViews.cs).
             body = clips.Count == 0 ? ClipEmpty(layout) : Banded(ClipList(clips, layout), ShelfSide.Clipboard);
+            if (!Searching && _clipTab == ShelfData.Favorites) body = FavoritesBody(layout, body);
         }
         Grid.SetRow(body, 1); column.Children.Add(body);
-        return column;
     }
     private Grid FileColumn(ShelfLayout layout, List<TransferFile> files)
     {
@@ -331,9 +336,11 @@ public partial class MainWindow
     private void ShowDropFrame()
     {
         if (_fileFrame is null) return;
+        _fileFrame.Visibility = _dropping ? Visibility.Visible : Visibility.Hidden;
+        if (!_dropping) return;
         var accent = Look.ColorOf("accent");
-        _fileFrame.Fill = _dropping ? new SolidColorBrush(Color.FromArgb(18, accent.R, accent.G, accent.B)) : Brushes.Transparent;
-        _fileFrame.Stroke = _dropping ? new SolidColorBrush(Color.FromArgb(170, accent.R, accent.G, accent.B)) : Brushes.Transparent;
+        _fileFrame.Fill = new SolidColorBrush(Color.FromArgb(18, accent.R, accent.G, accent.B));
+        _fileFrame.Stroke = new SolidColorBrush(Color.FromArgb(170, accent.R, accent.G, accent.B));
     }
     // A list or text with nothing to scroll lets the wheel through to the panel (PanelWheel: the volume or the pages); one that
     // scrolls keeps it. A scroll viewer marks every wheel handled, so this takes the mark back when there is nothing to scroll.
@@ -370,6 +377,14 @@ public partial class MainWindow
         {
             panel.Children.Add(Label(Loc.T("右键任意一条，选择“加入常用”", "Right-click an entry and choose Add to favorites"), layout.Aux, Look.Tertiary, HorizontalAlignment.Center, top: 4));
             var add = PillButton(Loc.T("在设置中添加常用语", "Add phrases in settings"), primary: false, () => _app.OpenSettingsPage(SettingsWindow.ClipboardSettingsPage));
+            // The compact page has only one row left under the Favorites switch.
+            if (layout.Tier == ShelfTier.Compact)
+            {
+                add.ToolTip = Loc.T("右键任意一条，选择“加入常用”", "Right-click an entry and choose Add to favorites");
+                add.HorizontalAlignment = HorizontalAlignment.Center;
+                add.VerticalAlignment = VerticalAlignment.Center;
+                return add;
+            }
             add.Margin = new Thickness(0, 10, 0, 0); add.HorizontalAlignment = HorizontalAlignment.Center; panel.Children.Add(add);
         }
         else if (!Searching && _clipTab is null && !Settings.ClipboardRecord)
@@ -425,7 +440,7 @@ public partial class MainWindow
         tabs.Children.Add(title);
         if (Searching)
         {
-            int found = side == ShelfSide.Clipboard ? (clips ?? VisibleClips()).Count : (files ?? VisibleFiles()).Count;
+            int found = side == ShelfSide.Clipboard ? PickerShown is { } shownPage ? PickerResults(shownPage).Count : (clips ?? VisibleClips()).Count : (files ?? VisibleFiles()).Count;
             tabs.Children.Add(Label(Loc.T($"{found} 个结果", found == 1 ? "1 result" : $"{found} results"), layout.Aux, Look.Tertiary, HorizontalAlignment.Left, left: 10));
             return row;
         }
@@ -435,10 +450,11 @@ public partial class MainWindow
             // "清除" takes away at once what the filter shown holds (Shelf.Clear): in "全部" all that is not kept; in a category of the
             // user's, its entries, those also in another category only leaving this one. "常用" has none. The button stays while the
             // list shows anything, even when all of it is kept and a press takes nothing away.
-            if ((clips ?? VisibleClips()).Count > 0)
+            // "表情" and "符号" have none; there "已复制" shows for a moment after a copy (PickerNote).
+            if (PickerShown is not null || _clipTab == ShelfData.Favorites) buttons.Children.Add(PickerNoteLabel(layout));
+            else if (_clipTab != ShelfData.Favorites && (clips ?? VisibleClips()).Count > 0)
             {
-                string tip = _clipTab == ShelfData.Favorites ? Loc.T("“常用”中的内容不会被清除", "What is in Favorites is not cleared")
-                    : _clipTab is { } id && ShelfData.ClipCategories.FirstOrDefault(c => c.Id == id) is { } category
+                string tip = _clipTab is { } id && ShelfData.ClipCategories.FirstOrDefault(c => c.Id == id) is { } category
                     ? Loc.T($"清除“{category.Name}”中的全部内容", $"Clear everything in {category.Name}") : Loc.T("清除全部内容，“常用”和一直保留的分类不受影响", "Clear everything but Favorites and the categories kept");
                 buttons.Children.Add(ClearButton(tip, () =>
                 {
@@ -499,13 +515,15 @@ public partial class MainWindow
         {
             tabs.Children.Add(new Border { Width = 1, Height = 12, Background = UI.Brush(Look.Hairline), Margin = new Thickness(8, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
             tabs.Children.Add(Tab(side, null, Loc.T("全部", "All"), layout, selected is null));
-            if (favorites) tabs.Children.Add(Tab(side, ShelfData.Favorites, Loc.T("常用", "Favorites"), layout, selected == ShelfData.Favorites));
+            if (favorites) tabs.Children.Add(Tab(side, ShelfData.Favorites, Loc.T("常用", "Favorites"), layout,
+                selected == ShelfData.Favorites || ShelfData.PickerPageOf(selected) is not null));
             if (fits)
                 foreach (var category in own) tabs.Children.Add(Tab(side, category.Id, category.Name, layout, selected == category.Id, category.Color));
             else if (own.Count > 0)
             {
                 tabs.LastChildFill = true;
-                tabs.Children.Add(FilterPicker(side, own.FirstOrDefault(category => category.Id == selected), layout, width - buttonsWidth - ButtonsMargin - titleWidth - fixedWidth - PickerChrome));
+                tabs.Children.Add(FilterPicker(side, own.FirstOrDefault(category => category.Id == selected), layout,
+                    width - buttonsWidth - ButtonsMargin - titleWidth - fixedWidth - PickerChrome));
             }
         }
         // The size of everything on the file transfer, where there is room for it beside the filters.
@@ -590,9 +608,10 @@ public partial class MainWindow
     {
         // The dot at the left, "⌄" at the right, the word between them, trimmed when the header is short of room.
         var content = new DockPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) };
+        bool chosen = shown is not null;
         string text = shown?.Name ?? Loc.T("分类", "Categories");
         // In the narrowest file column only "⌄" (and the dot of the category shown) is left.
-        var label = Label(text, layout.Body, shown is null ? Look.Tertiary : Look.Primary, HorizontalAlignment.Left); label.MaxWidth = 110;
+        var label = Label(text, layout.Body, chosen ? Look.Primary : Look.Tertiary, HorizontalAlignment.Left); label.MaxWidth = 110;
         if (shown is not null)
         {
             var dot = CategoryDot(shown.Color, layout, labelRoom >= 16 ? label : null);
@@ -604,7 +623,7 @@ public partial class MainWindow
         DockPanel.SetDock(chevron, System.Windows.Controls.Dock.Right); content.Children.Add(chevron);
         if (labelRoom >= 16) content.Children.Add(label);
         // "分类" shows whole or not at all (never "分…"); a category's own long name is trimmed.
-        if (shown is null)
+        if (!chosen)
         {
             double whole = TextWidth(text, layout.Body, FontWeights.Normal);
             label.SizeChanged += (_, e) => { if (e.NewSize.Width + .5 < whole) label.Visibility = Visibility.Collapsed; };
@@ -612,31 +631,28 @@ public partial class MainWindow
         var face = new Grid();
         face.Children.Add(content);
         // From the dot to "⌄", which balances the dot at the right.
-        if (shown is not null) face.Children.Add(Underline(6, 6));
+        if (chosen) face.Children.Add(Underline(6, 6));
         var picker = new Border { Height = TabHeight(layout), CornerRadius = new CornerRadius(Look.Corner(6)), Child = face, Background = Brushes.Transparent, Cursor = Cursors.Hand,
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(picker, Loc.T("分类：", "Categories: ") + text);
         // Where the name has no room at all, only the dot and "⌄" are left, and the tip always says which category is shown.
-        if (shown is not null)
+        if (chosen)
         {
-            if (label.Parent is null) picker.ToolTip = shown.Name;
-            else CutTip(picker, label, shown.Name, layout);
+            if (label.Parent is null) picker.ToolTip = text;
+            else CutTip(picker, label, text, layout);
         }
         picker.MouseEnter += (_, _) => { label.Foreground = UI.Brush(Look.Primary); chevron.Foreground = UI.Brush(Look.Primary); };
-        picker.MouseLeave += (_, _) => { label.Foreground = UI.Brush(shown is null ? Look.Tertiary : Look.Primary); chevron.Foreground = UI.Brush(Look.Secondary); };
+        picker.MouseLeave += (_, _) => { label.Foreground = UI.Brush(chosen ? Look.Primary : Look.Tertiary); chevron.Foreground = UI.Brush(Look.Secondary); };
         picker.MouseLeftButtonUp += (_, e) => { e.Handled = true; OpenMenu(CategoryListMenu(side, all), picker); };
         picker.MouseRightButtonUp += (_, e) => e.Handled = true;
         return picker;
     }
-    // The full name as the owner's tip, only while its label is cut short or hidden. The tip is set and taken away as the label's
-    // width changes; refusing it in ToolTipOpening instead still let it open over names shown whole.
+    // Wait for the first layout. When a tab is rebuilt under the pointer, WPF can queue a tip
+    // before the label has a width and open it empty after layout clears the text.
     private void CutTip(FrameworkElement owner, TextBlock label, string text, ShelfLayout layout)
     {
         double whole = TextWidth(text, layout.Body, FontWeights.Normal);
-        void Set() => owner.ToolTip = !label.IsVisible || label.ActualWidth + .5 < whole ? text : null;
-        label.SizeChanged += (_, _) => Set();
-        label.IsVisibleChanged += (_, _) => Set();
-        Set();
+        label.SizeChanged += (_, e) => owner.ToolTip = e.NewSize.Width + .5 < whole ? text : null;
     }
     // An icon button's note: shown as soon as the pointer is on the button and gone as soon as it leaves. WPF's own note waits a
     // moment, and stays open while the pointer moves toward it, over the button beside.
@@ -683,6 +699,13 @@ public partial class MainWindow
         AttachFileDrag(button, () => VisibleFiles().Where(file => ShelfFiles.Exists(file.Path)).ToList());
         return button;
     }
+    private void ChooseShelfTab(ShelfSide side, Guid? id)
+    {
+        if (side == ShelfSide.Clipboard) _clipTab = id; else _fileTab = id;
+        _picked.Clear();
+        BuildShelf(lazy: false, resetScroll: side);
+    }
+
     // A filter: its text, a dot in the category's color, and the underline when it is the one shown.
     private Border Tab(ShelfSide side, Guid? id, string text, ShelfLayout layout, bool selected, string? color = null)
     {
@@ -711,10 +734,7 @@ public partial class MainWindow
         tab.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            if (side == ShelfSide.Clipboard) _clipTab = id; else _fileTab = id;
-            _picked.Clear();
-            if (side == ShelfSide.Clipboard) _clipOffset = 0; else _fileOffset = 0;
-            RenderShelf();
+            ChooseShelfTab(side, id);
         };
         tab.MouseRightButtonUp += (_, e) => e.Handled = true;
         // Entries dragged from the list onto a category, and files dragged in from the computer onto a file category, go into that
@@ -735,6 +755,7 @@ public partial class MainWindow
     private const string ShelfFormat = "BrimDeck.ShelfItems";
     private static bool TabAccepts(ShelfSide side, Guid? id, IDataObject data)
     {
+        if (ShelfData.PickerPageOf(id) is not null) return false;
         if (data.GetDataPresent(ShelfFormat)) return id is not null && data.GetData(ShelfFormat) is string text && text.StartsWith(side + "|", StringComparison.Ordinal);
         return side == ShelfSide.Files && DroppedFiles.May(data);
     }
@@ -780,20 +801,27 @@ public partial class MainWindow
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var firstLine = Shelf.FirstLine(clip.Text);
         var content = ClipContent(clip, layout, two, firstLine);
         grid.Children.Add(content);
+        // The note, after the text: it stays under the pointer, as it is what tells the entry from the others.
+        if (NoteTag(clip, layout.Aux, Math.Min(160, Math.Round(layout.ClipColumn * .4))) is { } note)
+        {
+            note.Margin = new Thickness(10, 0, 0, 0);
+            Grid.SetColumn(note, 1); grid.Children.Add(note);
+        }
         // In "全部", the categories an entry is in, in their order: a dot in each one's color, a star for "常用", at most three (the
         // tip names them all). Under the pointer they give way, as the time does (ShowMore).
         var aux = AuxSlot(clip.Manual ? Loc.T("常用语", "Phrase") : Shelf.When(clip.Copied, DateTimeOffset.Now), layout, () => OpenDetail(ShelfSide.Clipboard, clip.Id),
             extras: ClipDeeds(clip));
         var end = (RowEnd)aux.Tag;
         var mark = ClipMarkStrip(clip, end.Label, new Thickness(8, 0, 0, 0));
-        if (mark is not null) { Grid.SetColumn(mark, 1); grid.Children.Add(mark); }
+        if (mark is not null) { Grid.SetColumn(mark, 2); grid.Children.Add(mark); }
         end.Mark = mark; TrackTime(clip, exact: false, end.Label, end.Label);
-        Grid.SetColumn(aux, 2); grid.Children.Add(aux);
+        Grid.SetColumn(aux, 3); grid.Children.Add(aux);
         frame.Child = grid;
-        AutomationProperties.SetName(frame, clip.Kind == ClipKind.Image ? Loc.T("图片", "Picture") : firstLine.First);
+        AutomationProperties.SetName(frame, ClipName(clip, firstLine.First));
         _shelfRows[clip.Id] = (frame, aux);
         AttachRow(frame, aux, ShelfSide.Clipboard, clip.Id, picked: _picked.Contains(clip.Id),
             click: () => ClickClip(clip),
@@ -802,12 +830,20 @@ public partial class MainWindow
         if (_flash is { } flash && flash.Id == clip.Id && flash.Until > Environment.TickCount64) ShowFlash(frame, aux, flash.Text);
         return frame;
     }
-    // An entry's picture in the frame given, which is `width` wide: decoded off this thread (ShelfService.Thumb), the frame shows
-    // it when it arrives, and what was read before meanwhile.
-    private void ShowThumb(Border frame, Guid id, double width)
+    // An entry's picture in the frame given, `width` by `height`: decoded off this thread (ShelfService.Thumb), the frame shows
+    // it when it arrives, and what was read before meanwhile. It is decoded at the device pixels it covers, the panel's scale
+    // included; filling the frame (UniformToFill), a picture wider than the frame's shape is as wide as the frame's height makes
+    // it, its sides cut. Decoded at twice the frame's width, it was stretched once the display's and the panel's scales came to
+    // more than two (150 % each), and down a wide picture cut to fill its frame.
+    private void ShowThumb(Border frame, ClipEntry clip, double width, double height)
     {
         void Show(System.Windows.Media.Imaging.BitmapSource? picture) { if (picture is not null) frame.Background = new ImageBrush(picture) { Stretch = Stretch.UniformToFill }; }
-        Show(_app.Shelf.Thumb(id, (int)Math.Ceiling(width * 2), Show));
+        double shape = clip.PixelHeight > 0 ? (double)clip.PixelWidth / clip.PixelHeight : 0;
+        double across = shape > 0 ? Math.Max(width, height * shape) : width;
+        int pixels = (int)Math.Ceiling(across * VisualTreeHelper.GetDpi(this).DpiScaleX * Math.Max(1, _scale));
+        // No more than the picture has.
+        if (clip.PixelWidth > 0) pixels = Math.Min(pixels, clip.PixelWidth);
+        Show(_app.Shelf.Thumb(clip.Id, Math.Max(1, pixels), Show));
     }
     private FrameworkElement ClipContent(ClipEntry clip, ShelfLayout layout, bool two, (string First, int More) firstLine)
     {
@@ -819,7 +855,7 @@ public partial class MainWindow
             {
                 var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 var thumb = new Border { Width = layout.Thumb, Height = layout.ThumbHeight, CornerRadius = new CornerRadius(Look.Corner(3)), Background = UI.Brush(Look.Fill), ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
-                ShowThumb(thumb, clip.Id, layout.Thumb);
+                ShowThumb(thumb, clip, layout.Thumb, layout.ThumbHeight);
                 panel.Children.Add(thumb);
                 panel.Children.Add(Label(Loc.T("图片", "Picture") + $"  {clip.PixelWidth}×{clip.PixelHeight}", layout.Aux, Look.Secondary, HorizontalAlignment.Left, left: 8));
                 return panel;
@@ -907,6 +943,7 @@ public partial class MainWindow
         string extension = Shelf.SplitName(file.Name).Extension;
         var stem = Label(file.Name[..^extension.Length], layout.Body, Look.Primary, HorizontalAlignment.Left);
         var ext = Label(extension, layout.Body, Look.Primary, HorizontalAlignment.Left);
+        ext.ClipToBounds = true;
         if (Searching)
         {
             stem.Inlines.Clear(); AddHighlighted(stem.Inlines, file.Name[..^extension.Length], Look.Primary);
@@ -1241,11 +1278,11 @@ public partial class MainWindow
 
     // ---- Actions ----
     private void PasteClip(ClipEntry clip, bool plain = false)
-        => _app.Shelf.Paste(_app.Shelf.ClipData(clip, plain), result => Flash(clip.Id, PasteWord(result)));
+        => _app.Shelf.Paste(clip, plain, result => Flash(clip.Id, PasteWord(result)));
     // Copied again, the entry moves to the top as any new copy does, and the list shows it there.
     private void CopyClip(ClipEntry clip)
     {
-        if (!_app.Shelf.Put(_app.Shelf.ClipData(clip))) { Flash(clip.Id, ClipboardBusyWord); return; }
+        if (!_app.Shelf.Copy(clip)) { Flash(clip.Id, ClipboardBusyWord); return; }
         Shelf.Recopied(ShelfData, clip, DateTimeOffset.Now);
         _clipOffset = 0;
         Flash(clip.Id, Loc.T("已复制", "Copied"));
@@ -1405,7 +1442,7 @@ public partial class MainWindow
     private void BeginDrop(bool opened)
     {
         _dropping = true;
-        _shelfDetail = null; _shelfEdit = null; _shelfSearching = false; _shelfQuery = "";
+        _shelfDetail = null; _shelfEdit = null; _editingNote = false; _editReturn = null; _shelfSearching = false; _shelfQuery = "";
         if (opened)
         {
             _dropOpened = true; _dropReturn = null;

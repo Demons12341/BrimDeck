@@ -162,6 +162,36 @@ internal sealed partial class WeatherView : Grid
     private City? ChosenCity => AutoSelected ? null : state.Cities[state.Selected];
     private string CurrentKey() => ChosenCity is { } city ? state.KeyFor(city) : state.AutoKey;
 
+    internal WeatherSnapshot? CurrentSnapshot => _snapshot;
+
+    internal static int FindActiveWarningIndex(WeatherSnapshot? snapshot, string? title, DateTimeOffset? nowOverride = null)
+    {
+        if (snapshot is null) return -1;
+        var active = WeatherText.Active(snapshot.Warnings, nowOverride ?? WeatherClock.Now(snapshot), snapshot.FetchedAt);
+        if (active.Length == 0) return -1;
+        if (string.IsNullOrWhiteSpace(title)) return 0;
+        return Array.FindIndex(active, w =>
+            string.Equals(WeatherText.WarningName(w), title, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(w.Title, title, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Opens the warning reader on the warning matching `title` (or the highest-severity active warning).
+    // Returns false when no active warnings exist.
+    internal bool OpenWarningFor(string? title = null)
+    {
+        if (_snapshot is null)
+        {
+            var key = CurrentKey();
+            if (key.Length > 0 && _shownKey != key) ShowKey(key);
+        }
+        int idx = FindActiveWarningIndex(_snapshot, title, Clock?.Invoke());
+        if (idx < 0) return false;
+        _warning = idx;
+        _dotMode = DotRightMode.Warning;
+        Show(force: true);
+        return true;
+    }
+
     // The settings changed (a city added or removed, the source): fetch again for what they say now.
     internal void ReloadSettings()
     {
@@ -175,7 +205,7 @@ internal sealed partial class WeatherView : Grid
         CloseMenu();
         if (state.Selected == index) return;
         state.Selected = index; _app.QueueSave();
-        _warning = null; _hourShift = HourDefault; DropMove();
+        _warning = null; _dotMode = DotRightMode.Forecast; _hourShift = HourDefault; DropMove();
         foreach (var deck in _app.Decks) deck.WeatherSelectionChanged(this);
         await Refresh();
     }
@@ -185,7 +215,7 @@ internal sealed partial class WeatherView : Grid
     {
         if (key.Length > 0 && state.TrySnapshot(key, out var cached)) { _snapshot = cached; _shownKey = key; }
         else { _snapshot = null; _shownKey = key; }
-        _warning = null; _hourShift = HourDefault; DropMove();
+        _warning = null; _dotMode = DotRightMode.Forecast; _hourShift = HourDefault; DropMove();
     }
 
     // ---- Fetching ----
@@ -335,12 +365,18 @@ internal sealed partial class WeatherView : Grid
         {
             var now = Now(s);
             var (rain, sentences) = SummaryFor(s, now);
+            var activeWarnings = WeatherText.Active(s.Warnings, now, s.FetchedAt);
+            bool countdownTick = activeWarnings.Any(w =>
+                (w.EffectiveAt is { } eff && eff > now && eff - now <= TimeSpan.FromMinutes(60))
+                || (w.ExpireTime is { } exp && exp > now && exp - now <= TimeSpan.FromMinutes(30)));
+            string warnSig = string.Join(",", activeWarnings.Select(w => w.Id + ":" + w.Level + ":" + WeatherText.WarningStatusText(w, now)));
+            string minuteBucket = countdownTick ? now.ToString("mm", CultureInfo.InvariantCulture) : "";
             timed = string.Join('/', now.ToString("yyyyMMddHH", CultureInfo.InvariantCulture), Outdated(s), Unreachable(s) ? Age(s) : "",
-                WeatherText.Active(s.Warnings, now).Length, string.Concat(sentences),
+                warnSig, minuteBucket, string.Concat(sentences),
                 rain is not null ? string.Join(",", rain.Bars.Select(bar => bar.ToString("0.##", CultureInfo.InvariantCulture))) : "");
         }
-        return string.Join('|', _width, _height, _panelHeight, Look.Generation, Loc.Language, s?.GetHashCode() ?? 0, s?.FetchedAt.Ticks ?? 0, timed,
-            s is null && _fetching, _failed, _reason, _warning, _hourShift, Prefs.Pane, Prefs.Temperature, Prefs.Wind, Prefs.Style, _dotDetails, Soft.At(this), Prefs.LocationChosen, HasPlace, state.Selected,
+        return string.Join('|', _width, _height, _panelHeight, Look.Generation, (int)Math.Round(_deck.ExpandedSurfaceOpacity * 100), Loc.Language, s?.GetHashCode() ?? 0, s?.FetchedAt.Ticks ?? 0, timed,
+            s is null && _fetching, _failed, _reason, _warning, _hourShift, Prefs.Pane, Prefs.Temperature, Prefs.Wind, Prefs.Style, _dotMode, Soft.At(this), Prefs.LocationChosen, HasPlace, state.Selected,
             WeatherData.Located, WeatherData.LocatedByWindows, SystemParameters.HighContrast);
     }
 
@@ -461,8 +497,11 @@ internal sealed partial class WeatherView : Grid
         double left = Math.Max(0, _height - used);
         FrameworkElement below;
         var now = Now(s);
+        var activeWarnings = WeatherText.Active(s.Warnings, now, s.FetchedAt);
+        if (activeWarnings.Length == 0) _warning = null;
         if (!low) below = Pane(s, _width, left);
-        else if (WeatherText.Active(s.Warnings, now).Length > 0 || left < CellsHeight(false)) below = Hints(s, now, _width, 1, compact: true);
+        else if (_warning is not null && activeWarnings.Length > 0) below = BuildWarningPane(activeWarnings, now, () => { _warning = null; Show(force: true); });
+        else if (activeWarnings.Length > 0 || left < CellsHeight(false)) below = Hints(s, now, _width, 1, compact: true);
         else below = Hours(s, now, _width, left, out _);
         below.Margin = new Thickness(0, low ? 6 : 8, 0, 0);
         SetRow(below, 1); Children.Add(below);
@@ -482,16 +521,7 @@ internal sealed partial class WeatherView : Grid
         var c = (Color)ColorConverter.ConvertFromString(color);
         c = Color.FromRgb(c.R, c.G, c.B);
         byte center = NoticeGlow.Center(new ThemeColor(255, c.R, c.G, c.B), Look.Current);
-        var stops = new GradientStopCollection();
-        foreach (var (offset, share) in NoticeGlow.Stops) stops.Add(new GradientStop(Color.FromArgb((byte)Math.Round(center * share), c.R, c.G, c.B), offset));
-        var brush = new RadialGradientBrush(stops); brush.Freeze();
-        var glow = new Border
-        {
-            Width = 400, Height = 300, Background = brush, IsHitTestVisible = false,
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
-        };
-        var holder = new Canvas { ClipToBounds = false, IsHitTestVisible = false, Children = { glow } };
-        Canvas.SetLeft(glow, -76); Canvas.SetTop(glow, -80);
+        var holder = new TextGlow(new Rect(-76, -80, 400, 300), Color.FromArgb(center, c.R, c.G, c.B), NoticeGlow.Stops);
         SetColumnSpan(holder, 5); SetRowSpan(holder, 2);
         return holder;
     }

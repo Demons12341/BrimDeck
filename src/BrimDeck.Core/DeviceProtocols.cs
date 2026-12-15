@@ -1012,9 +1012,10 @@ public static class Dongles
     // 2, link up in bit 3, as M HUB's parser defines it) is not read: no source measured a reply without the link.
     // On 0x3837 the exchange goes only to the ids myfinder-device-battery's mchose.py allows it (OpenMouse's V2 link and model
     // tables, and 4022 from one user's reading): 100A, 100B, 1020, 4015, 4018, 4019, 4021, 4022 and 4023 (MchoseRealtekProducts),
-    // and to the A5 V2 Ultra's receiver 100C in its own way (MchoseA5V2*).
+    // and to the A5 V2 Ultra's receiver 100C in its own way (MchoseA5V2*). Also to the K7 Ultra's receiver 1001 (collection
+    // 0xFF01:0001, 65-byte feature and output reports), read on a user's K7 Ultra since 1.3.1 (#250).
     public const int MchoseRealtek = 0x5253;
-    public static readonly IReadOnlySet<int> MchoseRealtekProducts = new HashSet<int> { 0x100A, 0x100B, 0x1020, 0x4015, 0x4018, 0x4019, 0x4021, 0x4022, 0x4023 };
+    public static readonly IReadOnlySet<int> MchoseRealtekProducts = new HashSet<int> { 0x1001, 0x100A, 0x100B, 0x1020, 0x4015, 0x4018, 0x4019, 0x4021, 0x4022, 0x4023 };
     public static byte[] MchoseRealtekRequest(bool longReport)
     {
         var frame = new byte[longReport ? 65 : 21];
@@ -1039,9 +1040,11 @@ public static class Dongles
     // 11 06 call chain for 100C and OpenMouse's V2 codec, not measured on a 100C): only feature report 0x11, on a collection
     // whose feature reports are 21 or 65 bytes, the request 11 F9 and 19 bytes FF, then zeros to that length. Each round sets
     // it, waits 90 ms and gets report 0x11 back; at most 20 rounds and 2 s. Only the first 11 decoded bytes count (vendor,
-    // model, firmware, flags, level, charging), and a reading is taken only when two answers in a row decode to the same
-    // 11 bytes. The vendor must be 0x3837 and the model not 0; a payload all zero is no answer. Any charge status but 0 is
-    // charging, and a level of 0 is 0 %.
+    // model, firmware, flags, level, charging), and a reading is taken when two answers in a row decode to the same 11 bytes;
+    // when no two do, the last answer stands, as WanCixiong/MCHOSE-Tray-Indicator (MIT, measured on a 100C) takes the first
+    // answer it gets. The vendor in the answer must be 0x3837 or 0x41E4 and the model not 0: the mouse behind a 100C answers
+    // with its own id, 41E4:1101 (MCHOSE-Tray-Indicator's notes and tests), as BrimDeck read it before 1.4.0. A payload all
+    // zero is no answer. Any charge status but 0 is charging, and a level of 0 is 0 %.
     public const int MchoseA5V2Receiver = 0x100C;
     public const int MchoseA5V2Rounds = 20, MchoseA5V2WaitMs = 90, MchoseA5V2BudgetMs = 2000;
     public static byte[]? MchoseA5V2Request(int length)
@@ -1058,7 +1061,8 @@ public static class Dongles
         if (reply.Length < 13 || reply[0] != 0x11 || reply[1] != (0x06 ^ 0xFF)) return null;
         var payload = new byte[11];
         for (int i = 0; i < 11; i++) payload[i] = (byte)(reply[2 + i] ^ 0xFF);
-        if (payload.All(b => b == 0) || (payload[0] | payload[1] << 8) != MchoseVendor || (payload[2] | payload[3] << 8) == 0 || payload[9] > 100) return null;
+        if (payload.All(b => b == 0) || (payload[0] | payload[1] << 8) is not (MchoseVendor or MchoseKeyboardVendor)
+            || (payload[2] | payload[3] << 8) == 0 || payload[9] > 100) return null;
         return payload;
     }
     public static (BatteryRead Read, int Model) MchoseA5V2Battery(byte[] payload) => (new(payload[9], payload[10] != 0), payload[2] | payload[3] << 8);

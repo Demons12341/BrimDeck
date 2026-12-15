@@ -8,11 +8,10 @@ internal static class IdleCostTests
         var rest = title.StretchAt(0);
         var glide = title.StretchAt(rest.End);
         var carousel = new GlideCycle(40, Discrete: true);
-        check("Marquee rests without a clock before gliding, discrete carousel jumps without a clock, and late frames finish before resting",
+        check("Marquee rests without a clock before gliding, and discrete carousel jumps without moving frames",
             !rest.Moving && glide.Moving && title.Shift(0) == 0 && title.Shift((glide.Start + glide.End) / 2) < 0
             && !carousel.StretchAt(0).Moving && !carousel.StretchAt(carousel.GlideEnd).Moving
-            && carousel.Shift(0) == 0 && carousel.Shift(carousel.GlideEnd) == -carousel.Travel
-            && CycleTurn.Holds(MoveClock.Active, glide.End - .01, glide) && !CycleTurn.Holds(MoveClock.Filling, glide.End, glide));
+            && carousel.Shift(0) == 0 && carousel.Shift(carousel.GlideEnd) == -carousel.Travel);
         Readings(check);
     }
 

@@ -577,7 +577,7 @@ internal sealed partial class PlannerPage : Grid
         };
         if (said is null) { _status.Visibility = Visibility.Collapsed; _status.Child = null; return; }
         var line = AgendaDraw.Words(said, 11.5, 16, Look.Hex("danger"));
-        line.ToolTip = Center.FilePath;
+        line.ToolTip = Center.FolderPath;
         _status.Child = line;
         _status.Visibility = Visibility.Visible;
     }

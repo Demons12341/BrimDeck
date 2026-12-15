@@ -204,6 +204,7 @@ internal static class ShelfTests
         check("Shelf formats file sizes and performs case-insensitive search with match spans",
             Shelf.Size(512) == "512 B" && Shelf.Size(1536) == "1.5 KB" && Shelf.Size(25 * 1024 * 1024) == "25 MB" && Shelf.Size(3L * 1024 * 1024 * 1024) == "3 GB"
             && Shelf.Matches("Hello World", "world") && !Shelf.Matches("Hello", " ") && Shelf.MatchesIn("abcABC", "bc").SequenceEqual([(1, 2), (4, 2)]));
+        Notes(check, now);
 
         var split = ShelfLayout.For(620, 220);
         var shared = ShelfLayout.For(620, 220, 40, stacked: true);
@@ -262,6 +263,49 @@ internal static class ShelfTests
             normalized.ClipboardExcluded.SequenceEqual(["KeePass", "1Password", @"C:\Apps\Bitwarden.exe"]) && normalized.ClipboardWidth == ShelfSizes.Default.Width
             && ClipboardExclusions.Excludes(normalized.ClipboardExcluded, "bitwarden") && ClipboardExclusions.Excludes(normalized.ClipboardExcluded, "KEEPASS")
             && !ClipboardExclusions.Excludes(normalized.ClipboardExcluded, "Bitwarden.exe") && !ClipboardExclusions.Excludes(normalized.ClipboardExcluded, ""));
+
+        // The Snipping Tool's second write of a screenshot, 0.3 s after the first: the top picture is the one to compare with.
+        var snipped = new DateTimeOffset(2026, 12, 9, 23, 45, 59, TimeSpan.FromHours(8));
+        var shots = new ShelfData();
+        var shot = Shelf.Add(shots, new ClipEntry { Kind = ClipKind.Image, PixelWidth = 373, PixelHeight = 379, Copied = snipped });
+        check("A picture of the same size at the top, copied moments before, is the one a repeated write is compared with",
+            Shelf.RecentPicture(shots, 373, 379, snipped.AddMilliseconds(200)) == shot
+            && Shelf.RecentPicture(shots, 373, 380, snipped.AddMilliseconds(200)) is null
+            && Shelf.RecentPicture(shots, 373, 379, snipped + Shelf.PictureRepeat + TimeSpan.FromSeconds(1)) is null);
+        Shelf.Add(shots, new ClipEntry { Kind = Shelf.Classify("文字"), Text = "文字", Copied = snipped.AddMilliseconds(100) });
+        check("A picture under a newer copy is not compared with", Shelf.RecentPicture(shots, 373, 379, snipped.AddMilliseconds(200)) is null);
+    }
+
+    // An entry's note: kept to one short line, saved only when there is one, read back by older and newer histories alike, kept
+    // when the same text is copied again, and found by the search (a picture by its note alone).
+    private static void Notes(Action<string, bool> check, DateTimeOffset now)
+    {
+        string longNote = new string('a', Shelf.MaxNote - 1) + "😀";
+        check("Shelf.CleanNote keeps one trimmed line of at most MaxNote characters, never half an emoji",
+            Shelf.CleanNote(null) == "" && Shelf.CleanNote("  \r\n ") == "" && Shelf.CleanNote(" A 家\r\n密钥\t2 ") == "A 家 密钥 2"
+            && Shelf.CleanNote(longNote) == new string('a', Shelf.MaxNote - 1) && Shelf.CleanNote(new string('b', 300)).Length == Shelf.MaxNote);
+
+        var data = new ShelfData();
+        var key = Shelf.Add(data, new ClipEntry { Text = "sk-or-v1-123", Copied = now.AddMinutes(-3) });
+        key.Note = "OpenRouter";
+        var plain = Shelf.Add(data, new ClipEntry { Text = "sk-ant-456", Copied = now.AddMinutes(-2) });
+        var picture = Shelf.Add(data, new ClipEntry { Kind = ClipKind.Image, PixelWidth = 10, PixelHeight = 10, Copied = now.AddMinutes(-1) });
+        picture.Note = "logo";
+        string json = System.Text.Encoding.UTF8.GetString(data.Serialize());
+        var read = ShelfData.Deserialize(data.Serialize());
+        var old = ShelfData.Deserialize(System.Text.Encoding.UTF8.GetBytes("{\"Clips\":[{\"Text\":\"x\",\"Kind\":\"Text\"}]}"));
+        check("A note is saved only when there is one and is read back; a history without notes reads as none",
+            json.Split("\"Note\"").Length == 3 && read.Clips.Single(c => c.Id == key.Id).Note == "OpenRouter" && read.Clips.Single(c => c.Id == plain.Id).Note == ""
+            && read.Clips.Single(c => c.Id == picture.Id).Note == "logo" && old.Clips.Single().Note == ""
+            && ShelfData.Deserialize(System.Text.Encoding.UTF8.GetBytes("{\"Clips\":[{\"Text\":\"x\",\"Note\":\" a\\nb \"}]}")).Clips.Single().Note == "a b");
+
+        var again = Shelf.Add(data, new ClipEntry { Text = "sk-or-v1-123", Copied = now });
+        check("Copying a noted text again keeps its note",
+            ReferenceEquals(again, key) && again.Note == "OpenRouter" && data.Clips[0] == key);
+
+        check("The search finds an entry by its note, a picture only by its note",
+            Shelf.Matches(key, "openrouter") && Shelf.Matches(key, "v1-1") && !Shelf.Matches(plain, "openrouter")
+            && Shelf.Matches(picture, "LOGO") && !Shelf.Matches(picture, "") && !Shelf.Matches(new ClipEntry { Kind = ClipKind.Image, Text = "hidden" }, "hidden"));
     }
 
     private static void HelperLines(Action<string, bool> check)

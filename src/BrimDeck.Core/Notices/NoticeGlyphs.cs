@@ -128,6 +128,11 @@ public static class NoticeGlyphs
         _ => null
     };
 
+    // BrimDeck's own notices name their icon as a glyph ("glyph:Warning") rather than an image (drawn by NoticeLetter.GlyphOf).
+    public const string GlyphRefPrefix = "glyph:";
+    public static string GlyphRef(NoticeGlyph glyph) => GlyphRefPrefix + glyph;
+    public static bool IsGlyphRef(string? iconRef) => iconRef?.StartsWith(GlyphRefPrefix, StringComparison.Ordinal) == true;
+
     // A web app installed from a browser (its notices come through the browser under the app's own name).
     public static bool IsWebApp(string appKey) => appKey.Contains("_crx_", StringComparison.OrdinalIgnoreCase);
 

@@ -159,14 +159,14 @@ public partial class App
             _ruleTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1500) };
             _ruleTimer.Tick += (_, _) => CheckProfileRules();
         }
-        if (DisplayPower.Off) { _ruleTimer.Stop(); return; }
+        if (DisplayPower.Unseen) { _ruleTimer.Stop(); return; }
         if (!_ruleTimer.IsEnabled) _ruleTimer.Start();
         QueueRuleCheck();
     }
     internal void UpdateRuleTimerForDisplay()
     {
         if (Exiting || _ruleTimer is null) return;
-        if (DisplayPower.Off) { _ruleTimer.Stop(); return; }
+        if (DisplayPower.Unseen) { _ruleTimer.Stop(); return; }
         if (Settings.ProfileRules.Any(rule => rule.Enabled))
         {
             if (!_ruleTimer.IsEnabled) _ruleTimer.Start();

@@ -1,6 +1,6 @@
 ﻿# Installs a test copy with the real installer script into a folder whose name has Chinese characters and a space,
 # lets an update fail (the installer puts the old version back), updates it through AppUpdates (the new installer removes
-# the old version first), then uninstalls it twice to cover keeping and deleting user data. A unique AppId, name, data
+# the old version first), then tests keeping, deleting and locked user data. A unique AppId, name, data
 # folder, mutex and startup value keep the test away from the user's BrimDeck installation and settings.
 # This file contains Chinese text and must stay UTF-8 with BOM for Windows PowerShell 5.1.
 [CmdletBinding()]
@@ -8,7 +8,7 @@ param()
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 $testId = [Guid]::NewGuid().ToString('N')
-$testRoot = [IO.Path]::GetFullPath((Join-Path $projectRoot ".artifacts/app-update/installed-$testId"))
+$testRoot = [IO.Path]::GetFullPath((Join-Path $projectRoot "artifacts/tmp/app-update-$testId"))
 $installRoot = Join-Path $testRoot '安装 目录'
 $dataPath = Join-Path $testRoot 'user-data'
 $appId = [Guid]::NewGuid().ToString().ToUpperInvariant()
@@ -41,7 +41,7 @@ function Install($setup, $log) {
 # The uninstaller exits once its copy in TEMP has finished; the loop only guards against a slow file system.
 function Uninstall([string[]]$extra) {
     $uninstaller = [regex]::Match((Get-ItemProperty $uninstallKey).UninstallString, '^"([^"]+)"').Groups[1].Value
-    Start-Process -FilePath $uninstaller -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES') + $extra) -Wait
+    Start-Process -FilePath $uninstaller -WindowStyle Hidden -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES') + $extra) -Wait
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     while (((Test-Path $uninstallKey) -or (Test-Path -LiteralPath $uninstaller)) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 300 }
     if (Test-Path $uninstallKey) { throw 'Uninstall did not finish.' }
@@ -101,6 +101,7 @@ try {
         Set-Content -LiteralPath (Join-Path $publish 'in-both-versions.txt') -Value $version
         & $iscc -q -nc "-dAppVersion=$version" "-dSourceDir=$publish" "-o$output" "-dAppId=$appId" "-dAppName=$appName" `
             '-dMainExe=BrimDeck.UpdateHarness.exe' "-dDataDir=$dataPath" "-dMutexPrefix=$mutexPrefix" "-dRunValue=$runValue" `
+            '-dIsolatedUpdateTest=1' "-dMoveMutexPrefix=$mutexPrefix.Moving." `
             "-dAppUserModelId=BrimDeck.UpdateTest.$testId" "-dPathValue=$pathValue" installer/BrimDeck.iss
         if ($LASTEXITCODE -ne 0) { throw 'Test installer compilation failed.' }
         $setups[$version] = Join-Path $output "$appName-$version-Setup.exe"
@@ -171,10 +172,23 @@ try {
     Assert ((TestPath) -eq "$pathBefore;$installPath") 'update keeps the app folder in PATH once'
     Assert (ExpectedRights) "after an in-app update without administrator rights, $rightsCase"
 
+    # A dedicated data folder, two parts sharing a folder with unrelated files, and a failed delete from an earlier move.
+    $moved = Join-Path $testRoot '迁移后的数据'
+    $shared = Join-Path $testRoot '单独的目录'
+    $old = Join-Path $testRoot '原目录'
+    $location = Join-Path $dataPath 'data-location.json'
+    foreach ($folder in @($moved, "$shared\agenda", "$shared\shelf", $old)) {
+        [void][IO.Directory]::CreateDirectory($folder)
+    }
+    $owned = @("$moved\settings.json", "$moved\secrets.dat", "$shared\agenda\event.ics", "$shared\shelf\image.png", "$shared\shelf.dat", "$old\left.dat")
+    foreach ($file in $owned + @("$shared\other.txt", "$old\other.txt")) { [IO.File]::WriteAllText($file, '{}') }
+    $places = @{root=$moved;parts=@{agenda=$shared;shelf=$shared};leftover=@{folder=$old;files=@(@{path='left.dat';reason='in-use'})}}
+    [IO.File]::WriteAllText($location, ($places | ConvertTo-Json -Depth 5))
     Uninstall @()
     Assert (!(Test-Path -LiteralPath (Join-Path $installPath 'BrimDeck.UpdateHarness.exe'))) 'uninstall removes the program files'
     Assert (!(Test-Path -LiteralPath $startMenuShortcut)) 'uninstall removes the shortcut'
     Assert (Test-Path -LiteralPath (Join-Path $dataPath 'settings.json')) 'a silent uninstall keeps settings and data'
+    Assert ((Test-Path -LiteralPath $location) -and !($owned | Where-Object { !(Test-Path -LiteralPath $_) })) 'keep data preserves moved folders and the location file'
     Assert ($null -eq (Get-ItemProperty -Path $runKey -Name $runValue -ErrorAction SilentlyContinue)) 'uninstall removes the startup entry that pointed to the program'
     Assert ((TestPath) -eq $pathBefore) 'uninstall takes the app folder out of PATH and leaves the other entries as written'
 
@@ -186,8 +200,18 @@ try {
     New-ItemProperty -Path $pathKey -Name $pathValue -Value $byHand -PropertyType ExpandString -Force | Out-Null
     Install $setups['0.1.1'] (Join-Path $testRoot 'install-over.log')
     Assert ((TestPath) -eq $byHand) 'installing over a version whose folder is already in PATH, however it is written, leaves PATH as it is'
+    Assert ((Test-Path -LiteralPath $location) -and !($owned | Where-Object { !(Test-Path -LiteralPath $_) })) 'upgrade keeps all moved data'
     Uninstall @('/DELETEUSERDATA')
     Assert (!(Test-Path -LiteralPath $dataPath)) 'uninstall with /DELETEUSERDATA deletes settings and data'
+    Assert (!(Test-Path -LiteralPath $moved) -and !($owned | Where-Object { Test-Path -LiteralPath $_ })) 'delete data removes moved files and listed leftovers'
+    Assert ((Test-Path -LiteralPath "$shared\other.txt") -and (Test-Path -LiteralPath "$old\other.txt")) 'delete data preserves unrelated files'
+    Install $setups['0.1.1'] (Join-Path $testRoot 'install-locked.log')
+    [void][IO.Directory]::CreateDirectory($dataPath)
+    [IO.File]::WriteAllText($location, ($places | ConvertTo-Json -Depth 5))
+    [IO.File]::WriteAllText("$shared\shelf.dat", 'locked')
+    $held = [IO.File]::Open("$shared\shelf.dat", 'Open', 'Read', 'None')
+    try { Uninstall @('/DELETEUSERDATA') } finally { $held.Dispose() }
+    Assert ((Test-Path -LiteralPath $location) -and (Test-Path -LiteralPath "$shared\shelf.dat")) 'incomplete deletion retains the location record for retry'
     Write-Output "Evidence: $testRoot"
 }
 finally {

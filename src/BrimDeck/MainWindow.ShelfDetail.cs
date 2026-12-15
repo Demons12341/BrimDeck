@@ -81,7 +81,12 @@ public partial class MainWindow
             // The text starts 28 in (the box's padding 26 and the text box's own 2), where the caret blinks; the hint starts just after
             // it, so the caret does not cross its first letter.
             // It names the columns shown (DeckSettings.ShelfShown), and so does the box.
-            string what = Settings.ShelfShown switch
+            // On "表情" and "符号" the clipboard's side looks through the page shown (MainWindow.ShelfPicker.cs).
+            var page = Settings.ShelfShown == ShelfShown.Files ? null : PickerShown;
+            bool alone = Settings.ShelfShown == ShelfShown.Clipboard;
+            string what = page is PickerPage.Emoji ? (alone ? Loc.T("搜索表情", "Search emoji") : Loc.T("搜索表情与文件", "Search emoji and files"))
+                : page is PickerPage.Symbols ? (alone ? Loc.T("搜索符号", "Search symbols") : Loc.T("搜索符号与文件", "Search symbols and files"))
+                : Settings.ShelfShown switch
             {
                 ShelfShown.Clipboard => Loc.T("搜索剪贴板", "Search clipboard"),
                 ShelfShown.Files => Loc.T("搜索文件", "Search files"),
@@ -170,7 +175,7 @@ public partial class MainWindow
     {
         if (!_expanded || !IsShelfPage) return false;
         if (_shelfMenu?.IsOpen == true) { _shelfMenu.IsOpen = false; return true; }
-        if (_shelfEdit is not null) { _shelfEdit = null; EndTyping(); RenderShelf(); return true; }
+        if (_shelfEdit is not null) { LeaveEdit(); EndTyping(); RenderShelf(); return true; }
         if (_shelfSearching) { CloseSearch(); return true; }
         if (_shelfDetail is not null) { CloseDetail(); return true; }
         return false;
@@ -182,7 +187,7 @@ public partial class MainWindow
         _searchDebounce?.Stop();
         bool ended = _shelfEdit is not null || _shelfDetail is not null || _shelfSearching || _shelfQuery.Length > 0 || _picked.Count > 0;
         if (_shelfEdit is not null || _shelfSearching) EndTyping();
-        _shelfEdit = null; _shelfDetail = null; _shelfSearching = false; _shelfQuery = ""; _picked.Clear();
+        _shelfEdit = null; _editingNote = false; _editReturn = null; _shelfDetail = null; _shelfSearching = false; _shelfQuery = ""; _picked.Clear();
         if (_searchBox is not null) _searchBox.Text = "";
         _shelfMenu?.SetCurrentValue(ContextMenu.IsOpenProperty, false);
         if (ended && IsShelfPage) _shelfStale = true;
@@ -207,7 +212,7 @@ public partial class MainWindow
     }
     // The panel opens without taking the keyboard, so a box that lost it (the panel closed and opened again, or another window was
     // used) takes it back when it is clicked.
-    private void TakeKeyboardOnClick(TextBox box) => box.PreviewMouseLeftButtonDown += (_, _) => { if (!IsActive || !box.IsKeyboardFocusWithin) BeginTyping(box); };
+    private void TakeKeyboardOnClick(Control box) => box.PreviewMouseLeftButtonDown += (_, _) => { if (!IsActive || !box.IsKeyboardFocusWithin) BeginTyping(box); };
     private void EndTyping()
     {
         // A panel holding the keyboard for a hotkey keeps it until it closes (PanelKeyboard): the focus goes back to the search
@@ -228,7 +233,7 @@ public partial class MainWindow
     }
     private void BeginEdit(Guid id)
     {
-        _shelfEdit = id; _shelfDetail = null;
+        _shelfEdit = id; _editingNote = false; _editReturn = null; _shelfDetail = null;
         _editBox = NewEditBox();
         _editBox.Text = ShelfData.Clips.FirstOrDefault(c => c.Id == id)?.Text ?? "";
         RenderShelf();
@@ -243,9 +248,76 @@ public partial class MainWindow
         box.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { e.Handled = true; CommitText(); } };
         return box;
     }
+    // The typing ends: back to the details it was begun from, if the entry is still there, else to the list.
+    private void LeaveEdit()
+    {
+        _shelfEdit = null; _editingNote = false;
+        if (_editReturn is { } back && Find(back.Side, back.Id) is not null) _shelfDetail = back;
+        _editReturn = null;
+    }
+
+    // ---- An entry's note ----
+    // Written in place of the list as a text is edited: one line, the entry it is for shown above it. Enter saves, Esc cancels;
+    // saved empty, the note is gone.
+    private void BeginNote(Guid id)
+    {
+        if (ShelfData.Clips.FirstOrDefault(c => c.Id == id) is not { } clip) return;
+        CloseMenu();
+        _editReturn = _shelfDetail; _shelfDetail = null;
+        _shelfEdit = id; _editingNote = true;
+        _editBox = NewNoteBox();
+        _editBox.Text = clip.Note;
+        RenderShelf();
+        BeginTyping(_editBox);
+    }
+    private TextBox NewNoteBox()
+    {
+        var box = new TextBox { Style = (Style)FindResource("ShelfTextBox"), AcceptsReturn = false, TextWrapping = TextWrapping.NoWrap, MaxLength = Shelf.MaxNote,
+            Padding = new Thickness(8, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(box, Loc.T("备注", "Note"));
+        TakeKeyboardOnClick(box);
+        box.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; CommitNote(); } };
+        return box;
+    }
+    private FrameworkElement NoteEditor(ShelfLayout layout)
+    {
+        var box = _editBox ??= NewNoteBox();
+        (box.Parent as Panel)?.Children.Remove(box);
+        box.FontSize = layout.Body; box.Height = layout.Row + 6;
+        var panel = new StackPanel();
+        var clip = ShelfData.Clips.FirstOrDefault(c => c.Id == _shelfEdit);
+        string what = clip is null ? "" : clip.Kind == ClipKind.Image ? Loc.T("图片", "Picture") + $"  {clip.PixelWidth}×{clip.PixelHeight}" : Shelf.FirstLine(clip.Text).First;
+        panel.Children.Add(Label(Loc.T("备注 · ", "Note · ") + Shelf.Shown(what, layout.ClipColumn, layout.Aux), layout.Aux, Look.Tertiary, HorizontalAlignment.Left));
+        box.Margin = new Thickness(0, 6, 0, 0);
+        panel.Children.Add(box);
+        var bar = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+        bar.ColumnDefinitions.Add(new ColumnDefinition()); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.Children.Add(Label(Loc.T("Enter 保存 · Esc 取消 · 留空则删除备注", "Enter saves · Esc cancels · Empty removes the note"), layout.Aux, Look.Tertiary, HorizontalAlignment.Left));
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+        var cancel = PillButton(Loc.T("取消", "Cancel"), false, () => { LeaveEdit(); EndTyping(); RenderShelf(); });
+        var save = PillButton(Loc.T("保存", "Save"), true, CommitNote); save.Margin = new Thickness(6, 0, 0, 0);
+        buttons.Children.Add(cancel); buttons.Children.Add(save);
+        Grid.SetColumn(buttons, 1); bar.Children.Add(buttons);
+        panel.Children.Add(bar);
+        return panel;
+    }
+    private void CommitNote()
+    {
+        if (_shelfEdit is not { } id || !_editingNote || _editBox is null) return;
+        string note = Shelf.CleanNote(_editBox.Text);
+        _editCommitting = true;
+        LeaveEdit();
+        if (ShelfData.Clips.FirstOrDefault(c => c.Id == id) is { } clip) clip.Note = note;
+        EndTyping();
+        _editCommitting = false;
+        _app.Shelf.Edited();
+        RenderShelf();
+    }
+
     // A text entry edited in place of the list. Ctrl+Enter saves, Esc cancels. New phrases are written in the settings.
     private FrameworkElement TextEditor(ShelfLayout layout)
     {
+        if (_editingNote) return NoteEditor(layout);
         var box = _editBox ??= NewEditBox();
         (box.Parent as Panel)?.Children.Remove(box);
         box.FontSize = layout.Body;
@@ -469,7 +541,12 @@ public partial class MainWindow
         var grid = new Grid { VerticalAlignment = VerticalAlignment.Top };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); grid.ColumnDefinitions.Add(new ColumnDefinition());
         double icon = layout.Tier == ShelfTier.Compact ? 32 : 48;
-        var image = new Image { Source = ShelfFiles.Icon(file.Path), Width = icon, Height = icon, VerticalAlignment = VerticalAlignment.Top, Opacity = exists ? 1 : .45, Margin = new Thickness(0, 2, 14, 0) };
+        // Read at the pixels it covers, the panel's scale included, as the tiles' pictures are (LargeSource): the Explorer's icon
+        // (ShelfFiles.Icon) is 32 pixels at 100 %, stretched to 48 and blurred, more so at a panel scale of 150 %. Until it arrives
+        // (FileIconsChanged builds the detail again), and for a file that is gone, the Explorer's icon stands in.
+        int pixels = (int)Math.Ceiling(icon * VisualTreeHelper.GetDpi(this).DpiScaleX * Math.Max(1, _scale));
+        var source = (exists ? ShelfFiles.Large(file.Path, pixels) : null) ?? ShelfFiles.Icon(file.Path);
+        var image = new Image { Source = source, Width = icon, Height = icon, VerticalAlignment = VerticalAlignment.Top, Opacity = exists ? 1 : .45, Margin = new Thickness(0, 2, 14, 0) };
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
         grid.Children.Add(image);
         var text = new StackPanel();
@@ -491,6 +568,9 @@ public partial class MainWindow
         facts.Add(clip.Kind == ClipKind.Image ? (Loc.T("尺寸", "Size"), $"{clip.PixelWidth} × {clip.PixelHeight}", null)
             : (Loc.T("长度", "Length"), Loc.T($"{clip.Text.Length} 字 · {Shelf.LineCount(clip.Text)} 行", $"{clip.Text.Length} chars · {Shelf.LineCount(clip.Text)} lines"), null));
         facts.Add((Loc.T("分类", "Category"), CategoryNames(ShelfSide.Clipboard, clip.Categories), target => OpenMenu(CategoryChoices(ShelfSide.Clipboard, [clip.Id]), target)));
+        // The note, cut short here (the row and the editor show it whole); a click writes it.
+        string note = clip.Note.Length == 0 ? Loc.T("添加备注", "Add note") : clip.Note.Length > NoteFact ? Shelf.Cut(clip.Note, NoteFact).TrimEnd() + "…" : clip.Note;
+        facts.Add((Loc.T("备注", "Note"), note, _ => BeginNote(clip.Id)));
         return facts;
     }
     private List<(string Label, string Value, Action<FrameworkElement>? Change)> FileFacts(TransferFile file)
@@ -503,6 +583,7 @@ public partial class MainWindow
         facts.Add((Loc.T("分类", "Category"), CategoryNames(ShelfSide.Files, file.Categories), target => OpenMenu(CategoryChoices(ShelfSide.Files, [file.Id]), target)));
         return facts;
     }
+    private const int NoteFact = 16;
     // The categories an entry is in, in their order, or "无".
     private string CategoryNames(ShelfSide side, List<Guid> ids) => ShelfData.Categories(side).Where(c => ids.Contains(c.Id)).Select(Shelf.CategoryName).ToList() is { Count: > 0 } names
         ? string.Join(Loc.T("、", ", "), names) : Loc.T("无", "None");
@@ -523,6 +604,7 @@ public partial class MainWindow
             var menu = NewMenu();
             menu.Items.Add(Item(Loc.T("只复制，不粘贴", "Copy only"), () => CopyClip(clip), MenuIcons.Copy));
             if (clip.Kind != ClipKind.Image) menu.Items.Add(Item(Loc.T("编辑…", "Edit…"), () => BeginEdit(clip.Id), MenuIcons.Edit));
+            menu.Items.Add(NoteItem(clip));
             AddFiling(menu, clip);
             menu.Items.Add(Separator());
             menu.Items.Add(Item(Loc.T("删除", "Delete"), () => DeleteClips([clip]), MenuIcons.Delete, danger: true));
@@ -742,11 +824,13 @@ public partial class MainWindow
         menu.Items.Add(Separator());
         menu.Items.Add(Item(Loc.T("查看详情", "Details"), () => OpenDetail(ShelfSide.Clipboard, clip.Id), MenuIcons.Details));
         if (textual) menu.Items.Add(Item(Loc.T("编辑…", "Edit…"), () => BeginEdit(clip.Id), MenuIcons.Edit));
+        menu.Items.Add(NoteItem(clip));
         AddFiling(menu, clip);
         menu.Items.Add(Separator());
         menu.Items.Add(Item(Loc.T("删除", "Delete"), () => DeleteClips([clip]), MenuIcons.Delete, danger: true));
         return menu;
     }
+    private MenuItem NoteItem(ClipEntry clip) => Item(clip.Note.Length > 0 ? Loc.T("修改备注…", "Edit note…") : Loc.T("添加备注…", "Add note…"), () => BeginNote(clip.Id), NoteData);
     // "加入常用" (or "移出常用") on its own row, and the user's categories, when there are any, in a menu beside it.
     private void AddFiling(ContextMenu menu, ClipEntry clip)
     {
@@ -819,7 +903,7 @@ public partial class MainWindow
         var menu = NewMenu();
         var selected = side == ShelfSide.Clipboard ? _clipTab : _fileTab;
         string Number(Guid id) => (side == ShelfSide.Clipboard ? ShelfData.Clips.Count(c => c.Categories.Contains(id)) : ShelfData.Files.Count(f => f.Categories.Contains(id))).ToString(CultureInfo.InvariantCulture);
-        void Choose(Guid? id) { if (side == ShelfSide.Clipboard) _clipTab = id; else _fileTab = id; _picked.Clear(); RenderShelf(); }
+        void Choose(Guid? id) => ChooseShelfTab(side, id);
         // The check column only when one of them is the one shown, so the menu has no empty column at its left.
         var own = ShelfData.OwnCategories(side).ToList();
         bool chosen = all || own.Any(category => category.Id == selected);

@@ -26,7 +26,9 @@ public partial class MainWindow
                     ReleaseUsagePageState();
                     break;
                 case DeckPage.Music:
+                    ReleaseVolume();
                     _musicControls = null; _musicFullControl = null; _musicSmtcHint = null; _musicControlButtons.Clear();
+                    _musicVolume = null;
                     _musicSeek = null; _musicElapsed = null; _musicDuration = null; _musicEqualizer = null; _musicTitle = null; _musicMessage = null; _musicInfo = null;
                     _lyricCurrent = null; _lyricNext = null; _lyricBefore.Clear(); _lyricAfter.Clear(); _lyricView = null; _lyricStack = null; _lyricLeaving = null;
                     _lyricRest = null; _lyricShift = null; _lyricCurrShift = null; _lyricRestShift = null; _lyricMeetsBars = null;

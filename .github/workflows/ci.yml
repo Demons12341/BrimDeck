@@ -57,6 +57,10 @@ jobs:
         run: |
           dotnet run --project tests/BrimDeck.WindowsTests -c Release --no-build -- --hosted
           if ($LASTEXITCODE -ne 0) { throw 'Windows tests failed.' }
+      - name: Clipboard history formats
+        run: |
+          dotnet run --project tests/BrimDeck.IslandChecks -c Release -p:Platform=x64 --no-build -- clipboard
+          if ($LASTEXITCODE -ne 0) { throw 'Clipboard format checks failed.' }
       # Every part of the collapsed row drawn at 100 to 300 % and each bar size, in Chinese and in English: each piece of text and
       # each icon must stand on the row's midline (tests/BrimDeck.IslandChecks/CompactLineChecks.cs).
       # The solution builds this project as x64 (bin/x64/Release), so the run names the platform to find what was built.
@@ -65,6 +69,24 @@ jobs:
         run: |
           dotnet run --project tests/BrimDeck.IslandChecks -c Release -p:Platform=x64 --no-build -- line
           if ($LASTEXITCODE -ne 0) { throw 'The collapsed row line check failed.' }
+      # A text drawn with DirectWrite is drawn again when a parent moves it to a new device-pixel phase, also after being hidden
+      # (tests/BrimDeck.IslandChecks/TextPlacementChecks.cs).
+      - name: Text placement
+        timeout-minutes: 5
+        run: |
+          dotnet run --project tests/BrimDeck.IslandChecks -c Release -p:Platform=x64 --no-build -- placement
+          if ($LASTEXITCODE -ne 0) { throw 'The text placement check failed.' }
+      - name: Expanded panel text backdrops
+        timeout-minutes: 5
+        run: |
+          dotnet run --project scripts/readme-media -c Release -- artifacts/text-checks zh-CN text-checks
+          if ($LASTEXITCODE -ne 0) { throw 'The panel text backdrop check failed.' }
+      # The copies BrimDeck keeps of the icons coding agents' reports name (tests/BrimDeck.IslandChecks/AgentIconChecks.cs).
+      - name: Agent icon copies
+        timeout-minutes: 5
+        run: |
+          dotnet run --project tests/BrimDeck.IslandChecks -c Release -p:Platform=x64 --no-build -- agent-icons
+          if ($LASTEXITCODE -ne 0) { throw 'The agent icon copies check failed.' }
       # Started by hand from the Actions tab: every Windows check, to see which of the left-out ones this runner can answer.
       # It never fails the run; the log is the result.
       - name: Windows tests (everything, for information)

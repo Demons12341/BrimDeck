@@ -10,13 +10,19 @@ internal static class WeatherNotices
 {
     private static readonly string AppKey = NoticeKeys.Internal("weather");
 
+    // Identifies BrimDeck's own weather warning notices (excluding short-term rain alerts) for deep-linking to WeatherView.
+    internal static bool Owns(Notice? notice)
+        => notice is { Origin: NoticeOrigin.Internal, Category: NoticeCategory.Warning }
+            && string.Equals(notice.AppKey, AppKey, StringComparison.Ordinal);
+
     // What was alerted, kept in weather/alerted.json so that neither a restart nor a deleted notice brings an alert back: the
-    // warnings given (each until it expires; one without an expiry while the source lists it and a day after), the places whose
-    // warnings were looked at once (warnings in force when a place is first looked at, after choosing another city, are not new),
-    // and the places whose current spell of precipitation was alerted (until two dry hours lie ahead again).
+    // warnings given (each until it expires; one without an expiry while the source lists it and a day after), their last
+    // alerted severity tones (for NWS/QWeather escalation detection), the places whose warnings were looked at once, and the
+    // places whose current spell of precipitation was alerted.
     private sealed class Record
     {
         public Dictionary<string, DateTimeOffset> Warnings { get; set; } = new(StringComparer.Ordinal);
+        public Dictionary<string, WarningTone> WarningTones { get; set; } = new(StringComparer.Ordinal);
         public HashSet<string> Places { get; set; } = new(StringComparer.Ordinal);
         public HashSet<string> Rain { get; set; } = new(StringComparer.Ordinal);
     }
@@ -26,46 +32,40 @@ internal static class WeatherNotices
     private static Record? _record;
     private static string _recordRoot = "";
     private static string RecordPath => System.IO.Path.Combine(WeatherFiles.Root, "weather", "alerted.json");
-    private static Record Alerted
+
+    // Must be called while holding RecordLock.
+    private static Record AlertedLocked()
     {
-        get
-        {
-            string root = WeatherFiles.Root;
-            if (_record is not null && _recordRoot == root) return _record;
-            _record = null;
-            _recordRoot = root;
-            try { _record = System.IO.File.Exists(RecordPath) ? System.Text.Json.JsonSerializer.Deserialize<Record>(System.IO.File.ReadAllText(RecordPath)) : null; }
-            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
-            return _record ??= new Record();
-        }
+        string root = WeatherFiles.Root;
+        if (_record is not null && _recordRoot == root) return _record;
+        _record = null;
+        _recordRoot = root;
+        try { _record = System.IO.File.Exists(RecordPath) ? System.Text.Json.JsonSerializer.Deserialize<Record>(System.IO.File.ReadAllText(RecordPath)) : null; }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+        _record ??= new Record();
+        _record.Warnings ??= new(StringComparer.Ordinal);
+        _record.WarningTones ??= new(StringComparer.Ordinal);
+        _record.Places ??= new(StringComparer.Ordinal);
+        _record.Rain ??= new(StringComparer.Ordinal);
+        return _record;
     }
-    private static void SaveRecord()
+
+    // Must be called while holding RecordLock; returns serialized JSON to flush after releasing the lock.
+    private static string SnapshotJsonLocked(Record record, DateTimeOffset now)
     {
-        string json;
-        string path = RecordPath;
-        lock (RecordLock)
+        foreach (var key in record.Warnings.Where(pair => pair.Value < now).Select(pair => pair.Key).ToList())
         {
-            var record = Alerted;
-            var now = DateTimeOffset.Now;
-            foreach (var key in record.Warnings.Where(pair => pair.Value < now).Select(pair => pair.Key).ToList()) record.Warnings.Remove(key);
-            json = System.Text.Json.JsonSerializer.Serialize(record);
+            record.Warnings.Remove(key);
+            record.WarningTones.Remove(key);
         }
-        QueueWrite(path, json);
+        return System.Text.Json.JsonSerializer.Serialize(record);
     }
 
     private static void QueueWrite(string path, string json)
     {
         lock (WriteLock)
         {
-            _writes = _writes.ContinueWith(_ =>
-            {
-                try
-                {
-                    System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-                    System.IO.File.WriteAllText(path, json);
-                }
-                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
-            }, TaskScheduler.Default);
+            _writes = _writes.ContinueWith(_ => WeatherFiles.WriteAtomic(path, json), TaskScheduler.Default);
         }
     }
 
@@ -80,7 +80,10 @@ internal static class WeatherNotices
             var now = DateTimeOffset.Now;
             bool removed = false;
             foreach (var key in _record.Warnings.Where(pair => pair.Value < now).Select(pair => pair.Key).ToList())
+            {
                 removed |= _record.Warnings.Remove(key);
+                _record.WarningTones.Remove(key);
+            }
             if (removed) json = System.Text.Json.JsonSerializer.Serialize(_record);
             if (!keep) _record = null;
         }
@@ -97,39 +100,69 @@ internal static class WeatherNotices
     internal static void Check(App app, City city, WeatherSnapshot snapshot)
     {
         if (!Shown(app, city)) return;
-        if (snapshot.Sources.ContainsKey(nameof(WeatherDomain.Warning))) PostWarnings(app, city, snapshot.Warnings);
+        if (snapshot.Sources.ContainsKey(nameof(WeatherDomain.Warning))) PostWarnings(app, city, snapshot.Warnings, snapshot.FetchedAt);
         CheckRain(app, city, snapshot);
     }
 
     // A warning is given once (Record); those in force when the place is first looked at are taken as known.
-    internal static void PostWarnings(App app, City city, IEnumerable<WarningItem> warnings)
+    internal static void PostWarnings(App app, City city, IEnumerable<WarningItem> warnings, DateTimeOffset? fetchedAt = null)
     {
         if (!app.Settings.NoticesEnabled || !app.Settings.Weather.Warnings || !Shown(app, city)) return;
         var now = DateTimeOffset.Now;
         string site = string.IsNullOrWhiteSpace(city.LocationId) ? "name:" + city.StorageKey() : "id:" + city.LocationId;
-        bool first = Alerted.Places.Add(site);
-        bool changed = first;
-        foreach (var warning in WeatherText.Active(warnings, now))
+        var pending = new List<NoticeInput>();
+        string? jsonToWrite = null;
+        string path = RecordPath;
+
+        lock (RecordLock)
         {
-            // Which warnings are one, and whether this one is new (WeatherAlerted): a record that ran out is no longer known.
-            string identity = WeatherAlerted.Key(site, warning);
-            var until = WeatherAlerted.Until(warning, Alerted.Warnings.TryGetValue(identity, out var known) ? known : null, now);
-            var seen = WeatherAlerted.See(Alerted.Warnings, identity, until, now);
-            if (seen == WarningSeen.Known) continue;
-            changed = true;
-            if (seen == WarningSeen.Extended || first) continue;
-            var key = "weather:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity)));
-            var tone = WeatherText.Tone(warning);
-            app.Notices.Post(new NoticeInput
+            var record = AlertedLocked();
+            bool first = record.Places.Add(site);
+            bool changed = first;
+            foreach (var warning in WeatherText.Active(warnings, now, fetchedAt))
             {
-                Origin = NoticeOrigin.Internal, AppKey = AppKey, AppName = Loc.T("天气", "Weather"), IconRef = "glyph:warning",
-                InstanceKey = key, EventId = key,
-                Title = WeatherText.WarningName(warning), Body = warning.Text, Context = city.Brief,
-                Category = NoticeCategory.Warning, Level = NoticeLevel.Glow, CreatedAt = now,
-                Glow = Swatch(tone), Ink = Ink(tone)
-            });
+                var seen = WeatherAlerted.See(record.Warnings, record.WarningTones, site, warning, now, out bool mutated);
+                if (mutated) changed = true;
+                if (seen != WarningSeen.New || first) continue;
+                pending.Add(BuildWarningNotice(site, city, warning, now));
+            }
+            if (changed) jsonToWrite = SnapshotJsonLocked(record, now);
         }
-        if (changed) SaveRecord();
+
+        // Release RecordLock before disk I/O and UI posting.
+        if (jsonToWrite is not null) QueueWrite(path, jsonToWrite);
+        if (pending.Count == 0) return;
+        void Emit() { foreach (var item in pending) app.Notices.Post(item); }
+        if (app.Dispatcher is { } dispatcher && !dispatcher.CheckAccess()) dispatcher.BeginInvoke(Emit);
+        else Emit();
+    }
+
+    internal static NoticeInput BuildWarningNotice(string site, City city, WarningItem warning, DateTimeOffset now)
+    {
+        string identity = WeatherAlerted.Key(site, warning);
+        var key = "weather:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity)));
+        var tone = WeatherText.Tone(warning);
+        return new NoticeInput
+        {
+            Origin = NoticeOrigin.Internal, AppKey = AppKey, AppName = Loc.T("天气", "Weather"),
+            IconRef = NoticeMarks.WarningRef(tone),
+            InstanceKey = key, EventId = $"{key}:{(int)tone}",
+            Title = WeatherText.WarningName(warning), Body = BuildNoticeBody(warning, now), Context = city.Brief,
+            Category = NoticeCategory.Warning, Level = NoticeLevel.Glow, CreatedAt = now,
+            Glow = Swatch(tone), Ink = Ink(tone)
+        };
+    }
+
+    private static string BuildNoticeBody(WarningItem warning, DateTimeOffset now)
+    {
+        var parts = new List<string>(3);
+        string status = WeatherText.WarningStatusText(warning, now);
+        if (status.Length > 0) parts.Add(status);
+        string text = (warning.Text ?? "").Trim();
+        if (text.Length > 0) parts.Add(text);
+        string guidance = (warning.Instruction ?? "").Trim();
+        if (guidance.Length > 0) parts.Add(Loc.T("防御指引：", "Guidance: ") + guidance);
+        return string.Join("\n", parts);
     }
 
     private static void CheckRain(App app, City city, WeatherSnapshot snapshot)
@@ -138,30 +171,52 @@ internal static class WeatherNotices
         // Minutes that do not reach now say nothing: the record stays as it is.
         if (WeatherSummary.Outlook(snapshot, now) is not { } rain) return;
         string place = city.StorageKey();
-        if (!rain.Any)
+        string? jsonToWrite = null;
+        string path = RecordPath;
+        bool shouldPost = false;
+
+        lock (RecordLock)
         {
-            // Dry for the two hours the minutes cover, every bar with data: the spell is over.
-            if (rain.Bars.All(bar => !double.IsNaN(bar)) && Alerted.Rain.Remove(place)) SaveRecord();
-            return;
+            var record = AlertedLocked();
+            if (!rain.Any)
+            {
+                // Dry for the two hours the minutes cover, every bar with data: the spell is over.
+                if (rain.Bars.All(bar => !double.IsNaN(bar)) && record.Rain.Remove(place))
+                    jsonToWrite = SnapshotJsonLocked(record, DateTimeOffset.Now);
+            }
+            else if (rain.Raining)
+            {
+                if (record.Rain.Add(place))
+                    jsonToWrite = SnapshotJsonLocked(record, DateTimeOffset.Now);
+            }
+            else if (record.Rain.Add(place))
+            {
+                jsonToWrite = SnapshotJsonLocked(record, DateTimeOffset.Now);
+                shouldPost = app.Settings.NoticesEnabled && app.Settings.Weather.RainAlerts;
+            }
         }
-        // Precipitation under way, or alerted already: this spell is known.
-        if (rain.Raining || !Alerted.Rain.Add(place)) { if (Alerted.Rain.Add(place)) SaveRecord(); return; }
-        SaveRecord();
-        if (!app.Settings.NoticesEnabled || !app.Settings.Weather.RainAlerts) return;
-        app.Notices.Post(new NoticeInput
+
+        if (jsonToWrite is not null) QueueWrite(path, jsonToWrite);
+        if (!shouldPost) return;
+        var input = new NoticeInput
         {
-            Origin = NoticeOrigin.Internal, AppKey = AppKey, AppName = Loc.T("天气", "Weather"), IconRef = "glyph:cloud",
+            Origin = NoticeOrigin.Internal, AppKey = AppKey, AppName = Loc.T("天气", "Weather"),
+            IconRef = "glyph:cloud",
             InstanceKey = "weather:rain:" + place, Title = WeatherSummary.RainAlert(rain), Context = city.Brief,
             Category = NoticeCategory.Info, Level = NoticeLevel.Glow, CreatedAt = DateTimeOffset.Now, Unlisted = true,
             Glow = NoticeStyle.Swatches[0], Ink = "accent"
-        });
+        };
+        if (app.Dispatcher is { } dispatcher && !dispatcher.CheckAccess()) dispatcher.BeginInvoke(() => app.Notices.Post(input));
+        else app.Notices.Post(input);
     }
 
-    // The island's backlight for a warning: the notices' blue, orange (yellow and orange warnings) and red swatches.
+    // The island's backlight for a warning: four distinct severity colors (Blue, Yellow, Orange, Red).
+    // Yellow reuses WeatherText.AirColors[1] (#E2BD6E, same pastel family as NoticeStyle.Swatches) so Yellow -> Orange escalations visibly shift glow.
     internal static string Swatch(WarningTone tone) => tone switch
     {
         WarningTone.Red => NoticeTones.Error,
-        WarningTone.Yellow or WarningTone.Orange => NoticeTones.Warning,
+        WarningTone.Orange => NoticeTones.Warning,
+        WarningTone.Yellow => WeatherText.AirColors[1],
         _ => NoticeStyle.Swatches[0]
     };
 

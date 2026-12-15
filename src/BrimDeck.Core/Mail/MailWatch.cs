@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using MailKit;
 using MailKit.Net.Imap;
+using MailKit.Net.Proxy;
 using MailKit.Search;
 using MailKit.Security;
 
@@ -15,8 +16,9 @@ public sealed record MailSecret(string? Password, string? AccessToken = null);
 // The saved code or sign-in is missing or can no longer be used: the user has to give it again.
 public sealed class MailSecretException(string message) : Exception(message);
 
-// A message new to the inbox, as much of it as a notice shows.
-public sealed record MailMessage(uint UidValidity, uint Uid, string FromName, string FromAddress, string Subject, string Preview, DateTimeOffset Date);
+// A message new to the inbox, as much of it as a notice shows. Text is its whole text, read with the message ("" when it has no
+// text); null when it was not read (larger than MaxDownload, or the server would not hand it out), and then Preview is all there is.
+public sealed record MailMessage(uint UidValidity, uint Uid, string FromName, string FromAddress, string Subject, string Preview, DateTimeOffset Date, string? Text = null);
 
 // Connecting: signing in. Watching: signed in, new mail is noticed. Retrying: the server could not be reached or dropped the
 // connection, and another attempt follows by itself. Refused: the server turned the sign-in down; nothing is tried again until
@@ -45,6 +47,9 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
     public const int MaxAtOnce = 20;
     // The preview kept of a message's text.
     public const int MaxPreview = 300;
+    // A text part larger than this, as the server holds it, is not read with the message: only its preview is, and the notice reads
+    // the rest from the inbox when it is opened.
+    public const int MaxDownload = 1 << 20;
 
     // .NET has GB2312, GBK, Big5, Shift_JIS and the other code pages only once they are registered, and MimeKit looks for them
     // once, the first time it decodes anything: registered later, a subject or a text in GB2312 (Chinese mail from Outlook and
@@ -103,8 +108,8 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
         }
     }
 
-    // What breaks a connection without saying anything about the account: the network, the server, a timeout.
-    private static bool Transient(Exception ex) => ex is IOException or SocketException or ImapProtocolException or ImapCommandException or TimeoutException
+    // What breaks a connection without saying anything about the account: the network, the proxy, the server, a timeout.
+    private static bool Transient(Exception ex) => ex is IOException or SocketException or ProxyProtocolException or ImapProtocolException or ImapCommandException or TimeoutException
         or ServiceNotConnectedException or ServiceNotAuthenticatedException or SslHandshakeException or OperationCanceledException or InvalidOperationException or FolderNotFoundException;
 
     // The server's own words where it gave any, on one line.
@@ -122,6 +127,8 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
         // As the app's HTTP requests: the certificate's chain and name are checked, its revocation list is not fetched (a list that
         // cannot be reached would fail the connection).
         client.CheckCertificateRevocation = false;
+        // Every real mailbox (TLS) goes through the system proxy as the app's HTTPS requests do; the tests' local server does not.
+        if (endpoint.Tls) client.ProxyClient = MailProxy.System(endpoint.Host, endpoint.Port);
         await client.ConnectAsync(endpoint.Host, endpoint.Port, endpoint.Tls ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.None, stop).ConfigureAwait(false);
         if (secret.AccessToken is { Length: > 0 } token) await client.AuthenticateAsync(new SaslMechanismOAuth2(endpoint.UserName, token), stop).ConfigureAwait(false);
         else
@@ -176,13 +183,57 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
         if (message is null) return null;
         var part = message.TextBody ?? message.HtmlBody;
         if (part is null) return "";
+        try { return await PartTextAsync(inbox, id, part, stop).ConfigureAwait(false); }
+        catch (MessageNotFoundException) { return null; }
+    }
+
+    // A text part as the notice shows it: plain text as written, HTML as text, without trailing spaces and runs of blank lines.
+    // Null when the part is not text.
+    private static async Task<string?> PartTextAsync(IMailFolder inbox, UniqueId id, BodyPart part, CancellationToken stop)
+    {
+        using var entity = await inbox.GetBodyPartAsync(id, part, stop).ConfigureAwait(false);
+        if (entity is not MimeKit.TextPart text) return null;
+        return Tidy(text.IsHtml ? new MimeKit.Text.HtmlToText().Convert(text.Text) : text.Text);
+    }
+
+    // The whole text of a message just found, read on the watch's own connection; "" when it has no text, null when it is not read
+    // (MailMessage.Text).
+    private static async Task<string?> TextAsync(IMailFolder inbox, IMessageSummary message, CancellationToken stop)
+    {
+        if (message.Body is null) return null;
+        var part = message.TextBody ?? message.HtmlBody;
+        if (part is null) return "";
+        if (part.Octets > MaxDownload) return null;
+        try { return await PartTextAsync(inbox, message.UniqueId, part, stop).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is ImapCommandException or MessageNotFoundException) { return null; }
+    }
+
+    // The start of a message's text, for a message whose whole text was not read.
+    private static async Task<string> PreviewAsync(IMailFolder inbox, UniqueId id, CancellationToken stop)
+    {
         try
         {
-            using var entity = await inbox.GetBodyPartAsync(id, part, stop).ConfigureAwait(false);
-            if (entity is not MimeKit.TextPart text) return null;
-            return text.IsHtml ? new MimeKit.Text.HtmlToText().Convert(text.Text) : text.Text;
+            var items = await inbox.FetchAsync([id], new FetchRequest(MessageSummaryItems.UniqueId | MessageSummaryItems.PreviewText), stop).ConfigureAwait(false);
+            return Preview(items.FirstOrDefault(item => item.UniqueId == id)?.PreviewText);
         }
-        catch (MessageNotFoundException) { return null; }
+        // A message whose text the server cannot hand out in part is still reported, without its preview.
+        catch (ImapCommandException) { return ""; }
+    }
+
+    // Line ends as "\n", spaces at the ends of lines dropped, no more than one blank line in a row, none at the start or the end.
+    public static string Tidy(string text)
+    {
+        var builder = new System.Text.StringBuilder(text.Length);
+        int blank = 0;
+        foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
+        {
+            string line = raw.TrimEnd();
+            if (line.Length == 0) { if (builder.Length > 0) blank++; continue; }
+            if (builder.Length > 0) builder.Append(blank > 0 ? "\n\n" : "\n");
+            builder.Append(line);
+            blank = 0;
+        }
+        return builder.ToString();
     }
 
     private async Task SessionAsync(Action watching, CancellationToken stop)
@@ -217,7 +268,13 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
                     finally { idle = null; }
                 }
                 else await Task.Delay(_pace.Poll, stop).ConfigureAwait(false);
-                if (!changed) await client.NoOpAsync(stop).ConfigureAwait(false);
+                if (!changed)
+                {
+                    await client.NoOpAsync(stop).ConfigureAwait(false);
+                    // Not every server pushes new mail while idle (QQ's read-only session does not): search every round anyway,
+                    // so one more UID search is all it costs to find it within one interval.
+                    await ReportNewAsync(inbox, stop).ConfigureAwait(false);
+                }
             }
         }
         finally
@@ -248,18 +305,24 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
         if (fresh.Count > MaxAtOnce) fresh = fresh.GetRange(fresh.Count - MaxAtOnce, MaxAtOnce);
         const MessageSummaryItems basic = MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.InternalDate | MessageSummaryItems.Flags;
         IList<IMessageSummary> summaries;
-        try { summaries = await inbox.FetchAsync(fresh, new FetchRequest(basic | MessageSummaryItems.PreviewText), stop).ConfigureAwait(false); }
-        // A message whose text the server cannot hand out in part is still reported, without its preview.
+        try { summaries = await inbox.FetchAsync(fresh, new FetchRequest(basic | MessageSummaryItems.BodyStructure), stop).ConfigureAwait(false); }
+        // A server that cannot describe a message's parts: its messages are reported with their previews only.
         catch (ImapCommandException) { summaries = await inbox.FetchAsync(fresh, new FetchRequest(basic), stop).ConfigureAwait(false); }
-        _next = next;
         foreach (var summary in summaries.OrderBy(s => s.UniqueId.Id))
         {
             // Read already elsewhere, or a draft or a copy filed here as read: nothing to tell.
             if (summary.Flags is { } flags && flags.HasFlag(MessageFlags.Seen)) continue;
+            // The whole text is read before the message is reported, so that its notice holds it from the start. The inbox is not
+            // watched meanwhile; what arrives is found by the next look, which starts from _next.
+            string? text = await TextAsync(inbox, summary, stop).ConfigureAwait(false);
+            string preview = text is not null ? Preview(text) : await PreviewAsync(inbox, summary.UniqueId, stop).ConfigureAwait(false);
             var from = summary.Envelope?.From?.Mailboxes.FirstOrDefault();
             arrived(new MailMessage(_validity, summary.UniqueId.Id, from?.Name?.Trim() ?? "", from?.Address?.Trim() ?? "", summary.Envelope?.Subject?.Trim() ?? "",
-                Preview(summary.PreviewText), summary.InternalDate ?? summary.Envelope?.Date ?? DateTimeOffset.UtcNow));
+                preview, summary.InternalDate ?? summary.Envelope?.Date ?? DateTimeOffset.UtcNow, text));
+            // A connection lost halfway does not report this message again.
+            _next = Math.Max(_next, summary.UniqueId.Id + 1);
         }
+        _next = next;
     }
 
     // A message's text on one run of lines: blank lines and runs of spaces closed up, cut to MaxPreview.

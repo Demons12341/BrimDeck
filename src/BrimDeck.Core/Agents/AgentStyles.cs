@@ -39,7 +39,7 @@ public sealed class AgentMomentLook
         // Words alone have no look of their own.
         if (Show == AgentShow.Text) Own = false;
         Look ??= new();
-        Look.Normalize();
+        Look.Normalize(allowLiquid: true, allowLight: true, requireVisual: Show == AgentShow.Stay);
         StaySeconds = StaySteps.MinBy(step => Math.Abs(step - StaySeconds));
     }
 }

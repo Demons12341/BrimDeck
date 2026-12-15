@@ -35,10 +35,10 @@ public sealed partial class SettingsWindow
         foreach (var palette in Enum.GetValues<MonitorPalette>().Where(palette => palette != MonitorPalette.Custom))
         {
             var colors = MonitorThemeColors.For(palette, S.MonitorCustomColors);
-            var content = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            var dots = new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var color in new[] { colors.Performance, colors.Memory, colors.Gpu })
-                content.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = UI.Brush(color), Margin = new Thickness(0, 0, 3, 0), VerticalAlignment = VerticalAlignment.Center });
-            content.Children.Add(new BrowserLabel { Text = MonitorColors.Name(palette), Margin = new Thickness(3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+                dots.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = UI.Brush(color), Margin = new Thickness(0, 0, 3, 0) });
+            var content = new MarkedLine(dots, new BrowserLabel { Text = MonitorColors.Name(palette) }, 3);
             string help = palette == MonitorPalette.Theme
                 ? Loc.T("使用当前面板主题的颜色，切换主题时随之改变。", "Takes the colors of the panel theme in use, and changes with it.")
                 : Loc.T($"将各项颜色设为“{MonitorColors.Name(palette)}”配色。", $"Sets every color to the {MonitorColors.Name(palette)} scheme.");
@@ -84,15 +84,15 @@ public sealed partial class SettingsWindow
         CompactMonitorOptions();
         SectionTitle(Loc.T("展开时", "When expanded"));
         // What the page shows (chips, the temperatures among them, and a sketch of the page whose blocks are dragged to order it), then
-        // how the process list looks and how often the page updates. The frame rate's permission note and the stopped sensors' notes
+        // how the process list looks; how often the readings are taken follows the memory mode (MemoryPlan.ReadingSeconds). The
+        // frame rate's permission note and the stopped sensors' notes
         // stay under the chips. Which of the CPU and the GPU is large is chosen on the page, by clicking the small one. The choices
         // that show themselves on the monitor page keep its preview open, so switching between them does not collapse it first.
         var (chips, sketch) = ExpandedOptions();
         Group(WithSensorStops(WithFrameAccess(chips, () =>
             (S.ExpandedCustomCards && S.ExpandedGridTiles is { } tiles
                 ? tiles.Any(tile => tile.Item == ExpandedItem.Frames) : ExpandedOf(S, ExpandedItem.Frames).Visible)
-            && !Reading(S, CompactMonitorItems.Frames).Visible)), sketch,
-            MusicChoice(Loc.T("刷新间隔", "Update interval"), S.MonitorInterval, [(1, Loc.T("1 秒", "1 s")), (2, Loc.T("2 秒", "2 s"))], v => Change(s => s.MonitorInterval = v)));
+            && !Reading(S, CompactMonitorItems.Frames).Visible)), sketch);
         SectionTitle(Loc.T("来源", "Sources"));
         Group(MusicChoice(Loc.T("显卡占用率", "GPU usage"), S.MonitorGpuUsage,
             [(GpuUsageSource.Driver, Loc.T("显卡驱动", "GPU driver")), (GpuUsageSource.Windows, "Windows")], v => Change(s => s.MonitorGpuUsage = v),
@@ -369,12 +369,9 @@ public sealed partial class SettingsWindow
             levels.Children.Add(SwatchCell(LevelName(level), LevelHelp(level), () => LevelSwatch(level, Refresh), refresh, info: true));
         var status = Row(Loc.T("状态颜色", "Level colors"), levels, help: () => Loc.T("用于收起时的读数；展开时只有温度和点阵里的核心会变色，其余占用不变色。",
             "Used by the collapsed readings; on the expanded page only temperatures and the cores of the dot matrix change color, other usage does not."));
-        // How the dials and the core columns move to a new reading; the figures always take it at once.
-        var smoothing = MusicChoice(Loc.T("平滑过渡", "Smoothing"), S.CompactSmoothing,
-            [(CompactSmoothing.Off, Loc.T("不平滑", "Off")), (CompactSmoothing.Ten, Loc.T("10 帧", "10 fps")), (CompactSmoothing.Thirty, Loc.T("30 帧", "30 fps"))],
-            v => Change(s => s.CompactSmoothing = v));
+        // How the dials and the core columns move to a new reading follows the memory mode (MemoryPlan.Smoothing).
         Refresh();
-        Group(WithFrameAccess(table, () => Reading(S, CompactMonitorItems.Frames).Visible), quick, status, smoothing);
+        Group(WithFrameAccess(table, () => Reading(S, CompactMonitorItems.Frames).Visible), quick, status);
     }
 
     private static Grid ReadingColumns()
@@ -421,8 +418,20 @@ public sealed partial class SettingsWindow
         var row = ReadingColumns();
         var handle = new GripHandle { Width = 22, Background = Brushes.Transparent, Cursor = Cursors.SizeAll, HorizontalAlignment = HorizontalAlignment.Left, Child = Grip(TextTertiary) };
         row.Children.Add(handle);
-        var label = TextLine(name, 13, TextPrimary); label.VerticalAlignment = VerticalAlignment.Center; label.Margin = new Thickness(6, 0, 6, 0);
-        Grid.SetColumn(label, 2); row.Children.Add(label);
+        // The reading's colors in the normal state as the scheme gives them, one per channel (the core columns: one per kind of
+        // core). They are set under "各项颜色", so they only show here.
+        var dots = new StackPanel { Orientation = Orientation.Horizontal, Width = row.ColumnDefinitions[1].Width.Value, Background = Brushes.Transparent,
+            ToolTip = Loc.T("颜色在上方“各项颜色”中设置。", "Set under Reading colors above.") };
+        var fills = Enumerable.Range(0, CompactMonitor.Channels(item)).Select(channel =>
+            new Ellipse { Width = ReadingDot, Height = ReadingDot, Margin = new Thickness(channel == 0 ? 0 : 3, 0, 0, 0) }).ToArray();
+        foreach (var fill in fills) dots.Children.Add(fill);
+        refresh.Add(() =>
+        {
+            var colors = MonitorThemeColors.For(S);
+            for (int channel = 0; channel < fills.Length; channel++) fills[channel].Fill = UI.Brush(RoleColor(colors, CompactMonitor.Role(item, channel)));
+        });
+        var readingName = new MarkedLine(dots, TextLine(name, 13, TextPrimary), 6) { Margin = new Thickness(0, 0, 6, 0) };
+        Grid.SetColumn(readingName, 1); Grid.SetColumnSpan(readingName, 2); row.Children.Add(readingName);
         // CPU, GPU and the drives choose what they show in a menu at the right of their name.
         if (CompactFigures.Has(item))
         {
@@ -435,19 +444,6 @@ public sealed partial class SettingsWindow
             var menu = FramesPartsMenu(refresh, edit);
             Grid.SetColumn(menu, 2); row.Children.Add(menu);
         }
-        // The reading's colors in the normal state as the scheme gives them, one per channel (the core columns: one per kind of
-        // core). They are set under "各项颜色", so they only show here.
-        var dots = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent,
-            ToolTip = Loc.T("颜色在上方“各项颜色”中设置。", "Set under Reading colors above.") };
-        var fills = Enumerable.Range(0, CompactMonitor.Channels(item)).Select(channel =>
-            new Ellipse { Width = ReadingDot, Height = ReadingDot, Margin = new Thickness(channel == 0 ? 0 : 3, 0, 0, 0) }).ToArray();
-        foreach (var fill in fills) dots.Children.Add(fill);
-        refresh.Add(() =>
-        {
-            var colors = MonitorThemeColors.For(S);
-            for (int channel = 0; channel < fills.Length; channel++) fills[channel].Fill = UI.Brush(RoleColor(colors, CompactMonitor.Role(item, channel)));
-        });
-        Grid.SetColumn(dots, 1); row.Children.Add(dots);
 
         // The figure switch is for the rings and the drives (off, their boxes alone); the core columns (no figure) and the rates (always
         // text) show it off and dimmed.
@@ -727,8 +723,8 @@ public sealed partial class SettingsWindow
     private void MonitorSizeControls()
     {
         var dimensions = new Grid { Margin = new Thickness(0, 8, 0, 0) }; dimensions.ColumnDefinitions.Add(new()); dimensions.ColumnDefinitions.Add(new());
-        var width = Dimension(Loc.T("宽度", "Width"), S.MonitorWidth, 440, 1200, value => Resize(s => s.MonitorWidth = value, DeckPage.Monitor)); width.Margin = new Thickness(0, 0, 20, 0); dimensions.Children.Add(width);
-        var height = Dimension(Loc.T("高度", "Height"), S.MonitorHeight, 140, 400, value => Resize(s => s.MonitorHeight = value, DeckPage.Monitor)); height.Margin = new Thickness(20, 0, 0, 0); Grid.SetColumn(height, 1); dimensions.Children.Add(height);
+        var width = Dimension(Loc.T("宽度", "Width"), S.MonitorWidth, 440, 1200, value => Resize(s => s.MonitorWidth = value, DeckPage.Monitor), out var showWidth); width.Margin = new Thickness(0, 0, 20, 0); dimensions.Children.Add(width);
+        var height = Dimension(Loc.T("高度", "Height"), S.MonitorHeight, 140, 400, value => Resize(s => s.MonitorHeight = value, DeckPage.Monitor), out var showHeight); height.Margin = new Thickness(20, 0, 0, 0); Grid.SetColumn(height, 1); dimensions.Children.Add(height);
         Target.Children.Add(dimensions);
         var sizes = KeepPreview(new UniformGrid { Columns = 3, Width = 292 });
         foreach (var size in Enum.GetValues<PanelSize>())
@@ -736,7 +732,7 @@ public sealed partial class SettingsWindow
             var (w, h) = MonitorSizes.For(size);
             var choice = new RadioButton { Style = (Style)FindResource("SettingsSegment"), Content = PanelSizes.Name(size), GroupName = "MonitorSize", IsChecked = (S.MonitorWidth, S.MonitorHeight) == (w, h) };
             AutomationProperties.SetName(choice, Loc.T("系统监控快捷尺寸 ", "System monitor quick size ") + PanelSizes.Name(size));
-            choice.Checked += (_, _) => { Resize(s => { s.MonitorWidth = w; s.MonitorHeight = h; }, DeckPage.Monitor); ShowPage(2); };
+            choice.Checked += (_, _) => { Resize(s => { s.MonitorWidth = w; s.MonitorHeight = h; }, DeckPage.Monitor); showWidth(S.MonitorWidth); showHeight(S.MonitorHeight); };
             sizes.Children.Add(choice);
         }
         QuickSizeRow(sizes);

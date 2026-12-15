@@ -9,15 +9,15 @@ internal static class NoticeFlashWatchTests
         bool ok;
         try
         {
-            using (var watch = new TaskbarFlashWatch(_ => raised++)) { }
-            using (var again = new TaskbarFlashWatch(_ => raised++)) { again.Dispose(); again.Dispose(); }
+            using (var watch = new TaskbarFlashWatch((_, _) => raised++)) { }
+            using (var again = new TaskbarFlashWatch((_, _) => raised++)) { again.Dispose(); again.Dispose(); }
             ok = true;
         }
         catch (Exception ex) { Console.WriteLine(ex); ok = false; }
         check("taskbar flash: the shell hook window registers and unregisters (twice, and Dispose repeats safely)", ok);
         check("taskbar flash: nothing was raised without a flash", raised == 0);
-        using var first = new TaskbarFlashWatch(_ => { });
-        using var second = new TaskbarFlashWatch(_ => { });
+        using var first = new TaskbarFlashWatch((_, _) => { });
+        using var second = new TaskbarFlashWatch((_, _) => { });
         check("taskbar flash: two listeners can exist at once", true);
     }
 }

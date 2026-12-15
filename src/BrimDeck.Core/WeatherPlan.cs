@@ -21,6 +21,25 @@ public static class WeatherPlan
 
     public static TimeSpan LocateEvery(MemoryMode mode) => TimeSpan.FromHours(mode == MemoryMode.Saver ? 2 : 1);
 
+    // Two locatings this close are the same place. Windows gives a slightly different position each time, and a name looked up
+    // while the network failed differs from the full one; neither is a move, and the reading already shown still holds (#496).
+    public const double SamePlaceKm = 2;
+    public static bool SamePlace(City? first, City? second) =>
+        first is not null && second is not null &&
+        (first == second || Geo.DistanceKm(first.Latitude, first.Longitude, second.Latitude, second.Longitude) <= SamePlaceKm);
+
+    // After a pass that got nothing new from the network (or could not find the place), the next one comes sooner than the
+    // interval: 2 minutes after the first, then 4, 8, ... up to the interval, so a long time offline costs no more requests than
+    // being online. The network coming back starts a pass at once (WeatherLive.Wake).
+    public static TimeSpan Retry(int failures, TimeSpan interval)
+    {
+        double minutes = 2 * Math.Pow(2, Math.Clamp(failures - 1, 0, 10));
+        return TimeSpan.FromMinutes(Math.Min(minutes, interval.TotalMinutes));
+    }
+
+    // How long one pass may take to locate, apart from the reading's own time (WeatherLive).
+    public static readonly TimeSpan LocateLimit = TimeSpan.FromSeconds(30);
+
     // QWeather's requests and how long each answer is kept in the cache (WeatherSources.HeFeng): what the collapsed part and the
     // alerts need, and what only the page needs.
     private static readonly (string Name, TimeSpan Kept, bool Page)[] HeFengRequests =

@@ -49,7 +49,9 @@ public sealed class LogReader
         if (!_caches.TryGetValue(id, out var cache)) _caches[id] = cache = new(StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool changed = !_merged.TryGetValue(id, out var merged) || merged.Cutoff != cutoff || merged.Next <= now;
+        List<TokenEntry>? appended = null;
         int count = 0, errors = 0;
+        var scratch = new AppendedLines.Scratch();
         JsonElement latestQuota = default;
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
         foreach (var folder in roots.SelectMany(dataRoot => folders.Select(name => Path.Combine(dataRoot, name))))
@@ -64,11 +66,38 @@ public sealed class LogReader
                 {
                     if (info.LastWriteTimeUtc < cutoff.UtcDateTime) continue;
                     visited.Add(file);
-                    if (!cache.TryGetValue(file, out var cached) || cutoff < cached.Cutoff || info.Length < cached.Length ||
+                    bool known = cache.TryGetValue(file, out var cached);
+                    if (cached is null || cutoff < cached.Cutoff || info.Length < cached.Length ||
                         info.Length == cached.Length && info.LastWriteTimeUtc != cached.Modified)
+                    {
+                        changed |= known;
                         cache[file] = cached = new CacheItem(cutoff);
+                    }
                     else if (cached.Cutoff < cutoff) { cached.Entries.RemoveAll(entry => entry.Time < cutoff); cached.Cutoff = cutoff; }
-                    if (info.Length != cached.Length || info.LastWriteTimeUtc != cached.Modified) { Parse(file, id, cached, info); changed = true; }
+                    if (info.Length != cached.Length || info.LastWriteTimeUtc != cached.Modified)
+                    {
+                        int start = cached.Entries.Count;
+                        var last = start == 0 ? null : cached.Entries[^1];
+                        Parse(file, id, cached, info, scratch);
+                        // A tool output or quota-only event changes the file, but not its token history.
+                        // A streaming reply can replace the last entry in place.
+                        if (last is not null && !ReferenceEquals(last, cached.Entries[start - 1])) changed = true;
+                        if (!changed && cached.Entries.Count > start)
+                        {
+                            // Codex keys include the timestamp. Strictly newer records cannot replace
+                            // older keys, so merge just the tail. Forks and out-of-order writes take
+                            // the full deduplication path below, as do providers with untimed keys.
+                            if (id != ProviderId.Codex) changed = true;
+                            else for (int i = start; i < cached.Entries.Count; i++)
+                            {
+                                var entry = cached.Entries[i];
+                                if (entry.Total <= 0 || entry.Time < cutoff) continue;
+                                if (entry.Time > now || merged.Entries.Count > 0 && entry.Time <= merged.Entries[^1].Time)
+                                { changed = true; break; }
+                                (appended ??= []).Add(entry);
+                            }
+                        }
+                    }
                     count++; errors += cached.Errors;
                     if (cached.QuotaTime is { } time && (result.QuotaTime is null || time > result.QuotaTime))
                     { result.QuotaTime = time; latestQuota = cached.Quota; }
@@ -91,6 +120,17 @@ public sealed class LogReader
                 }
             _merged[id] = merged = (cutoff, next, entries.Values.OrderBy(x => x.Time).ToList());
         }
+        else if (appended is not null)
+        {
+            // Published lists belong to the previous snapshots. Never extend them in place.
+            var tail = new Dictionary<string, TokenEntry>();
+            foreach (var entry in appended)
+                if (!tail.TryGetValue(entry.Key, out var old) || entry.Total >= old.Total) tail[entry.Key] = entry;
+            var entries = new List<TokenEntry>(merged.Entries.Count + tail.Count);
+            entries.AddRange(merged.Entries);
+            entries.AddRange(tail.Values.OrderBy(entry => entry.Time));
+            _merged[id] = merged = (cutoff, merged.Next, entries);
+        }
         result.Entries = merged.Entries;
         var where = place ?? Loc.T("本机", "This PC");
         result.UsageNote = result.UsageAvailable ? Loc.T($"{where} {cutoff.LocalDateTime:yyyy-MM-dd} 起 · {count} 个记录文件", $"{where} since {cutoff.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(count, "record file", "record files"))
@@ -109,13 +149,16 @@ public sealed class LogReader
 
     // Reads the complete lines after the remembered offset (AppendedLines). Of the lines over the limit, only one that held
     // usage counts as unreadable; others, such as a large tool result or an attached file, are dropped quietly.
-    private void Parse(string file, ProviderId id, CacheItem item, FileInfo info)
+    private void Parse(string file, ProviderId id, CacheItem item, FileInfo info, AppendedLines.Scratch scratch)
     {
         var keys = KeysFor(id);
         using var stream = SharedFile.Open(file);
-        AppendedLines.Read(stream, ref item.Offset, Chunk, _maxLine, keys, line => ParseLine(line, id, item, keys), () => item.Errors++);
+        AppendedLines.Read(stream, ref item.Offset, Chunk, _maxLine, keys, line => ParseLine(line, id, item, keys), () => item.Errors++, scratch);
         item.Length = info.Length; item.Modified = info.LastWriteTimeUtc;
-        if (item.Entries.Capacity > item.Entries.Count + 16) item.Entries.TrimExcess();
+        // Trimming to the exact count doubles and then shrinks a long session's entire
+        // backing array again on its very next append. Leave a small amount of headroom.
+        if (item.Entries.Capacity > item.Entries.Count + 64)
+            item.Entries.Capacity = item.Entries.Count + 32;
     }
 
     // ParseLine reads only lines with one of the provider's own keys so unrelated large lines (e.g. Codex tool outputs mentioning "usage")

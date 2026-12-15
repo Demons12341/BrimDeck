@@ -51,5 +51,13 @@ internal static class DisplayLayoutTests
         watch.Report(4, 0);
         check("DisplayWatch ignores short reports and turns back on when user activity is seen",
             !watch.Report(2, 1) && watch.Off && watch.Seen() && !watch.Off && !watch.Seen());
+        var locked = new DisplayWatch();
+        check("DisplayWatch counts a locked session as unseen with the display on, and an unlock ends it",
+            !locked.Unseen && locked.Lock(true) && locked.Unseen && !locked.Off && !locked.Lock(true)
+            && locked.Lock(false) && !locked.Unseen);
+        locked.Lock(true); locked.Report(4, 0);
+        check("DisplayWatch stays unseen until both the display is on and the session unlocked",
+            locked.Unseen && locked.Seen() && locked.Unseen && locked.Lock(false) && !locked.Unseen
+            && locked.Report(4, 0) && locked.Unseen && locked.Report(4, 1) && !locked.Unseen);
     }
 }

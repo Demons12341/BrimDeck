@@ -15,7 +15,10 @@ public static class NoticeConversations
         Chats.GetOrAdd((appKey, appName, origin), app => NoticeGlyphs.App(app.Key, app.Name, app.Origin) == NoticeGlyph.Chat);
 
     // The key of a notice's conversation: the application and the title for a chat application's notice with a title, else the
-    // notice's own id.
+    // notice's own id. The plain "有新消息" of a taskbar flash (ChatFlash, instance key "flash:…") stands alone too: its title is
+    // the application's name, not a chat's, so two of them may come from different chats. Two WeChats signed in to different
+    // accounts may each have a chat of one name: the WeChat a message was read from is part of the key (WeChatRows.AccountOf).
     public static string Key(Notice notice) =>
-        notice.Title.Length > 0 && IsChat(notice.AppKey, notice.AppName, notice.Origin) ? notice.AppKey + "\u0001" + notice.Title : "\u0001" + notice.Id;
+        notice.Title.Length > 0 && !notice.InstanceKey.StartsWith("flash:", StringComparison.Ordinal) && IsChat(notice.AppKey, notice.AppName, notice.Origin)
+            ? notice.AppKey + "\u0001" + (WeChatRows.AccountOf(notice) is > 0 and var account ? account + "\u0001" : "") + notice.Title : "\u0001" + notice.Id;
 }

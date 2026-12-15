@@ -39,14 +39,14 @@ internal static class Soft
     // small that it reads as coming from nothing.
     public const double Shrunk = .94;
 
-    // Whether anything moves: the setting in BrimDeck and Windows' own "animation effects", and never in high contrast. The one
-    // rule for every animation in the app (motion-review F5, F6): nothing outside it decides for itself.
+    // Whether anything moves: the setting in BrimDeck, and never in high contrast; Windows' "animation effects" does not count
+    // (MotionConditions). The one rule for every animation in the app (motion-review F5, F6): nothing outside it decides for itself.
     // "Enable animations" belongs to a profile, and a panel may show another profile than the one in use (App.SettingsFor): a panel
     // asks with its own settings (For, MainWindow.Animates), what lies in a window asks by that window (At), and Enabled, the
     // profile in use, is for the settings window and what belongs to no panel.
     public static bool Enabled => For((Application.Current as App)?.Settings);
     public static bool For(DeckSettings? settings) =>
-        MotionConditions.Allowed(settings?.Animations != false, SystemParameters.ClientAreaAnimation, SystemParameters.HighContrast);
+        MotionConditions.Allowed(settings?.Animations != false, SystemParameters.HighContrast);
     // For something on screen: its panel's settings when it belongs to a panel, otherwise the profile in use.
     public static bool At(DependencyObject? element) => PanelOf(element) is { } deck ? For(deck.PanelSettings) : Enabled;
     // The panel something belongs to. A menu or pop-up belongs to what it opens from, and a window a panel opened (the model
@@ -69,7 +69,7 @@ internal static class Soft
         return null;
     }
     // Whether text too long for its place scrolls; high contrast does not stop it (MotionConditions.Scrolls).
-    public static bool Scrolls(DeckSettings? settings) => MotionConditions.Scrolls(settings?.Animations != false, SystemParameters.ClientAreaAnimation);
+    public static bool Scrolls(DeckSettings? settings) => MotionConditions.Scrolls(settings?.Animations != false);
 
     public static DoubleAnimation Fade(double from, double to, int milliseconds, IEasingFunction? easing = null) =>
         new(from, to, TimeSpan.FromMilliseconds(milliseconds)) { EasingFunction = easing ?? Out };

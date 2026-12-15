@@ -10,10 +10,14 @@ internal static class Program
         if (Array.IndexOf(args, "--restore-banners") is var restore && restore >= 0)
         {
             var data = restore + 1 < args.Length && System.IO.Path.IsPathFullyQualified(args[restore + 1]) ? args[restore + 1]
-                : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck");
+                : Core.DataHome.Default;
             Environment.ExitCode = Native.NoticeBannerRegistry.RestoreAll(data) ? 0 : 1;
             return;
         }
+        // The uninstaller, deleting user data, removes the data moved out of the default folder (DataStartup) before that folder.
+        if (args is [DataStartup.DeleteSwitch, var home] && System.IO.Path.IsPathFullyQualified(home)) { Environment.ExitCode = Core.DataRemoval.DeleteMoved(home) ? 0 : 1; return; }
+        // A data move started from About › 数据存储 runs while BrimDeck is closed and opens it again when done (DataMover).
+        if (args is [DataMover.Switch]) { Environment.ExitCode = DataMover.Run(); return; }
         // A newer portable version started to replace this folder's files; it does that and exits without opening the app.
         if (Core.PortableUpdate.TryRun(args, out var exitCode)) { Environment.ExitCode = exitCode; return; }
         // The elevated instance a player's install starts writes its libcef.dll and exits without opening the app.
@@ -27,6 +31,8 @@ internal static class Program
         // the shell's rights to take files dragged in while BrimDeck runs as administrator (DropHelper); each runs until BrimDeck ends.
         if (args is [Native.PasteHelper.Switch, var pastePipe, var pasteParent]) { Environment.ExitCode = Native.PasteHelper.Run(pastePipe, pasteParent); return; }
         if (args is [Native.DropHelper.Switch, var dropPipe, var dropParent]) { Environment.ExitCode = Native.DropHelper.Run(dropPipe, dropParent); return; }
+        // The child App starts to find out which GPU will draw and whether it shares memory with the processor (RenderAdapterProbe).
+        if (args is [Native.RenderAdapterProbe.Switch]) { Environment.ExitCode = Native.RenderAdapterProbe.Run(); return; }
         var app = new App();
         app.InitializeComponent();
         app.Run();

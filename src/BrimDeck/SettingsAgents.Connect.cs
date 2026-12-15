@@ -72,8 +72,8 @@ public sealed partial class SettingsWindow
             {
                 var hooks = ConnectCode(() => AgentConnect.HooksJson(program, Name()), parts, Loc.T("Hooks 设置", "Hooks settings"));
                 steps.Children.Add(ConnectStep(2, Loc.T("将以下内容加入该工具的 Hooks 设置文件", "Add this to the tool’s hooks settings file"), hooks,
-                    ConnectHint(Loc.T($"文件中已有 {{\"hooks\"}} 时，将这些事件逐项并入。最后两项的超时须保持 {AgentHarnesses.WaitingTimeoutSeconds} 秒，否则工具会提前结束等待。",
-                        $"Where the file already has {{\"hooks\"}}, merge these events into it. Keep {AgentHarnesses.WaitingTimeoutSeconds} seconds for the last two, so the island has time to wait for you."))));
+                    ConnectHint(Loc.T($"文件中已有 {{\"hooks\"}} 时，将这些事件逐项并入。最后两项的超时须保持 {AgentHarnesses.WaitingTimeoutSeconds} 秒，否则工具会提前结束等待。要显示自己的图标，在每条命令末尾加上 {{--icon}} 和图片文件的完整路径。",
+                        $"Where the file already has {{\"hooks\"}}, merge these events into it. Keep {AgentHarnesses.WaitingTimeoutSeconds} seconds for the last two, so the island has time to wait for you. For an icon of its own, add {{--icon}} and the full path of a picture file to each command."))));
                 steps.Children.Add(ConnectStep(3, Loc.T("在工具中开始一轮对话", "Start a turn in the tool"), ConnectLive(Name, Arrived, parts),
                     ConnectHint(Loc.T("审批和提问能否在岛上回答，取决于工具是否接受 Hooks 返回的结果。", "Whether approvals and questions can be answered on the island depends on the tool taking what the hook returns."))));
             }
@@ -82,8 +82,8 @@ public sealed partial class SettingsWindow
                 var report = ConnectCode(() => AgentConnect.ReportCommand(brim, Name(), Loc.T("会话编号", "SESSION"), state), parts, Loc.T("报告状态的命令", "The report command"), wrap: true);
                 steps.Children.Add(ConnectStep(2, Loc.T("在以下时刻运行对应的命令", "Run the command at each of these moments"), report,
                     ConnectStates(() => state, value => { state = value; refresh(); }, parts),
-                    ConnectHint(Loc.T("{--session} 填写工具自身的会话编号，同一个会话每次填写相同的值。还可以添加 {--project} 项目名、{--title} 当前任务、{--message} 最后一条回复。",
-                        "Give {--session} the tool’s own session id, the same value each time for one session. {--project}, {--title} (the task) and {--message} (the last reply) may be added."))));
+                    ConnectHint(Loc.T("{--session} 填写工具自身的会话编号，同一个会话每次填写相同的值。还可以添加 {--project} 项目名、{--title} 当前任务、{--message} 最后一条回复、{--icon} 图标文件（本机的 PNG、ICO、JPEG 或 BMP 文件的完整路径）。",
+                        "Give {--session} the tool’s own session id, the same value each time for one session. {--project}, {--title} (the task), {--message} (the last reply) and {--icon} (the full path of a local PNG, ICO, JPEG or BMP file) may be added."))));
                 var ask = ConnectCode(() => AgentConnect.AskCommand(brim, Name(), Loc.T("请求运行命令", "Wants to run a command"), "npm test", Loc.T("允许", "Allow"), Loc.T("拒绝", "Deny")),
                     parts, Loc.T("发送通知的命令", "The notice command"), wrap: true);
                 steps.Children.Add(ConnectStep(3, Loc.T("需要在岛上审批时，发送带按钮的通知（可选）", "To approve on the island, send a notice with buttons (optional)"), ask,
@@ -260,12 +260,9 @@ public sealed partial class SettingsWindow
     // The last step's line: waiting for the first session of the name (an amber ring), or connected (a green dot).
     private FrameworkElement ConnectLive(Func<string> name, Func<bool> arrived, List<Action> parts)
     {
-        var dot = new Ellipse { Width = 7, Height = 7, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var mark = new Grid { Width = 7, Height = 18, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-        mark.Children.Add(dot);
-        var words = TextLine("", 12, TextSecondary); words.VerticalAlignment = VerticalAlignment.Center; words.TextWrapping = TextWrapping.Wrap;
-        var line = new DockPanel();
-        DockPanel.SetDock(mark, Dock.Left); line.Children.Add(mark); line.Children.Add(words);
+        var dot = new Ellipse { Width = 7, Height = 7 };
+        var words = TextLine("", 12, TextSecondary); words.TextWrapping = TextWrapping.Wrap;
+        var line = new MarkedLine(dot, words, 8) { MinHeight = 18 };
         AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
         parts.Add(() =>
         {

@@ -48,9 +48,10 @@ internal sealed class TaskbarMirror : IDisposable
     // The lenses' places follow the panel's window and the taskbar; their pictures follow on their own.
     private readonly DispatcherTimer _frame = new() { Interval = TimeSpan.FromMilliseconds(33) };
     // The taskbar is lifted a moment after the flyout takes the foreground, so a foreground change is followed by a few
-    // quick checks; the order watch alone looks only every 400 ms.
-    private readonly DispatcherTimer _follow = new() { Interval = TimeSpan.FromMilliseconds(80) };
-    private int _followTicks;
+    // quick checks. The order watch alone polls once a second.
+    private const int FollowInterval = 80;
+    private readonly DispatcherTimer _follow = new() { Interval = TimeSpan.FromMilliseconds(FollowInterval) };
+    private int _followTicks, _hotkeyTicks;
     private readonly Lens _panelLens;
     private readonly Dictionary<IntPtr, Lens> _popupLenses = [];
     private bool _shown, _unavailable, _trackDirty;
@@ -64,7 +65,14 @@ internal sealed class TaskbarMirror : IDisposable
         _panelLens = new Lens(this);
         _collectPopup = (window, _) => { _popups.Add(window); return true; };
         _frame.Tick += (_, _) => Frame();
-        _follow.Tick += (_, _) => { Check(); if (_shown || --_followTicks <= 0) _follow.Stop(); };
+        _follow.Tick += (_, _) =>
+        {
+            if (!_shown) Check(); // A visible lens already checks every frame.
+            if (_shown) _followTicks = 0;
+            else if (_followTicks > 0) _followTicks--;
+            if (_hotkeyTicks > 0) _hotkeyTicks--;
+            if (_followTicks == 0 && _hotkeyTicks == 0) _follow.Stop();
+        };
     }
 
     // Called after each check of the panel's order.
@@ -79,9 +87,25 @@ internal sealed class TaskbarMirror : IDisposable
     // Called after each layout of the panel: coalesce repeated LayoutUpdated events onto one render-priority update.
     public void Track()
     {
-        if (!_shown || _trackDirty) return;
+        if (_shown) QueueCheck();
+    }
+
+    // Activating the panel by hotkey can uncover it briefly. The foreground hook skips our own process.
+    // Recheck after layout, then look for returning cover through the motion and one tick past its end.
+    public void AfterHotkey(int duration)
+    {
+        if (_unavailable) return;
+        _panelLens.Area = Rect.Empty;
+        QueueCheck();
+        _hotkeyTicks = (duration + FollowInterval - 1) / FollowInterval + 1;
+        _follow.Start();
+    }
+
+    private void QueueCheck()
+    {
+        if (_trackDirty) return;
         _trackDirty = true;
-        _frame.Dispatcher.BeginInvoke(DispatcherPriority.Render, () => { if (_trackDirty && _shown) Check(); else _trackDirty = false; });
+        _frame.Dispatcher.BeginInvoke(DispatcherPriority.Render, () => { if (_trackDirty) Check(); });
     }
 
     // Called when another window takes the foreground.
@@ -182,6 +206,7 @@ internal sealed class TaskbarMirror : IDisposable
         // The window that files dropped on the lens go to; kept while the lens is hidden.
         public IntPtr Drops;
         public Rect Area = Rect.Empty;
+        public int TargetLeft, TargetTop;
     }
     private static readonly Dictionary<IntPtr, Lens> Lenses = [];
 
@@ -206,8 +231,7 @@ internal sealed class TaskbarMirror : IDisposable
         int width = (int)Math.Round(area.Right) - left, height = (int)Math.Round(area.Bottom) - top;
         if (width <= 0 || height <= 0) return false;
         var place = new Rect(left, top, width, height);
-        if (!fresh && place == lens.Area) return true;
-        lens.Area = place;
+        if (!fresh && place == lens.Area && t.Left == lens.TargetLeft && t.Top == lens.TargetTop) return true;
         var properties = new DWM_THUMBNAIL_PROPERTIES
         {
             Flags = 0x1 | 0x2 | 0x4 | 0x8, // DWM_TNP_RECTDESTINATION | RECTSOURCE | OPACITY | VISIBLE
@@ -215,9 +239,12 @@ internal sealed class TaskbarMirror : IDisposable
             Source = new RECT { Left = left - t.Left, Top = top - t.Top, Right = left - t.Left + width, Bottom = top - t.Top + height },
             Opacity = 255, Visible = true,
         };
-        DwmUpdateThumbnailProperties(lens.Thumbnail, ref properties);
+        if (DwmUpdateThumbnailProperties(lens.Thumbnail, ref properties) != 0) return false;
         // SWP_NOACTIVATE | SWP_SHOWWINDOW, and SWP_NOZORDER unless the lens goes on top.
-        SetWindowPos(lens.Window, IntPtr.Zero, left, top, width, height, 0x0010 | 0x0040 | (above && fresh ? 0u : 0x0004));
+        if (!SetWindowPos(lens.Window, IntPtr.Zero, left, top, width, height, 0x0010 | 0x0040 | (above && fresh ? 0u : 0x0004))) return false;
+        lens.Area = place;
+        lens.TargetLeft = t.Left;
+        lens.TargetTop = t.Top;
         return true;
     }
 
@@ -273,6 +300,9 @@ internal sealed class TaskbarMirror : IDisposable
         if (Lenses.TryGetValue(window, out var lens) && lens.Target != IntPtr.Zero)
             switch (message)
             {
+                // An external move, resize or hide invalidates the cached placement. Our own SetWindowPos sends
+                // this synchronously too, so Place commits the new rectangle only after the call succeeds.
+                case 0x0047: lens.Area = Rect.Empty; break; // WM_WINDOWPOSCHANGED
                 // WM_NCHITTEST: where the window shown draws nothing, the mouse goes on to what lies beneath.
                 case 0x0084:
                     var at = new Point(unchecked((short)(long)lParam), unchecked((short)((long)lParam >> 16)));

@@ -167,12 +167,9 @@ internal static class CompactReadingTests
             && plain.MonitorPalette == MonitorPalette.Graphite && !plain.MonitorCustomColors.Changed);
 
         var levels = Read("""{"AppVersion":"0.1.0","CompactWarningColor":"abcdef","CompactCriticalColor":"nope"}""");
-        check("Level colors and smoothing normalize invalid values and round-trip",
-            levels is { CompactWarningColor: "#ABCDEF", CompactCriticalColor: null, CompactSmoothing: CompactSmoothing.Ten }
-            && SettingsMigrations.Read(JsonSerializer.Serialize(levels)).CompactWarningColor == "#ABCDEF"
-            && Read("""{"AppVersion":"0.1.0","CompactSmoothing":7}""").CompactSmoothing == CompactSmoothing.Ten
-            && Read("""{"AppVersion":"0.1.0","CompactSmoothing":30}""").CompactSmoothing == CompactSmoothing.Thirty
-            && Read("""{"AppVersion":"0.1.0","CompactSmoothing":0}""").CompactSmoothing == CompactSmoothing.Off);
+        check("Level colors normalize invalid values and round-trip",
+            levels is { CompactWarningColor: "#ABCDEF", CompactCriticalColor: null }
+            && SettingsMigrations.Read(JsonSerializer.Serialize(levels)).CompactWarningColor == "#ABCDEF");
 
         var again = SettingsMigrations.Read(JsonSerializer.Serialize(read));
         var copy = read.Copy(); copy.MonitorCustomColors.Memory = "#000000";

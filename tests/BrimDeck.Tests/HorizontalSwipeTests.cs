@@ -73,7 +73,7 @@ internal static class HorizontalSwipeTests
             MusicGestures.Drag(settings, GestureDirection.Left) == MusicGestureAction.PreviousTrack
             && MusicGestures.Drag(settings, GestureDirection.Right) == MusicGestureAction.NextTrack
             && MusicGestures.Drag(settings, GestureDirection.Up) == MusicGestureAction.PlayPause
-            && MusicGestures.Drag(settings, GestureDirection.Down) == MusicGestureAction.None
+            && MusicGestures.Drag(settings, GestureDirection.Down) == MusicGestureAction.PlayerVolumeDown
             && MusicGestures.AnyDrag(settings)
             && !MusicGestures.AnyDrag(new DeckSettings { MusicDragLeft = MusicGestureAction.None, MusicDragRight = MusicGestureAction.None,
                 MusicDragUp = MusicGestureAction.None, MusicDragDown = MusicGestureAction.None })

@@ -173,18 +173,48 @@ public sealed partial class SettingsWindow
         var icon = NoticeAppIcon(name, known?.IconRef ?? AppBrandIcons.Fallback(key), 20, center); icon.Margin = new Thickness(0, 0, 12, 0); icon.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(icon);
         bool open = _noticeAppsOpen.Contains(key);
-        void Flip() { if (!_noticeAppsOpen.Remove(key)) _noticeAppsOpen.Add(key); ShowPage(_page); }
+        var stack = new StackPanel(); stack.Children.Add(row);
         var title = TextLine(name, 13, receives ? TextPrimary : TextSecondary); title.TextTrimming = TextTrimming.CharacterEllipsis; title.VerticalAlignment = VerticalAlignment.Center; title.ToolTip = name;
         var heading = new DockPanel { LastChildFill = false };
-        var arrow = ChevronButton((common is null ? Loc.T("提示样式：", "Notice style: ") : Loc.T("展开：", "Open: ")) + name, Flip);
+        var details = new Border();
+        var looks = new Border();
+        stack.Children.Add(details); stack.Children.Add(looks);
+        Button arrow = null!;
+        arrow = ChevronButton((common is null ? Loc.T("提示样式：", "Notice style: ") : Loc.T("展开：", "Open: ")) + name, Flip);
         PointArrow(arrow, open); arrow.Margin = new Thickness(2, 0, 0, 0);
+        void RefreshLooks()
+        {
+            if (!open) return;
+            using (OwnFonts()) looks.Child = OwnLooks(key, name, known?.IconRef ?? AppBrandIcons.Fallback(key));
+        }
+        void ShowDetails()
+        {
+            details.Visibility = looks.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            if (open && common is not null && details.Child is null)
+                using (OwnFonts()) details.Child = CommonDetails(center, common, S.NoticeRule(key), ModeChanged);
+            RefreshLooks();
+        }
+        void ModeChanged()
+        {
+            details.Child = null;
+            ShowDetails();
+            foreach (var line in _noticeStatusLines.ToList()) line();
+        }
+        void Flip()
+        {
+            open = !open;
+            if (open) _noticeAppsOpen.Add(key); else _noticeAppsOpen.Remove(key);
+            PointArrow(arrow, open);
+            ShowDetails();
+            foreach (var line in _noticeStatusLines.ToList()) line();
+        }
         title.MaxWidth = 200;
         heading.Children.Add(title); heading.Children.Add(arrow);
         var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 7, 12, 7) };
         labels.Children.Add(heading);
-        labels.Children.Add(common is null ? StatusLine(() => AppNote(center, key, rule)) : CommonStatus(center, common, open ? null : Flip));
+        labels.Children.Add(common is null ? StatusLine(() => AppNote(center, key, S.NoticeRule(key))) : CommonStatus(center, common, Flip));
         Grid.SetColumn(labels, 1); row.Children.Add(labels);
-        var island = IslandSwitch(key, name, rule);
+        var island = IslandSwitch(key, name, rule, RefreshLooks);
         island.IsEnabled = receives;
         Grid.SetColumn(island, 2); row.Children.Add(island);
         var receive = NoticeToggle(name + " · " + Loc.T("接收", "Receive"), receives, value =>
@@ -192,7 +222,7 @@ public sealed partial class SettingsWindow
             EditRule(key, name, r => r.Enabled = value); island.IsEnabled = value;
             title.SetResourceReference(TextBlock.ForegroundProperty, value ? "SettingsTextPrimary" : "SettingsTextSecondary");
             foreach (var line in _noticeStatusLines.ToList()) line();
-            if (_noticeAppsOpen.Contains(key)) ShowPage(_page);
+            RefreshLooks();
         });
         CenterInColumn(receive);
         Grid.SetColumn(receive, 3); row.Children.Add(receive);
@@ -205,10 +235,7 @@ public sealed partial class SettingsWindow
             var cross = RemoveButton(name, () => { Change(s => s.NoticeApps.RemoveAll(r => r.Key == key)); _noticeAppsOpen.Remove(key); ShowPage(_page); });
             Grid.SetColumn(cross, 5); row.Children.Add(cross);
         }
-        if (!open) return row;
-        var stack = new StackPanel(); stack.Children.Add(row);
-        if (common is not null && CommonDetails(center, common, rule) is { } details) stack.Children.Add(details);
-        stack.Children.Add(OwnLooks(key, name, known?.IconRef ?? AppBrandIcons.Fallback(key)));
+        ShowDetails();
         return stack;
     }
 
@@ -267,8 +294,9 @@ public sealed partial class SettingsWindow
     }
 
     // How a common app goes, under its name. show opens the row (null while it is open).
-    private FrameworkElement CommonStatus(NoticeCenter center, CommonApp app, Action? show) => DotLine(() =>
+    private FrameworkElement CommonStatus(NoticeCenter center, CommonApp app, Action open) => DotLine(() =>
     {
+        Action? show = _noticeAppsOpen.Contains(app.Key) ? null : open;
         if (!S.NoticeReceives(app.Key)) return (NoteDot.None, Loc.T("已关闭接收，不在岛上提示", "Receiving is off; nothing shows on the island"), null, null);
         if (app.Key == WeChatRows.AppKey)
         {
@@ -291,20 +319,20 @@ public sealed partial class SettingsWindow
     private static void OpenWindowsNotifications() => UI.OpenUrl("ms-settings:notifications");
 
     // A common app opened: what keeps its notifications from BrimDeck (off in Windows) and, until its first notice arrives, the
-    // steps that turn them on in the app; for WeChat, its two ways. Null when there is nothing to say.
-    private FrameworkElement? CommonDetails(NoticeCenter center, CommonApp app, NoticeAppRule? rule)
+    // steps that turn them on in the app; for WeChat, its two ways. Keep the block so it can follow Windows while the row is closed.
+    private FrameworkElement CommonDetails(NoticeCenter center, CommonApp app, NoticeAppRule? rule, Action changed)
     {
         var panel = new StackPanel { Margin = new Thickness(32, 0, 0, 0) };
-        if (app.Key == WeChatRows.AppKey) panel.Children.Add(WeChatModes(center, rule, app.Name));
-        else if (app.Key == DingTalkPopups.AppKey) panel.Children.Add(DingTalkModes(center, rule, app.Name));
-        else if (app.Key == FeishuBanners.AppKey) panel.Children.Add(FeishuModes(center, rule, app.Name));
+        if (app.Key == WeChatRows.AppKey) panel.Children.Add(WeChatModes(center, rule, app.Name, changed));
+        else if (app.Key == DingTalkPopups.AppKey) panel.Children.Add(DingTalkModes(center, rule, app.Name, changed));
+        else if (app.Key == FeishuBanners.AppKey) panel.Children.Add(FeishuModes(center, rule, app.Name, changed));
         else
         {
             string appId = app.Key["windows:".Length..];
             panel.Children.Add(WindowsOffBlock(appId, app.Name));
             if (center.Hub.KnownApps.All(known => known.Key != app.Key) && CommonSteps(app.Key) is { } steps) panel.Children.Add(Steps(steps.Heading, steps.Steps));
         }
-        return panel.Children.OfType<FrameworkElement>().Any(child => child.Visibility == Visibility.Visible) ? panel : null;
+        return panel;
     }
 
     // While the application's notifications are off in Windows: that, and the way to Windows Settings to turn them on.

@@ -130,6 +130,7 @@ static class AgendaTests
         var somedayDone = Add("今天做完的长期", null); book.SetDone(somedayDone.Id, true, T("2026-11-22 09:00"));
         var somedayOld = Add("前天做完的长期", null); book.SetDone(somedayOld.Id, true, T("2026-11-20 09:00"));
         var earlierTicked = Add("前天的，今天勾掉", "2026-11-20"); book.SetDone(earlierTicked.Id, true, T("2026-11-22 10:00"));
+        var somedayAhead = Add("在后天的页面勾掉的长期", null); book.SetDone(somedayAhead.Id, true, T("2026-11-22 11:30"), D("2026-11-24"));
 
         var today = book.TodosOf(Today, Today);
         check("Agenda to-dos: scopes daily/past/future lists, shows long-term ticked only on done day, and classifies overdue",
@@ -137,6 +138,8 @@ static class AgendaTests
             && today.LongTerm.SequenceEqual([someday, book.FindTodo(somedayDone.Id)!])
             && book.TodosOf(D("2026-11-20"), Today).LongTerm.Contains(book.FindTodo(somedayOld.Id)!)
             && !book.TodosOf(D("2026-11-21"), Today).LongTerm.Any(t => t.Id == somedayOld.Id)
+            && book.FindTodo(somedayAhead.Id)!.DoneAt == T("2026-11-24 11:30") && !today.LongTerm.Any(t => t.Id == somedayAhead.Id)
+            && book.TodosOf(D("2026-11-24"), Today).LongTerm.Any(t => t.Id == somedayAhead.Id)
             && book.TodosOf(D("2026-11-20"), Today).Main.SequenceEqual([leftEarlier, book.FindTodo(earlierTicked.Id)!])
             && book.TodosOf(D("2026-11-30"), Today).Main.SequenceEqual([later])
             && AgendaQuery.Overdue(leftEarlier, Today) && !AgendaQuery.Overdue(book.FindTodo(earlierTicked.Id)!, Today) && !AgendaQuery.Overdue(mine, Today) && !AgendaQuery.Overdue(someday, Today));

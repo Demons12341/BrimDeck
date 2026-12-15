@@ -20,6 +20,11 @@ public sealed class BrowserLabel : TextBlock
     private SettledLayout? _layout;
     private PixelGrid _grid;
     private Color? _ground;
+    private TextGlow.Map? _glow;
+    // The DirectWrite bitmap includes transparent padding. Keep the original
+    // drawing bounds for sibling checks, including any inline decorations.
+    private Rect _textBounds;
+    internal Rect? TextBounds => _painted && !_dirty && VisualTreeHelper.GetChildrenCount(this) == 0 ? _textBounds : null;
 
     private ScrollContentPresenter? _viewport;
     private ScrollViewer? _scroller;
@@ -32,12 +37,16 @@ public sealed class BrowserLabel : TextBlock
 
         internal ScrolledLabels(ScrollViewer scroll)
         {
+            bool masked = scroll.OpacityMask != null;
             scroll.ScrollChanged += (sender, e) =>
             {
-                if (e.OriginalSource != sender || e.HorizontalChange == 0 && e.VerticalChange == 0 &&
+                if (e.OriginalSource != sender) return;
+                bool checkEdges = masked || scroll.OpacityMask != null;
+                masked = scroll.OpacityMask != null;
+                if (!checkEdges && e.HorizontalChange == 0 && e.VerticalChange == 0 &&
                     e.ViewportWidthChange <= 0 && e.ViewportHeightChange <= 0) return;
                 foreach (var label in Labels)
-                    if (label._dirty && !label._subscribed && label.IsVisible) label.Refresh();
+                    if ((label._dirty || checkEdges) && !label._subscribed && label.IsVisible) label.Refresh(scrolling: true);
             };
         }
     }
@@ -71,7 +80,7 @@ public sealed class BrowserLabel : TextBlock
         private readonly UIElement _listener = new();
         private readonly DispatcherTimer _timer = new(DispatcherPriority.Background);
         private long _changed;
-        private bool _refreshing;
+        private int _refreshing;
         internal readonly HashSet<BrowserLabel> Labels = [];
         private HashSet<BrowserLabel> _pending = [], _painting = [];
         private readonly Dictionary<Visual, Rect> _bounds = [];
@@ -101,11 +110,20 @@ public sealed class BrowserLabel : TextBlock
             };
             _timer.Tick += (_, _) =>
             {
-                if (_refreshing || Environment.TickCount64 - _changed < 100) return;
+                if (_refreshing != 0 || Environment.TickCount64 - _changed < 100) return;
                 _timer.Stop();
-                _refreshing = true;
+                _refreshing++;
                 RefreshSettled(Labels.ToArray(), 0);
             };
+        }
+
+        internal void AfterFade(Visual root)
+        {
+            var pending = Labels.Where(label => label._painted && label._ground == null && label.IsVisible &&
+                root.IsAncestorOf(label)).ToArray();
+            if (pending.Length == 0) return;
+            _refreshing++;
+            RefreshSettled(pending, 0);
         }
 
         // A settings window and the panels on several monitors share this dispatcher.
@@ -125,7 +143,7 @@ public sealed class BrowserLabel : TextBlock
                         return;
                     }
                 }
-                _refreshing = false;
+                _refreshing--;
             }
             finally { _bounds.Clear(); }
         }
@@ -287,23 +305,44 @@ public sealed class BrowserLabel : TextBlock
     private static bool HasBitmap(Drawing drawing) => drawing is ImageDrawing ||
         drawing is DrawingGroup group && group.Children.Any(HasBitmap);
 
-    private void Refresh(Dictionary<Visual, Rect>? siblingBounds = null)
+    // Batch a whole page's arrival like a settled layout, so a long list
+    // does not hold up the next interaction on the last frame of a fade.
+    internal static void RefreshAfterFade(Visual root)
+    {
+        if (Layouts.TryGetValue(root.Dispatcher, out var layout)) layout.AfterFade(root);
+    }
+
+    // A small control changed only its backdrop. Recheck its own labels without
+    // waiting for the dispatcher's settled-layout pass or repainting other rows.
+    internal static void RefreshBackground(Visual root)
+    {
+        if (root is UIElement { IsVisible: false }) return;
+        if (root is BrowserLabel label)
+        {
+            if (label.IsLoaded && label._painted) label.Refresh();
+            return;
+        }
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            if (VisualTreeHelper.GetChild(root, i) is Visual child) RefreshBackground(child);
+    }
+
+    private void Refresh(Dictionary<Visual, Rect>? siblingBounds = null, bool scrolling = false)
     {
         if (RenderSize.Width <= 0 || RenderSize.Height <= 0) return;
         // WPF also arranges off-viewport rows in non-virtualized lists. Convert their
         // glyphs when scrolling exposes them, or when their viewport grows to include them.
         if (!_checkedViewport) TrackViewport(listen: false);
         if (_viewport is { } viewport && OutsideViewport(viewport)) return;
+        if (scrolling && !_dirty && _scroller != null && TextSurface.Masked(this, _scroller) == (_ground == null)) return;
         if (_clipHost is { Clip: RectangleGeometry clip } host && OutsideClip(host, clip.Rect)) return;
         var grid = PixelGrid.Of(this, VisualTreeHelper.GetDpi(this).PixelsPerDip, _grid);
-        // A scroll viewer can fade its entire list at the bottom. None of its
-        // labels has a stable opaque backdrop while that mask is in place.
-        var ground = _scroller?.OpacityMask != null ? null : TextSurface.Behind(this, siblingBounds);
-        if (!_dirty && _grid == grid && _ground == ground) return;
+        var ground = TextSurface.ForLabel(this, siblingBounds, out var glow);
+        bool same = _grid == grid && _ground == ground && _glow == glow;
+        if (!_dirty && same) return;
         var native = VisualTreeHelper.GetDrawing(this);
         if (native == null || !HasGlyphs(native))
         {
-            if (_painted && native != null && HasBitmap(native) && _grid == grid && _ground == ground)
+            if (_painted && native != null && HasBitmap(native) && same)
             { _dirty = false; return; }
             // WPF already retains the text layout. Recreate its glyph drawing only
             // when repainting a bitmap at another phase or against a new background.
@@ -315,11 +354,13 @@ public sealed class BrowserLabel : TextBlock
         _painted = true;
         _grid = grid;
         _ground = ground;
+        _glow = glow;
+        _textBounds = native.Bounds;
 #if MEM_BENCH
         long benchT0 = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
         using (var dc = OpenDrawing(this))
-            GlyphPaint.Copy(dc, native, grid, new Point(), ground, false);
+            GlyphPaint.Copy(dc, native, grid, new Point(), ground, false, glow: glow);
 #if MEM_BENCH
         MemBench.RecordLabel(System.Diagnostics.Stopwatch.GetElapsedTime(benchT0).TotalMilliseconds);
 #endif

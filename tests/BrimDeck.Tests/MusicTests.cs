@@ -170,6 +170,57 @@ internal static class MusicTests
             return (await servedService.FindAsync(track, true, default), served.Requested);
         }
         const string LrclibReply = "{\"trackName\":\"测试曲目\",\"artistName\":\"测试歌手\",\"duration\":200,\"syncedLyrics\":\"[00:01]歌词\"}";
+        using var cloudyHandler = new ReplyHandler(uri =>
+        {
+            if (uri.Host == "music.163.com" && uri.AbsolutePath == "/api/song/lyric" && uri.Query.StartsWith("?id=2692035029&", StringComparison.Ordinal))
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"lrc":{"lyric":"[00:01]指定版本"}}""") };
+            return uri.Host == "lrclib.net" ? new(HttpStatusCode.OK) { Content = new StringContent(LrclibReply) } : new(HttpStatusCode.NotFound);
+        });
+        using var cloudyHttp = new HttpClient(cloudyHandler);
+        using var cloudyService = new LyricsService(cloudyHttp);
+        var cloudy = track with { Source = "Cloudy", SongId = "cloudy:2692035029" };
+        var otherRecording = cloudy with { SongId = "cloudy:42" };
+        check("The music page refreshes its bound controls when only Cloudy's recording ID changes",
+            cloudy.SongKey == otherRecording.SongKey && cloudy.SongCacheKey != otherRecording.SongCacheKey &&
+            cloudy.SongCacheKey == (cloudy with { ReportedPosition = TimeSpan.FromSeconds(45) }).SongCacheKey);
+        await cloudyService.FindAsync(cloudy, false, default);
+        check("Cloudy sends no lyric requests when lyrics are disabled", cloudyHandler.Requested.Count == 0);
+        var exact = await cloudyService.FindAsync(cloudy, true, default);
+        check("Cloudy's NetEase ID selects the exact recording over a matching title", exact.At(1.5).Current == "指定版本"
+            && !cloudyHandler.Requested.Any(uri => uri.Host == "music.163.com" && uri.AbsolutePath.Contains("search")));
+        var incomplete = await cloudyService.FindAsync(cloudy with { Artist = "", End = TimeSpan.Zero }, true, default);
+        check("Cloudy's NetEase ID works before artist and duration arrive", incomplete.At(1.5).Current == "指定版本");
+        var fallback = await cloudyService.FindAsync(otherRecording, true, default);
+        check("A different Cloudy ID with the same title falls back when NetEase has no lyrics", fallback.At(1.5).Current == "歌词"
+            && cloudyHandler.Requested.Any(uri => uri.Query.StartsWith("?id=42&", StringComparison.Ordinal)));
+        int exactRequests = cloudyHandler.Requested.Count(uri => uri.AbsolutePath == "/api/song/lyric");
+        foreach (string songId in new[] { "cloudy:-42", "cloudy:0", "" })
+        {
+            var searched = await cloudyService.FindAsync(cloudy with { SongId = songId }, true, default);
+            check($"Cloudy uses metadata for '{songId}' without an exact lyric request", searched.At(1.5).Current == "歌词"
+                && cloudyHandler.Requested.Count(uri => uri.AbsolutePath == "/api/song/lyric") == exactRequests);
+        }
+
+        using var neteaseOnly = new ReplyHandler(uri =>
+        {
+            if (uri.Host != "music.163.com") return new(HttpStatusCode.NotFound);
+            string json = uri.AbsolutePath == "/api/search/get/web"
+                ? """{"result":{"songs":[{"id":42,"name":"测试曲目","artists":[{"name":"测试歌手"}],"duration":200000},{"id":43,"name":"测试曲目","artists":[{"name":"测试歌手"}],"duration":200000}]}}"""
+                : uri.Query.StartsWith("?id=43&", StringComparison.Ordinal) ? """{"lrc":{"lyric":"[00:01]另一个匹配版本"}}"""
+                : uri.Query.StartsWith("?id=44&", StringComparison.Ordinal) ? """{"pureMusic":true}""" : "{}";
+            return new(HttpStatusCode.OK) { Content = new StringContent(json) };
+        });
+        using var neteaseHttp = new HttpClient(neteaseOnly);
+        using var neteaseService = new LyricsService(neteaseHttp);
+        var fromSearch = await neteaseService.FindAsync(otherRecording, true, default);
+        check("After an exact Cloudy miss, NetEase alone can supply a matching recording without retrying the original ID",
+            fromSearch.At(1.5).Current == "另一个匹配版本" && neteaseOnly.Requested.Where(uri => uri.Host == "music.163.com")
+                .Select(uri => uri.AbsolutePath.Contains("search") ? "search" : uri.Query.Split('&')[0]).SequenceEqual(["?id=42", "search", "?id=43"]));
+        var instrumental = await neteaseService.FindAsync(cloudy with { SongId = "cloudy:44" }, true, default);
+        var unsearchable = await neteaseService.FindAsync(otherRecording with { Artist = "", End = TimeSpan.Zero }, true, default);
+        check("An exact instrumental or insufficient search metadata both suppress the NetEase fallback",
+            instrumental.Instrumental && unsearchable.Lines.Count == 0 && neteaseOnly.Requested.Count(uri => uri.AbsolutePath == "/api/search/get/web") == 1);
+
         HttpResponseMessage Moved(string location) { var moved = new HttpResponseMessage(HttpStatusCode.Found); moved.Headers.Location = new Uri(location, UriKind.RelativeOrAbsolute); return moved; }
         var sameHost = await Served(uri => uri.AbsolutePath == "/moved" ? new(HttpStatusCode.OK) { Content = new StringContent(LrclibReply) } : Moved("/moved"));
         var elsewhere = await Served(uri => uri.Host == "lrclib.net" ? Moved("https://lyrics.example/get") : new(HttpStatusCode.OK) { Content = new StringContent(LrclibReply) });
@@ -202,19 +253,19 @@ internal static class MusicTests
         var stale = track with { ReportedPosition = TimeSpan.FromSeconds(61), PositionAt = now.AddSeconds(1) };
         var oldTarget = track with { ReportedPosition = TimeSpan.FromSeconds(90) };
         var confirmed = track with { ReportedPosition = TimeSpan.FromSeconds(90.2), PositionAt = now.AddSeconds(1.2) };
-        bool forwardOk = preview.Position(track, now.AddSeconds(1)).TotalSeconds == 90
-            && preview.Position(stale, now.AddSeconds(1)).TotalSeconds == 90 && preview.Pending is not null
-            && preview.Position(oldTarget, now.AddSeconds(1)).TotalSeconds == 90 && preview.Pending is not null
+        bool forwardOk = preview.Position(track, now.AddSeconds(1)).TotalSeconds == 91
+            && preview.Position(stale, now.AddSeconds(1)).TotalSeconds == 91 && preview.Pending is not null
+            && preview.Position(oldTarget, now.AddSeconds(1)).TotalSeconds == 91 && preview.Pending is not null
             && Math.Abs(preview.Position(confirmed, now.AddSeconds(1.8)).TotalSeconds - 90.8) < .001 && preview.Pending is null;
         preview.Begin(track, .1, now);
-        check("Seek preview holds forward/backward targets against stale samples and confirms on fresh progress",
-            forwardOk && preview.Position(stale, now.AddSeconds(1)).TotalSeconds == 20);
+        check("Seek preview holds forward/backward targets against stale samples, plays on from them, and confirms on fresh progress",
+            forwardOk && preview.Position(stale, now.AddSeconds(1)).TotalSeconds == 21);
 
         var first = preview.Begin(track, .65, now);
         var second = preview.Begin(track, .2, now.AddMilliseconds(100));
         bool earlierBlocked = !preview.Cancel(first) && ReferenceEquals(preview.Pending, second);
         preview.Observe(track with { ReportedPosition = TimeSpan.FromSeconds(130), PositionAt = now.AddMilliseconds(200) }, now.AddMilliseconds(200));
-        bool earlierConfirmBlocked = preview.Pending == second && preview.Position(stale, now.AddSeconds(1)).TotalSeconds == 40;
+        bool earlierConfirmBlocked = preview.Pending == second && Math.Abs(preview.Position(stale, now.AddSeconds(1)).TotalSeconds - 40.9) < .001;
         check("Overlapping seeks isolate earlier failure/confirmation and restore progress when latest cancels",
             earlierBlocked && earlierConfirmBlocked && preview.Cancel(second) && preview.Position(track, now).TotalSeconds == 61);
 
@@ -239,8 +290,8 @@ internal static class MusicTests
 
         var near = track with { ReportedPosition = TimeSpan.FromSeconds(89), PositionAt = now.AddMilliseconds(-100) };
         preview.Begin(near, .45, now);
-        check("Clock extrapolation reaching the target cannot confirm a seek",
-            preview.Position(near, now.AddSeconds(2)).TotalSeconds == 90 && preview.Pending is not null);
+        check("Clock extrapolation reaching the target cannot confirm a seek, though the target plays on meanwhile",
+            preview.Position(near, now.AddSeconds(2)).TotalSeconds == 92 && preview.Pending is not null);
 
         var bounded = track with { Start = TimeSpan.FromSeconds(10), End = TimeSpan.FromSeconds(210), MaxSeek = TimeSpan.FromSeconds(150) };
         preview.Begin(bounded, 1, now);
@@ -250,9 +301,12 @@ internal static class MusicTests
     private static void MarqueeAndTitle(Action<string, bool> check)
     {
         var title = new MarqueeCycle(48, 24, 6, .05);
-        double finished = MarqueeCycle.Laps * title.Period;
+        int laps = MemoryPlan.Balanced.ScrollLaps;
+        double finished = laps * title.Period;
         check("MarqueeCycle stops at its starting position after the final lap",
-            !title.Done(finished - .01) && title.Done(finished) && title.Shift(title.Played(finished)) == 0);
+            !title.Done(finished - .01, laps) && title.Done(finished, laps) && title.Shift(title.Played(finished, laps)) == 0);
+        check("MarqueeCycle counts the laps it is given: one lap ends after one period",
+            !title.Done(title.Period - .01, 1) && title.Done(title.Period, 1) && !title.Done(title.Period, 3) && title.Played(title.Period, 1) == 0);
 
         const double room = 258, scale = 1.5;
         check("MusicTitleFit scrolls only on visible overflow and ignores NaN measurements",

@@ -8,6 +8,8 @@ namespace BrimDeck.Core;
 public sealed record LocalEndpoint(int Port, string Scheme, string Token);
 public interface IDesktopSources
 {
+    // Only a running application's data directory. This is never a hook installation target.
+    string? UserDataDirectory(string application) => null;
     ClaudeDesktopState ReadClaudeDesktop(DataLocations locations) => new(false, []);
     GrokBotSignIn ReadGrokBotDesktop(DataLocations locations) => new(false, "");
     string? ReadCursorToken(string database);
@@ -23,6 +25,8 @@ public interface IDesktopSources
     bool AntigravityUnreadable => false;
     // Runs a read-only query against a local SQLite database; null means the database could not be opened or queried.
     IReadOnlyList<string?[]>? QueryDatabase(string database, string sql) => null;
+    // Visit one binary column while each SQLite row is valid. Discard partial results on failure.
+    bool ReadBlobs(string database, string sql, Action<ReadOnlySpan<byte>> visit) => false;
     // Decrypts the base64 of a Windows DPAPI blob of the current user (CodeAgent's sign-in); null when it cannot.
     string? UnprotectUserData(string base64) => null;
     // Runs CodeAgent CLI's `auth status` to renew an expired CodeAgent sign-in kept in home (CodeAgentUsage); true when the file
@@ -126,6 +130,9 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     private readonly CursorPrices _cursorPrices = new(cursorPriceCache);
     private readonly SemaphoreSlim _gate = new(1);
     private ClaudeQuotaSnapshot? _grokBotRetained;
+    private string? _grokBotProfile;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<ProviderId, string> _quotaProfiles = new();
+
     // The last Claude quota read online for each organization the account reads (by organization id, "" when the sign-in does
     // not name one); until this run reads its own, the previous run's (ClaudeQuotaCache), which is read on the first refresh
     // that needs it, off the UI thread, rather than while BrimDeck starts.
@@ -387,7 +394,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
                 now, start.LocalDateTime) : new ProviderSnapshot(id) { UsageStart = start.LocalDateTime.Date };
         var claudeAccount = id == ProviderId.Claude ? ReadClaudeProfile(snapshot) : ("", "");
         var wslRead = _includeWsl && id is ProviderId.Claude or ProviderId.Codex ? StartWsl(snapshot, now, start.LocalDateTime) : null;
-        if (id == ProviderId.ZCode) ZCodeUsage.Read(snapshot, desktop, _locations.ZCodeHome, start, now, _sqliteCache);
+        if (id == ProviderId.ZCode) ZCodeUsage.Read(snapshot, desktop, _locations.ZCodeHome, start, now, _sqliteCache, _locations.ZCodeSessionDatabase);
         if (id == ProviderId.Antigravity) _antigravity.Read(snapshot, desktop, _locations.AntigravityConversations, start, now);
         if (id == ProviderId.Dsh) _dsh.Read(snapshot, _locations.DshHome, start, now);
         if (id == ProviderId.Kimi) _kimi.Read(snapshot, _locations.KimiHome, start, now);
@@ -397,10 +404,22 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         if (id is ProviderId.Qoder or ProviderId.QoderCn)
             QoderUsage.ReadTokens(snapshot, desktop, _locations.Roaming, id == ProviderId.QoderCn ? _locations.QoderCnHome : _locations.QoderHome, QoderUsage.For(id), start, now,
                 (QoderSwitch ?? QoderUsage.UserSwitch)(QoderUsage.For(id)), _sqliteCache);
+        string? qwenFolder = null;
         if (id is ProviderId.QwenWorkCn or ProviderId.QwenWork)
-            QwenWorkUsage.ReadTokens(snapshot, desktop, id == ProviderId.QwenWork ? _locations.QwenWorkHome : _locations.QwenWorkCnHome, _locations.Roaming, QwenWorkUsage.For(id), start, now, _sqliteCache);
+        {
+            var edition = QwenWorkUsage.For(id);
+            qwenFolder = desktop.UserDataDirectory(edition.Folder) ?? QwenWorkUsage.DataFolder(_locations.Roaming, edition);
+            UseQuotaProfile(id, qwenFolder);
+            QwenWorkUsage.ReadTokens(snapshot, desktop, id == ProviderId.QwenWork ? _locations.QwenWorkHome : _locations.QwenWorkCnHome, qwenFolder, edition, start, now, _sqliteCache);
+        }
+        IReadOnlyList<string>? traeFolders = null;
         if (id is ProviderId.Trae or ProviderId.TraeCn)
-            TraeUsage.ReadTokens(snapshot, desktop, _locations.Roaming, TraeUsage.For(id), start, now);
+        {
+            var edition = TraeUsage.For(id);
+            traeFolders = TraeUsage.DataFolders(_locations, desktop, edition);
+            UseQuotaProfile(id, string.Join('\0', traeFolders));
+            TraeUsage.ReadTokens(snapshot, desktop, traeFolders, edition, start, now);
+        }
         // Whether reading the quota failed, and whether trying again later can mend it (unlike a refused sign-in).
         bool failed = false, retrying = true;
         try
@@ -487,10 +506,10 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
                     await ReadQianwenAsync(snapshot, QianwenUsage.For(id), now, ct);
                     break;
                 case ProviderId.QwenWorkCn or ProviderId.QwenWork:
-                    await ReadQwenWorkAsync(snapshot, QwenWorkUsage.For(id), now, ct);
+                    await ReadQwenWorkAsync(snapshot, QwenWorkUsage.For(id), qwenFolder!, now, ct);
                     break;
                 case ProviderId.Trae or ProviderId.TraeCn:
-                    await ReadTraeAsync(snapshot, TraeUsage.For(id), now, ct);
+                    await ReadTraeAsync(snapshot, TraeUsage.For(id), traeFolders!, now, ct);
                     break;
                 case ProviderId.Doubao or ProviderId.Dola:
                     await ReadDoubaoQuotaAsync(snapshot, DoubaoQuotaUsage.For(id), now, ct);
@@ -868,7 +887,10 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     private async Task ReadGrokBotAsync(ProviderSnapshot snapshot, DateTimeOffset now, CancellationToken ct)
     {
         GrokBotSignIn signIn;
-        try { signIn = desktop.ReadGrokBotDesktop(_locations); }
+        var folder = GrokBotFolder();
+        if (!string.Equals(folder, _grokBotProfile, StringComparison.OrdinalIgnoreCase)) _grokBotRetained = null;
+        _grokBotProfile = folder;
+        try { signIn = desktop.ReadGrokBotDesktop(_locations with { GrokBotDirectory = folder }); }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or FormatException or
             ArgumentException or System.Security.Cryptography.CryptographicException)
         { signIn = new(true, "", true); }
@@ -901,24 +923,26 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             snapshot.Status = Loc.T("请先登录 Grok Bot 桌面版，然后刷新配额", "Sign in to the Grok Bot desktop app, then refresh the quota.");
             return;
         }
-        if (GrokBotFreshest(now) is { } kept) { RetainGrokBot(snapshot, kept, failure, now); return; }
+        if (GrokBotFreshest(now, folder) is { } kept) { RetainGrokBot(snapshot, kept, failure, now); return; }
         if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
         snapshot.StatusLabel = Loc.T("读取失败", "Read failed");
         snapshot.Status = Loc.T("已发现 Grok Bot 桌面版，暂时无法读取登录信息", "The Grok Bot desktop app was found, but its sign-in cannot be read right now.");
     }
 
     // The desktop app's cached reading, ignored when it claims a time well in the future.
-    private GrokBotReading? ReadGrokBotCache(DateTimeOffset now)
-        => GrokBotUsage.ReadCache(GrokBotUsage.Folder(_locations.Roaming)) is { } reading && reading.ReadAt <= now.AddMinutes(5) ? reading : null;
+    private string GrokBotFolder() => desktop.UserDataDirectory("Grok Bot") ?? _locations.GrokBotDirectory ?? GrokBotUsage.Folder(_locations.Roaming);
+
+    private static GrokBotReading? ReadGrokBotCache(DateTimeOffset now, string folder)
+        => GrokBotUsage.ReadCache(folder) is { } reading && reading.ReadAt <= now.AddMinutes(5) ? reading : null;
     private static string PooledNote => Loc.T("；账户使用企业共享额度，没有单独的使用比例", "; the account uses a pooled enterprise allowance, which has no share of its own");
     private static string GrokBotCacheSource => Loc.T("Grok Bot 桌面版 · 本地缓存", "Grok Bot desktop app · local cache");
     private static string GrokBotCachePlanSource => Loc.T("Grok Bot 桌面版本地缓存", "Grok Bot desktop app local cache");
 
     // A cached reading newer than the last interface reading replaces it; the cache carries its own reset time.
-    private ClaudeQuotaSnapshot? GrokBotFreshest(DateTimeOffset now)
+    private ClaudeQuotaSnapshot? GrokBotFreshest(DateTimeOffset now, string folder)
     {
         var kept = _grokBotRetained;
-        if (ReadGrokBotCache(now) is { ReadAt: { } time } cached && (kept is null || time > kept.Time))
+        if (ReadGrokBotCache(now, folder) is { ReadAt: { } time } cached && (kept is null || time > kept.Time))
             _grokBotRetained = kept = new(time, cached.Plan, cached.Plan.Length > 0 ? GrokBotCachePlanSource : "", GrokBotCacheSource, cached.Quotas, true);
         return kept;
     }
@@ -950,7 +974,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     {
         var now = _clock();
         var snapshot = new ProviderSnapshot(ProviderId.GrokBot) { Configurations = [ProviderCatalog.LocalQuota], UsageStart = usageStart?.Date ?? now.LocalDateTime.Date.AddDays(-29) };
-        if (ReadGrokBotCache(now) is not { ReadAt: { } readAt } reading)
+        if (ReadGrokBotCache(now, GrokBotFolder()) is not { ReadAt: { } readAt } reading)
         {
             snapshot.StatusLabel = Loc.T("无本地记录", "No local record");
             snapshot.Status = Loc.T("Grok Bot 桌面版尚未在本机记录每周额度", "The Grok Bot desktop app has not recorded a weekly allowance on this PC yet.");
@@ -972,7 +996,8 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
 
     private async Task ReadCursorAsync(ProviderSnapshot snapshot, DateTimeOffset now, DateTimeOffset start, CancellationToken ct)
     {
-        var token = desktop.ReadCursorToken(_locations.CursorDatabase);
+        var folder = desktop.UserDataDirectory("Cursor") ?? (_locations.EditorAppData is { } root ? Path.Combine(root, "Cursor") : null);
+        var token = desktop.ReadCursorToken(folder is null ? _locations.CursorDatabase : Path.Combine(folder, "User", "globalStorage", "state.vscdb"));
         snapshot.UsageNote = Loc.T("Cursor Token 明细来自账户用量接口，包含其他设备上的用量。", "Cursor token details come from the account usage API and include usage on other devices.");
         if (string.IsNullOrWhiteSpace(token))
         { snapshot.StatusLabel = Loc.T("未连接", "Not connected"); snapshot.Status = Loc.T("请打开 Cursor 并确认已登录", "Open Cursor and make sure you are signed in."); return; }
@@ -1927,9 +1952,8 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
 
     // QwenWork CN and QwenWork (QwenWorkUsage), read with the sign-in the edition's desktop app keeps. The app renews it while it runs;
     // BrimDeck does not.
-    private async Task ReadQwenWorkAsync(ProviderSnapshot snapshot, QwenWorkUsage.Edition edition, DateTimeOffset now, CancellationToken ct)
+    private async Task ReadQwenWorkAsync(ProviderSnapshot snapshot, QwenWorkUsage.Edition edition, string folder, DateTimeOffset now, CancellationToken ct)
     {
-        var folder = QwenWorkUsage.DataFolder(_locations.Roaming, edition);
         var name = ProviderCatalog.Name(edition.Id);
         void Expired()
         {
@@ -1990,9 +2014,16 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         KeepReading(snapshot, null, now);
     }
 
+    private void UseQuotaProfile(ProviderId id, string folder)
+    {
+        if (_quotaProfiles.TryGetValue(id, out var previous) && !string.Equals(previous, folder, StringComparison.OrdinalIgnoreCase))
+            ForgetReading(id);
+        _quotaProfiles[id] = folder;
+    }
+
     // TRAE (international) and TRAE CN (China), read with the sign-in kept in User\globalStorage\storage.json. The IDE renews
     // the token while it runs; BrimDeck only reads it.
-    private async Task ReadTraeAsync(ProviderSnapshot snapshot, TraeUsage.Edition edition, DateTimeOffset now, CancellationToken ct)
+    private async Task ReadTraeAsync(ProviderSnapshot snapshot, TraeUsage.Edition edition, IReadOnlyList<string> folders, DateTimeOffset now, CancellationToken ct)
     {
         var name = ProviderCatalog.Name(edition.Id);
         void Expired()
@@ -2002,12 +2033,17 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
                 $"The {name} sign-in has expired. Opening {name} renews it; if it stays expired, sign in again in {name}.");
             ShowLastReading(snapshot, now, retrying: false);
         }
-        if (TraeUsage.ReadSignIn(_locations.Roaming, edition) is not { } signIn)
+        if (TraeUsage.ReadSignIn(folders, edition, out var issue) is not { } signIn)
         {
             ForgetReading(snapshot.Id);
             snapshot.StatusLabel = Loc.T("未连接", "Not connected");
-            bool installed = TraeUsage.DataFolders(_locations.Roaming, edition).Any(Directory.Exists);
-            snapshot.Status = installed ? Loc.T($"请先在 {name} 中登录", $"Sign in to {name} first") : Loc.T($"未找到 {name}，请先安装并登录", $"{name} was not found. Install it and sign in first.");
+            snapshot.Status = issue switch
+            {
+                TraeUsage.SignInIssue.Invalid => Loc.T($"无法解析 {name} 登录信息", $"Could not decode the {name} sign-in."),
+                TraeUsage.SignInIssue.Unreadable => Loc.T($"无法读取 {name} 登录文件", $"Could not read the {name} sign-in file."),
+                TraeUsage.SignInIssue.MissingAccount => Loc.T($"{name} 数据目录中没有登录信息", $"No sign-in in the {name} data folder."),
+                _ => Loc.T($"未找到 {name} 登录文件，请打开 {name} 后同步", $"No {name} sign-in file found. Open {name} and sync again.")
+            };
             return;
         }
         if (signIn.Enterprise)
@@ -2017,6 +2053,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             snapshot.Status = Loc.T($"暂不支持读取 {name} 团队或企业账户的额度", $"The quota of a {name} team or enterprise account cannot be read yet.");
             return;
         }
+        ReadingFor(snapshot.Id, signIn.AccountId);
         if (signIn.Expired(now)) { Expired(); return; }
         TraeUsage.Reading reading;
         try
@@ -2129,7 +2166,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     // the plan first. A refused key is named in the status while the other is still shown.
     private async Task ReadMiMoLinkedAsync(ProviderSnapshot snapshot, DateTimeOffset now, CancellationToken ct)
     {
-        var keys = MiMoUsage.ReadLinkedKeys(_locations.MiMoDatabase, _sqliteCache);
+        var keys = MiMoUsage.ReadLinkedKeys(_locations.MiMoDatabase, _sqliteCache, _locations.MiMoData);
         if (keys.Count == 0)
         {
             snapshot.StatusLabel = Loc.T("未连接", "Not connected");

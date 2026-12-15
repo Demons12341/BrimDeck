@@ -1,22 +1,65 @@
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BrimDeck.Core;
 
 namespace BrimDeck;
 
-// Theme-aware color palette for the dot-matrix weather style across all built-in themes + High Contrast.
-// Adapted from jiuyang5354/bilibili-margin (MIT) and harmonized with BrimDeck PanelLook & ThemeMotion.
+// Theme-aware color palette for the dot-matrix weather style across all built-in, custom, and High Contrast themes.
+// Sky layout/glyph design adapted from jiuyang5354/bilibili-margin (MIT) and 21st "Weather Widget" (vijayksingh, MIT);
+// palette derivation is BrimDeck's own (WeatherDotThemeColors); see ThirdPartyNotices.txt.
 internal sealed class WeatherDotPalette
 {
+    private static readonly int LayerCount = Enum.GetValues<WeatherDotLayer>().Length;
+    private static readonly ConditionalWeakTable<PanelLook, Cached> Cache = new();
+    // The collapsed badge and the open page can be set to different transparencies and ask for their palettes in turn, so a few
+    // are kept for each look (by whole percent); a new theme or High Contrast starts them over.
+    private sealed class Cached
+    {
+        public bool Ready;
+        public int Generation;
+        public bool HighContrast;
+        public int Next;
+        public readonly int[] Buckets = new int[4];
+        public readonly WeatherDotPalette?[] Values = new WeatherDotPalette?[4];
+    }
+
+    internal static WeatherDotPalette For(PanelLook look, double surfaceOpacity)
+    {
+        double clamped = look.HighContrast ? 1.0 : (double.IsFinite(surfaceOpacity) ? Math.Clamp(surfaceOpacity, 0.0, 1.0) : 1.0);
+        int bucket = (int)Math.Round(clamped * 100);
+        var entry = Cache.GetOrCreateValue(look);
+        if (!entry.Ready || entry.Generation != look.Generation || entry.HighContrast != look.HighContrast)
+        {
+            Array.Clear(entry.Values);
+            entry.Next = 0;
+            entry.Generation = look.Generation;
+            entry.HighContrast = look.HighContrast;
+            entry.Ready = true;
+        }
+        for (int i = 0; i < entry.Values.Length; i++)
+            if (entry.Values[i] is { } kept && entry.Buckets[i] == bucket) return kept;
+        var made = new WeatherDotPalette(look, bucket / 100.0);
+        entry.Buckets[entry.Next] = bucket;
+        entry.Values[entry.Next] = made;
+        entry.Next = (entry.Next + 1) % entry.Values.Length;
+        return made;
+    }
+    private readonly double _surfaceOpacity;
     internal bool IsLight { get; }
     internal bool IsPixel { get; }
+    internal bool IsGlass { get; }
     internal bool HighContrast { get; }
+    internal bool OpaqueWell => !IsGlass && !HighContrast && _surfaceOpacity >= 0.995;
     internal int FrameMs { get; }
     internal Brush WellBg { get; }
     internal Brush WellBorder { get; }
     internal Brush Divider { get; }
+    internal Brush TimeInk { get; }
     internal Brush Primary { get; }
     internal Brush Secondary { get; }
     internal Brush Tertiary { get; }
@@ -30,127 +73,203 @@ internal sealed class WeatherDotPalette
     internal Brush BarCloud { get; }
     internal Brush BarRain { get; }
     internal Brush BarSnow { get; }
+    internal Brush BarDust { get; }
 
     private readonly Brush[] _layers;
+    private readonly Brush[] _skyLayers;
+    private readonly Brush[] _glyphLayers;
+    private readonly Brush[] _warnBg;
+    private readonly Brush[] _warnBorder;
+    private readonly Brush[] _warnInk;
 
-    internal WeatherDotPalette(PanelLook look)
+    private WeatherDotPalette(PanelLook look, double surfaceOpacity)
     {
+        _surfaceOpacity = look.HighContrast ? 1.0 : (double.IsFinite(surfaceOpacity) ? Math.Clamp(surfaceOpacity, 0.0, 1.0) : 1.0);
         var palette = look.Current;
         var effects = palette.Effects;
-        var surface = palette["surface"];
-        double lum = (0.299 * surface.R + 0.587 * surface.G + 0.114 * surface.B) / 255.0;
-        IsLight = lum > 0.52;
         IsPixel = effects.Pixel > 0;
+        IsGlass = palette["surface"].A < 255 || effects.SurfaceGradient is { Count: > 1 };
         HighContrast = look.HighContrast;
 
         double pace = palette.Motion.Pace is > 0.4 and <= 2.5 ? palette.Motion.Pace : 1.0;
         FrameMs = Math.Clamp((int)Math.Round(WeatherDotSky.FrameMs * pace), 110, 320);
 
         Primary = UI.Brush(look.Primary);
-        Secondary = UI.Brush(look.Secondary);
         Tertiary = UI.Brush(look.Tertiary);
-        Divider = UI.Brush(look.Hairline);
 
-        Color surfaceColor = Color.FromRgb(surface.R, surface.G, surface.B);
+        var c = WeatherDotThemeColors.From(palette, _surfaceOpacity);
+        IsLight = c.IsLight;
+        Secondary = HighContrast ? UI.Brush(look.Secondary) : Freeze(c.SecondaryInk);
+        Divider = HighContrast ? UI.Brush(look.Hairline) : Freeze(c.Divider);
+        TimeInk = HighContrast ? Secondary : Freeze(c.TimeInk);
 
+        _layers = new Brush[LayerCount];
+        _warnBg = new Brush[4];
+        _warnBorder = new Brush[4];
+        _warnInk = new Brush[4];
         if (HighContrast)
         {
+            _skyLayers = _layers;
+            _glyphLayers = _layers;
             WellBg = Freeze(SystemColors.WindowColor);
             WellBorder = Freeze(SystemColors.WindowTextColor);
-        }
-        else if (IsLight)
-        {
-            // Recessed slightly darker than the theme's own light surface (works for Light, GitHub Light, Island Holiday).
-            Color well = Mix(surfaceColor, Color.FromRgb(18, 22, 28), 0.065);
-            WellBg = Freeze(well);
-            WellBorder = IsPixel ? UI.Brush(look.Hairline) : Freeze(Color.FromArgb(28, 23, 24, 26));
+
+            Color hcText = SystemColors.WindowTextColor;
+            Color hcHighlight = SystemColors.HighlightColor;
+            Color hcGray = SystemColors.GrayTextColor;
+
+            _layers[(int)WeatherDotLayer.Off] = Freeze(WithAlpha(hcGray, 56));
+            _layers[(int)WeatherDotLayer.Glow] = Freeze(WithAlpha(hcHighlight, 90));
+            _layers[(int)WeatherDotLayer.Star] = Freeze(hcText);
+            _layers[(int)WeatherDotLayer.MoonDark] = Freeze(WithAlpha(hcText, 58));
+            _layers[(int)WeatherDotLayer.Moon] = Freeze(hcText);
+            _layers[(int)WeatherDotLayer.Sun] = Freeze(hcHighlight);
+            _layers[(int)WeatherDotLayer.Ray] = Freeze(hcHighlight);
+            _layers[(int)WeatherDotLayer.Heat] = Freeze(WithAlpha(hcHighlight, 104));
+            _layers[(int)WeatherDotLayer.Bird] = Freeze(hcGray);
+            _layers[(int)WeatherDotLayer.Snow] = Freeze(hcText);
+            _layers[(int)WeatherDotLayer.Rain] = Freeze(hcHighlight);
+            _layers[(int)WeatherDotLayer.Bolt] = Freeze(hcHighlight);
+            _layers[(int)WeatherDotLayer.Cloud] = Freeze(hcText);
+            _layers[(int)WeatherDotLayer.CloudDark] = Freeze(hcGray);
+            _layers[(int)WeatherDotLayer.Fog] = Freeze(WithAlpha(hcText, 140));
+            _layers[(int)WeatherDotLayer.Wind] = Freeze(hcGray);
+            _layers[(int)WeatherDotLayer.Hill] = Freeze(hcGray);
+            _layers[(int)WeatherDotLayer.Horizon] = Freeze(hcText);
+            _layers[(int)WeatherDotLayer.Dust] = Freeze(hcHighlight);
+            _layers[(int)WeatherDotLayer.Water] = Freeze(WithAlpha(hcHighlight, 185));
+            _layers[(int)WeatherDotLayer.AccentLit] = Freeze(hcHighlight);
+
+            BarOff = Freeze(WithAlpha(hcGray, 72));
+            BarNow = Primary;
+            BarSun = Freeze(hcHighlight);
+            BarCloud = Freeze(hcGray);
+            BarRain = Freeze(hcHighlight);
+            BarSnow = Freeze(hcText);
+            BarDust = Freeze(hcHighlight);
+
+            LiveLed = Freeze(hcHighlight);
+            LiveHalo = Freeze(WithAlpha(hcHighlight, 56));
+            StaleLed = Freeze(hcGray);
+            StaleHalo = Freeze(WithAlpha(hcGray, 56));
+
+            var hcBg = Freeze(SystemColors.WindowColor);
+            var hcBorder = Freeze(hcHighlight);
+            var hcInk = Freeze(hcText);
+            for (int i = 0; i < 4; i++) { _warnBg[i] = hcBg; _warnBorder[i] = hcBorder; _warnInk[i] = hcInk; }
         }
         else
         {
-            // Deepened version of the theme's own dark surface (preserves Dracula purple, Night Owl navy).
-            Color well = Mix(surfaceColor, Color.FromRgb(4, 6, 10), 0.42);
-            WellBg = Freeze(well);
-            WellBorder = IsPixel ? UI.Brush(look.Hairline) : Freeze(Color.FromArgb(28, 255, 255, 255));
+            WellBg = Freeze(c.WellBg);
+            WellBorder = Freeze(c.WellBorder);
+
+            _layers[(int)WeatherDotLayer.Off] = Freeze(c.Off);
+            _layers[(int)WeatherDotLayer.Glow] = Freeze(c.Glow);
+            _layers[(int)WeatherDotLayer.Star] = Freeze(c.Star);
+            _layers[(int)WeatherDotLayer.MoonDark] = Freeze(c.MoonDark);
+            _layers[(int)WeatherDotLayer.Moon] = Freeze(c.Moon);
+            _layers[(int)WeatherDotLayer.Sun] = Freeze(c.Sun);
+            _layers[(int)WeatherDotLayer.Ray] = Freeze(c.Ray);
+            _layers[(int)WeatherDotLayer.Heat] = Freeze(c.Heat);
+            _layers[(int)WeatherDotLayer.Bird] = Freeze(c.Bird);
+            _layers[(int)WeatherDotLayer.Snow] = Freeze(c.Snow);
+            _layers[(int)WeatherDotLayer.Rain] = Freeze(c.Rain);
+            _layers[(int)WeatherDotLayer.Bolt] = Freeze(c.Bolt);
+            _layers[(int)WeatherDotLayer.Cloud] = Freeze(c.Cloud);
+            _layers[(int)WeatherDotLayer.CloudDark] = Freeze(c.CloudDark);
+            _layers[(int)WeatherDotLayer.Fog] = Freeze(c.Fog);
+            _layers[(int)WeatherDotLayer.Wind] = Freeze(c.Wind);
+            _layers[(int)WeatherDotLayer.Hill] = Freeze(c.Hill);
+            _layers[(int)WeatherDotLayer.Horizon] = Freeze(c.Horizon);
+            _layers[(int)WeatherDotLayer.Dust] = Freeze(c.Dust);
+            _layers[(int)WeatherDotLayer.Water] = Freeze(c.Water);
+            _layers[(int)WeatherDotLayer.AccentLit] = Freeze(c.AccentLit);
+
+            // On opaque wells, pre-composite semi-transparent sky layers onto WellRef so drawing over the
+            // static full Off background grid has zero double-alpha darkening or brightening.
+            if (OpaqueWell)
+            {
+                _skyLayers = (Brush[])_layers.Clone();
+                _skyLayers[(int)WeatherDotLayer.Glow] = Freeze(c.Glow.Over(c.WellRef));
+                _skyLayers[(int)WeatherDotLayer.MoonDark] = Freeze(c.MoonDark.Over(c.WellRef));
+                _skyLayers[(int)WeatherDotLayer.Heat] = Freeze(c.Heat.Over(c.WellRef));
+                _skyLayers[(int)WeatherDotLayer.Fog] = Freeze(c.Fog.Over(c.WellRef));
+            }
+            else
+            {
+                _skyLayers = _layers;
+            }
+
+            var g = c.Glyphs;
+            _glyphLayers = new Brush[LayerCount];
+            _glyphLayers[(int)WeatherDotLayer.Off] = Freeze(g.Off);
+            _glyphLayers[(int)WeatherDotLayer.Glow] = Freeze(g.Glow);
+            _glyphLayers[(int)WeatherDotLayer.Star] = Freeze(g.Star);
+            _glyphLayers[(int)WeatherDotLayer.MoonDark] = Freeze(g.MoonDark);
+            _glyphLayers[(int)WeatherDotLayer.Moon] = Freeze(g.Moon);
+            _glyphLayers[(int)WeatherDotLayer.Sun] = Freeze(g.Sun);
+            _glyphLayers[(int)WeatherDotLayer.Ray] = Freeze(g.Ray);
+            _glyphLayers[(int)WeatherDotLayer.Heat] = Freeze(g.Heat);
+            _glyphLayers[(int)WeatherDotLayer.Bird] = Freeze(g.Bird);
+            _glyphLayers[(int)WeatherDotLayer.Snow] = Freeze(g.Snow);
+            _glyphLayers[(int)WeatherDotLayer.Rain] = Freeze(g.Rain);
+            _glyphLayers[(int)WeatherDotLayer.Bolt] = Freeze(g.Bolt);
+            _glyphLayers[(int)WeatherDotLayer.Cloud] = Freeze(g.Cloud);
+            _glyphLayers[(int)WeatherDotLayer.CloudDark] = Freeze(g.CloudDark);
+            _glyphLayers[(int)WeatherDotLayer.Fog] = Freeze(g.Fog);
+            _glyphLayers[(int)WeatherDotLayer.Wind] = Freeze(g.Wind);
+            _glyphLayers[(int)WeatherDotLayer.Hill] = Freeze(g.Hill);
+            _glyphLayers[(int)WeatherDotLayer.Horizon] = Freeze(g.Horizon);
+            _glyphLayers[(int)WeatherDotLayer.Dust] = Freeze(g.Dust);
+            _glyphLayers[(int)WeatherDotLayer.Water] = Freeze(g.Water);
+            _glyphLayers[(int)WeatherDotLayer.AccentLit] = Freeze(g.AccentLit);
+
+            BarOff = Freeze(c.BarOff);
+            BarNow = Freeze(c.BarNow);
+            BarSun = Freeze(c.BarSun);
+            BarCloud = Freeze(c.BarCloud);
+            BarRain = Freeze(c.BarRain);
+            BarSnow = Freeze(c.BarSnow);
+            BarDust = Freeze(c.BarDust);
+
+            LiveLed = Freeze(c.LiveLed);
+            LiveHalo = Freeze(c.LiveHalo);
+            StaleLed = Freeze(c.StaleLed);
+            StaleHalo = Freeze(c.StaleHalo);
+
+            _warnBg[(int)WarningTone.Blue] = Freeze(c.WarnBlueBg);
+            _warnBorder[(int)WarningTone.Blue] = Freeze(c.WarnBlueBorder);
+            _warnInk[(int)WarningTone.Blue] = Freeze(c.WarnBlueInk);
+            _warnBg[(int)WarningTone.Yellow] = Freeze(c.WarnYellowBg);
+            _warnBorder[(int)WarningTone.Yellow] = Freeze(c.WarnYellowBorder);
+            _warnInk[(int)WarningTone.Yellow] = Freeze(c.WarnYellowInk);
+            _warnBg[(int)WarningTone.Orange] = Freeze(c.WarnOrangeBg);
+            _warnBorder[(int)WarningTone.Orange] = Freeze(c.WarnOrangeBorder);
+            _warnInk[(int)WarningTone.Orange] = Freeze(c.WarnOrangeInk);
+            _warnBg[(int)WarningTone.Red] = Freeze(c.WarnRedBg);
+            _warnBorder[(int)WarningTone.Red] = Freeze(c.WarnRedBorder);
+            _warnInk[(int)WarningTone.Red] = Freeze(c.WarnRedInk);
         }
-
-        Color Fit(Color c, double minContrast = PanelThemes.GraphicContrast)
-            => HighContrast ? c : look.Readable(c, minContrast);
-
-        Color off = HighContrast ? Color.FromArgb(56, SystemColors.GrayTextColor.R, SystemColors.GrayTextColor.G, SystemColors.GrayTextColor.B)
-            : IsLight ? Color.FromArgb(22, 23, 24, 26)
-            : Color.FromArgb(18, 255, 255, 255);
-
-        Color sun = HighContrast ? SystemColors.HighlightColor
-            : Fit(IsLight ? Color.FromRgb(0xD9, 0x82, 0x0B) : Color.FromRgb(0xF5, 0xA5, 0x24));
-        Color moon = HighContrast ? SystemColors.WindowTextColor
-            : Fit(IsLight ? Color.FromRgb(0x5F, 0x5C, 0x54) : Color.FromRgb(0xEC, 0xEC, 0xEE));
-        Color star = HighContrast ? SystemColors.WindowTextColor
-            : Fit(IsLight ? Color.FromRgb(0x6E, 0x74, 0x7E) : Color.FromRgb(0xC9, 0xCC, 0xD2));
-        Color cloud = HighContrast ? SystemColors.WindowTextColor
-            : IsLight ? Color.FromRgb(0x88, 0x8E, 0x99) : Color.FromRgb(0x8B, 0x8F, 0x98);
-        Color cloudDark = HighContrast ? SystemColors.GrayTextColor
-            : IsLight ? Color.FromRgb(0x5E, 0x64, 0x70) : Color.FromRgb(0x5D, 0x61, 0x69);
-        Color rainBase = IsLight ? Color.FromRgb(0xCC, 0x26, 0x5E) : Color.FromRgb(0xDF, 0x3B, 0x73);
-        Color rain = HighContrast ? SystemColors.HighlightColor : Fit(rainBase);
-        Color snow = HighContrast ? SystemColors.WindowTextColor
-            : Fit(IsLight ? Color.FromRgb(0x5B, 0x7B, 0xA2) : Color.FromRgb(0xDB, 0xE6, 0xF3));
-        Color hill = HighContrast ? SystemColors.GrayTextColor
-            : IsLight ? Color.FromRgb(0x64, 0x67, 0x6F) : Color.FromRgb(0x9A, 0x9B, 0xA0);
-        Color hz = HighContrast ? SystemColors.WindowTextColor
-            : IsLight ? Color.FromRgb(0x8C, 0x90, 0x98) : Color.FromRgb(0x64, 0x65, 0x6A);
-
-        _layers = new Brush[18];
-        _layers[(int)WeatherDotLayer.Off] = Freeze(off);
-        _layers[(int)WeatherDotLayer.Glow] = Freeze(WithAlpha(sun, 90));
-        _layers[(int)WeatherDotLayer.Star] = Freeze(star);
-        _layers[(int)WeatherDotLayer.MoonDark] = Freeze(WithAlpha(moon, 58));
-        _layers[(int)WeatherDotLayer.Moon] = Freeze(moon);
-        _layers[(int)WeatherDotLayer.Sun] = Freeze(sun);
-        _layers[(int)WeatherDotLayer.Ray] = Freeze(sun);
-        _layers[(int)WeatherDotLayer.Heat] = Freeze(WithAlpha(sun, 104));
-        _layers[(int)WeatherDotLayer.Bird] = Freeze(hill);
-        _layers[(int)WeatherDotLayer.Snow] = Freeze(snow);
-        _layers[(int)WeatherDotLayer.Rain] = Freeze(rain);
-        _layers[(int)WeatherDotLayer.Bolt] = Freeze(sun);
-        _layers[(int)WeatherDotLayer.Cloud] = Freeze(cloud);
-        _layers[(int)WeatherDotLayer.CloudDark] = Freeze(cloudDark);
-        _layers[(int)WeatherDotLayer.Fog] = Freeze(WithAlpha(cloud, 140));
-        _layers[(int)WeatherDotLayer.Wind] = Freeze(cloudDark);
-        _layers[(int)WeatherDotLayer.Hill] = Freeze(hill);
-        _layers[(int)WeatherDotLayer.Horizon] = Freeze(hz);
-
-        BarOff = HighContrast ? Freeze(Color.FromArgb(72, SystemColors.GrayTextColor.R, SystemColors.GrayTextColor.G, SystemColors.GrayTextColor.B))
-            : Freeze(IsLight ? Color.FromArgb(28, 23, 24, 26) : Color.FromArgb(30, 255, 255, 255));
-        BarNow = Primary;
-        BarSun = _layers[(int)WeatherDotLayer.Sun];
-        BarCloud = _layers[(int)WeatherDotLayer.CloudDark];
-        BarRain = _layers[(int)WeatherDotLayer.Rain];
-        BarSnow = _layers[(int)WeatherDotLayer.Snow];
-
-        Color live = HighContrast ? SystemColors.HighlightColor : look.ColorOf("success");
-        Color stale = HighContrast ? SystemColors.GrayTextColor : look.ColorOf("caution");
-        LiveLed = Freeze(live);
-        LiveHalo = Freeze(WithAlpha(live, 56));
-        StaleLed = Freeze(stale);
-        StaleHalo = Freeze(WithAlpha(stale, 56));
     }
 
-    internal Brush Layer(WeatherDotLayer layer) => _layers[(int)layer];
+    internal Brush SkyLayer(WeatherDotLayer layer) => _skyLayers[(int)layer];
+    internal Brush GlyphLayer(WeatherDotLayer layer) => _glyphLayers[(int)layer];
+    internal Brush WarnBg(WarningTone tone) => _warnBg[(int)tone];
+    internal Brush WarnBorder(WarningTone tone) => _warnBorder[(int)tone];
+    internal Brush WarnInk(WarningTone tone) => _warnInk[(int)tone];
 
-    internal Brush BarFill(WeatherDotKind kind) => kind switch
+    internal Brush BarFill(WeatherPhenomenon p)
     {
-        WeatherDotKind.Rain or WeatherDotKind.Drizzle or WeatherDotKind.Storm => BarRain,
-        WeatherDotKind.Snow or WeatherDotKind.Sleet => BarSnow,
-        WeatherDotKind.Cloud or WeatherDotKind.Mist or WeatherDotKind.Haze or WeatherDotKind.Windy => BarCloud,
-        WeatherDotKind.Dust => BarSun,
-        _ => BarSun
-    };
+        if (p.IsUnknown) return BarCloud;
+        if (p.HasThunder || p.PrecipKind is WeatherPrecipKind.Rain or WeatherPrecipKind.Hail) return BarRain;
+        if (p.PrecipKind is WeatherPrecipKind.Snow or WeatherPrecipKind.Sleet or WeatherPrecipKind.FreezingRain) return BarSnow;
+        if (p.Obscuration == WeatherObscuration.Dust) return BarDust;
+        if (p.Obscuration != WeatherObscuration.None || p.CloudCover >= 0.78 || p.WindLevel >= 0.70) return BarCloud;
+        return BarSun;
+    }
 
-    private static Color Mix(Color a, Color b, double t) => Color.FromRgb(
-        (byte)Math.Round(a.R + (b.R - a.R) * t),
-        (byte)Math.Round(a.G + (b.G - a.G) * t),
-        (byte)Math.Round(a.B + (b.B - a.B) * t));
     private static Color WithAlpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
+    private static Brush Freeze(ThemeColor c) => Freeze(PanelTheme.ToColor(c));
     private static Brush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 }
 
@@ -253,22 +372,17 @@ internal sealed class PixelTempElement : FrameworkElement
 // 7x7 dot-matrix mini weather icon for hourly strip, daily rows, and compact notch/capsule badges.
 internal sealed class WeatherDotGlyph : FrameworkElement
 {
-    private readonly WeatherDotKind _kind;
+    private readonly WeatherPhenomenon _phenomenon;
     private readonly bool _day;
     private readonly WeatherDotPalette _palette;
 
-    internal WeatherDotGlyph(WeatherDotKind kind, bool day, WeatherDotPalette palette)
+    internal WeatherDotGlyph(WeatherPhenomenon phenomenon, bool day, WeatherDotPalette palette)
     {
-        _kind = kind;
+        _phenomenon = phenomenon;
         _day = day;
         _palette = palette;
         IsHitTestVisible = false;
         SnapsToDevicePixels = true;
-    }
-
-    internal WeatherDotGlyph(int wmoCode, bool day, PanelLook look)
-        : this(WeatherDotSky.FromWmo(wmoCode), day, new WeatherDotPalette(look))
-    {
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -280,13 +394,13 @@ internal sealed class WeatherDotGlyph : FrameworkElement
         double pad = (pitch - dot) / 2.0;
         double ox = (ActualWidth - size) / 2.0;
         double oy = (ActualHeight - size) / 2.0;
-        var cells = WeatherDotSky.GlyphGrid(_kind, _day);
+        var cells = WeatherDotSky.GlyphGrid(_phenomenon, _day);
         for (int y = 0; y < 7; y++)
             for (int x = 0; x < 7; x++)
             {
                 var layer = cells[y * 7 + x];
                 if (layer == WeatherDotLayer.Off) continue;
-                dc.DrawRectangle(_palette.Layer(layer), null, new Rect(ox + x * pitch + pad, oy + y * pitch + pad, dot, dot));
+                dc.DrawRectangle(_palette.GlyphLayer(layer), null, new Rect(ox + x * pitch + pad, oy + y * pitch + pad, dot, dot));
             }
     }
 }
@@ -299,17 +413,17 @@ internal sealed class WeatherDotRangeBar : FrameworkElement
     private readonly double _dayLow;
     private readonly double _dayHigh;
     private readonly double? _currentTemp;
-    private readonly WeatherDotKind _kind;
+    private readonly WeatherPhenomenon _phenomenon;
     private readonly WeatherDotPalette _palette;
 
-    internal WeatherDotRangeBar(int scaleLow, int span, double dayLow, double dayHigh, double? currentTemp, WeatherDotKind kind, WeatherDotPalette palette)
+    internal WeatherDotRangeBar(int scaleLow, int span, double dayLow, double dayHigh, double? currentTemp, WeatherPhenomenon phenomenon, WeatherDotPalette palette)
     {
         _scaleLow = scaleLow;
         _span = Math.Max(1, span);
         _dayLow = dayLow;
         _dayHigh = dayHigh;
         _currentTemp = currentTemp;
-        _kind = kind;
+        _phenomenon = phenomenon;
         _palette = palette;
         IsHitTestVisible = false;
         SnapsToDevicePixels = true;
@@ -331,7 +445,7 @@ internal sealed class WeatherDotRangeBar : FrameworkElement
         double barH = Math.Min(height, 5.5);
         double y = (height - barH) / 2.0;
 
-        var litBrush = _palette.BarFill(_kind);
+        var litBrush = _palette.BarFill(_phenomenon);
 
         for (int i = 0; i < segments; i++)
         {
@@ -345,20 +459,17 @@ internal sealed class WeatherDotRangeBar : FrameworkElement
     }
 }
 
-// Animated dot-matrix sky canvas following Soft.At (BrimDeck animations, Windows animation effects, and High Contrast).
+// Animated dot-matrix sky canvas on its own timer of a few frames a second. It moves only while it can be seen: shown, the panel's
+// animations on (Soft.At), the weather known, and the screen on and unlocked (DisplayPower.Unseen), as the other panel animations.
 // Each tick works out the next frame and compares it with the one shown: an unchanged frame is not drawn again, and of a changed
-// one only the layers whose dots moved get a new shape. A layer is one frozen geometry with all its dots, so a frame is at most
-// one fill per layer rather than one rectangle per dot.
+// one only the layers whose dots moved get a new shape. On opaque wells the unlit grid is one shape built when the size changes,
+// drawn under the lit layers; on glass and High Contrast wells the unlit dots are left out where a lit one stands.
 internal sealed class WeatherDotSkyCanvas : FrameworkElement
 {
     private static readonly int LayerCount = Enum.GetValues<WeatherDotLayer>().Length;
 
     private WeatherDotPalette _palette;
-    private WeatherDotKind _kind = WeatherDotKind.Partly;
-    private double _localHour = 12;
-    private double _moonPhase = 0.5;
-    private double _sunrise = 6, _sunset = 18;
-    private bool? _day;
+    private WeatherSceneParams _scene = new(WeatherPhenomenon.Resolve(2), 12.0, 6.0, 18.0, true, 0.5);
     private bool _paused;
     private bool _watchingSystem;
     private int _tick;
@@ -366,7 +477,10 @@ internal sealed class WeatherDotSkyCanvas : FrameworkElement
     // The frame shown and a spare one the next frame is worked out in; the grid they are laid on; each layer's dots as one shape.
     private WeatherDotLayer[]? _cells, _spare;
     private int _cols, _rows, _horizon;
-    private double _pitch, _top;
+    private double _pitch, _top, _dpi = 1.0;
+    private double[] _colLeft = [], _colRight = [], _rowTop = [], _rowBottom = [];
+    private int[] _bucketCells = [];
+    private StreamGeometry? _fullOffShape;
     private readonly StreamGeometry?[] _shapes = new StreamGeometry?[LayerCount];
 
     internal WeatherDotSkyCanvas(WeatherDotPalette palette)
@@ -379,17 +493,13 @@ internal sealed class WeatherDotSkyCanvas : FrameworkElement
         Unloaded += (_, _) => { WatchSystem(false); StopMotion(); };
     }
 
-    // The scene: the weather, the city's hour with its sunrise and sunset (hours of its day), whether the sun is up, the moon's age.
-    internal void SetState(WeatherDotKind kind, double localHour, double sunrise, double sunset, bool day, double moonPhase, WeatherDotPalette palette)
+    internal void SetState(WeatherSceneParams scene, WeatherDotPalette palette)
     {
         bool newPalette = !ReferenceEquals(_palette, palette);
-        _kind = kind;
-        _localHour = localHour;
-        _sunrise = sunrise;
-        _sunset = sunset;
-        _day = day;
-        _moonPhase = moonPhase;
+        bool wellModeChanged = _palette.OpaqueWell != palette.OpaqueWell;
+        _scene = scene;
         _palette = palette;
+        if (wellModeChanged) _cells = null;
         if (_timer is not null) _timer.Interval = TimeSpan.FromMilliseconds(_palette.FrameMs);
         SyncMotion();
         if (Advance() || newPalette) InvalidateVisual();
@@ -405,8 +515,10 @@ internal sealed class WeatherDotSkyCanvas : FrameworkElement
     internal void Stop()
     {
         WatchSystem(false);
+        _paused = true;
         StopMotion();
         _cells = _spare = null;
+        _fullOffShape = null;
         Array.Clear(_shapes);
     }
 
@@ -414,18 +526,26 @@ internal sealed class WeatherDotSkyCanvas : FrameworkElement
     {
         if (_watchingSystem == on) return;
         _watchingSystem = on;
-        if (on) SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
-        else SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
+        if (on)
+        {
+            SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
+            Native.DisplayPower.Changed += SyncMotion;
+        }
+        else
+        {
+            SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
+            Native.DisplayPower.Changed -= SyncMotion;
+        }
     }
 
     private void OnSystemParametersChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast))
+        if (e.PropertyName is nameof(SystemParameters.HighContrast))
             Dispatcher.BeginInvoke(SyncMotion);
     }
 
     private bool ShouldAnimate()
-        => IsLoaded && IsVisible && !_paused && Soft.At(this);
+        => IsLoaded && IsVisible && !_paused && !_scene.Sky.IsUnknown && !Native.DisplayPower.Unseen && Soft.At(this);
 
     private void SyncMotion()
     {
@@ -437,7 +557,7 @@ internal sealed class WeatherDotSkyCanvas : FrameworkElement
                 {
                     Interval = TimeSpan.FromMilliseconds(_palette.FrameMs)
                 };
-                _timer.Tick += OnFrameTick;
+                _timer.Tick += OnTick;
             }
             if (!_timer.IsEnabled) _timer.Start();
         }
@@ -449,21 +569,19 @@ internal sealed class WeatherDotSkyCanvas : FrameworkElement
         if (_timer is not null && _timer.IsEnabled) _timer.Stop();
     }
 
-    private void OnFrameTick(object? sender, EventArgs e)
+    private void OnTick(object? sender, EventArgs e)
     {
-        if (!ShouldAnimate())
-        {
-            StopMotion();
-            return;
-        }
+        if (!ShouldAnimate()) { StopMotion(); return; }
         _tick++;
         if (Advance()) InvalidateVisual();
     }
 
     // Lays the grid on the canvas's size: square cells across all panel aspect ratios, with ground rows below the horizon for the
-    // labels at the bottom. Whether the grid changed.
+    // labels at the bottom. Builds the static full-grid Off shape once when dimensions or DPI change.
     private bool Fit(double w, double h)
     {
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        if (dpi <= 0) dpi = 1.0;
         double targetPitch = w >= 280 ? 8.5 : 7.5;
         int cols = Math.Clamp((int)Math.Round(w / targetPitch), 20, 46);
         double pitch = w / cols;
@@ -471,22 +589,78 @@ internal sealed class WeatherDotSkyCanvas : FrameworkElement
         int groundRows = Math.Clamp((int)Math.Ceiling(44.0 / pitch), 5, Math.Max(5, rows / 3));
         int horizon = Math.Clamp(rows - groundRows, 7, rows - 3);
         double top = Math.Max(0, (h - rows * pitch) / 2.0);
-        if (cols == _cols && rows == _rows && horizon == _horizon && pitch == _pitch && top == _top) return false;
-        (_cols, _rows, _horizon, _pitch, _top) = (cols, rows, horizon, pitch, top);
+        if (cols == _cols && rows == _rows && horizon == _horizon && pitch == _pitch && top == _top && Math.Abs(dpi - _dpi) < 1e-4)
+            return false;
+        (_cols, _rows, _horizon, _pitch, _top, _dpi) = (cols, rows, horizon, pitch, top, dpi);
+        RebuildSnappedLuts();
         _cells = null;
+        _fullOffShape = BuildFullGridShape();
         return true;
     }
 
-    // Works out the frame for the current tick and scene. Whether it differs from the one shown (then it is shown from now on,
-    // with new shapes for the layers that changed).
+    private double Snap(double v) => Math.Round(v * _dpi, MidpointRounding.AwayFromZero) / _dpi;
+
+    private void RebuildSnappedLuts()
+    {
+        double dot = Math.Max(2.0, _pitch * 0.74);
+        double pad = (_pitch - dot) / 2.0;
+        if (_colLeft.Length != _cols)
+        {
+            _colLeft = new double[_cols];
+            _colRight = new double[_cols];
+        }
+        for (int x = 0; x < _cols; x++)
+        {
+            double l = Snap(x * _pitch + pad);
+            _colLeft[x] = l;
+            _colRight[x] = Snap(l + dot);
+        }
+        if (_rowTop.Length != _rows)
+        {
+            _rowTop = new double[_rows];
+            _rowBottom = new double[_rows];
+        }
+        for (int y = 0; y < _rows; y++)
+        {
+            double t = Snap(_top + y * _pitch + pad);
+            _rowTop[y] = t;
+            _rowBottom[y] = Snap(t + dot);
+        }
+    }
+
+    private StreamGeometry BuildFullGridShape()
+    {
+        var shape = new StreamGeometry();
+        using (var context = shape.Open())
+            for (int y = 0; y < _rows; y++)
+            {
+                double top = _rowTop[y];
+                double bottom = _rowBottom[y];
+                for (int x = 0; x < _cols; x++)
+                {
+                    double left = _colLeft[x];
+                    double right = _colRight[x];
+                    context.BeginFigure(new Point(left, top), true, true);
+                    context.LineTo(new Point(right, top), false, false);
+                    context.LineTo(new Point(right, bottom), false, false);
+                    context.LineTo(new Point(left, bottom), false, false);
+                }
+            }
+        shape.Freeze();
+        return shape;
+    }
+
+    // Works out the frame for the current tick and scene. On opaque wells _shapes[0] stays the static full grid
+    // and only active layers (1..LayerCount-1) that changed are rebuilt in a single counting-sort pass.
     private bool Advance()
     {
         if (_cols == 0) return true;
         int total = _cols * _rows;
         if (_spare is null || _spare.Length != total) _spare = new WeatherDotLayer[total];
-        WeatherDotSky.RenderScene(_cols, _rows, _horizon, _localHour, _kind, _tick, _moonPhase, _sunrise, _sunset, _day, _spare);
+        WeatherDotSky.RenderScene(_cols, _rows, _horizon, in _scene, _tick, _spare.AsSpan());
         Span<bool> changed = stackalloc bool[LayerCount];
         bool any = false;
+        bool staticOff = _palette.OpaqueWell;
         if (_cells is null || _cells.Length != total) { changed.Fill(true); any = true; }
         else
             for (int i = 0; i < total; i++)
@@ -497,35 +671,68 @@ internal sealed class WeatherDotSkyCanvas : FrameworkElement
             }
         if (!any) return false;
         (_cells, _spare) = (_spare, _cells);
-        for (int layer = 0; layer < LayerCount; layer++)
-            if (changed[layer]) _shapes[layer] = Shape((WeatherDotLayer)layer);
+        int firstLayer = staticOff ? 1 : 0;
+        if (staticOff)
+            _shapes[0] = _fullOffShape ??= BuildFullGridShape();
+
+        // Single-pass bucketing across all dirty layers (zero per-frame heap allocations).
+        Span<int> counts = stackalloc int[LayerCount];
+        var cells = _cells;
+        for (int i = 0; i < total; i++)
+        {
+            int layer = (int)cells[i];
+            if (layer >= firstLayer && changed[layer]) counts[layer]++;
+        }
+
+        Span<int> starts = stackalloc int[LayerCount];
+        Span<int> write = stackalloc int[LayerCount];
+        int packedTotal = 0;
+        for (int layer = firstLayer; layer < LayerCount; layer++)
+        {
+            starts[layer] = packedTotal;
+            write[layer] = packedTotal;
+            packedTotal += counts[layer];
+        }
+
+        if (_bucketCells.Length < packedTotal) _bucketCells = new int[Math.Max(packedTotal, total)];
+        if (packedTotal > 0)
+        {
+            for (int i = 0; i < total; i++)
+            {
+                int layer = (int)cells[i];
+                if (layer >= firstLayer && changed[layer])
+                    _bucketCells[write[layer]++] = i;
+            }
+        }
+
+        for (int layer = firstLayer; layer < LayerCount; layer++)
+        {
+            if (!changed[layer]) continue;
+            int cnt = counts[layer];
+            if (cnt == 0) { _shapes[layer] = null; continue; }
+            _shapes[layer] = BuildBucketShape(_bucketCells.AsSpan(starts[layer], cnt));
+        }
         return true;
     }
 
-    private StreamGeometry? Shape(WeatherDotLayer layer)
+    private StreamGeometry BuildBucketShape(ReadOnlySpan<int> indices)
     {
-        var cells = _cells!;
-        double dot = Math.Max(2.0, _pitch * 0.74);
-        double pad = (_pitch - dot) / 2.0;
         var shape = new StreamGeometry();
-        bool any = false;
+        int cols = _cols;
         using (var context = shape.Open())
-            for (int y = 0; y < _rows; y++)
+        {
+            foreach (int idx in indices)
             {
-                double top = _top + y * _pitch + pad;
-                int row = y * _cols;
-                for (int x = 0; x < _cols; x++)
-                {
-                    if (cells[row + x] != layer) continue;
-                    double left = x * _pitch + pad;
-                    context.BeginFigure(new Point(left, top), true, true);
-                    context.LineTo(new Point(left + dot, top), false, false);
-                    context.LineTo(new Point(left + dot, top + dot), false, false);
-                    context.LineTo(new Point(left, top + dot), false, false);
-                    any = true;
-                }
+                int y = idx / cols;
+                int x = idx - y * cols;
+                double left = _colLeft[x], right = _colRight[x];
+                double top = _rowTop[y], bottom = _rowBottom[y];
+                context.BeginFigure(new Point(left, top), true, true);
+                context.LineTo(new Point(right, top), false, false);
+                context.LineTo(new Point(right, bottom), false, false);
+                context.LineTo(new Point(left, bottom), false, false);
             }
-        if (!any) return null;
+        }
         shape.Freeze();
         return shape;
     }
@@ -536,6 +743,6 @@ internal sealed class WeatherDotSkyCanvas : FrameworkElement
         if (w <= 4 || h <= 4) return;
         if (Fit(w, h) || _cells is null) Advance();
         for (int layer = 0; layer < LayerCount; layer++)
-            if (_shapes[layer] is { } shape) dc.DrawGeometry(_palette.Layer((WeatherDotLayer)layer), null, shape);
+            if (_shapes[layer] is { } shape) dc.DrawGeometry(_palette.SkyLayer((WeatherDotLayer)layer), null, shape);
     }
 }

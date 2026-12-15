@@ -87,7 +87,7 @@ public static class AgendaQuery
 
     // The to-dos of a day, in the order they were made; a ticked one stays where it was. Main: those of the day, an unfinished
     // one staying on its day after it has passed. LongTerm: those without a day, unfinished ones on every day, ticked ones on the
-    // day they were ticked.
+    // day whose list they were ticked on (DoneDay).
     public static AgendaTodoDay Todos(IEnumerable<AgendaTodo> todos, DateOnly day, DateOnly today)
     {
         var all = todos.Select((todo, order) => (Todo: todo, Order: order)).OrderBy(pair => pair.Todo.Created).ThenBy(pair => pair.Order).Select(pair => pair.Todo).ToList();
@@ -119,10 +119,10 @@ public static class AgendaQuery
         int events = 0;
         foreach (var item in data.Events)
         {
-            if (item.Repeat != AgendaRepeat.None) events += item.Occurrences(day, day).Count();
+            if (item.Repeats) events += item.Occurrences(day, day).Count();
             else if (item.Covers(day)) events++;
         }
-        return new(events, data.Todos.Count(todo => todo.Day == day && !todo.Done), data.Notes.ContainsKey(day));
+        return new(events, data.Todos.Count(todo => todo.Day == day && !todo.Done), data.HasNote(day));
     }
 
     // The marks of the days from first on, count of them (42 for a month of six rows, 7 for a week).
@@ -133,14 +133,16 @@ public static class AgendaQuery
         var spans = new List<(DateOnly First, DateOnly Last)>();
         foreach (var item in data.Events)
         {
-            if (item.DayCount == 1)
+            // A time changed alone may last longer or shorter than its series.
+            if (item.DayCount == 1 && item.Changes.Count == 0)
             {
                 if (count > 0 && singleDays.Count == count) continue;
                 foreach (var time in item.Occurrences(first, last)) singleDays.Add(time.FirstDay);
             }
             else
             {
-                foreach (var time in item.Occurrences(first, last)) spans.Add((time.FirstDay, time.LastDay));
+                foreach (var time in item.Occurrences(first, last))
+                    if (time.DayCount == 1) singleDays.Add(time.FirstDay); else spans.Add((time.FirstDay, time.LastDay));
             }
         }
         // Merge overlapping lines with their actual endpoints, including spans that start or end outside the calendar.
@@ -161,7 +163,7 @@ public static class AgendaQuery
             bool inSpan = lineIndex < lines.Count && line.First <= day;
             bool single = singleDays.Contains(day);
             marks.Add(new(day, single || inSpan, single,
-                open.Contains(day), data.Notes.ContainsKey(day), inSpan, inSpan && line.First == day, inSpan && line.Last == day));
+                open.Contains(day), data.HasNote(day), inSpan, inSpan && line.First == day, inSpan && line.Last == day));
         }
         return marks;
     }

@@ -146,6 +146,7 @@ static class WeatherCacheTests
             var badJsonStrict = await WeatherCache.GetAsync<string>(ns, "stale", TimeSpan.Zero, _ => throw new System.Text.Json.JsonException(), CancellationToken.None, allowStale: false);
             check("Weather cache: failed or malformed refresh respects allowStale policy",
                 stale == "old" && calls == 2 && strict is null && badJsonStale == "old" && badJsonStrict is null);
+            await CheckTerrainAsync(check);
         }
         finally
         {
@@ -155,5 +156,88 @@ static class WeatherCacheTests
         }
         await WeatherAbroadTests.Run(check);
         await WeatherXiaomiTests.Run(check);
+    }
+
+    // Exercise the real disk cache in the same isolated directory as the other weather tests.
+    private static async Task CheckTerrainAsync(Action<string, bool> check)
+    {
+        var previousClock = WeatherCache.Clock;
+        var now = DateTimeOffset.UtcNow;
+        var dem = new WeatherTerrainDem(500, 300, 900, 600, 0, 0, WeatherTerrainProfile.RidgeValidBit);
+        var timeout = TimeSpan.FromSeconds(5);
+        Task<WeatherTerrainDem?> Fetch(double lat, CancellationToken token = default)
+            => WeatherTerrainService.FetchDemAsync(lat, 105.10, token).WaitAsync(timeout);
+        try
+        {
+            WeatherCache.Clock = () => now;
+            int calls = 0;
+            WeatherTerrainService.FetchOverride = (_, _, _, _) =>
+                Task.FromResult<WeatherTerrainDem?>(++calls == 1 ? null : dem);
+            check("Terrain: synchronous failure allows a retry",
+                await Fetch(35) is null && await Fetch(35) == dem && calls == 2);
+
+            var gate = new TaskCompletionSource<WeatherTerrainDem?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            calls = 0;
+            WeatherTerrainService.FetchOverride = (_, _, _, ct) =>
+            {
+                Interlocked.Increment(ref calls);
+                return gate.Task.WaitAsync(ct);
+            };
+            using var first = new CancellationTokenSource();
+            var a = Fetch(36, first.Token);
+            var b = Fetch(36);
+            first.Cancel();
+            var cancelled = await a;
+            gate.SetResult(dem);
+            check("Terrain: one caller cancelling leaves the other caller's shared request running",
+                cancelled is null && await b == dem && calls == 1);
+
+            // Keep the cancelled request in InFlight until after the replacement has tried to join it.
+            var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            calls = 0;
+            WeatherTerrainService.FetchOverride = async (_, _, _, ct) =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    await finish.Task.WaitAsync(timeout);
+                    ct.ThrowIfCancellationRequested();
+                }
+                return dem;
+            };
+            using var last = new CancellationTokenSource();
+            var old = Fetch(37, last.Token);
+            last.Cancel();
+            var abandoned = await old;
+            var replacement = Fetch(37);
+            finish.SetResult();
+            check("Terrain: a new waiter cannot join a cancelled request still unwinding",
+                abandoned is null && await replacement == dem && calls == 2);
+
+            calls = 0;
+            var updated = dem with { CenterMeters = 580 };
+            WeatherTerrainService.FetchOverride = (_, _, _, _) =>
+                Task.FromResult<WeatherTerrainDem?>(++calls switch { 1 => dem, 2 => null, _ => updated });
+            var original = await Fetch(38);
+            now = now.AddDays(89);
+            WeatherCache.ReleaseMemory();
+            check("Terrain: release clears memory and reloading from disk preserves original age",
+                original == dem && WeatherTerrainService.CachedDem(38, 105.10, out _) is null
+                && await Fetch(38) == dem && calls == 1
+                && WeatherTerrainService.CachedDem(38, 105.10, out bool fresh) == dem && fresh);
+            now = now.AddDays(1);
+            check("Terrain: at 90 days a failed refresh keeps stale relief visible and retryable",
+                WeatherTerrainService.CachedDem(38, 105.10, out bool expired) == dem && !expired
+                && await Fetch(38) == dem && calls == 2
+                && WeatherTerrainService.CachedDem(38, 105.10, out bool refreshed) == dem && !refreshed);
+            check("Terrain: recovery refreshes the expired sample and caches the new value",
+                await Fetch(38) == updated && await Fetch(38) == updated && calls == 3
+                && WeatherTerrainService.CachedDem(38, 105.10, out bool recovered) == updated && recovered);
+        }
+        finally
+        {
+            WeatherTerrainService.FetchOverride = null;
+            WeatherCache.Clock = previousClock;
+            WeatherCache.ReleaseMemory();
+        }
     }
 }

@@ -9,14 +9,14 @@ public static class NoticeFamilies
 {
     private static readonly string MailPrefix = NoticeKeys.Internal("mail:");
 
-    // Agents: what a coding tool's hook sent (an approval, a question, a finished turn: AgentKeys.Harness), and a Windows
-    // notification of a tool's own desktop application, known by the exact id it registers (AgentApps). Nothing is guessed from
-    // a name. Mail: BrimDeck's own mailboxes (MailAccount.AppKey) and every notice sorted as mail when it arrived
+    // Agents: what a coding tool's hook sent (an approval, a question, a finished turn: AgentKeys.Harness), which the page lists
+    // as its session's one row. A Windows notification of a tool's own desktop application is an application's like any other:
+    // it belongs to no session. Mail: BrimDeck's own mailboxes (MailAccount.AppKey) and every notice sorted as mail when it arrived
     // (NoticeTimeSources.Classify: web mail sites, Outlook and Windows Mail unless the notice is an event's reminder, the mail
     // programs it knows by name; a brim notice sent as mail). Everything else is an application's.
     public static NoticeFamily Of(Notice notice)
     {
-        if (AgentKeys.Harness(notice.ReplaceKey) is not null || notice.Origin == NoticeOrigin.Windows && AgentApps.Harness(notice.AppId) is not null) return NoticeFamily.Agents;
+        if (AgentKeys.Harness(notice.ReplaceKey) is not null) return NoticeFamily.Agents;
         if (notice.TimeKind == NoticeTimeKind.Mail || notice.Origin == NoticeOrigin.Internal && notice.AppKey.StartsWith(MailPrefix, StringComparison.Ordinal)) return NoticeFamily.Mail;
         return NoticeFamily.Apps;
     }

@@ -7,6 +7,9 @@ internal static class QqLyricsTests
 {
     private const string Mid = "000000000000AA";
     private const string Lrc = "[00:02.00]前一句\n[00:08.00]当前 &amp; 歌词\n[00:15.00]后一句\n[02:15.75]最后一句";
+    // The lines a clip that starts 40 s into the song passes: the timings are the whole song's, so a position inside the clip
+    // lands on one of its own lines.
+    private const string ClipLrc = "[00:40.00]片段第一句\n[00:48.00]片段第二句\n[00:56.00]片段第三句\n[00:62.00]片段第四句";
     private static string Rpc(string text = Lrc) => JsonSerializer.Serialize(new { code = 0, lyric = new { code = 0, data = new { lyric = Convert.ToBase64String(Encoding.UTF8.GetBytes(text)) } } });
     private static object Song(string mid = Mid, string title = "Song", string artist = "Guest", string album = "Album", int duration = 140)
         => new { songmid = mid, songname = title, singer = new[] { new { name = "Artist" }, new { name = artist } }, albumname = album, interval = duration };
@@ -35,16 +38,37 @@ internal static class QqLyricsTests
         await service.FindAsync(track with { CurrentLyric = "新管道单句", ReportedPosition = TimeSpan.FromSeconds(20) }, true, default);
         check("QQ line and position changes reuse the complete lyric cache", handler.Urls.Count == 2);
 
+        // Ten seconds into a clip that starts 40 s into the song: the line sung is the one at 0:50, not the one at 0:10.
         var previewTrack = track with { End = TimeSpan.FromSeconds(60), State = MediaState.Paused,
-            ReportedPosition = TimeSpan.FromSeconds(10), CurrentLyric = "当前 & 歌词", CurrentLyricStart = TimeSpan.FromSeconds(7.96) };
+            ReportedPosition = TimeSpan.FromSeconds(10), CurrentLyric = "后一句", CurrentLyricStart = TimeSpan.FromSeconds(14.96) };
         using (var preview = new Handler(request => request.RequestUri!.Host == "c.y.qq.com"
             ? Search(Song("shortWrong01", album: "", duration: 59), Song()) : PreviewRpc()))
         using (var client = new HttpClient(preview)) using (var lookup = new LyricsService(client))
         {
             var result = await lookup.FindAsync(previewTrack, true, default);
-            check("QQ VIP preview matches the full recording, keeps full-song lyrics, and aligns to player cue",
-                result.QqPreview && result.Lines.Count == 4 && preview.Parameters.Single().GetProperty("songMID").GetString() == Mid
-                && result.Lines[^1].Seconds == 135.75 && result.At(previewTrack, DateTimeOffset.UtcNow) == ("前一句", "当前 & 歌词", "后一句"));
+            check("QQ VIP preview matches the full recording, keeps full-song lyrics, and places the clip's position in the song",
+                result.QqPreview && result.QqPreviewStart == 40 && result.Lines.Count == 4 && preview.Parameters.Single().GetProperty("songMID").GetString() == Mid
+                && result.Lines[^1].Seconds == 135.75 && result.At(previewTrack, DateTimeOffset.UtcNow) == ("当前 & 歌词", "后一句", "最后一句"));
+        }
+
+        using (var clip = new Handler(request => request.RequestUri!.Host == "c.y.qq.com" ? Search(Song()) : PreviewRpc(text: ClipLrc)))
+        using (var client = new HttpClient(clip)) using (var lookup = new LyricsService(client))
+        {
+            var playing = previewTrack with { ReportedPosition = TimeSpan.FromSeconds(1), CurrentLyric = "片段第一句", CurrentLyricStart = TimeSpan.FromSeconds(39.96) };
+            var result = await lookup.FindAsync(playing, true, default);
+            // The player still reports the line it was on while the bar already shows where a seek is going.
+            var seeked = result.Around(playing, TimeSpan.FromSeconds(10), 1, 1);
+            check("QQ preview reads a seek's target from the clip's start before the player reports its line",
+                result.QqPreviewStart == 40 && seeked.Current == "片段第二句"
+                && seeked.Before is ["片段第一句"] && seeked.After is ["片段第三句"]
+                && result.At(playing, DateTimeOffset.UtcNow) == ("", "片段第一句", "片段第二句"));
+            // The words are timed to the whole song as the lines are, so the clip's ninth second sweeps its own line.
+            var (words, sweep) = result.Karaoke(playing with { State = MediaState.Playing }, TimeSpan.FromSeconds(9), null, true);
+            check("QQ preview sweeps its words on the whole song's timing",
+                words is [{ Count: 5 } first] && first.Time == 48 && sweep.Sung is > 0 and < 5 && sweep.Rate > 0);
+            // The bar's pointer and the lyrics it looks at read one frame: a clip position finds its line through the same shift.
+            check("QQ preview places a bar position on the clip's own line",
+                result.IndexAt(playing, 10) == 1 && (result with { QqPreviewStart = null }).IndexAt(playing, 10) == -1);
         }
 
         bool previewRejected = true;

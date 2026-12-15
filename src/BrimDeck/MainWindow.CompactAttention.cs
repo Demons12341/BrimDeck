@@ -63,7 +63,7 @@ public partial class MainWindow
         foreach (var session in order.Where(AgentStacks.Waits)) Session(session);
         if (count > 0)
         {
-            if (apps.Count == 0) items.Add(() => (CompactStacks.Plate(CompactStacks.Diameter(s), s, Look, NoticeBadges.Glyph(NoticeGlyph.Bell, Math.Round(CompactStacks.Diameter(s) * .5), Look.ColorOf("textPrimary"))), 0));
+            if (apps.Count == 0) items.Add(() => (CompactStacks.Bell(CompactStacks.Diameter(s), s, Look), 0));
             foreach (var notice in apps) items.Add(() => (NoticeStripIcon(notice, s), 0));
         }
         foreach (var session in order.Where(session => !AgentStacks.Waits(session))) Session(session);

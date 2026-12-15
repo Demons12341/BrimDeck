@@ -13,7 +13,7 @@ namespace BrimDeck;
 // read (DingTalkWatch); a group's message that does not mention the user still only flashes, so the flash stays on as well.
 public sealed partial class SettingsWindow
 {
-    private FrameworkElement DingTalkModes(NoticeCenter center, NoticeAppRule? rule, string name)
+    private FrameworkElement DingTalkModes(NoticeCenter center, NoticeAppRule? rule, string name, Action changed)
     {
         bool reading = rule?.ReadContent == true;
         var panel = new StackPanel { Margin = new Thickness(0, 12, 0, 8) };
@@ -26,12 +26,12 @@ public sealed partial class SettingsWindow
             Loc.T("同一会话在极短时间内连发多条消息时，只显示最新一条。钉钉版本升级后可能无法读取，届时改为任务栏闪烁。",
                 "When one chat receives several messages in quick succession, only the newest shows. A DingTalk upgrade may stop this working; the taskbar flash is then used."));
         flash.IsChecked = !reading; read.IsChecked = reading;
-        flash.Checked += (_, _) => { EditRule(DingTalkPopups.AppKey, name, r => r.ReadContent = false); ShowPage(_page); };
+        flash.Checked += (_, _) => { EditRule(DingTalkPopups.AppKey, name, r => r.ReadContent = false); changed(); };
         read.Checked += (_, _) =>
         {
             var ask = ChatReadWindow.DingTalk(S.Theme); ask.Owner = this;
             if (ask.ShowModal() == true) EditRule(DingTalkPopups.AppKey, name, r => r.ReadContent = true);
-            ShowPage(_page);
+            changed();
         };
         panel.Children.Add(flash); panel.Children.Add(read);
         var stack = new StackPanel();

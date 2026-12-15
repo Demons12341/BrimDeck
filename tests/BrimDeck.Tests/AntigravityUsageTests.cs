@@ -39,6 +39,12 @@ internal static class AntigravityUsageTests
             && Orch("k1") is { Model: "Orchestrator (Carbon)", PriceModel: "carbon" } && Orch("x1") is { Model: "", PriceModel: null }
             && !missing.UsageAvailable);
 
+        fake.FailSteps = true;
+        var partial = new ProviderSnapshot(ProviderId.Antigravity);
+        new AntigravityUsage().Read(partial, fake, [desktopFolder], now.AddDays(-29), now);
+        check("Antigravity discards incomplete SQLite results even after rows were delivered",
+            !partial.UsageComplete && partial.Entries.Count == 0);
+
         var daemon = Path.Combine(root, "antigravity", "daemon"); Directory.CreateDirectory(daemon);
         File.WriteAllText(Path.Combine(daemon, "hub_64335.json"), """{"pid":29156,"httpsPort":64334,"httpPort":64335,"lsVersion":"2.32.1","csrfToken":"token-a"}""");
         File.WriteAllText(Path.Combine(daemon, "hub_1.json"), """{"pid":1,"httpsPort":0,"httpPort":0,"csrfToken":"no-port"}""");
@@ -51,6 +57,7 @@ internal static class AntigravityUsageTests
         CliFallback(root, check);
         RetainedReading(root, check);
         ProbeAndClassify(check);
+        WslLanguageServerDiscovery(root, check);
         PrefixPricing(root, now, check);
     }
 
@@ -170,6 +177,102 @@ internal static class AntigravityUsageTests
             && AntigravityUsage.ClassifyCliOutput(1, "", "unexpected internal error").Status == AntigravityCliStatus.Failed);
     }
 
+    private static void WslLanguageServerDiscovery(string root, Action<string, bool> check)
+    {
+        const string connectCmd = """C:\Windows\System32\wsl.exe -d Ubuntu-26.04 --exec sh -c 'exec "$HOME/.antigravity-server/bin/2.40.0/language_server" --standalone --override_ide_name antigravity --subclient_type hub'""";
+        const string quotedCmd = """wsl.exe --distribution="Ubuntu 24.04" --exec /home/u/.antigravity-server/bin/2.40.0/language_server --app_data_dir antigravity""";
+        const string defaultCmd = """wsl.exe --exec /home/u/.antigravity-server/bin/2.40.0/language_server --override_ide_name antigravity""";
+        const string unrelatedCmd = """wsl.exe -d Ubuntu-26.04 -- ls -d fake-distro""";
+        const string traversalCmd = """wsl.exe -d ..\evil --exec /home/u/.antigravity-server/bin/2.40.0/language_server --override_ide_name antigravity""";
+        bool cmdlineParseOk = AntigravityUsage.ParseWslAntigravityDistro(connectCmd, "Debian") == "Ubuntu-26.04"
+            && AntigravityUsage.ParseWslAntigravityDistro(quotedCmd, "Debian") == "Ubuntu 24.04"
+            && AntigravityUsage.ParseWslAntigravityDistro(defaultCmd, "Ubuntu-26.04") == "Ubuntu-26.04"
+            && AntigravityUsage.ParseWslAntigravityDistro(unrelatedCmd, "Debian") is null
+            && AntigravityUsage.ParseWslDistroArg(unrelatedCmd, "Debian") == "Ubuntu-26.04"
+            && AntigravityUsage.ParseWslDistroArg("wsl.exe --list --verbose", "Debian") is null
+            && AntigravityUsage.ParseWslDistroArg("wsl.exe -l -q", "Debian") is null
+            && AntigravityUsage.ParseWslDistroArg("wsl.exe --status", "Debian") is null
+            && AntigravityUsage.ParseWslDistroArg("wsl.exe --terminate Ubuntu-26.04", "Debian") is null
+            && AntigravityUsage.ParseWslAntigravityDistro(traversalCmd, "Debian") is null;
+
+        var runningOnlyUbuntu = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Ubuntu-26.04" };
+        var mgmtTargets = AntigravityUsage.ResolveWslTargets(
+            [(100, "wsl.exe --list --verbose"), (101, "wsl.exe -d Debian --exec /home/u/.antigravity-server/bin/2.40.0/language_server --override_ide_name antigravity")],
+            "Debian", runningOnlyUbuntu, guessFromAnyWsl: true);
+        var activeDirectTargets = AntigravityUsage.ResolveWslTargets(
+            [(100, "wsl.exe --list --verbose"), (102, connectCmd)],
+            "Debian", runningOnlyUbuntu, guessFromAnyWsl: true);
+        var activeInferredTargets = AntigravityUsage.ResolveWslTargets(
+            [(103, unrelatedCmd), (104, "wsl.exe --list --verbose")],
+            "Debian", runningOnlyUbuntu, guessFromAnyWsl: true);
+        bool targetFilterOk = mgmtTargets.Count == 0
+            && activeDirectTargets.Count == 1 && activeDirectTargets.TryGetValue("Ubuntu-26.04", out var dt) && dt == (102, true)
+            && activeInferredTargets.Count == 1 && activeInferredTargets.TryGetValue("Ubuntu-26.04", out var it) && it == (103, false)
+            && AntigravityUsage.ResolveWslTargets([(102, connectCmd)], "Ubuntu-26.04", new HashSet<string>(StringComparer.OrdinalIgnoreCase), guessFromAnyWsl: true).Count == 0
+            // Without forwarding, a terminal's wsl.exe is not looked behind.
+            && AntigravityUsage.ResolveWslTargets([(103, unrelatedCmd)], "Debian", runningOnlyUbuntu, guessFromAnyWsl: false).Count == 0;
+
+        // Real filesystem simulation of a WSL distro root with live server, stale hub file, and reused PID.
+        string wslRoot = Path.Combine(root, "wsl-antigravity");
+        string daemonDir = Path.Combine(wslRoot, "home", "alice", ".gemini", "antigravity", "daemon");
+        Directory.CreateDirectory(daemonDir);
+        Directory.CreateDirectory(Path.Combine(wslRoot, "proc", "4100"));
+        Directory.CreateDirectory(Path.Combine(wslRoot, "proc", "4200"));
+        Directory.CreateDirectory(Path.Combine(wslRoot, "proc", "4300"));
+        File.WriteAllBytes(Path.Combine(wslRoot, "proc", "4100", "cmdline"),
+            System.Text.Encoding.UTF8.GetBytes("/home/alice/.antigravity-server/bin/2.40.0/language_server\0--override_ide_name\0antigravity\0"));
+        File.WriteAllBytes(Path.Combine(wslRoot, "proc", "4200", "cmdline"),
+            System.Text.Encoding.UTF8.GetBytes("/usr/bin/python3\0-m\0http.server\0"));
+        File.WriteAllBytes(Path.Combine(wslRoot, "proc", "4300", "cmdline"),
+            System.Text.Encoding.UTF8.GetBytes("/home/alice/.local/bin/agy\0--hub\0--csrf_token=x\0"));
+        File.WriteAllText(Path.Combine(daemonDir, "hub_46281.json"), """{"pid":4100,"httpsPort":46280,"httpPort":46281,"lsVersion":"2.40.0","csrfToken":"tok-wsl-1"}""");
+        File.WriteAllText(Path.Combine(daemonDir, "hub_46299.json"), """{"pid":9999,"httpsPort":46298,"httpPort":46299,"lsVersion":"2.40.0","csrfToken":"tok-stale"}""");
+        File.WriteAllText(Path.Combine(daemonDir, "hub_46300.json"), """{"pid":4200,"httpsPort":46301,"httpPort":46300,"lsVersion":"2.40.0","csrfToken":"tok-reused"}""");
+        File.WriteAllText(Path.Combine(daemonDir, "hub_46400.json"), """{"pid":4300,"httpsPort":46401,"httpPort":46400,"lsVersion":"2.40.0","csrfToken":"tok-agy-hub"}""");
+
+        var servers = AntigravityUsage.ReadWslLanguageServers(wslRoot);
+        bool fsOk = servers.Count == 2
+            && servers.Any(s => s is { ProcessId: 4100, HttpsPort: 46280, HttpPort: 46281, Token: "tok-wsl-1" })
+            && servers.Any(s => s is { ProcessId: 4300, HttpsPort: 46401, HttpPort: 46400, Token: "tok-agy-hub" })
+            && !AntigravityUsage.IsWslLanguageServerCmdline(System.Text.Encoding.UTF8.GetBytes("/home/alice/.local/bin/agy\0-p\0/usage\0"));
+
+        check("Antigravity WSL discovery parses wsl.exe distros, blocks path traversal, validates /proc cmdline, filters running distros, and skips stale/reused PIDs",
+            cmdlineParseOk && targetFilterOk && fsOk);
+
+        check("Antigravity WSL: mirrored networking is read from .wslconfig ([wsl2] over [experimental], comments and quotes ignored)",
+            !AntigravityUsage.MirroredNetworking(null)
+            && !AntigravityUsage.MirroredNetworking("[wsl2]\r\n")
+            && AntigravityUsage.MirroredNetworking("[wsl2]\r\nmemory=8GB\r\nnetworkingMode=mirrored\r\n")
+            && AntigravityUsage.MirroredNetworking("﻿[WSL2]\nNetworkingMode = \"Mirrored\" # comment\n")
+            && !AntigravityUsage.MirroredNetworking("[wsl2]\n# networkingMode=mirrored\n")
+            && !AntigravityUsage.MirroredNetworking("[wsl2]\nnetworkingMode=NAT\n")
+            && !AntigravityUsage.MirroredNetworking("[boot]\nnetworkingMode=mirrored\n")
+            && AntigravityUsage.MirroredNetworking("[experimental]\nnetworkingMode=mirrored\n")
+            && !AntigravityUsage.MirroredNetworking("[wsl2]\nnetworkingMode=nat\n[experimental]\nnetworkingMode=mirrored\n"));
+
+        // NAT: only a WSL forwarder, never System (HTTP.sys, SMB) and never a port nobody forwards. Mirrored: no ordinary program.
+        (int, string) relay = (7100, "wslrelay.exe"), system = (4, ""), other = (7200, "node.exe");
+        check("Antigravity WSL: a port is used only when it leads to WSL (NAT needs wslrelay; mirrored refuses other programs)",
+            AntigravityUsage.ReachesWsl([relay], mirrored: false)
+            && !AntigravityUsage.ReachesWsl([], mirrored: false)
+            && !AntigravityUsage.ReachesWsl([system], mirrored: false)
+            && !AntigravityUsage.ReachesWsl([relay, other], mirrored: false)
+            && AntigravityUsage.ReachesWsl([], mirrored: true)
+            && AntigravityUsage.ReachesWsl([system], mirrored: true)
+            && AntigravityUsage.ReachesWsl([relay], mirrored: true)
+            && !AntigravityUsage.ReachesWsl([other], mirrored: true)
+            && !AntigravityUsage.ReachesWsl([system, other], mirrored: true));
+
+        // A scan runs when due; while nothing is found, every 10 s for 2 minutes after the last change of wsl.exe processes; never otherwise.
+        const long changed = 1_000_000;
+        check("Antigravity WSL: the scan runs on a change, retries briefly while nothing is found, then stops",
+            AntigravityUsage.WslScanDue(due: true, found: true, changed + 600_000, changed, changed + 590_000)
+            && AntigravityUsage.WslScanDue(due: false, found: false, changed + 20_000, changed, changed + 10_000)
+            && !AntigravityUsage.WslScanDue(due: false, found: false, changed + 15_000, changed, changed + 10_000)
+            && !AntigravityUsage.WslScanDue(due: false, found: false, changed + 130_000, changed, changed + 110_000)
+            && !AntigravityUsage.WslScanDue(due: false, found: true, changed + 20_000, changed, changed + 10_000));
+    }
+
     private static void PrefixPricing(string root, DateTimeOffset now, Action<string, bool> check)
     {
         var folder = Path.Combine(root, "antigravity-prefix-prices"); Directory.CreateDirectory(folder);
@@ -202,12 +305,12 @@ internal static class AntigravityUsageTests
             && pricing.TrySetManual("gemini-3.8-flash-control", Price(20), false, out _) && All(20, "gemini-3.8-flash-control") && All(2, "gemini-3.8-flash-high"));
     }
 
-    private static string?[] Step(DateTimeOffset time, string id, long input, long output, long cacheRead, ulong model = 0) =>
-        [Convert.ToHexString([.. Message(1, Varint(1, (ulong)time.ToUnixTimeSeconds())),
-            .. Message(9, [.. model > 0 ? Varint(1, model) : [], .. Varint(2, (ulong)input), .. Varint(3, (ulong)output), .. Varint(5, (ulong)cacheRead), .. Message(7, Utf8(id))])])];
-    private static string?[] Generation(string id, string model, string display = "", ulong number = 0) =>
-        [Convert.ToHexString(Message(1, [.. Message(4, [.. number > 0 ? Varint(1, number) : [], .. Message(7, Utf8(id))]), .. Message(19, Utf8(model)),
-            .. display.Length > 0 ? Message(21, Utf8(display)) : []]))];
+    private static byte[] Step(DateTimeOffset time, string id, long input, long output, long cacheRead, ulong model = 0) =>
+        [.. Message(1, Varint(1, (ulong)time.ToUnixTimeSeconds())),
+            .. Message(9, [.. model > 0 ? Varint(1, model) : [], .. Varint(2, (ulong)input), .. Varint(3, (ulong)output), .. Varint(5, (ulong)cacheRead), .. Message(7, Utf8(id))])];
+    private static byte[] Generation(string id, string model, string display = "", ulong number = 0) =>
+        Message(1, [.. Message(4, [.. number > 0 ? Varint(1, number) : [], .. Message(7, Utf8(id))]), .. Message(19, Utf8(model)),
+            .. display.Length > 0 ? Message(21, Utf8(display)) : []]);
     private static byte[] Utf8(string text) => System.Text.Encoding.UTF8.GetBytes(text);
     private static byte[] Varint(int field, ulong value) => [.. Raw((ulong)(field << 3)), .. Raw(value)];
     private static byte[] Message(int field, byte[] data) => [.. Raw((ulong)(field << 3 | 2)), .. Raw((ulong)data.Length), .. data];
@@ -215,8 +318,9 @@ internal static class AntigravityUsageTests
 
     private sealed class Databases : IDesktopSources
     {
-        public Dictionary<string, List<string?[]>> Steps { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public Dictionary<string, List<string?[]>> Models { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, List<byte[]>> Steps { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, List<byte[]>> Models { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool FailSteps { get; set; }
         public List<LocalEndpoint> Endpoints { get; set; } = [];
         public string? Report { get; set; }
         public AntigravityCliResult? CliResult { get; set; }
@@ -231,6 +335,11 @@ internal static class AntigravityUsageTests
         }
         public string? ReadCursorToken(string database) => null;
         public Task<IReadOnlyList<LocalEndpoint>> FindAntigravityAsync(CancellationToken cancellation) => Task.FromResult<IReadOnlyList<LocalEndpoint>>(Endpoints);
-        public IReadOnlyList<string?[]>? QueryDatabase(string database, string sql) => (sql.Contains("FROM steps") ? Steps : Models).GetValueOrDefault(database) ?? [];
+        public bool ReadBlobs(string database, string sql, Action<ReadOnlySpan<byte>> visit)
+        {
+            bool steps = sql.Contains("FROM steps");
+            foreach (var row in (steps ? Steps : Models).GetValueOrDefault(database) ?? []) visit(row);
+            return !steps || !FailSteps;
+        }
     }
 }

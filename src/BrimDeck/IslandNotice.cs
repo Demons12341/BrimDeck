@@ -22,8 +22,8 @@ namespace BrimDeck;
 //
 // How much of that plays follows the notice's level (NoticeLevels.Effect): a plain one only shows its words (the indicator, which
 // has none, lights up once), a glowing one flashes the backlight without moving the outline (the indicator breathes), a lively
-// one moves as well, one set to the liquid alone moves without the light, and one that stays until handled plays its motion
-// again every few seconds.
+// one moves as well, one set to the liquid alone moves without the light, one set to the rebound pinches in and springs to the
+// width its words ask for (IslandNotice.Rebound.cs), and one that stays until handled plays its motion again every few seconds.
 //
 // The window lies over the island with room around it for the ripples and the backlight, and is shown only while a notice is.
 // While it shows, the island underneath is hidden (MainWindow.SetIslandCovered) and drawn here in the same outline and material.
@@ -33,17 +33,10 @@ namespace BrimDeck;
 // A level-1 notice whose sender asks for a collapsed part's place (Notice.Slot) leaves the island as it is and draws over that
 // part alone, in the island's material, with the words inside it. It never takes focus.
 //
-// What a frame of the motion costs: the island's shadow, the shade, the backlight, the light along the edge and the indicator's
-// bloom are each drawn once and kept as a picture (Layer), blur included; a frame only changes how strongly they show (Paint).
-// The island itself keeps its drawing too. Only what the liquid moves is drawn again every frame: the stretches of the outline
-// that stand out with their beads (DrawParts) and, while the light flashes, the light along the edge that follows them, both
-// from as few of the outline's points as the ripples need (Sample); or the indicator's thread, and that only while the liquid
-// moves it or its color changes. Redrawn whole every frame, a long island (about 1800 outline points, nine strokes for the
-// edge's light and three blurs) missed about one frame in five at 165 Hz.
-//
-// A frame's drawings go straight into their layers (Layer.DrawNow), with each figure's points handed over whole, and the frames
-// end as soon as the shape is at rest and the light has faded (IslandLiquid.Settled). What is left is mostly what WPF itself
-// takes to run a frame, drawn or not: it evaluates every frame on this thread, whatever the graphics card does afterwards.
+// The spring and liquid share a sliced background. On an opaque, solid island the moving rim, edge light and beads
+// share one device-resolution buffer (IslandNotice.Liquid.cs). Materials requiring WPF brushes use DrawParts and
+// DrawEdgeLight with the same ripple model. The indicator has its own bloom and droplets. NoticeFrameClock limits
+// only the notification steps on fast displays. The clocks stop when the last ripple and the light have settled.
 internal sealed partial class IslandNotice : Window
 {
     protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new TitledWindowPeer(this);
@@ -66,6 +59,10 @@ internal sealed partial class IslandNotice : Window
     // Clipped to the island's outline (Dress), which lies within its bounds. Not ClipToBounds as well: WPF then intersects the two in a
     // CombinedGeometry that it combines afresh on every frame in which the content or the light changes.
     private readonly Canvas _content = new() { IsHitTestVisible = false, RenderTransformOrigin = new Point(.5, .5) };
+    // The content's container, as see-through as the island's content (DeckSettings.CompactContentTransparency); the content's own
+    // opacity is the notice's fade. The rebound's slot for the content and the pointer's area round the buttons take the same
+    // opacity, as the buttons' own opacity is their fade too.
+    private readonly Canvas _contentLayer = new() { IsHitTestVisible = false };
     // The notice's buttons (BuildButtons), inside the pointer's area: the pointer on one is still on the notice.
     private readonly Canvas _buttons = new() { RenderTransformOrigin = new Point(.5, .5) };
     private readonly PromptTimer _hoverOpen, _replay;
@@ -81,7 +78,9 @@ internal sealed partial class IslandNotice : Window
     private Rect? _part;
     // The backlight's color of the shown item (NoticeStyle.Color for levels 2 and 3), white otherwise.
     private Color _light = GlowColor;
-    private bool _leaving, _arrivedUnderPointer, _held;
+    private bool _leaving, _arrivedUnderPointer, _held, _awaitingStart;
+    // The picture of the island's content a notice with the rebound takes over (Present, ShowIslandPicture).
+    private System.Windows.Media.Imaging.BitmapSource? _enterPicture;
     private int _generation;
 
     // The motion: its model, what of it plays and for how long, when it started, the factor from its design size to DIPs, and the
@@ -114,11 +113,14 @@ internal sealed partial class IslandNotice : Window
             layer.Ready = () => _shape is not null;
             _stage.Children.Add(layer.Element);
         }
-        foreach (var layer in new[] { _shade, _glowWide, _glowCore, _bloomWide, _bloomMiddle, _bloomSmall, _edge }) layer.Shown = 0;
+        foreach (var layer in new[] { _shadow, _shade, _glowWide, _glowCore, _bloomWide, _bloomMiddle, _bloomSmall, _edge }) layer.Shown = 0;
+        InitReboundVisuals();
+        // LiquidOverlay has already antialiased each device pixel at this monitor's DPI.
+        RenderOptions.SetBitmapScalingMode(_parts, BitmapScalingMode.NearestNeighbor);
         // The content is clipped to the island's outline. It lies in a container of its own: a frame that draws anything makes
         // WPF work out the bounds of every child of the stage again, and for a clipped child that is the bounds of its clip, each
         // time. Straight under the stage, the content's clip took about a quarter of what a frame of the liquid cost this thread.
-        _stage.Children.Add(new Canvas { IsHitTestVisible = false, Children = { _content } }); _stage.Children.Add(_hit);
+        _contentLayer.Children.Add(_content); _stage.Children.Add(_contentLayer); _stage.Children.Add(_hit);
         _hit.Child = _buttons;
         _shadow.Draw = DrawShadow; _shade.Draw = DrawShade; _glowWide.Draw = d => DrawGlow(d, wide: true); _glowCore.Draw = d => DrawGlow(d, wide: false);
         _bloomWide.Draw = d => DrawBloom(d, 3, 4); _bloomMiddle.Draw = d => DrawBloom(d, 1.5, 1.5); _bloomSmall.Draw = d => DrawBloom(d, .5, 0);
@@ -128,16 +130,21 @@ internal sealed partial class IslandNotice : Window
         // drawn with uneven, jagged strokes beside the island's even ones.
         TextClarity.SetClearType(_content, true); TextClarity.SetClearType(_hit, true);
         AutomationProperties.SetName(_hit, Loc.T("通知", "Notice"));
-        _hoverOpen = new(Dispatcher, () => { _hoverOpen!.Stop(); if (_item is not null && !_leaving && _hit.IsMouseOver) OpenPage(byKey: false); });
+        _hoverOpen = new(Dispatcher, () =>
+        {
+            _hoverOpen!.Stop();
+            if (_item is not null && !_leaving && !_arrivedUnderPointer && (_hit.IsMouseOver || OverGap()))
+                OpenPage(byKey: false);
+        });
         // A notice that stays until handled plays its motion again while it shows.
-        _replay = new(Dispatcher, () => { _replay!.Stop(); if (_item is { Persistent: true } && !_leaving && IsVisible) StartMotion(); });
+        _replay = new(Dispatcher, () => { _replay!.Stop(); if (_item is { Persistent: true } && !_leaving && IsVisible) StartMotion(replay: true); });
         _hit.MouseEnter += (_, _) => PointerEntered();
-        _hit.MouseLeave += (_, _) => PointerLeft();
+        _hit.MouseLeave += (_, _) => { if (!OverGap()) PointerLeft(); };
         _hit.MouseLeftButtonUp += (_, e) => { e.Handled = true; if (_item is not null && !_leaving) Activate(byKey: false); };
         _hit.MouseRightButtonUp += (_, e) => e.Handled = true;
         SourceInitialized += (_, _) => WindowsHost.ConfigureOverlay(this, _app.Settings.WindowCapture);
         _app.Notices.Icons.Loaded += IconLoaded;
-        Closed += (_, _) => { StopMotion(); _scrollStop?.Invoke(); _hoverOpen.Stop(); _replay.Stop(); _app.Notices.Icons.Loaded -= IconLoaded; _item = null; };
+        Closed += (_, _) => { StopMotion(); _scrollStop?.Invoke(); _hoverOpen.Stop(); _replay.Stop(); _glowDelayTimer?.Stop(); ClearReboundSlices(); _app.Notices.Icons.Loaded -= IconLoaded; _item = null; };
         DpiChanged += (_, _) => { if (_item is not null && !_leaving) Dress(); };
     }
 
@@ -169,20 +176,67 @@ internal sealed partial class IslandNotice : Window
 
     // ----- Showing, updating and ending -----
 
+    // How many notices were shown on the islands since the start (each display's counts): a measurement tells by it whether a
+    // notice of the user's own arrived while it ran.
+    internal static int Presented;
+
     public void Present(AttentionItem item)
     {
+        Presented++;
         bool part = PartOf(item) is not null;
+        var effect = NoticeLevels.Effect(item.Level, item.Subdued, _deck.Collapsed.Style switch { CompactStyle.Notch => IslandForm.Notch, CompactStyle.Capsule => IslandForm.Capsule, _ => IslandForm.Line },
+            item.Style?.Liquid, item.Style?.Light ?? true, item.Style?.EffectiveMotion);
+        bool quickFade = MotionAllowed && effect is NoticeEffect.Rebound or NoticeEffect.ReboundGlow && !part && !_deck.Frame.Across;
+        // The island sprang to this notice's width and the next one does not spring: it springs back first (SpringBackForNext).
+        if (IsVisible && _reboundUsed && !part && !quickFade && (_leaving && _reboundPhase == ReboundPhase.Exit || !_leaving && _item is not null && _part is null))
+        {
+            _item = item; _leaving = false;
+            SpringBackForNext(++_generation);
+            return;
+        }
+        if (IsVisible && _leaving && _reboundPhase == ReboundPhase.Exit)
+        {
+            if (!part)
+            {
+                double liveW = LiveReboundWidth();
+                StopMotion(resetRebound: false);
+                _currentWidth = liveW;
+                _item = item; _leaving = false;
+                int gen = ++_generation;
+                Begin(continuing: true, gen);
+                return;
+            }
+            StopMotion(resetRebound: true);
+            _leaving = false;
+            _deck.SetIslandCovered(false);
+        }
         bool continuing = IsVisible && !_leaving && _item is not null && part == (_part is not null);
         // Another notice in place that takes the island where the one shown took a part, or the other way round: the shown one goes
         // at once and the new one starts as a new one.
-        if (IsVisible && !continuing && _item is not null && !_leaving) { StopMotion(); ClearContent(); _deck.SetIslandCovered(false); }
+        if (IsVisible && !continuing && _item is not null && !_leaving) { StopMotion(resetRebound: true); ClearContent(); _deck.SetIslandCovered(false); }
         _item = item; _leaving = false;
         int generation = ++_generation;
+        int fadeOut = quickFade ? 75 : FadeOut;
         // Another notice in place: the words that show leave first. A new one: the island's own words leave first, unless the notice
         // only takes a part's place, which it covers.
-        if (continuing) _content.BeginAnimation(OpacityProperty, Fade(0, Soft.Enabled ? FadeOut : 0, () => { if (generation == _generation && _item is not null) Begin(true, generation); }));
+        if (continuing)
+        {
+            _buttons.BeginAnimation(OpacityProperty, Fade(0, Soft.Enabled ? fadeOut : 0));
+            _content.BeginAnimation(OpacityProperty, Fade(0, Soft.Enabled ? fadeOut : 0, () => { if (generation == _generation && _item is not null) Begin(true, generation); }));
+        }
         else if (part) Begin(false, generation);
-        else _deck.FadeIslandContent(() => { if (generation == _generation && _item is not null) Begin(false, generation); });
+        // With the rebound the island moves at once: a picture of its content lies over it and fades as it springs (ShowIslandPicture).
+        else if (quickFade)
+        {
+            ClearReturnSnapshot();
+            if (_deck.CaptureCompactSnapshot((WindowsHost.MonitorScreen(_deck.HotkeyMonitor) ?? WindowsHost.PrimaryScreen()).Scale) is { } picture)
+            {
+                _enterPicture = picture;
+                Begin(false, generation);
+            }
+            else _deck.FadeIslandContent(() => { if (generation == _generation && _item is not null) Begin(false, generation); }, fadeOut);
+        }
+        else _deck.FadeIslandContent(() => { if (generation == _generation && _item is not null) Begin(false, generation); }, fadeOut);
     }
 
     // Where a level-1 notice whose sender asks for a part shows (Notice.Slot): the part's area on the monitor, or null for the
@@ -199,31 +253,88 @@ internal sealed partial class IslandNotice : Window
         return slot is { } part ? _deck.CompactPartBounds(part) : null;
     }
 
-    private void Begin(bool continuing, int generation)
+    private void Begin(bool continuing, int generation, double initialOpacity = 0)
     {
-        if (!continuing)
+        _shape = _deck.Collapsed;
+        _frame = _deck.Frame;
+        bool nextRebound = UsesRebound(Played, PartOf(_item) is not null);
+        // The island's own content coming back as the last notice sprang back fades out as the next one springs in (StartReboundEnter).
+        // A picture of it that comes with this notice (ShowIslandPicture) takes the place of the one shown: cleared first, the
+        // window showed its bare surface over the island for a frame, drawn while the backlight's pictures were made below.
+        if (!(continuing && _reboundUsed && nextRebound) && _enterPicture is null) ClearReturnSnapshot();
+        bool relayout = !continuing || _reboundUsed || nextRebound;
+        if (continuing && relayout)
         {
-            Layout();
-            Dress();
-            _stage.Opacity = 1;
-            Show();
-            // Shown on a monitor with another scale, Windows has just given the window that scale; it is placed again in it.
-            Place();
-            if (VisualTreeHelper.GetDpi(this).DpiScaleX != _dpi) Dress();
-            NoticeNative.BringToTop(new WindowInteropHelper(this).Handle);
-            // The two windows reach the screen on frames of their own: the island underneath is hidden only once this window has
-            // drawn the same island over it, so no frame shows neither. In a part's place the island stays.
-            if (_part is null) AfterFrames(HandFrames, () => { if (generation == _generation && _item is not null && _part is null) _deck.SetIslandCovered(true); });
+            // The next notice's rebound starts from the width this one shows, in the middle of its motion too.
+            if (_reboundUsed) _currentWidth = LiveReboundWidth();
+            StopMotion(resetRebound: false);
         }
-        _arrivedUnderPointer = (_part ?? _island).Contains(CursorInStage());
+        if (relayout)
+        {
+            bool handoff = continuing && _reboundUsed && !nextRebound;
+            Layout(preserveWidth: continuing && _reboundUsed);
+            Dress();
+            if (_enterPicture is { } picture) { if (_reboundUsed) ShowIslandPicture(picture); else ClearReturnSnapshot(); }
+            _enterPicture = null;
+            if (_reboundUsed && Played == NoticeEffect.ReboundGlow)
+            {
+                var light = Light();
+                if (light != _light) { _light = light; Relight(); }
+                EnsureReboundGlowSlices();
+            }
+            if (!continuing) _stage.Opacity = 1;
+            if (!IsVisible) Show();
+            // Layout has already placed the visible window. Reordering it in the middle of a
+            // rebound can synchronously render a partial frame on each monitor.
+            if (!handoff)
+            {
+                Place();
+                if (VisualTreeHelper.GetDpi(this).DpiScaleX != _dpi) Dress();
+                NoticeNative.BringToTop(new WindowInteropHelper(this).Handle);
+            }
+            // The two windows reach the screen on frames of their own: the island underneath is hidden only once this window has
+            // drawn the same island over it, so no frame shows neither. In a part's place the island stays. A notice that follows
+            // one withdrawn before it covered the island (Present during the rebound's leaving) covers it as a new one does.
+            bool cover = _part is null && !_deck.IslandCovered;
+            _awaitingStart = cover && _reboundUsed;
+            if (cover)
+            {
+                AfterFrames(HandFrames, () =>
+                {
+                    if (generation == _generation && _item is not null && _part is null)
+                    {
+                        _deck.SetIslandCovered(true);
+                        SetReboundShadowOpacity(1);
+                        if (_reboundUsed) StartMotion();
+                    }
+                    else
+                    {
+                        _awaitingStart = false;
+                    }
+                });
+            }
+        }
+        var cursor = CursorInStage();
+        _arrivedUnderPointer = (_part ?? _island).Contains(cursor) || InHoverGap(cursor);
         NameHit();
         BuildContent();
-        _content.BeginAnimation(OpacityProperty, null);
-        _content.Opacity = 0;
-        _content.BeginAnimation(OpacityProperty, Fade(1, Soft.Enabled ? FadeIn : 0));
-        // A window just shown draws its first frame late; started now, the motion would lose its first flash to that frame.
-        if (continuing) StartMotion();
-        else Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => { if (generation == _generation && _item is not null) StartMotion(); });
+        StopFades(_content, _buttons);
+        _content.Opacity = initialOpacity;
+        _buttons.Opacity = 0;
+        if (_reboundUsed)
+        {
+            // Over an island already covered (a notice that follows another) the rebound starts at once; else once the island is
+            // covered (above). Its spring is stepped frame by frame, so the frames that lay the window out cannot make it jump.
+            if (!_awaitingStart) StartMotion();
+        }
+        else
+        {
+            _content.BeginAnimation(OpacityProperty, Fade(1, Soft.Enabled ? FadeIn : 0));
+            _buttons.BeginAnimation(OpacityProperty, Fade(1, Soft.Enabled ? FadeIn : 0));
+            // A window just shown draws its first frame late; started now, the motion would lose its first flash to that frame.
+            if (continuing) StartMotion();
+            else Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => { if (generation == _generation && _item is not null) StartMotion(); });
+        }
         Announce();
     }
 
@@ -236,6 +347,11 @@ internal sealed partial class IslandNotice : Window
         if ((PartOf(item) is not null) != (_part is not null)) { Present(item); return; }
         _item = item;
         NameHit();
+        if (_reboundUsed)
+        {
+            UpdateReboundLayout();
+            return;
+        }
         BuildContent();
         if (!item.Persistent) _replay.Stop();
         else if (!_replay.IsEnabled && _liquid is null && IsVisible && !_leaving) StartMotion();
@@ -245,11 +361,18 @@ internal sealed partial class IslandNotice : Window
     public void End(AttentionItem item)
     {
         if (_item is null || !ReferenceEquals(_item, item) && _item.Key != item.Key) return;
+        bool reboundExit = _reboundUsed && MotionAllowed && Form is IslandForm.Notch or IslandForm.Capsule && _part is null && !_frame.Across;
         _item = null; _leaving = true;
         _hoverOpen.Stop(); _replay.Stop(); Release();
         int generation = ++_generation;
+        // Ended before it had covered the island (Begin waits a few frames for that): the island still shows itself under this
+        // window and there is nothing to spring back from. Played, the way back started from a black island whose content was
+        // still to fade in, laid over the island for a moment.
+        if (reboundExit && !_deck.IslandCovered) { Finish(); return; }
+        if (reboundExit) { StartExitRebound(generation); return; }
         double fade = Soft.Enabled ? FadeOut : 0;
         if (fade <= 0) { Finish(reveal: true); return; }
+        _buttons.BeginAnimation(OpacityProperty, Fade(0, fade));
         _content.BeginAnimation(OpacityProperty, Fade(0, fade, () => { if (generation == _generation && _item is null) Finish(reveal: true); }));
     }
 
@@ -281,10 +404,22 @@ internal sealed partial class IslandNotice : Window
     {
         if (!IsVisible) return;
         if (_item is null) { Finish(reveal: true); return; }
-        StopMotion();
+        StopMotion(resetRebound: true);
         Layout();
         Dress();
         BuildContent();
+        StopFades(_content, _buttons);
+        _content.Opacity = 1;
+        _buttons.Opacity = 1;
+        _buttons.IsHitTestVisible = true;
+        if (_reboundUsed)
+        {
+            _currentWidth = _targetWidth;
+            _drawnWidth = _targetWidth;
+            _island = ReboundRect(_currentWidth);
+            UpdateReboundClips(_currentWidth);
+            RedrawReboundBackdrop(force: true);
+        }
     }
 
     // The notices hotkey with a notice on the island: the panel opens on the notices page and takes the keyboard.
@@ -294,12 +429,16 @@ internal sealed partial class IslandNotice : Window
     // island, leaves only once the island is on screen, a few frames later: the two windows reach the screen on frames of their own,
     // and leaving at once showed a frame with neither, a flash. When the panel opens instead, this window leaves at once, as the
     // panel grows from the island.
-    private void Finish(bool reveal = false)
+    // keepIsland: the rebound's island stays drawn at its own width until the island underneath has drawn itself (Empty).
+    private void Finish(bool reveal = false, bool instantReveal = false, bool keepIsland = false)
     {
-        StopMotion();
+        StopMotion(resetRebound: true, keepReturn: keepIsland || reveal && instantReveal);
         _leaving = false;
-        _deck.SetIslandCovered(false, reveal);
+        _deck.SetIslandCovered(false, reveal, instantReveal);
+        // The island casts its shadow again: the frames this window still shows its picture over it cast none.
+        SetReboundShadowOpacity(0);
         ClearContent();
+        _buttons.Children.Clear();
         if (!reveal) { Empty(); return; }
         int generation = _generation;
         AfterFrames(HandFrames, () => { if (generation == _generation && _item is null) Empty(); });
@@ -310,16 +449,29 @@ internal sealed partial class IslandNotice : Window
     {
         if (_item is not null || _leaving || IsVisible) return;
         foreach (var layer in Layers) layer.ReleaseCache();
+        ClearReboundSlices();
+        ReboundSlices.ClearCaches();
+        ClearReturnSnapshot();
         _still = null; _rest = null; _restRim = null; _sampled = null;
         _outs = []; _at = []; _normal = []; _out = []; _edgeLine = [];
         _kept.Clear(); _run.Clear();
+        _overlay = null; _movingModel = null;
     }
 
     // A layered window keeps its last picture while hidden and shows it for a frame when shown again: emptied first, then hidden.
     private void Empty()
     {
+        ClearReturnSnapshot();
+        _reboundBackdrop.Visibility = Visibility.Collapsed;
+        _reboundBackdrop.ClearVisuals();
+        _reboundContentSlot.Visibility = Visibility.Collapsed;
+        _reboundContentSlot.Clip = null;
+        AttachContentHost(false);
         _stage.Opacity = 0;
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, () => { if (_item is null && !_leaving) Hide(); });
+        // Hidden once the empty picture has reached the screen: hidden at the next render, before it was drawn, the window kept
+        // the last notice's picture (in the rebound, the island's own content it springs back to), and the next notice showed it,
+        // where the window then lay, for its first frame.
+        AfterFrames(HandFrames, () => { if (_item is null && !_leaving && _stage.Opacity == 0) Hide(); });
     }
 
     // How many display frames one window waits for the other to have drawn the island when they hand it over.
@@ -347,7 +499,7 @@ internal sealed partial class IslandNotice : Window
     private void NameHit()
     {
         if (Track is { } track) { AutomationProperties.SetName(_hit, Loc.T("正在播放：", "Now playing: ") + track.Title); return; }
-        if (ClipboardNotices.Owns(Notice))
+        if (ClipboardNotices.Owns(Notice) || MemoryNotice.Owns(Notice))
         {
             var (title, summary) = Texts();
             AutomationProperties.SetName(_hit, summary.Length > 0 ? title + Loc.T("：", ": ") + summary : title);
@@ -363,6 +515,9 @@ internal sealed partial class IslandNotice : Window
         // A track change's title is not a notice: the panel opens as it does from the island itself.
         if (Track is not null) { _deck.OpenFromHotkey(byKey: byKey); return; }
         if (ClipboardNotices.Owns(Notice)) { _deck.OpenClipboardPage(byKey); return; }
+        if (WeatherNotices.Owns(Notice)) { _deck.OpenWeatherWarningPage(byKey, Notice!); return; }
+        // A release of memory's notice is in no list and has no page: a click ends it.
+        if (MemoryNotice.Owns(Notice)) { Center.Dismiss(_deck, reportToSource: false); return; }
         if (acted && _item is { Persistent: true } && !DeckPages.Shown(Settings, DeckPage.Notices)) { Center.Dismiss(_deck, reportToSource: false); return; }
         string? id = Notice?.Id;
         _deck.OpenNoticesPage(byKey, id);
@@ -370,9 +525,30 @@ internal sealed partial class IslandNotice : Window
 
     // ----- Pointer -----
 
+    // Transparent pixels above the capsule receive no mouse events. Use the panel's existing
+    // cursor checks for that strip, leaving clicks and the notice's buttons where they are.
+    private bool InHoverGap(Point point)
+    {
+        if (_shape?.Style != CompactStyle.Capsule || point.Y >= _restIsland.Top) return false;
+        var zone = _deck.CompactHoverZone;
+        if (zone.Y >= _shape.Surface.Y || point.Y < zone.Y - _stageRect.Y) return false;
+        var body = _part ?? (_reboundUsed ? ReboundRect(LiveReboundWidth()) : _island);
+        return point.X >= body.Left && point.X < body.Right;
+    }
+
+    private bool OverGap() => IsVisible && _shape?.Style == CompactStyle.Capsule && !_deck.ClickThrough
+        && !_app.WindowDrags.Active && InHoverGap(CursorInStage());
+
+    internal void TrackHoverGap(Point? screen)
+    {
+        if (_item is null || _leaving || !IsVisible || _hit.IsMouseOver || _shape?.Style != CompactStyle.Capsule) return;
+        if (screen is { } cursor && InHoverGap(_stage.PointFromScreen(cursor))) PointerEntered();
+        else if (_held || _arrivedUnderPointer) PointerLeft();
+    }
+
     private void PointerEntered()
     {
-        if (_item is null || _leaving) return;
+        if (_item is null || _leaving || _held) return;
         Hold();
         // A notice that arrives under a resting pointer does not open the panel by itself: the pointer leaves and comes back, or clicks.
         RestHover();
@@ -413,22 +589,54 @@ internal sealed partial class IslandNotice : Window
     // ----- Geometry -----
 
     // The window holds the island with room around it for the bubbles and the backlight, and covers the island exactly.
-    private void Layout()
+    private void Layout(bool preserveWidth = false)
     {
         _shape = _deck.Collapsed;
         _frame = _deck.Frame;
         var surface = _shape.Surface;
         var (bounds, _, scale) = WindowsHost.MonitorScreen(_deck.HotkeyMonitor) ?? WindowsHost.PrimaryScreen();
+        double dpi = PresentationSource.FromVisual(this) is null ? scale : VisualTreeHelper.GetDpi(this).DpiScaleX;
+        _look = NoticeLook.Current(dpi); _dpi = dpi;
         var island = OnPixels(new Rect(surface.X, surface.Y, Math.Max(1, surface.Width), Math.Max(1, surface.Height)), bounds, scale);
+        _restMonitor = island;
         _k = Form switch { IslandForm.Capsule => Math.Max(1, surface.Height) / IslandLiquid.DesignHeight, IslandForm.Notch => Math.Max(.5, _shape.BottomRadius / CollapsedLimits.NotchCorner), _ => Math.Max(.5, _deck.Scale) };
         double side = Form == IslandForm.Line ? 40 : 28, below = Form == IslandForm.Line ? 32 : 26;
-        var stage = new Rect(island.X - side * _k, island.Y - 26 * _k, island.Width + 2 * side * _k, island.Height + (26 + below) * _k);
-        stage = Outward(stage, scale);
         var monitor = _deck.MonitorBoundsDip;
+        var slotPart = PartOf(_item);
+        bool rebound = UsesRebound(Played, slotPart is not null);
+        _reboundUsed = rebound;
+        // A rebound takes the whole island: the part the notice before took must not narrow what is measured (BuildContentCore).
+        if (rebound) _part = null;
+        _targetWidth = rebound ? MeasureTargetWidth(island, scale, monitor) : island.Width;
+        bool withGlow = rebound && Played == NoticeEffect.ReboundGlow;
+        double reboundSide = ReboundSidePad(withGlow);
+        // Reserve room for the liquid before showing a rebound. A Flash can interrupt it at
+        // any width, and resizing the layered window on the last spring frame stalls rendering.
+        var stage = new Rect(island.X - side * _k, island.Y - 26 * _k, island.Width + 2 * side * _k, island.Height + (26 + below) * _k);
+        if (rebound)
+        {
+            double startW = preserveWidth && _currentWidth > 0 ? _currentWidth : island.Width;
+            double enterPeak = NoticeRebound.Enter(startW, _targetWidth, ReboundSpeed, _shape.Scale).Range().Most;
+            double exitPeak = NoticeRebound.Return(_targetWidth, island.Width, 0, _shape.Scale).Range().Most;
+            double peakW = Math.Max(Math.Max(startW, island.Width), Math.Max(enterPeak, exitPeak)) + 8;
+            double cxMon = island.X + island.Width / 2;
+            // Include the shadow and any width overshoot outside the resting liquid's bounds.
+            double topPad = withGlow ? 26 * _k : (Form == IslandForm.Notch ? 0 : Math.Max(4, _look.ShadowBlur - _look.ShadowDepth + 4) * Math.Max(1, _k));
+            double botPad = withGlow ? below * _k : Math.Max(4, _look.ShadowBlur + _look.ShadowDepth + 4) * Math.Max(1, _k);
+            stage.Union(new Rect(cxMon - peakW / 2 - reboundSide, island.Y - topPad, peakW + 2 * reboundSide, island.Height + topPad + botPad));
+        }
+        stage = Outward(stage, scale);
         stage.Intersect(new Rect(0, 0, Math.Max(1, monitor.Width), Math.Max(1, monitor.Height)));
         if (stage.IsEmpty) stage = island;
+        // A notice that follows another over the shown window keeps the window where it is, grown only when it needs more room:
+        // moved and resized while shown, the window drew one frame of its new content where it stood before, to one side.
+        if (preserveWidth && IsVisible && !_stageRect.IsEmpty && _stageRect.Width > 0) stage.Union(_stageRect);
         _stageRect = stage;
-        _island = new Rect(island.X - stage.X, island.Y - stage.Y, island.Width, island.Height);
+        _restIsland = new Rect(island.X - stage.X, island.Y - stage.Y, island.Width, island.Height);
+        _cx = _restIsland.X + _restIsland.Width / 2;
+        _currentWidth = rebound && preserveWidth && _currentWidth > 0 ? _currentWidth : _restIsland.Width;
+        _drawnWidth = _currentWidth;
+        _island = rebound ? ReboundRect(_currentWidth) : _restIsland;
         // The stage keeps the frame's size and is drawn through the frame's mapping, as the panel's Stage is.
         _stage.Width = stage.Width; _stage.Height = stage.Height;
         _stage.LayoutTransform = Turn(_frame.Matrix);
@@ -437,18 +645,65 @@ internal sealed partial class IslandNotice : Window
         var upright = mirrored ? FlipY : Transform.Identity;
         _content.RenderTransform = upright; _buttons.RenderTransform = upright;
         Place(bounds, scale);
-        foreach (var layer in Layers) { layer.Width = stage.Width; layer.Height = stage.Height; }
-        _part = PartOf(_item) is { } part ? new Rect(part.X - stage.X, part.Y - stage.Y, part.Width, part.Height) : null;
-        // The pointer's area: the island (a part's place), and for the thin indicator the band round it the island's own hover area takes.
-        var hit = _part ?? (Form == IslandForm.Line ? new Rect(_island.X - 12, 0, _island.Width + 24, _island.Bottom + 10) : _island);
-        Canvas.SetLeft(_hit, hit.X); Canvas.SetTop(_hit, hit.Y); _hit.Width = hit.Width; _hit.Height = hit.Height;
-        // The content lies over the whole island and is clipped to its outline, and in a part's place to the part as well.
-        Canvas.SetLeft(_content, _island.X); Canvas.SetTop(_content, _island.Y); _content.Width = _island.Width; _content.Height = _island.Height;
-        var outline = IslandBorder.BuildOutline(_island.Width, _island.Height, _shape.Shoulder, new CornerRadius(_shape.TopRadius, _shape.TopRadius, _shape.BottomRadius, _shape.BottomRadius));
-        var clip = _part is { } area ? StreamedGeometry.From(Geometry.Combine(outline, new RectangleGeometry(new Rect(area.X - _island.X, area.Y - _island.Y, area.Width, area.Height)), GeometryCombineMode.Intersect, null)) : outline;
-        // The clip lies under the content's own mirroring, so it is mirrored as well to keep the island's outline.
-        if (mirrored) { clip = clip.Clone(); clip.Transform = new ScaleTransform(1, -1, 0, _island.Height / 2); }
-        _content.Clip = clip;
+        // Liquid uses the same cached caps and light as the spring, including on
+        // handoff. This avoids full-width software blur surfaces on every display.
+        _keepBackdrop = !rebound && slotPart is null && Form != IslandForm.Line
+            && (preserveWidth || MotionAllowed && Played is (NoticeEffect.Liquid or NoticeEffect.LiquidOnly));
+        SetLiquidLayersActive(!rebound);
+        if (!rebound)
+            foreach (var layer in Layers) { layer.Width = stage.Width; layer.Height = stage.Height; }
+        _part = !rebound && PartOf(_item) is { } part ? new Rect(part.X - stage.X, part.Y - stage.Y, part.Width, part.Height) : null;
+        if (rebound || _keepBackdrop)
+        {
+            _reboundBackdrop.Width = stage.Width;
+            _reboundBackdrop.Height = stage.Height;
+            _reboundBackdrop.Visibility = Visibility.Visible;
+            _reboundShadowOpacity = _deck.IslandCovered ? 1 : 0;
+        }
+        if (rebound)
+        {
+            double tx = _cx - _targetWidth / 2;
+            var hit = new Rect(tx, _restIsland.Y, _targetWidth, _restIsland.Height);
+            Canvas.SetLeft(_hit, hit.X); Canvas.SetTop(_hit, hit.Y); _hit.Width = hit.Width; _hit.Height = hit.Height;
+            _buttons.Width = hit.Width; _buttons.Height = hit.Height; _buttons.Clip = null;
+            AttachContentHost(true);
+            _content.Clip = null;
+            _content.Width = _targetWidth; _content.Height = _restIsland.Height;
+            // Fixed centred slot directly on _stage: never re-arranged while width animates.
+            Canvas.SetLeft(_reboundContentSlot, tx);
+            Canvas.SetTop(_reboundContentSlot, _restIsland.Y);
+            _reboundContentSlot.Width = _targetWidth;
+            _reboundContentSlot.Height = _restIsland.Height;
+            _reboundContentSlot.Visibility = Visibility.Visible;
+            _shadow.Shown = 0;
+            UpdateReboundClips(_currentWidth);
+        }
+        else
+        {
+            ClearReboundMotion();
+            // The rebound leaves its buttons out of the pointer's reach while they fade (StartReboundEnter, StartExitRebound).
+            _buttons.IsHitTestVisible = true;
+            if (!_keepBackdrop)
+            {
+                _reboundBackdrop.Visibility = Visibility.Collapsed;
+                _reboundBackdrop.ClearVisuals();
+            }
+            _reboundContentSlot.Visibility = Visibility.Collapsed;
+            _reboundContentSlot.Clip = null;
+            AttachContentHost(false);
+            _shadow.Shown = _keepBackdrop ? 0 : 1;
+            // The pointer's area: the island (a part's place), and for the thin indicator the band round it the island's own hover area takes.
+            var hit = _part ?? (Form == IslandForm.Line ? new Rect(_island.X - 12, 0, _island.Width + 24, _island.Bottom + 10) : _island);
+            Canvas.SetLeft(_hit, hit.X); Canvas.SetTop(_hit, hit.Y); _hit.Width = hit.Width; _hit.Height = hit.Height;
+            _buttons.Width = double.NaN; _buttons.Height = double.NaN; _buttons.Clip = null;
+            // The content lies over the whole island and is clipped to its outline, and in a part's place to the part as well.
+            Canvas.SetLeft(_content, _island.X); Canvas.SetTop(_content, _island.Y); _content.Width = _island.Width; _content.Height = _island.Height;
+            var outline = IslandBorder.BuildOutline(_island.Width, _island.Height, _shape.Shoulder, new CornerRadius(_shape.TopRadius, _shape.TopRadius, _shape.BottomRadius, _shape.BottomRadius));
+            var clip = _part is { } area ? StreamedGeometry.From(Geometry.Combine(outline, new RectangleGeometry(new Rect(area.X - _island.X, area.Y - _island.Y, area.Width, area.Height)), GeometryCombineMode.Intersect, null)) : outline;
+            // The clip lies under the content's own mirroring, so it is mirrored as well to keep the island's outline.
+            if (mirrored) { clip = clip.Clone(); clip.Transform = new ScaleTransform(1, -1, 0, _island.Height / 2); }
+            _content.Clip = clip;
+        }
         _still = null; _rest = null; _restRim = null; _sampled = null; _edgeBrushes = null; _rimBrush = null; _gradient = null;
     }
 
@@ -502,26 +757,63 @@ internal sealed partial class IslandNotice : Window
     private void Place(Rect bounds, double scale)
     {
         var onScreen = _frame.ToScreen(new DipRect(_stageRect.X, _stageRect.Y, _stageRect.Width, _stageRect.Height));
-        Width = onScreen.Width; Height = onScreen.Height;
+        if (!(Math.Abs(Width - onScreen.Width) <= 1e-4)) Width = onScreen.Width;
+        if (!(Math.Abs(Height - onScreen.Height) <= 1e-4)) Height = onScreen.Height;
         int x = (int)Math.Round(bounds.Left + onScreen.X * scale), y = (int)Math.Round(bounds.Top + onScreen.Y * scale);
         if (PresentationSource.FromVisual(this) is not null && VisualTreeHelper.GetDpi(this).DpiScaleX is var current && Math.Abs(current - scale) > .001)
             WindowsHost.MoveTo(this, x, y);
         double dpi = PresentationSource.FromVisual(this) is null ? scale : VisualTreeHelper.GetDpi(this).DpiScaleX;
-        Left = x / dpi; Top = y / dpi;
+        double left = x / dpi, top = y / dpi;
+        if (!(Math.Abs(Left - left) <= 1e-4)) Left = left;
+        if (!(Math.Abs(Top - top) <= 1e-4)) Top = top;
     }
+
+    private bool _liquidLayersActive = true, _keepBackdrop;
+    private void SetLiquidLayersActive(bool active)
+    {
+        _liquidLayersActive = active;
+        foreach (var layer in Layers)
+        {
+            bool moving = layer == _parts || layer == _edge || layer == _beads;
+            layer.Element.Visibility = active && (!_keepBackdrop || moving) ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private (int ThemeGen, double Dpi, double SurfOp, double RimOp, double ContentOp, TextRenderingMode Smoothing, bool HighContrast)? _dressKey;
 
     private void Dress()
     {
         double dpi = PresentationSource.FromVisual(this) is null ? (WindowsHost.MonitorScreen(_deck.HotkeyMonitor) ?? WindowsHost.PrimaryScreen()).Scale : VisualTreeHelper.GetDpi(this).DpiScaleX;
-        _look = NoticeLook.Current(dpi); _dpi = dpi;
-        // The words are smoothed as the island's own: in grayscale over a see-through surface, unsmoothed in a pixel theme
-        // (MainWindow.ApplySurface, PanelTheme.Text). ClearType over a surface that shows the desktop through it leaves colored fringes.
         var smoothing = _deck.Island is { } island ? TextOptions.GetTextRenderingMode(island) : TextRenderingMode.Auto;
-        if (smoothing == TextRenderingMode.Auto) _stage.ClearValue(TextOptions.TextRenderingModeProperty);
-        else TextOptions.SetTextRenderingMode(_stage, smoothing);
-        _fill = null; _rim = null; _edgeBrushes = null; _edgeMask = null; _rimBrush = null; _gradient = null;
-        _edgeLight = null;
-        _surfaceOpacity = _deck.Island is { } shown ? Math.Clamp(shown.SurfaceOpacity, 0, 1) : 1;
+        double surfOp = _deck.Island is { } shown ? Math.Clamp(shown.SurfaceOpacity, IslandBorder.LeastSurface, 1) : 1;
+        double rimOp = _deck.Island is { } edged ? Math.Clamp(edged.RimOpacity, 0, 1) : 1;
+        double content = _deck.CompactContentOpacity;
+        var key = (PanelTheme.Generation, dpi, surfOp, rimOp, content, smoothing, SystemParameters.HighContrast);
+        bool lookChanged = _dressKey != key;
+        if (lookChanged)
+        {
+            _dressKey = key;
+            _look = NoticeLook.Current(dpi); _dpi = dpi; _sliceDpi = dpi;
+            if (smoothing == TextRenderingMode.Auto) _stage.ClearValue(TextOptions.TextRenderingModeProperty);
+            else TextOptions.SetTextRenderingMode(_stage, smoothing);
+            _fill = null; _rim = null; _rimPen = null; _shadePen = null; _edgeBrushes = null; _edgeMask = null; _rimBrush = null; _gradient = null;
+            _edgeLight = null;
+            _surfaceOpacity = surfOp;
+            _rimOpacity = rimOp;
+            _contentLayer.Opacity = content; _reboundContentSlot.Opacity = content; _hit.Opacity = content;
+        }
+        if (_shape is not null && (_reboundUsed || _keepBackdrop))
+        {
+            DressReboundVisuals();
+            RedrawReboundBackdrop(force: true);
+            if (_keepBackdrop)
+            {
+                _edge.Fit(dpi, _stageRect.Width, _stageRect.Height);
+                Paint();
+            }
+            return;
+        }
+        if (_shape is null) return;
         DressEffects();
         foreach (var layer in Layers) layer.Fit(dpi, _stageRect.Width, _stageRect.Height);
         Redraw();
@@ -552,11 +844,17 @@ internal sealed partial class IslandNotice : Window
 
     // For pictures of the window taken off screen at a scale of their own (scripts/readme-media): the kept layers are made at
     // that scale, as they are at the display's when the window shows.
-    internal void KeepAt(double scale) { foreach (var layer in Layers) layer.Fit(scale * MainWindow.SystemScale, _stageRect.Width, _stageRect.Height); }
+    internal void KeepAt(double scale)
+    {
+        double nextDpi = scale * MainWindow.SystemScale;
+        if (Math.Abs(_sliceDpi - nextDpi) > 1e-4) { _sliceDpi = nextDpi; ClearReboundSlices(); if (_reboundUsed || _keepBackdrop) { DressReboundVisuals(); RedrawReboundBackdrop(force: true); } }
+        if (!_reboundUsed) foreach (var layer in Layers) layer.Fit(nextDpi, _stageRect.Width, _stageRect.Height);
+    }
 
     // Everything is drawn again: the island, its theme or the display's scale changed.
     private void Redraw()
     {
+        if (_reboundUsed) { RedrawReboundBackdrop(force: true); return; }
         foreach (var layer in Layers) layer.InvalidateVisual();
         Paint();
     }
@@ -566,7 +864,12 @@ internal sealed partial class IslandNotice : Window
     {
         _edgeBrushes = null;
         _edgeLight = null;
-        foreach (var layer in new[] { _glowWide, _glowCore, _bloomWide, _bloomMiddle, _bloomSmall, _edge }) layer.InvalidateVisual();
+        // Shade and body do not depend on backlight color; only invalidate glow and edge slices.
+        _sliceGlowKey = null;
+        _sliceGlow = null;
+        _sliceEdge = null;
+        if (!_reboundUsed)
+            foreach (var layer in new[] { _glowWide, _glowCore, _bloomWide, _bloomMiddle, _bloomSmall, _edge }) layer.InvalidateVisual();
     }
 
     // ----- Motion -----
@@ -575,7 +878,9 @@ internal sealed partial class IslandNotice : Window
     private bool MotionAllowed => Soft.Enabled && !_look.HighContrast;
 
     // What the shown item plays on this island (NoticeLevels.Effect): a notice that shows beyond the rate limit plays as a plain one.
-    private NoticeEffect Played => _item is { } item ? NoticeLevels.Effect(item.Level, item.Subdued, Form, item.Style?.Liquid, item.Style?.Light ?? true) : NoticeEffect.Still;
+    private NoticeEffect Played => _item is { } item
+        ? NoticeLevels.Effect(item.Level, item.Subdued, Form, item.Style?.Liquid, item.Style?.Light ?? true, item.Style?.EffectiveMotion)
+        : NoticeEffect.Still;
 
     // The backlight's color: the one chosen for levels 2 and 3 (white, the application's or a swatch), white for level 1.
     private Color Light()
@@ -592,10 +897,24 @@ internal sealed partial class IslandNotice : Window
         return ColorConverter.ConvertFromString(chosen) is Color color ? color : GlowColor;
     }
 
-    private IslandLiquid Model(bool liquid)
+    private Rect BaseRect => _reboundUsed ? _restIsland : _island;
+
+    private (IslandForm Form, double Width, double Height, double Corner, double Shoulder) _movingKey;
+    private IslandLiquid? _movingModel;
+    private IslandLiquid MovingModel()
+    {
+        var box = BaseRect;
+        var key = (Form, box.Width / _k, box.Height / _k, _shape.BottomRadius / _k, _shape.Shoulder / _k);
+        if (_movingModel is not null && _movingKey == key) return _movingModel;
+        _movingKey = key;
+        return _movingModel = Model(true);
+    }
+
+    private IslandLiquid Model(bool liquid, double? widthOverride = null)
     {
         var form = Form;
-        double width = _island.Width / _k, height = _island.Height / _k;
+        var box = widthOverride is null ? BaseRect : _island;
+        double width = (widthOverride ?? box.Width) / _k, height = box.Height / _k;
         return form switch
         {
             IslandForm.Notch => new IslandLiquid(form, width, height, liquid: liquid, fury: Fury, corner: _shape.BottomRadius / _k, shoulder: _shape.Shoulder / _k),
@@ -608,45 +927,112 @@ internal sealed partial class IslandNotice : Window
     // A short rest after a notice's motion before the next notice may take the island with its own.
     private const double Rest = .25;
 
-    private void StartMotion()
+    // replay: a staying notice plays again (_replay); one shown with the rebound then shakes in its place (ReplayRebound).
+    private void StartMotion(bool replay = false)
     {
-        StopMotion();
+        if (replay && _reboundUsed && _reboundPhase != ReboundPhase.Exit && Played is var again && again == _effect
+            && UsesRebound(again, _part is not null)) { ReplayRebound(); return; }
+        StopMotion(resetRebound: false);
+        _awaitingStart = false;
         _replay.Stop();
         var effect = Played;
         if (!MotionAllowed || effect == NoticeEffect.Still) { Paint(); return; }
-        // Without the liquid the model keeps the island's shape and only times the backlight (the indicator: its breathing).
-        bool liquid = effect is NoticeEffect.Liquid or NoticeEffect.LiquidOnly;
-        _liquid = Model(liquid);
         _effect = effect;
         var light = Light();
         if (light != _light) { _light = light; Relight(); }
         else if (_edgeMoved) _edge.InvalidateVisual();
+
+        if (UsesRebound(effect, _part is not null))
+        {
+            _liquid = null;
+            _reboundUsed = true;
+            double lit = effect == NoticeEffect.ReboundGlow ? NoticeRebound.GlowDelay + IslandLiquid.GlowLength : 0;
+            _length = Math.Max(NoticeRebound.EnterSeconds, lit);
+            StartReboundEnter();
+            if (_item is { Persistent: true }) { _replay.Interval = AttentionCoordinator.PersistentReplay; _replay.Start(); }
+            if (_item is { IsNotice: true }) Center.Playing(_deck, TimeSpan.FromSeconds(_length / Pace + Rest));
+            return;
+        }
+
+        // Without the liquid the model keeps the island's shape and only times the backlight (the indicator: its breathing).
+        bool liquid = effect is NoticeEffect.Liquid or NoticeEffect.LiquidOnly;
+        _liquid = liquid ? MovingModel() : Still;
         // The frames end once the shape is at rest again and the light has faded: the model's whole length (Total) leaves a
         // fifth of a second after the last ripple in which every frame would draw nothing.
-        double lit = effect == NoticeEffect.LiquidOnly ? 0 : NoticeLevels.EffectLength(effect == NoticeEffect.Brighten ? effect : NoticeEffect.Glow, Form);
-        _length = (liquid ? Math.Max(_liquid.Settled, lit) : lit) + .05;
-        _start = Eased.Now; _t = 0;
-        Motion.Start(_body, Step);
+        double litLen = effect == NoticeEffect.LiquidOnly ? 0 : NoticeLevels.EffectLength(effect == NoticeEffect.Brighten ? effect : NoticeEffect.Glow, Form);
+        _length = (liquid ? Math.Max(_liquid.Settled, litLen) : litLen) + .05;
+        // The other monitors may still be switching layers. Time the effect from its first frame.
+        _start = double.NaN; _t = 0;
+        NoticeFrameClock.Start(_parts, Step);
         if (_item is { Persistent: true }) { _replay.Interval = AttentionCoordinator.PersistentReplay; _replay.Start(); }
         // Another notice waits for this one's motion to have played (AttentionCoordinator.Playing).
         if (_item is { IsNotice: true }) Center.Playing(_deck, TimeSpan.FromSeconds(_length / Pace + Rest));
+    }
+
+    internal const int FrameLimit = 120;
+    internal static void LimitFrames(Timeline animation)
+    {
+        if (Motion.FrameRate > FrameLimit) Timeline.SetDesiredFrameRate(animation, FrameLimit);
     }
 
     // One display frame of the motion; false once it has played.
     private bool Step(double now)
     {
         if (_liquid is null) return false;
+        if (double.IsNaN(_start)) _start = Math.Min(now, Eased.Now);
         _t = Math.Max(0, now - _start) * Pace;
-        if (_t >= _length) { StopMotion(); return false; }
+        if (_t >= _length) { StopMotion(resetRebound: false); return false; }
         Paint();
         return true;
     }
 
-    private void StopMotion()
+    private void StopMotion(bool resetRebound = true, bool keepReturn = false)
     {
-        if (_liquid is null) return;
+        _awaitingStart = false;
+        ClearReboundMotion();
+        bool hadLiquid = _liquid is not null;
         _liquid = null;
-        Paint();
+        _reboundPhase = ReboundPhase.None;
+        if (resetRebound)
+        {
+            _reboundUsed = false;
+            _currentWidth = _restIsland.Width;
+            _drawnWidth = _restIsland.Width;
+            if (_restIsland.Width > 0) _island = _restIsland;
+            if ((keepReturn || _keepBackdrop) && _restIsland.Width > 0)
+            {
+                _reboundBackdrop.Visibility = Visibility.Visible;
+                RedrawReboundBackdrop(force: true);
+                StopFades(_returnImage);
+                if (_returnImage.Source is not null)
+                {
+                    _returnImage.Opacity = 1;
+                    _returnImage.Visibility = Visibility.Visible;
+                }
+            }
+            else
+            {
+                ClearReturnSnapshot();
+                _reboundBackdrop.Visibility = Visibility.Collapsed;
+                _reboundContentSlot.Visibility = Visibility.Collapsed;
+                _reboundContentSlot.Clip = null;
+                AttachContentHost(false);
+                if (_item is not null && _liquidLayersActive && _shape is not null && _stageRect.Width > 0)
+                {
+                    _shadow.Shown = 1;
+                    _body.DrawNow();
+                    if (_shadow.Effect is not null) _shadow.DrawNow();
+                }
+            }
+        }
+        else
+        {
+            // Keep the return snapshot if fading out for an interrupting notice; only clear the glow opacities.
+            if (_reboundBackdrop.Visibility == Visibility.Visible) RedrawReboundBackdrop();
+        }
+        if (_liquidLayersActive)
+            foreach (var layer in new[] { _shadow, _shade, _glowWide, _glowCore, _edge }) layer.SetCacheAllowed(true);
+        if (hadLiquid) Paint();
     }
 
     // How strong the shade is at its darkest, under the backlight and under the indicator's bloom.
@@ -657,21 +1043,41 @@ internal sealed partial class IslandNotice : Window
     // deep color shows there by itself and would only be dulled. Nothing of the light shows on a notice in a part's place.
     private void Paint()
     {
-        if (_shape is null) return;
+        if (_shape is null || _reboundUsed) return;
         // The liquid alone (NoticeEffect.LiquidOnly) plays without any of the light.
         bool line = Form == IslandForm.Line, playing = _liquid is not null && _part is null, lit = playing && _effect != NoticeEffect.LiquidOnly;
         double glow = lit && !line ? IslandLiquid.GlowAt(_t) : 0;
         double breath = lit && line && _effect != NoticeEffect.Brighten ? IslandLiquid.BreathAt(_t) : 0;
-        _glowWide.Shown = _glowCore.Shown = glow;
+        double shade = (line ? breath * LineShadeMost : glow * ShadeMost) * new ThemeColor(255, _light.R, _light.G, _light.B).Luminance;
+        if (_keepBackdrop)
+        {
+            if (glow > 0) EnsureReboundGlowSlices();
+            _glowOp = glow;
+            _shadeOp = shade;
+            // The liquid's edge follows the moving outline, not the backdrop.
+            _edgeOp = 0;
+            RedrawReboundBackdrop();
+        }
+        else
+        {
+            _glowWide.Shown = _glowCore.Shown = glow;
+            _shade.Shown = shade;
+        }
+        bool overlay = PaintOverlay(glow);
+        if (!overlay && _drawingOverlay)
+        {
+            _drawingOverlay = false;
+            _parts.DrawNow();
+        }
         bool edgeLiquid = _liquid is { Liquid: true };
         // Disable offscreen BitmapCache on _edge during liquid motion so it is not re-rasterized to a GPU texture every frame.
         _edge.SetCacheAllowed(!edgeLiquid);
-        _edge.Shown = glow > 0 ? glow * EdgeLight().Strength : 0;
+        _edge.Shown = !overlay && glow > 0 ? glow * EdgeLight().Strength : 0;
         // The light along the edge follows the liquid while it shows. What a frame draws is drawn at once (Layer.DrawNow), not
         // left to the next layout pass.
-        if (glow > 0 && edgeLiquid) _edge.DrawNow();
-        _shade.Shown = (line ? breath * LineShadeMost : glow * ShadeMost) * new ThemeColor(255, _light.R, _light.G, _light.B).Luminance;
+        if (!overlay && glow > 0 && edgeLiquid) _edge.DrawNow();
         _bloomWide.Shown = breath * .55; _bloomMiddle.Shown = breath * .6; _bloomSmall.Shown = breath * .8;
+        if (overlay) return;
         if (line) PaintLine();
         else if (_liquid is { Liquid: true } || _partsDrawn) { _parts.DrawNow(); _beads.DrawNow(); }
     }
@@ -692,15 +1098,17 @@ internal sealed partial class IslandNotice : Window
     private Brush? _fill, _rim, _gradient, _rimBrush;
 
     private Brush Fill => _fill ??= Freeze(new SolidColorBrush(_look.Surface));
-    // How opaque the island's material is drawn: the island's own (MainWindow.ApplySurface, DeckSettings.SurfaceTransparency), so the
-    // notice is as see-through as the island it covers. The rim, the light and the content keep their strength, as on the island.
-    private double _surfaceOpacity = 1;
+    // How opaque the island's material is drawn: the island's own (MainWindow.ApplySurface, DeckSettings.CompactSurfaceTransparency),
+    // so the notice is as see-through as the island it covers. The rim takes the island's rim opacity, the content the island's
+    // content opacity; the light keeps its strength.
+    private double _surfaceOpacity = 1, _rimOpacity = 1;
     // Whether the desktop shows through the material: a see-through setting or a theme whose surface color is.
     private bool SeeThrough => _look.Surface.A < 255 || _surfaceOpacity < 1;
     // Draws the material (the base color and the theme's layers) as see-through as the island's surface.
     private void PushMaterial(DrawingContext drawing) { if (_surfaceOpacity < 1) drawing.PushOpacity(_surfaceOpacity); }
     private void PopMaterial(DrawingContext drawing) { if (_surfaceOpacity < 1) drawing.Pop(); }
-    private Brush Rim => _rim ??= Freeze(_look.Rim.Clone());
+    private Brush Rim => _rim ??= Freeze(RimAt(_look.Rim.Clone(), _rimOpacity));
+    private static Brush RimAt(Brush rim, double opacity) { rim.Opacity *= opacity; return rim; }
 
     // The island at rest, kept until the island changes.
     private Geometry? _rest;
@@ -786,19 +1194,25 @@ internal sealed partial class IslandNotice : Window
         return across * _normal[k] < 0 ? point + across * depth : point - across * depth;
     }
 
-    // The island at rest, exactly as IslandBorder draws it.
+    // The island at rest, kept until the island changes.
     private Geometry RestOutline()
     {
         if (_rest is not null) return _rest;
+        var box = BaseRect;
         if (Form == IslandForm.Line)
         {
-            double r = _island.Height / 2;
-            return _rest = Freeze(new RectangleGeometry(_island, r, r));
+            double r = box.Height / 2;
+            return _rest = Freeze(new RectangleGeometry(box, r, r));
         }
-        var outline = IslandBorder.BuildOutline(_island.Width, _island.Height, _shape.Shoulder, new CornerRadius(_shape.TopRadius, _shape.TopRadius, _shape.BottomRadius, _shape.BottomRadius)).Clone();
-        outline.Transform = new TranslateTransform(_island.X, _island.Y);
+        var outline = IslandBorder.BuildOutline(box.Width, box.Height, _shape.Shoulder, new CornerRadius(_shape.TopRadius, _shape.TopRadius, _shape.BottomRadius, _shape.BottomRadius)).Clone();
+        outline.Transform = new TranslateTransform(box.X, box.Y);
         return _rest = Freeze(outline);
     }
+
+    private Pen? _rimPen, _shadePen;
+
+    private Pen RimPen() => _rimPen ??= Freeze(new Pen(Rim, _look.RimWidth * 2) { LineJoin = PenLineJoin.Round });
+    private Pen ShadePen() => _shadePen ??= Freeze(new Pen(Brushes.Black, 4 * _k) { LineJoin = PenLineJoin.Round });
 
     // The line the rim is drawn along: the outline at rest, without its top edge where that lies against the screen's edge (the
     // notch), as the island leaves it out (IslandBorder.IsTopDocked).
@@ -807,16 +1221,17 @@ internal sealed partial class IslandNotice : Window
     {
         if (_restRim is not null) return _restRim;
         var corners = new CornerRadius(_shape.TopRadius, _shape.TopRadius, _shape.BottomRadius, _shape.BottomRadius);
+        var box = BaseRect;
         if (Form == IslandForm.Line || !IslandBorder.IsTopDocked(_shape.Shoulder, corners)) return _restRim = RestOutline();
-        var rim = IslandBorder.BuildOutline(_island.Width, _island.Height, _shape.Shoulder, corners, openTop: true).Clone();
-        rim.Transform = new TranslateTransform(_island.X, _island.Y);
+        var rim = IslandBorder.BuildOutline(box.Width, box.Height, _shape.Shoulder, corners, openTop: true).Clone();
+        rim.Transform = new TranslateTransform(box.X, box.Y);
         return _restRim = Freeze(rim);
     }
 
     // The island's shadow, from a copy of the island at rest: the few DIPs the liquid stands out do not show in it.
     private void DrawShadow(DrawingContext drawing)
     {
-        if (_shadow.Effect is null || Form == IslandForm.Line || _part is not null) return;
+        if (_reboundUsed || _shadow.Effect is null || Form == IslandForm.Line || _part is not null) return;
         drawing.DrawGeometry(Fill, null, RestOutline());
     }
 
@@ -824,6 +1239,7 @@ internal sealed partial class IslandNotice : Window
     // the liquid moves; the indicator's thread is (DrawLine).
     private void DrawBody(DrawingContext drawing)
     {
+        if (_reboundUsed) return;
         if (Form == IslandForm.Line) { DrawLine(drawing); return; }
         var body = RestOutline();
         // In a part's place only that part of the island is drawn, over the part the island shows there.
@@ -837,7 +1253,7 @@ internal sealed partial class IslandNotice : Window
         {
             // Clipped to the body, the outer half of the stroke goes, so the pen is twice the rim's width (as IslandBorder's).
             drawing.PushClip(body);
-            drawing.DrawGeometry(null, new Pen(Rim, _look.RimWidth * 2), RestRim());
+            drawing.DrawGeometry(null, RimPen(), RestRim());
             drawing.Pop();
         }
         if (_part is not null) drawing.Pop();
@@ -848,7 +1264,7 @@ internal sealed partial class IslandNotice : Window
     // against it. On a dark desktop the shade is lost and the backlight shows as before. Drawn once; Shade sets how strong it is.
     private void DrawShade(DrawingContext drawing)
     {
-        if (_part is not null) return;
+        if (_reboundUsed || _part is not null) return;
         if (Form == IslandForm.Line)
         {
             // The indicator's: its shape grown by 4 and moved down by 3, under its bloom.
@@ -858,7 +1274,7 @@ internal sealed partial class IslandNotice : Window
         }
         // Grown by 2: the fill, and a stroke of that width round it. The notch's is not carried on above the screen's edge, so it
         // thins out towards the shoulders as the backlight does.
-        drawing.DrawGeometry(Brushes.Black, new Pen(Brushes.Black, 4 * _k) { LineJoin = PenLineJoin.Round }, RestOutline());
+        drawing.DrawGeometry(Brushes.Black, ShadePen(), RestOutline());
     }
 
     // The light along the island's edge, on its own surface: strongest where it begins (EdgeInset from the edge) and gone 6 DIPs
@@ -911,7 +1327,7 @@ internal sealed partial class IslandNotice : Window
     private void DrawEdgeLight(DrawingContext drawing)
     {
         _edgeMoved = false;
-        if (_part is not null || Form == IslandForm.Line) return;
+        if (_reboundUsed || _part is not null || Form == IslandForm.Line) return;
         Sample();
         int count = _kept.Count;
         if (count < 3) return;
@@ -974,6 +1390,7 @@ internal sealed partial class IslandNotice : Window
     private void DrawParts(DrawingContext drawing)
     {
         _partsDrawn = false;
+        if (_drawingOverlay && _overlay is not null) { _overlay.Draw(drawing, _island); return; }
         if (_liquid is not { Liquid: true } || Form == IslandForm.Line || _part is not null) return;
         Sample();
         // A see-through surface drawn twice would show darker: there the stretch begins at the edge itself.
@@ -1025,7 +1442,7 @@ internal sealed partial class IslandNotice : Window
     // The beads that trail some ripples, in the island's own color, over the light along its edge.
     private void DrawBeads(DrawingContext drawing)
     {
-        if (_liquid is not { Liquid: true } liquid || Form == IslandForm.Line || _part is not null) return;
+        if (_drawingOverlay || _liquid is not { Liquid: true } liquid || Form == IslandForm.Line || _part is not null) return;
         liquid.Beads(_t, _circles);
         if (_circles.Count == 0) return;
         var beads = new StreamGeometry { FillRule = FillRule.Nonzero };
@@ -1091,13 +1508,14 @@ internal sealed partial class IslandNotice : Window
     // layer. Drawn once at its brightest; Paint sets how bright it shows.
     private void DrawGlow(DrawingContext drawing, bool wide)
     {
-        if (Form == IslandForm.Line || _part is not null) return;
+        if (_reboundUsed || Form == IslandForm.Line || _part is not null) return;
+        var box = BaseRect;
         var model = Still;
         var band = new StreamGeometry { FillRule = FillRule.EvenOdd };
         LinearGradientBrush brush;
         if (Form == IslandForm.Capsule)
         {
-            double cx = _island.X + _island.Width / 2, cy = _island.Y + _island.Height / 2;
+            double cx = box.X + box.Width / 2, cy = box.Y + box.Height / 2;
             double left = -model.Width / 2, right = model.Width / 2;
             var (outer, inner) = model.CapsuleRing(left, right, wide ? 10 : 3.4);
             using (var c = band.Open()) { Polygon(c, outer, cx, cy); Polygon(c, inner, cx, cy); }
@@ -1105,8 +1523,8 @@ internal sealed partial class IslandNotice : Window
         }
         else
         {
-            using (var c = band.Open()) Polygon(c, model.NotchBand(wide ? 12 : 3.8), _island.X, _island.Y);
-            brush = Fade(_island.X, _island.Right, [(0, .6), (.06, .72), (.28, 1), (.72, 1), (.94, .72), (1, .6)]);
+            using (var c = band.Open()) Polygon(c, model.NotchBand(wide ? 12 : 3.8), box.X, box.Y);
+            brush = Fade(box.X, box.Right, [(0, .6), (.06, .72), (.28, 1), (.72, 1), (.94, .72), (1, .6)]);
         }
         band.Freeze();
         drawing.DrawGeometry(brush, null, band);
@@ -1194,13 +1612,20 @@ internal sealed partial class IslandNotice : Window
     // The icon and the words, laid out inside the island's content area at the island's scale: together at the left, in the middle
     // or at the right of it (Align) when they fit. Words longer than the area start at the left and scroll through once they have
     // been read from the start, and start again; without animations they end in an ellipsis.
-    private void BuildContent()
+    private void BuildContent() => BuildContentCore(_reboundUsed ? _targetWidth : _island.Width, measureOnly: false, out _, out _);
+
+    // measureOnly: lays nothing out and returns the width the content asks for, with the room its buttons take (buttons).
+    private double BuildContentCore(double layoutWidth, bool measureOnly, out bool usedIcon, out double buttons)
     {
-        ClearContent();
-        _buttons.Children.Clear();
-        _announced = null;
-        if (_item is null || Form == IslandForm.Line) return;
-        double scale = _shape.Scale, inset = _shape.Inset, available = Math.Max(0, _island.Width - 2 * inset);
+        if (!measureOnly)
+        {
+            ClearContent();
+            _buttons.Children.Clear();
+            _announced = null;
+        }
+        usedIcon = false; buttons = 0;
+        if (_item is null || Form == IslandForm.Line) return 0;
+        double scale = _shape.Scale, inset = _shape.Inset, available = Math.Max(0, layoutWidth - 2 * inset);
         // In a part's place the words have the part's width, from its left; a part narrower than the icon and a few words leaves
         // the icon out.
         double origin = 0;
@@ -1212,30 +1637,46 @@ internal sealed partial class IslandNotice : Window
         }
         double plate = Math.Round(20 * scale), gap = Math.Round(8 * scale);
         // The buttons take their room at the right; the words have what is left.
-        available = Math.Max(0, available - BuildButtons(scale, inset, available));
+        double buttonsUsed = buttons = BuildButtons(scale, inset, available, measureOnly);
+        available = Math.Max(0, available - buttonsUsed);
         // A call's ringing time, or what a coding agent waits for, at the right (IslandNotice.Marks.cs).
-        available = Math.Max(0, available - BuildTrailing(scale, origin + inset, available, gap));
+        double trailingUsed = BuildTrailing(scale, origin + inset, available, gap, measureOnly);
+        available = Math.Max(0, available - trailingUsed);
         bool withIcon = (OwnLooks(_item) || Notice?.HideIcon != true) && available >= plate + gap + 48 * scale;
+        usedIcon = withIcon;
         if (!withIcon) plate = gap = 0;
         var (title, summary) = Texts();
+        if (measureOnly)
+        {
+            string chain = UI.PanelFont.Source;
+            var mainStyle = new TextStyle(chain, (float)(12.5 * scale), FontWeights.SemiBold.ToOpenTypeWeight());
+            string fullText = summary.Length > 0 ? title + "  " + summary : title;
+            TextTail? tail = summary.Length > 0 ? new TextTail(title.Length, new TextStyle(chain, (float)(12 * scale), FontWeights.Normal.ToOpenTypeWeight())) : null;
+            double measuredW = fullText.Length > 0 ? DirectTextRenderer.Current.Layout(new LayoutRequest(fullText, mainStyle, Tail: tail)).Metrics.WidthIncludingTrailingWhitespace : 0;
+            double measuredWords = (withIcon ? plate + gap : 0) + Math.Ceiling(measuredW) + 2 * scale;
+            return 2 * inset + buttonsUsed + Math.Max(trailingUsed + measuredWords, buttonsUsed > 0 ? NoticeActions.WordsRoom * scale : 0);
+        }
+        var line = new BrowserLabel { FontFamily = UI.PanelFont, FontSize = 12.5 * scale, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center };
+        line.Inlines.Add(new Run(title) { FontWeight = FontWeights.SemiBold, Foreground = UI.Brush(TitleInk()) });
+        if (summary.Length > 0) line.Inlines.Add(new Run("  " + summary) { Foreground = UI.Brush(_look.Secondary), FontSize = 12 * scale });
+        Directed(line, title + summary);
+        double viewport = Math.Max(0, available - plate - gap);
+        line.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double width = line.DesiredSize.Width;
+        // With buttons, the room left of them is at least the words' room, or they would not show (NoticeActions.Fit).
+        double words = (withIcon ? plate + gap : 0) + Math.Ceiling(width) + 2 * scale;
+        if (measureOnly) return 2 * inset + buttonsUsed + Math.Max(trailingUsed + words, buttonsUsed > 0 ? NoticeActions.WordsRoom * scale : 0);
         var icon = withIcon ? Plate(plate) : new Canvas();
         // The icon is centred on the island's midline, on a whole device pixel, and the words by their ink as drawn (CompactLine.Centre):
         // centred by their line box, which holds the font's ascent and descent, Chinese stood two device pixels low.
         double middle = CompactLine.Middle(_island.Height, _dpi);
         Canvas.SetTop(icon, middle - plate / 2);
         _content.Children.Add(icon);
-        var line = new BrowserLabel { FontFamily = UI.PanelFont, FontSize = 12.5 * scale, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center };
-        line.Inlines.Add(new Run(title) { FontWeight = FontWeights.SemiBold, Foreground = UI.Brush(TitleInk()) });
-        if (summary.Length > 0) line.Inlines.Add(new Run("  " + summary) { Foreground = UI.Brush(_look.Secondary), FontSize = 12 * scale });
-        Directed(line, title + summary);
         var (said, saidSummary) = Settings.CodesHidden ? Texts(spoken: true) : (title, summary);
         string spoken = (Notice?.AppName is { Length: > 0 } app ? app + ": " : "") + (saidSummary.Length > 0 ? said + ", " + saidSummary : said);
         AutomationProperties.SetName(line, spoken);
         AutomationProperties.SetLiveSetting(line, AutomationLiveSetting.Polite);
         _announced = line;
-        double viewport = Math.Max(0, available - plate - gap);
-        line.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        double width = line.DesiredSize.Width;
         // The room left over goes before the group: none of it, half, or all.
         double shift = NoticeAligns.Shift(viewport, width, Align);
         Canvas.SetLeft(icon, origin + inset + shift);
@@ -1244,9 +1685,10 @@ internal sealed partial class IslandNotice : Window
         _content.Children.Add(window);
         CompactLine.Centre(line, _island.Height / 2, _dpi);
         window.Children.Add(line);
-        if (width <= viewport) return;
-        if (!Soft.Enabled) { line.Width = viewport; line.TextTrimming = TextTrimming.CharacterEllipsis; return; }
+        if (width <= viewport) return layoutWidth;
+        if (!Soft.Enabled) { line.Width = viewport; line.TextTrimming = TextTrimming.CharacterEllipsis; return layoutWidth; }
         Scroll(line, width - viewport, (width - viewport) / (32 * scale));
+        return layoutWidth;
     }
 
     // Stops the scrolling of the words that show (Scroll); null while none scroll.
@@ -1277,6 +1719,7 @@ internal sealed partial class IslandNotice : Window
             if (stopped) return;
             if (atEnd) { atEnd = false; move.X = 0; hold.Start(); return; }
             var carry = new DoubleAnimation(0, -travel, TimeSpan.FromSeconds(Math.Max(.01, seconds))) { FillBehavior = FillBehavior.Stop };
+            LimitFrames(carry);
             carry.Completed += (_, _) => { if (stopped) return; atEnd = true; hold.Start(); };
             // The words' place once the animation is over, set before it starts: they stay there when it ends.
             move.X = -travel;
@@ -1292,20 +1735,52 @@ internal sealed partial class IslandNotice : Window
     // agent's approval shows "允许" and "拒绝"; its question the options of a single question when they all fit, else a button
     // that opens the notices page. Returns the width they take with the gap before them. A click on a button does what it says;
     // anywhere else on the notice opens the notices page as before.
-    private double BuildButtons(double scale, double inset, double available)
+    private double BuildButtons(double scale, double inset, double available, bool measureOnly = false)
     {
         if (_item is not { Kind: AttentionKind.Notice } || Notice is not { } notice) return 0;
         bool ask = AgentAsk(notice) is not null;
         if (!NoticeActions.OnIsland(Settings.ClickToExpand, Settings.OpenDelay, Form, _part is not null, Settings.NoticeHoverStays, ask)) return 0;
-        bool offerCode = !ClipboardNotices.Owns(notice) && NoticeCodes.Code(notice, Settings.NoticeCodeCopy) is not null;
+        bool offerCode = !ClipboardNotices.Owns(notice) && !MemoryNotice.Owns(notice) && NoticeCodes.Code(notice, Settings.NoticeCodeCopy) is not null;
         var picked = !ask ? NoticeActions.Pick(Center.Buttons(notice), offerCode, Center.CanOpen(notice))
             : notice.Questions.Count > 0 ? NoticeActions.ForQuestions(notice.Questions) : NoticeActions.ForApproval(Center.Buttons(notice));
         if (picked.Count == 0) return 0;
-        double height = Math.Round(Math.Min(22 * scale, Math.Max(12, _island.Height - 8 * scale))), gap = Math.Round(6 * scale), side = Math.Round(9 * scale);
+        double islandHeight = _restMonitor.Height > 0 ? _restMonitor.Height : _island.Height;
+        double height = Math.Round(Math.Min(22 * scale, Math.Max(12, islandHeight - 8 * scale))), gap = Math.Round(6 * scale), side = Math.Round(9 * scale);
         // A label is cut so that one button always leaves the words their room, on a narrow island too.
         double labelRoom = Math.Clamp(available - NoticeActions.WordsRoom * scale - 2 * side - gap, 28 * scale, NoticeActions.LabelRoom * scale);
         // An option whose label would end in an ellipsis (Face): it could not be told from the others.
         bool cut = false;
+        if (measureOnly)
+        {
+            var btnStyle = new TextStyle(UI.PanelFont.Source, (float)(11.5 * scale), FontWeights.SemiBold.ToOpenTypeWeight());
+            double MeasureBtn(NoticeActions.Button button)
+            {
+                string text = button.Label;
+                double w = text.Length > 0 ? DirectTextRenderer.Current.Layout(new LayoutRequest(text, btnStyle)).Metrics.WidthIncludingTrailingWhitespace : 0;
+                if (w > labelRoom)
+                {
+                    if (button.Short is { } shorter)
+                    {
+                        w = shorter.Length > 0 ? DirectTextRenderer.Current.Layout(new LayoutRequest(shorter, btnStyle)).Metrics.WidthIncludingTrailingWhitespace : 0;
+                    }
+                    else if (button.Kind == NoticeActions.ButtonKind.Choice) cut = true;
+                }
+                return Math.Ceiling(Math.Min(w, labelRoom)) + 2 * side;
+            }
+            var widths = new double[picked.Count];
+            for (int i = 0; i < picked.Count; i++) widths[i] = MeasureBtn(picked[i]);
+            int fitCount = NoticeActions.Fit(widths, gap, available, NoticeActions.WordsRoom * scale);
+            if (picked[0].Kind == NoticeActions.ButtonKind.Choice && (fitCount < widths.Length || cut))
+            {
+                double ansW = MeasureBtn(NoticeActions.AnswerOnPage);
+                fitCount = NoticeActions.Fit([ansW], gap, available, NoticeActions.WordsRoom * scale);
+                return fitCount == 0 ? 0 : ansW + gap;
+            }
+            if (fitCount == 0) return 0;
+            double sumW = gap * (fitCount - 1);
+            for (int i = 0; i < fitCount; i++) sumW += widths[i];
+            return sumW + gap;
+        }
         var faces = picked.Select(Face).ToList();
         int shown = NoticeActions.Fit([.. faces.Select(face => face.DesiredSize.Width)], gap, available, NoticeActions.WordsRoom * scale);
         // A question's options show all or none, and whole: with some left out or cut, the button that opens the notices page
@@ -1317,6 +1792,7 @@ internal sealed partial class IslandNotice : Window
         }
         if (shown == 0) return 0;
         double total = faces.Take(shown).Sum(face => face.DesiredSize.Width) + gap * (shown - 1);
+        if (measureOnly) return total + gap;
         // From the right edge of the content's room, the first button leftmost.
         double x = inset + available - total;
         foreach (var face in faces.Take(shown))
@@ -1367,7 +1843,7 @@ internal sealed partial class IslandNotice : Window
             }
             // On a button the pointer is about to click, not resting on the notice: the panel does not open under it meanwhile.
             face.MouseEnter += (_, _) => _hoverOpen.Stop();
-            face.MouseLeave += (_, _) => { if (_hit.IsMouseOver) RestHover(); };
+            face.MouseLeave += (_, _) => { if (_hit.IsMouseOver || OverGap()) RestHover(); };
             face.MouseLeftButtonDown += (_, e) => e.Handled = true;
             face.MouseLeftButtonUp += (_, e) => { e.Handled = true; if (_item is not null && !_leaving) Press(notice, button); };
             face.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -1432,7 +1908,7 @@ internal sealed partial class IslandNotice : Window
         var accent = notice is null ? PanelTheme.ColorOf("accent") : _look.AppColor(Center.Icons.AccentFor(notice, Settings.NoticeRule(notice.AppKey)));
         // The application's icon round, as the collapsed row shows it (CompactStacks.Icon).
         if (notice is not null && _item?.Kind != AttentionKind.Summary) return CompactStacks.Icon(image, size, _shape.Scale, PanelLook.Of(_deck), notice.AppName, accent, notice.IconRef);
-        return NoticeLetter.Plate(notice?.AppName, size, accent, bell: notice is null);
+        return NoticeLetter.Plate(notice?.AppName, size, accent, bell: notice is null, look: PanelLook.Of(_deck));
     }
 
     private void IconLoaded(string iconRef)
@@ -1462,6 +1938,7 @@ internal sealed partial class IslandNotice : Window
     private static DoubleAnimation Fade(double to, double milliseconds, Action? completed = null)
     {
         var animation = new DoubleAnimation(to, TimeSpan.FromMilliseconds(Math.Max(1, milliseconds))) { EasingFunction = Soft.Out };
+        LimitFrames(animation);
         if (completed is not null) animation.Completed += (_, _) => completed();
         return animation;
     }

@@ -20,6 +20,10 @@ public sealed record AgentSession(string Harness, string Name, string Id, AgentS
     public string? Transcript { get; init; }
     // The session's name in its tool, read from the tool's own files (AgentTitles); null when none was read.
     public string? Title { get; init; }
+    // The icon its reports gave it (brim agent report --icon): BrimDeck's copy of the picture ("agent-icon:<name>", which
+    // AgentCenter puts in the report's Icon in place of the file), null for none. A report without an icon keeps it; one that
+    // asks for none (HideIcon) takes it away.
+    public string? Icon { get; init; }
     // The first prompt BrimDeck saw, which names the session when its tool gives no name.
     public string FirstPrompt { get; init; } = "";
     // Its turns as BrimDeck saw them, the oldest first, the newest last (at most AgentSessions.TurnLimit).
@@ -27,10 +31,6 @@ public sealed record AgentSession(string Harness, string Name, string Id, AgentS
 
     // What the notices page calls the session: its name in its tool, else its first prompt, else its folder, else its tool.
     [JsonIgnore] public string Shown => Title is { Length: > 0 } title ? title : FirstPrompt.Length > 0 ? FirstPrompt : Project.Length > 0 ? Project : Name;
-
-    // The state the notices page shows: a finished turn stays finished there until the next prompt, while the collapsed row lets
-    // it go idle after a while (AgentSessions.DoneFor).
-    [JsonIgnore] public AgentState PageState => State == AgentState.Idle && Turns.Count > 0 && Turns[^1].End == AgentTurnEnd.Done ? AgentState.Done : State;
 }
 
 // How a turn ended: it still runs (or waits for the user), it finished, the user stopped it, or the session fell silent with no
@@ -45,12 +45,15 @@ public sealed record AgentTurn(string Prompt, DateTimeOffset StartedAt, DateTime
 // idle: a terminal closed without its session ending says nothing more.
 public sealed class AgentSessions
 {
-    // How long a finished turn shows before the session counts as idle.
+    // How long a finished turn shows, on the collapsed row and on the notices page, before the session counts as idle.
     public static readonly TimeSpan DoneFor = TimeSpan.FromMinutes(10);
     // How long a working session may be silent before it counts as idle (a long tool run says nothing between hooks).
     public static readonly TimeSpan WorkingSilence = TimeSpan.FromMinutes(30);
-    // Sessions kept at most; the oldest go first. Turns kept of each session; the oldest go first.
-    public const int Limit = 32, TurnLimit = 20;
+    // How long a silent session counts as idle; after that it is history (AgentState.Ended): still one row, listed last, in
+    // none of the states counted. It leaves, with its notices, once the recent notices are no longer kept that long (Age's keep).
+    public static readonly TimeSpan RecordAfter = TimeSpan.FromHours(24);
+    // Turns kept of each session; the oldest go first. Sessions have no limit: one leaves when it ends or is silent too long.
+    public const int TurnLimit = 20;
 
     private readonly Dictionary<string, AgentSession> _sessions = new(StringComparer.Ordinal);
 
@@ -83,9 +86,16 @@ public sealed class AgentSessions
     {
         if (message.Type != NoticeTypes.Agent || Parse(message.State) is not { } state || string.IsNullOrWhiteSpace(message.AppId) || string.IsNullOrWhiteSpace(message.Session)) return false;
         string harness = message.AppId.Trim(), id = message.Session.Trim(), key = harness + "\u0001" + id;
-        if (state == AgentState.Ended) return _sessions.Remove(key);
-        string Text(string? text, string kept) => string.IsNullOrWhiteSpace(text) ? kept : NoticeProtocol.Clean(text, singleLine: true).Trim();
         _sessions.TryGetValue(key, out var before);
+        // The session ended: it stays, one row with its turns and notices, as idle (a turn it just finished shows for its time);
+        // a day later it is history (Age). One not known is not added.
+        if (state == AgentState.Ended)
+        {
+            if (before is null || before.State == AgentState.Ended) return false;
+            state = AgentState.Idle;
+        }
+        string Text(string? text, string kept) => string.IsNullOrWhiteSpace(text) ? kept : NoticeProtocol.Clean(text, singleLine: true).Trim();
+        string? icon = message.HideIcon == true ? null : string.IsNullOrWhiteSpace(message.Icon) ? before?.Icon : message.Icon.Trim();
         // A new prompt starts the words over; a later report keeps what it does not say.
         bool fresh = state == AgentState.Working && message.Title is { Length: > 0 };
         // The result of another tool call than the one the session waits on (one run beside it, a subagent's, which shares the
@@ -93,19 +103,20 @@ public sealed class AgentSessions
         if (!fresh && state == AgentState.Working && before is { State: AgentState.Approval or AgentState.Question, Call: { Length: > 0 } pending }
             && message.Call is { Length: > 0 } call && call != pending)
         {
-            _sessions[key] = before with { UpdatedAt = now };
-            return false;
+            _sessions[key] = before with { UpdatedAt = now, Icon = icon };
+            return before.Icon != icon;
         }
         // A session BrimDeck already knows that says it started goes on as it was: WorkBuddy says so right after each prompt,
-        // Qoder when a task is opened again, Claude Code when it compacts in the middle of a turn.
-        if (state == AgentState.Started && before is not null)
+        // Qoder when a task is opened again, Claude Code when it compacts in the middle of a turn. A record that starts again is
+        // a session again.
+        if (state == AgentState.Started && before is not null && before.State != AgentState.Ended)
         {
             if (before.State is AgentState.Working or AgentState.Approval or AgentState.Question) _sessions[key] = before with { UpdatedAt = now };
-            return false;
+            return Iconed(harness, id, icon);
         }
         // A tool that says it is idle right after its turn finished (Claude Code's and Qoder's idle_prompt) leaves the finished
         // turn showing for its time.
-        if (state == AgentState.Idle && before?.State == AgentState.Done) return false;
+        if (state == AgentState.Idle && before?.State == AgentState.Done) return Iconed(harness, id, icon);
         var session = new AgentSession(harness, Text(message.AppName, before?.Name ?? harness), id, state,
             Text(message.Context, before?.Project ?? ""), Text(message.Title, before?.Prompt ?? ""), fresh ? Text(message.Body, "") : Text(message.Body, before?.Message ?? ""),
             before?.StartedAt ?? now, now)
@@ -116,12 +127,11 @@ public sealed class AgentSessions
             Call = state is AgentState.Approval or AgentState.Question && !string.IsNullOrWhiteSpace(message.Call) ? message.Call : null,
             Transcript = string.IsNullOrWhiteSpace(message.Transcript) ? before?.Transcript : message.Transcript,
             Title = before?.Title,
+            Icon = icon,
             FirstPrompt = before?.FirstPrompt is { Length: > 0 } first ? first : fresh ? Text(message.Title, "") : ""
         };
         session = session with { Turns = Turned(before, session, state, fresh, now) };
         _sessions[key] = session;
-        if (_sessions.Count > Limit)
-            foreach (var old in _sessions.Values.OrderBy(s => s.UpdatedAt).Take(_sessions.Count - Limit).ToList()) _sessions.Remove(old.Key);
         return before is null || before with { UpdatedAt = now } != session;
     }
 
@@ -165,6 +175,20 @@ public sealed class AgentSessions
         _sessions[key] = session with { Title = title };
         return true;
     }
+
+    // The session's icon (AgentSession.Icon), once BrimDeck made its copy of the picture a report named. True when it changed.
+    public bool Iconed(string harness, string id, string? icon)
+    {
+        string key = harness + "\u0001" + id;
+        if (!_sessions.TryGetValue(key, out var session) || session.Icon == icon) return false;
+        _sessions[key] = session with { Icon = icon };
+        return true;
+    }
+
+    // The icon the tool's sessions were given last (AgentSession.Icon), for where the tool shows apart from any session; null
+    // when none of them has one.
+    public string? LastIcon(string harness)
+        => _sessions.Values.Where(s => s.Harness == harness && s.Icon is not null).OrderByDescending(s => s.UpdatedAt).FirstOrDefault()?.Icon;
 
     // The prompt of the session's last turn, read from its transcript when no hook told it (the turn began before BrimDeck saw the
     // session, AgentTitles.LastPrompt): it fills the turn's prompt and the session's where they are empty. True when it changed.
@@ -215,13 +239,14 @@ public sealed class AgentSessions
         foreach (var session in _sessions.Values.ToList())
         {
             var silent = now - session.UpdatedAt;
-            if (silent > keep) { _sessions.Remove(session.Key); changed = true; }
+            if (silent > keep) { Drop(session.Key); changed = true; }
             else if (session.State is AgentState.Working or AgentState.Approval or AgentState.Question && silent > WorkingSilence)
             {
                 _sessions[session.Key] = Quieted(session);
                 changed = true;
             }
             else if (session.State == AgentState.Done && silent >= DoneFor) { _sessions[session.Key] = session with { State = AgentState.Idle }; changed = true; }
+            else if (session.State is AgentState.Idle or AgentState.Started && silent > RecordAfter) { _sessions[session.Key] = session with { State = AgentState.Ended }; changed = true; }
         }
         return changed;
     }
@@ -250,12 +275,12 @@ public sealed class AgentSessions
             {
                 var first = live.Turns.Count > 0 ? live.Turns[0].StartedAt : live.StartedAt;
                 List<AgentTurn> earlier = [.. turns.Where(t => t.StartedAt < first && t.End != AgentTurnEnd.Running)];
-                if (earlier.Count == 0 && live.Title is not null) continue;
+                if (earlier.Count == 0 && live.Title is not null && (live.Icon is not null || saved.Icon is null)) continue;
                 List<AgentTurn> merged = [.. earlier, .. live.Turns];
                 if (merged.Count > TurnLimit) merged.RemoveRange(0, merged.Count - TurnLimit);
                 _sessions[saved.Key] = live with
                 {
-                    Turns = merged, StartedAt = saved.StartedAt < live.StartedAt ? saved.StartedAt : live.StartedAt, Title = live.Title ?? saved.Title,
+                    Turns = merged, StartedAt = saved.StartedAt < live.StartedAt ? saved.StartedAt : live.StartedAt, Title = live.Title ?? saved.Title, Icon = live.Icon ?? saved.Icon,
                     FirstPrompt = !string.IsNullOrEmpty(saved.FirstPrompt) ? saved.FirstPrompt : live.FirstPrompt
                 };
                 changed = true;
@@ -266,12 +291,37 @@ public sealed class AgentSessions
             _sessions[saved.Key] = session;
             changed = true;
         }
-        if (_sessions.Count > Limit)
-            foreach (var old in _sessions.Values.OrderBy(s => s.UpdatedAt).Take(_sessions.Count - Limit).ToList()) _sessions.Remove(old.Key);
         return changed;
     }
 
     public void Clear() => _sessions.Clear();
+
+    // The notice history was cleared: every session but those working or waiting for the user goes too. True when any went.
+    public bool ClearRecords()
+    {
+        var gone = _sessions.Values.Where(s => s.State is not (AgentState.Working or AgentState.Approval or AgentState.Question)).Select(s => s.Key).ToList();
+        foreach (var key in gone) _sessions.Remove(key);
+        return gone.Count > 0;
+    }
+
+    // The sessions that left the list since the last call (silent for longer than the notices are kept), not those the page
+    // deleted (Forget): their notices go with them (AgentCenter), so a session never shows as loose notices of its moments.
+    public IReadOnlyList<AgentSession> TakeDropped()
+    {
+        if (_dropped.Count == 0) return [];
+        var dropped = _dropped.ToList();
+        _dropped.Clear();
+        return dropped;
+    }
+
+    private readonly List<AgentSession> _dropped = [];
+
+    private bool Drop(string key)
+    {
+        if (!_sessions.Remove(key, out var session)) return false;
+        _dropped.Add(session);
+        return true;
+    }
 }
 
 // The key (NoticeMessage.ReplaceId) of the notice an agent's hook sends for an approval or a question, so that BrimDeck knows

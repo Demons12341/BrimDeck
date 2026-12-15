@@ -7,7 +7,7 @@ namespace BrimDeck.Native;
 // Keeps WPF's renderer (wpfgfx_cor3.dll) from loading d3d9.dll, so WPF falls back to its software rasterizer and the process
 // holds no Direct3D 9 runtime. NVIDIA Advanced Optimus refuses to switch the laptop panel to the discrete GPU while a DirectX 9
 // application runs. WPF's own software mode (RenderOptions, DisableHWAcceleration) still loads d3d9.dll, and the switch stays
-// blocked with it (issue 408).
+// blocked with it (issue 408). The block is also how an integrated GPU draws in software (RenderPath, RenderAdapterProbe).
 // wpfgfx loads the module with LoadLibrary("d3d9.dll") (CD3DModuleLoaderInternal::LoadD3DModule in dotnet/wpf) and treats a
 // failure as "no Direct3D": every render target then runs in software. The block replaces wpfgfx's imports of LoadLibraryW
 // and LoadLibraryExW; every other module, and every other library wpfgfx loads, is untouched.
@@ -17,10 +17,17 @@ internal static unsafe class Direct3D9Block
 
     public static int Refused { get; private set; }
 
-    // Must run before WPF starts rendering (before the first window). Returns false when wpfgfx could not be found or patched;
-    // WPF then renders as before.
-    public static bool Install()
+    private static Func<bool>? _decide;
+    private static int _decision; // 0: not decided yet, 1: refused, 2: let through
+    private static readonly Lock Deciding = new();
+
+    // Must run before WPF starts rendering (before the first hidden window: an HwndSource starts it too). Returns false when wpfgfx
+    // could not be found or patched; WPF then renders as before. decide: asked once, when wpfgfx first loads d3d9.dll, and true
+    // refuses it; without one, d3d9.dll is always refused. So a slow answer (RenderAdapterProbe) holds up only WPF's first render,
+    // not the start before it.
+    public static bool Install(Func<bool>? decide = null)
     {
+        _decide = decide;
         try
         {
             var folder = Path.GetDirectoryName(typeof(System.Windows.Media.Visual).Assembly.Location);
@@ -65,6 +72,25 @@ internal static unsafe class Direct3D9Block
         return patched > 0;
     }
 
+    private static bool Refuse(char* path)
+    {
+        if (!IsDirect3D9(path)) return false;
+        if (Volatile.Read(ref _decision) == 0)
+        {
+            lock (Deciding)
+            {
+                if (_decision == 0)
+                {
+                    bool refuse;
+                    try { refuse = _decide?.Invoke() ?? true; }
+                    catch (Exception) { refuse = false; } // Unanswered: WPF renders as it would without the block.
+                    Volatile.Write(ref _decision, refuse ? 1 : 2);
+                }
+            }
+        }
+        return _decision == 1;
+    }
+
     private static bool IsDirect3D9(char* path)
     {
         if (path == null) return false;
@@ -75,14 +101,14 @@ internal static unsafe class Direct3D9Block
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static nint LoadW(char* path)
     {
-        if (IsDirect3D9(path)) { Refused++; SetLastError(ErrorModNotFound); return 0; }
+        if (Refuse(path)) { Refused++; SetLastError(ErrorModNotFound); return 0; }
         return ((delegate* unmanaged[Stdcall]<char*, nint>)_loadLibraryW)(path);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static nint LoadExW(char* path, nint file, uint flags)
     {
-        if (IsDirect3D9(path)) { Refused++; SetLastError(ErrorModNotFound); return 0; }
+        if (Refuse(path)) { Refused++; SetLastError(ErrorModNotFound); return 0; }
         return ((delegate* unmanaged[Stdcall]<char*, nint, uint, nint>)_loadLibraryExW)(path, file, flags);
     }
 

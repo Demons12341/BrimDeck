@@ -110,9 +110,9 @@ internal static class NoticeCodeTests
         var store = new SettingsStore(Path.Combine(root, "notice-code-settings"), "1.2.0");
         var legacy = store.Load();
         var notice = new Notice { Title = "GitHub", Body = "你的验证码是 482913，10 分钟内有效。" };
-        store.Save(new DeckSettings { NoticeIsland = true, NoticeCodeCopy = false });
+        store.Save(new DeckSettings { NoticeCodeCopy = false });
         bool copyOff = !store.Load().NoticeCodeCopy;
-        store.Save(new DeckSettings { NoticeIsland = true, NoticeCodes = true });
+        store.Save(new DeckSettings { NoticeCodes = true });
         var back = store.Load();
         check("Settings: defaults, CodesHidden gating, and SettingsStore round-trip",
             new DeckSettings() is { NoticeCodeCopy: true, NoticeCodes: false, CodesHidden: false }

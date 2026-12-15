@@ -12,6 +12,10 @@ namespace BrimDeck.Native;
 // A single key that must still reach the program in use (WatchKey) is not registered as a hotkey: the window asks for the
 // keyboard's raw input in the background (RIDEV_INPUTSINK) and is told of each key press, which takes nothing from other
 // programs. Nothing is read between presses.
+//
+// The same registration tells which keyboard each key comes from while the device batteries are read (DeviceUse.On), so a
+// wireless keyboard is asked for its battery only once it has been used (DeviceUse). Windows lets one window per process take
+// the keyboard's raw input, so this window holds it for both, and reports only the device of each key there.
 internal sealed class GlobalHotkeys : IDisposable
 {
     // Slots per hotkey in the registration ids: room for more combinations than the four arrow keys need.
@@ -21,6 +25,8 @@ internal sealed class GlobalHotkeys : IDisposable
     private readonly HwndSource _source;
     private readonly HashSet<(HotkeyKind Kind, int Slot)> _registered = [];
     private int _watchedKey;
+    // Whether the keyboard registration is in place, and whether DeviceUse wants each key's device.
+    private bool _keyboard, _deviceUse;
     public event Action<HotkeyKind, int>? Pressed;
     // The watched key went down (auto-repeat while it is held included).
     public event Action? WatchedKeyDown;
@@ -29,6 +35,8 @@ internal sealed class GlobalHotkeys : IDisposable
     {
         _source = new HwndSource(new HwndSourceParameters("BrimDeck.Hotkeys") { ParentWindow = new IntPtr(-3), WindowStyle = 0, Width = 0, Height = 0 }); // HWND_MESSAGE
         _source.AddHook(Hook);
+        DeviceUse.Changed += FollowDeviceUse;
+        FollowDeviceUse();
     }
 
     // Registers a combination given as RegisterHotKey's values; Active, InUse when another program holds it, Invalid otherwise.
@@ -54,16 +62,36 @@ internal sealed class GlobalHotkeys : IDisposable
     public bool WatchKey(int vk)
     {
         if (vk == 0) return false;
-        if (_watchedKey == 0 && !RegisterKeyboard(RidevInputSink, _source.Handle)) return false;
+        int was = _watchedKey;
         _watchedKey = vk;
-        return true;
+        if (UpdateKeyboard()) return true;
+        _watchedKey = was;
+        return false;
     }
 
     public void StopWatching()
     {
         if (_watchedKey == 0) return;
         _watchedKey = 0;
-        RegisterKeyboard(RidevRemove, IntPtr.Zero);
+        UpdateKeyboard();
+    }
+
+    private void FollowDeviceUse()
+    {
+        if (_deviceUse == DeviceUse.On) return;
+        _deviceUse = DeviceUse.On;
+        UpdateKeyboard();
+    }
+
+    // The keyboard registration in place while a key is watched or DeviceUse wants each key's device; false when Windows
+    // refuses it.
+    private bool UpdateKeyboard()
+    {
+        bool wanted = _watchedKey != 0 || _deviceUse;
+        if (wanted && !_keyboard) _keyboard = RegisterKeyboard(RidevInputSink, _source.Handle);
+        else if (!wanted && _keyboard) { RegisterKeyboard(RidevRemove, IntPtr.Zero); _keyboard = false; }
+        DeviceUse.HearsKeys(_keyboard && _deviceUse);
+        return _keyboard;
     }
 
     // Generic desktop page (0x01), keyboard usage (0x06). With RIDEV_REMOVE the target window must be null.
@@ -93,7 +121,10 @@ internal sealed class GlobalHotkeys : IDisposable
 
     public void Dispose()
     {
+        DeviceUse.Changed -= FollowDeviceUse;
+        _deviceUse = false;
         StopWatching();
+        UpdateKeyboard();
         foreach (var (kind, slot) in _registered.ToList()) Unregister(kind, slot);
         _source.RemoveHook(Hook); _source.Dispose();
     }
@@ -105,6 +136,7 @@ internal sealed class GlobalHotkeys : IDisposable
         // WM_INPUT is left unhandled: DefWindowProc must still see it.
         if (message == WmInput)
         {
+            if (_deviceUse) DeviceUse.KeyFrom(lParam);
             if (_watchedKey != 0 && PressedKey(lParam) == _watchedKey) WatchedKeyDown?.Invoke();
             return IntPtr.Zero;
         }

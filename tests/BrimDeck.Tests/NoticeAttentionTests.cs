@@ -8,12 +8,64 @@ internal static class NoticeAttentionTests
     internal static void Run(Action<string, bool> check)
     {
         Coordinator(check);
+        LevelOrder(check);
         Attention(check);
         ProgressOrder(check);
     }
 
     private static AttentionItem Item(string lane, AttentionKind kind, string key, string group = "", NoticePriority priority = NoticePriority.Normal, double seconds = 6, bool refresh = false)
         => new() { Lane = lane, Kind = kind, Key = key, Group = group, Priority = priority, Duration = TimeSpan.FromSeconds(seconds), Refresh = refresh };
+
+    private static void LevelOrder(Action<string, bool> check)
+    {
+        static AttentionItem Notice(string key, NoticeLevel level, string group = "") => new()
+        {
+            Lane = "main", Kind = AttentionKind.Notice, Key = key, Group = group, Level = level,
+            Duration = TimeSpan.FromSeconds(4), Style = new NoticeStyle()
+        };
+        var lane = new AttentionCoordinator();
+        var flashAt = T0.AddMilliseconds(100);
+        lane.Submit(Notice("copy", NoticeLevel.Plain, "app"), T0);
+        lane.Playing("main", T0.AddSeconds(2), T0);
+        var flash = lane.Submit(Notice("message", NoticeLevel.Glow, "app"), flashAt);
+        lane.Submit(Notice("copy2", NoticeLevel.Plain, "app"), T0.AddSeconds(2));
+        lane.Tick(T0.AddSeconds(3));
+        check("Attention: Flash interrupts a rebound, but Subtle cannot merge into or interrupt Flash",
+            flash is [{ Ended.Key: "copy" }, { Started: { Key: "message", Subdued: false } }]
+            && lane.Current("main")?.Key == "message" && lane.NextDeadline(T0.AddSeconds(3)) == flashAt.AddSeconds(4)
+            && lane.Tick(flashAt.AddSeconds(4)) is [{ Ended.Key: "message" }, { Started.Key: "copy2" }]);
+
+        var held = new AttentionCoordinator();
+        held.Submit(Notice("copy", NoticeLevel.Plain), T0);
+        held.Hold("main", true, T0);
+        held.Submit(Notice("other", NoticeLevel.Plain), flashAt);
+        held.Submit(Notice("message", NoticeLevel.Glow), flashAt);
+        bool protectedCopy = held.Current("main")?.Key == "copy";
+        held.Hold("main", false, flashAt);
+        check("Attention: a held copy yields on release to Flash ahead of earlier Subtle notices",
+            protectedCopy && held.NextDeadline(flashAt) == flashAt
+            && held.Tick(flashAt) is [{ Ended.Key: "copy" }, { Started.Key: "message" }]);
+
+        var burst = new AttentionCoordinator();
+        bool limited = true;
+        for (int i = 0; i <= AttentionCoordinator.RateLimit; i++)
+        {
+            var at = T0.AddSeconds(i * 2);
+            burst.Submit(Notice("copy" + i, NoticeLevel.Plain), at);
+            var message = Notice("message" + i, NoticeLevel.Glow);
+            burst.Submit(message, at.AddMilliseconds(300));
+            limited &= burst.Current("main") == message && message.Subdued == (i == AttentionCoordinator.RateLimit);
+            burst.Dismiss("main", at.AddSeconds(1));
+        }
+        check("Attention: copies do not consume the three flashes allowed per window", limited);
+
+        var update = new AttentionCoordinator();
+        update.Submit(Notice("same", NoticeLevel.Plain), T0);
+        var upgraded = Notice("same", NoticeLevel.Glow);
+        update.Submit(upgraded, flashAt);
+        check("Attention: upgrading the same event starts with its own style and duration",
+            update.Current("main") == upgraded && update.NextDeadline(flashAt) == flashAt.AddSeconds(4));
+    }
 
     private static void Coordinator(Action<string, bool> check)
     {
@@ -167,6 +219,15 @@ internal static class NoticeAttentionTests
         held.Tick(T0.AddSeconds(6));
         check("Attention: progress refresh extends briefly near end but caps total island hold",
             coordinator.Current("main") is null && held.Current("main")?.Key == "task");
+
+        var copied = new AttentionCoordinator();
+        copied.Submit(Item("copy"), T0);
+        copied.Submit(new AttentionItem { Lane = "main", Kind = AttentionKind.Notice, Key = "copy", Group = "g", Refresh = true, Restart = true, Duration = TimeSpan.FromSeconds(6) }, T0.AddSeconds(5.8));
+        copied.Tick(T0.AddSeconds(11.5));
+        bool copyStays = copied.Current("main")?.Key == "copy";
+        copied.Tick(T0.AddSeconds(12.5));
+        check("Attention: the next copy, near the end of the last one's time, shows for its whole duration",
+            copyStays && copied.Current("main") is null);
 
         var timer = new AttentionCoordinator();
         timer.Submit(Item("timer", seconds: 6), T0);

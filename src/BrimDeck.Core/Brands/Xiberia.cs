@@ -5,9 +5,12 @@ namespace BrimDeck.Core;
 //   descriptor declares reports 0x55 and 0x41, not a product list, so every 36F9 collection on usage page 0xFF90 or 0xFF82,
 //   usage 1, that declares 0x55, the command report, is asked: the two collections the receivers list, as
 //   myfinder-device-battery's families/builtin/xiberia.json gives them, AGPL; facts only). Output report 0x55, 64 bytes:
-//   55 65 00 00 (0x65 the battery, 00 the device index); the answer 55 65 00 <percent>, no charging state. From Voltide's
-//   XiberiaT7Provider.cs (MIT; from XIBERIA HUB's ActHID.dll, checked on a T7, 36F9:F008). The query read back (55 65 00 00)
-//   is no reading. Nothing is asked while XIBERIA HUB runs (xiberia.json: its process, "XIBERIA HUB.exe").
+//   55 65 01 00 (0x65 the battery, 01 the device index: the headset); the answer 55 65 01 <percent>, no charging state. From
+//   Voltide's XiberiaT7Provider.cs (MIT; from XIBERIA HUB's ActHID.dll, checked on a T7, 36F9:F008). Index 00 is the
+//   receiver, which answers 100 while it is plugged in: Voltide's T7 answered 55 65 00 64 to it every time and 55 65 01 25,
+//   later 55 65 01 2A, to index 01 (its v2.1.6). The receiver also pushes frames for other indexes, passed over here; the
+//   query read back (55 65 01 00) is no reading. Nothing is asked while XIBERIA HUB runs (xiberia.json: its process,
+//   "XIBERIA HUB.exe").
 // - Mice on the ds-mouse-hid protocol (X7, X7 Pro Max, X7 Ultra Max, X7S Ultra Max, Z7 Pro Max, Z7 Ultra Max on 0x36F9,
 //   plus M7 on Compx's shared 0x3554:1111/1112; from hub.crociris.com and hub.xiberia.net, and Voltide's X7MouseProvider.cs,
 //   MIT, checked on a 36F9:AA20 receiver): usage page 0xFF0A usage 1, unnumbered 64-byte input and output reports (65 bytes
@@ -28,8 +31,9 @@ public static class Xiberia
     public const int Vendor = 0x36F9, CompxVendor = 0x3554;
     public const int X7Receiver8K = 0xAA20, DsReceiver = 0xAA22, M7Cable = 0x1111, M7Receiver = 0x1112;
 
-    public static byte[] Request() => BrandFamilies.Frame(4, 0x55, 0x65, 0x00, 0x00);
-    public static BatteryRead? Battery(byte[] r) => r.Length >= 4 && r[0] == 0x55 && r[1] == 0x65 && r[2] == 0x00 && r[3] is > 0 and <= 100 ? new(r[3]) : null;
+    public const byte HeadsetIndex = 0x01;
+    public static byte[] Request() => BrandFamilies.Frame(4, 0x55, 0x65, HeadsetIndex, 0x00);
+    public static BatteryRead? Battery(byte[] r) => r.Length >= 4 && r[0] == 0x55 && r[1] == 0x65 && r[2] == HeadsetIndex && r[3] is > 0 and <= 100 ? new(r[3]) : null;
 
     private static bool Takes(HidShape s) => s.Vendor == Vendor && s.UsagePage is 0xFF90 or 0xFF82 && s.Usage == 0x0001 && s.InputLength >= 64 && s.OutputLength >= 64;
     public const string Hub = "XIBERIA HUB.exe";

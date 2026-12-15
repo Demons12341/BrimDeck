@@ -68,11 +68,13 @@ public sealed partial class SettingsWindow
 
         // Recognizing codes applies to every notice, not only mail; it sits here, where codes matter most.
         SectionTitle(Loc.T("验证码", "Verification codes"));
-        Group(Toggle(Loc.T("识别验证码", "Recognize verification codes"), S.NoticeCodeCopy, value => { Change(s => s.NoticeCodeCopy = value); ShowPage(MailSettingsPage); },
+        var hide = Toggle(Loc.T("遮住验证码", "Hide verification codes"), S.NoticeCodes, value => Change(s => s.NoticeCodes = value, DeckRefresh.Notices),
+            help: Loc.T("用圆点遮住识别到的验证码，只能用按钮复制。", "Hides a recognized code with dots; it can only be copied with the button."));
+        hide.IsEnabled = S.NoticeCodeCopy;
+        Group(Toggle(Loc.T("识别验证码", "Recognize verification codes"), S.NoticeCodeCopy, value => { Change(s => s.NoticeCodeCopy = value, DeckRefresh.Notices); hide.IsEnabled = value; },
                 help: Loc.T("识别邮件和应用通知里的验证码，在岛上和通知页提供“复制验证码”按钮。",
                     "Recognizes a verification code in mail and app notices and offers a \"Copy code\" button on the island and the notices page.")),
-            Toggle(Loc.T("遮住验证码", "Hide verification codes"), S.NoticeCodes, value => Change(s => s.NoticeCodes = value), enabled: S.NoticeCodeCopy,
-                help: Loc.T("用圆点遮住识别到的验证码，只能用按钮复制。", "Hides a recognized code with dots; it can only be copied with the button.")));
+            hide);
 
         // The rows follow their connections, and when mail last came, while the page shows.
         var watcher = new Border();
@@ -275,8 +277,11 @@ public sealed partial class SettingsWindow
         Grid.SetColumn(island, 2); row.Children.Add(island);
         var receive = NoticeToggle(address + " · " + Loc.T("接收", "Receive"), account.Enabled, value =>
         {
-            Change(s => { if (s.MailAccounts.FirstOrDefault(a => a.Id == account.Id) is { } saved) saved.Enabled = value; });
-            ShowPage(MailSettingsPage);
+            Change(s => { if (s.MailAccounts.FirstOrDefault(a => a.Id == account.Id) is { } saved) saved.Enabled = value; }, DeckRefresh.None);
+            island.IsEnabled = value;
+            title.SetResourceReference(TextBlock.ForegroundProperty, value ? "SettingsTextPrimary" : "SettingsTextSecondary");
+            title.FontWeight = value ? FontWeights.SemiBold : FontWeights.Normal;
+            readStatus();
         });
         CenterInColumn(receive);
         Grid.SetColumn(receive, 3); row.Children.Add(receive);
@@ -326,11 +331,13 @@ public sealed partial class SettingsWindow
         foreach (var part in new FrameworkElement[] { new StepLine(dot, state, 6), tailSeparator, tail, lastSeparator, last, againSeparator, again, retrySeparator, retry }) line.Children.Add(part);
         read = () =>
         {
-            var (kind, text, refused) = MailStateLine(account);
+            // The settings' copy, which the switches change: the row's own account is the one read when it was built.
+            var current = S.MailAccounts.FirstOrDefault(a => a.Id == account.Id) ?? account;
+            var (kind, text, refused) = MailStateLine(current);
             state.Text = text;
             state.SetResourceReference(TextBlock.ForegroundProperty, kind == MailDot.Problem ? "SettingsError" : "SettingsTextSecondary");
             // The server's own words, where it gave any, for whoever wants them.
-            state.ToolTip = _app.Mail.Status(account.Id) is { Detail.Length: > 0 } status && account.Enabled ? status.Detail : null;
+            state.ToolTip = _app.Mail.Status(current.Id) is { Detail.Length: > 0 } status && current.Enabled ? status.Detail : null;
             dot.Fill = kind switch { MailDot.Good => UI.Brush(_palette.Positive), MailDot.Problem => UI.Brush(_palette.Negative), _ => Brushes.Transparent };
             dot.Stroke = kind switch { MailDot.Caution => UI.Brush(CautionColor), MailDot.Waiting => UI.Brush(_palette.InputBorder), _ => null };
             dot.StrokeThickness = kind is MailDot.Caution or MailDot.Waiting ? 1.2 : 0;
@@ -479,6 +486,8 @@ public sealed partial class SettingsWindow
     // service's steps and fields. The mailbox is saved once the server has let it in.
     private void ShowMailDialog(MailAccount? existing)
     {
+        // The row holds the account as it was when built; the dialog works on the settings' current copy, so it shows the state now.
+        if (existing is { } account) existing = S.MailAccounts.FirstOrDefault(a => a.Id == account.Id) ?? account;
         var heading = new DockPanel();
         var sync = SyncDialog(existing is null ? Loc.T("添加邮箱", "Add mailbox") : Loc.T("重新连接邮箱", "Connect the mailbox again"), 460, heading);
         var shell = new MailDialogShell(sync.Window, heading, sync.Body);

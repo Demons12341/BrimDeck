@@ -23,8 +23,9 @@ internal static class NoticeLetter
 
     // A glyph that stands for an application's icon ("glyph:<kind>", NoticeGlyphs.Kinds): drawn on the plate in place of the letter.
     // BrimDeck's own sources without an icon to show use it (a mailbox with its own server: MailProviders.EnvelopeIcon).
+    // A tone after the kind ("glyph:warning:orange", NoticeMarks) does not change the glyph.
     public static NoticeGlyph? GlyphOf(string? iconRef)
-        => iconRef is { Length: > 6 } && iconRef.StartsWith("glyph:", StringComparison.Ordinal) && NoticeGlyphs.Kinds.TryGetValue(iconRef[6..], out var glyph) ? glyph : null;
+        => iconRef is { Length: > 6 } && iconRef.StartsWith("glyph:", StringComparison.Ordinal) && NoticeGlyphs.Kinds.TryGetValue(iconRef[6..].Split(':')[0], out var glyph) ? glyph : null;
 
     private const byte PlateTint = 40;
     private static readonly string[] PlateGroundKeys = ["fill", "fillSelected", "hover", "pressed"];
@@ -65,9 +66,13 @@ internal static class NoticeLetter
         return entry;
     }
 
-    // bell: a summary of notices, which has no application. iconRef: the notice's icon, when it names a glyph (GlyphOf).
-    public static FrameworkElement Plate(string? appName, double size, Color accent, bool bell = false, string? iconRef = null)
+    // bell: a summary of notices, which has no application. iconRef: the notice's icon, when it names a glyph (GlyphOf). The bell
+    // and the glyphs BrimDeck has a mark for are drawn as that mark, a ring with the glyph inside (NoticeMarks), in look.
+    public static FrameworkElement Plate(string? appName, double size, Color accent, bool bell = false, string? iconRef = null, PanelLook? look = null)
     {
+        look ??= PanelTheme.Main;
+        if (bell) return NoticeMarks.Mark(NoticeMarkKind.Bell, size, NoticeMarks.Bell(look), look);
+        if (NoticeMarks.Of(iconRef, look) is var (marked, ring)) return NoticeMarks.Mark(marked, size, ring, look);
         var plate = new Grid { Width = size, Height = size };
         double fontSize = Math.Round(size * .45);
         var (bg, border, ink) = PlateBrushes(accent, fontSize >= 24);
@@ -78,7 +83,7 @@ internal static class NoticeLetter
             BorderBrush = border,
             BorderThickness = new Thickness(size >= 40 ? 1 : 0)
         });
-        if ((bell ? NoticeGlyph.Bell : GlyphOf(iconRef)) is { } kind)
+        if (GlyphOf(iconRef) is { } kind)
         {
             var glyph = NoticeBadges.Glyph(kind, Math.Round(size * .6), accent);
             glyph.HorizontalAlignment = HorizontalAlignment.Center; glyph.VerticalAlignment = VerticalAlignment.Center;

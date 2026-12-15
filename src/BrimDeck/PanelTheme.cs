@@ -13,7 +13,7 @@ namespace BrimDeck;
 // the settings window and anything not on a panel; a panel's code asks its own look.
 internal static class PanelTheme
 {
-    public static string Folder { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck", "themes");
+    public static string Folder => Path.Combine(Core.DataHome.Folder(Core.DataPart.Themes), "themes");
     // Every look's Generation is drawn from this one count, so a cache keyed on a generation never mistakes one look for another.
     // Declared before Main, which takes the first.
     private static int _generations;
@@ -160,9 +160,10 @@ internal sealed class PanelLook
         return PanelThemes.LookAt(file, DateTime.Now, appsLight, settings.ThemeDaylight);
     }
     public int Generation { get; private set; }
-    // Whether the panel's surface lets what lies behind show through (DeckSettings.SurfaceTransparency).
+    // Whether the panel lets what lies behind show through its surface or its content, in either form (DeckSettings.SeeThrough).
     public bool Translucent { get; private set; }
-    // How opaque the surface is drawn: 1 less the transparency (DeckSettings.SurfaceTransparency).
+    // How opaque what opens over the panel is drawn: 1 less the expanded surface's transparency, kept within
+    // DeckSettings.MaxGlassTransparency.
     public double SurfaceOpacity { get; private set; } = 1;
     // A color of something that opens over or beside the panel (a menu, a tooltip, a popup, the actions over a row), drawn as
     // see-through as the panel's surface.
@@ -204,10 +205,12 @@ internal sealed class PanelLook
     {
         // Turning the surface see-through or opaque again changes how text and marquees are drawn on it, so what was built for the
         // other is built again (Outdate); a new amount alone only redraws the surface.
-        bool translucent = settings.SurfaceTransparency > 0;
+        // Either form being see-through counts, so that opening and closing the panel never rebuilds what was drawn for the other.
+        bool translucent = settings.SeeThrough;
         if (translucent != Translucent) { Translucent = translucent; Outdate(); }
-        // The menus' and tooltips' brushes take the amount (Glass), so a new amount publishes them again.
-        double opacity = 1 - Math.Clamp(settings.SurfaceTransparency, 0, DeckSettings.MaxSurfaceTransparency) / 100d;
+        // The menus' and tooltips' brushes take the expanded surface's amount (Glass), up to a limit that keeps them seen and
+        // clickable, so a new amount publishes them again.
+        double opacity = 1 - Math.Clamp(settings.ExpandedSurfaceTransparency, 0, DeckSettings.MaxGlassTransparency) / 100d;
         if (opacity != SurfaceOpacity)
         {
             SurfaceOpacity = opacity;

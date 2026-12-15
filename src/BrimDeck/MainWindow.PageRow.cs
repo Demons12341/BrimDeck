@@ -21,8 +21,9 @@ public partial class MainWindow
         FitPageSwitch();
     }
 
-    // Each page button is 28 DIP wide with 1 DIP between buttons, inside the switch's 2 DIP padding. Where all the pages would fit
-    // with buttons a little narrower, down to 24 DIP (as wide as they are high), the buttons narrow and every page still shows.
+    // Each page button is 28 DIP wide with 1 DIP between buttons (both in whole device pixels), inside the switch's 2 DIP padding.
+    // Where all the pages would fit with buttons a little narrower, down to 24 DIP (as wide as they are high), the buttons narrow
+    // and every page still shows.
     private const double SwitchButtonWidth = 28, SwitchNarrowWidth = 24, ClockGap = 8, PagerGap = 11;
     private (string Text, FontFamily Font, System.Globalization.CultureInfo Culture, double Dpi)? _measuredClock;
     private double _measuredClockWidth;
@@ -45,7 +46,10 @@ public partial class MainWindow
         HookPageRow();
         var shown = DeckPages.Visible(Settings).ToList();
         int count = shown.Count, slots = count, start = 0;
-        double width = ContentCanvas.Width, each = SwitchButtonWidth, padding = 2 * PanelHeader.SwitchPadding;
+        // The buttons and the gaps between them take whole device pixels, as layout rounding lays them out, so that the window's
+        // width and the row's slide match the row as drawn.
+        double pixel = VisualTreeHelper.GetDpi(this).DpiScaleX, gap = PageSwitchFit.Snap(1, pixel);
+        double width = ContentCanvas.Width, each = PageSwitchFit.Snap(SwitchButtonWidth, pixel), padding = 2 * PanelHeader.SwitchPadding;
         int chosen = Math.Max(0, shown.IndexOf(CurrentPage));
         int focused = shown.FindIndex(page => PageButton(page).IsKeyboardFocused);
         // The row follows the chosen page again once another page is chosen or the panel closes; a scroll of the row stays put
@@ -56,8 +60,8 @@ public partial class MainWindow
         {
             double pager = PagerWidth();
             double room = (width - ClockTextWidth()) / 2 - ClockGap - _header.Side - (pager > 0 ? pager + PagerGap : 0);
-            each = PageSwitchFit.ButtonWidth(count, room, SwitchButtonWidth, SwitchNarrowWidth, padding);
-            slots = PageSwitchFit.Slots(count, room, each, padding);
+            each = PageSwitchFit.Snap(PageSwitchFit.ButtonWidth(count, room, each, SwitchNarrowWidth, padding, gap), pixel, down: true);
+            slots = PageSwitchFit.Slots(count, room, each, padding, gap);
             start = PageSwitchFit.Start(count, slots, chosen);
             if (focused >= 0 && led)
             {
@@ -66,25 +70,30 @@ public partial class MainWindow
             }
         }
         if (_rowScroll is { } kept) _rowScroll = slots < count ? Math.Clamp(kept, 0, count - slots) : null;
-        bool first = true;
         foreach (var page in DeckPages.Order)
         {
             var button = PageButton(page);
             bool visible = shown.Contains(page);
             button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             button.Width = each;
-            if (visible) { button.Margin = new Thickness(first ? 0 : 1, 0, 0, 0); first = false; }
+            // The first page in the row as the settings order it, which need not be the first in the default order.
+            if (visible) button.Margin = new Thickness(page == shown[0] ? 0 : gap, 0, 0, 0);
         }
         MarkChosenButton();
 
         _rowLed = (CurrentPage, focused);
-        _rowFit = (shown, slots, start, each);
-        PageWindow.Width = PageSwitchFit.Width(slots, each, 0);
+        _rowFit = (shown, slots, start, each, gap);
+        PageWindow.Width = PageSwitchFit.Width(slots, each, 0, gap);
         PageWindow.Height = _header.ButtonHeight;
+        // The row takes the width of all its buttons here, in the same step as the buttons. A Canvas arranges its child at the size
+        // the child last measured, and a child WPF measures again only while its parent arranges it does not tell the parent its
+        // new size: a row measured with narrower buttons (another page's width) could then keep that width and cut off its last
+        // button while the window around it had room for it (#538). Set here, the row's size no longer depends on its buttons'.
+        PageRow.Width = PageSwitchFit.Width(count, each, 0, gap);
         // The row moves with the chosen page (or the keyboard) as the capsule glides to it; a resize sets it in place.
         PlacePageRow(led && _expanded && !_preview && PageSwitch.IsVisible && Animates ? Soft.Choose : 0);
 
-        ApplicationPages.Margin = new Thickness(_header.Side + PageSwitchFit.Width(slots, each, padding) + (count <= 1 ? 4 : PagerGap), 0, 0, 0);
+        ApplicationPages.Margin = new Thickness(_header.Side + PageSwitchFit.Width(slots, each, padding, gap) + (count <= 1 ? 4 : PagerGap), 0, 0, 0);
         // The capsule moves when the chosen page's button changes, and also when the same button moves within the row or changes
         // its width: a page shown or hidden in the settings, or the buttons narrowing and widening with the room.
         var fit = (count, each);
@@ -96,9 +105,9 @@ public partial class MainWindow
     private (int Count, double Each) _switchFit;
     // The chosen page and the page button the keyboard was on (-1 for none) when FitPageSwitch last placed the row.
     private (DeckPage Page, int Focused) _rowLed = ((DeckPage)(-1), -1);
-    // The shown pages, the slots, the first page in the window as the chosen page puts it, and the buttons' width, as
-    // FitPageSwitch last set them.
-    private (List<DeckPage> Shown, int Slots, int Start, double Each) _rowFit = ([], 0, 0, SwitchButtonWidth);
+    // The shown pages, the slots, the first page in the window as the chosen page puts it, the buttons' width and the gap
+    // between them, as FitPageSwitch last set them.
+    private (List<DeckPage> Shown, int Slots, int Start, double Each, double Gap) _rowFit = ([], 0, 0, SwitchButtonWidth, 1);
     // Where the wheel or a touchpad over the switch has scrolled the row, in slots from its first page (fractions while a touchpad
     // drags it); null while the row follows the chosen page.
     private double? _rowScroll;
@@ -108,14 +117,14 @@ public partial class MainWindow
     // than once for one switch.
     private void PlacePageRow(int milliseconds)
     {
-        var (shown, slots, start, each) = _rowFit;
+        var (shown, slots, start, each, gap) = _rowFit;
         int count = shown.Count;
         double at = _rowScroll ?? start;
-        double shift = -at * (each + 1);
+        double shift = -at * (each + gap);
         if ((double)PageRowShift.GetAnimationBaseValue(TranslateTransform.XProperty) != shift)
             Soft.Glide(PageRowShift, TranslateTransform.XProperty, shift, milliseconds > 0, Math.Max(1, milliseconds));
         bool fadeLeft = at > .01, fadeRight = at < count - slots - .01;
-        FadePageEdges(fadeLeft, fadeRight, PageSwitchFit.Width(slots, each, 0), each, milliseconds > 0);
+        FadePageEdges(fadeLeft, fadeRight, PageSwitchFit.Width(slots, each, 0, gap), each, milliseconds > 0);
 
         // Unseen notices on a page beyond the window, or in the faded slot at its edge.
         int firstShown = (int)Math.Round(at), notices = shown.IndexOf(DeckPage.Notices);
@@ -130,7 +139,7 @@ public partial class MainWindow
     // direction). A pause settles the row on whole slots. True when the switch took it.
     private bool ScrollPageRow(int delta)
     {
-        var (shown, slots, start, _) = _rowFit;
+        var (shown, slots, start, _, _) = _rowFit;
         if (!_expanded || _preview || !PageSwitch.IsVisible || slots <= 0 || slots >= shown.Count || delta == 0) return false;
         _rowScroll = Math.Clamp((_rowScroll ?? start) + delta / 120.0, 0, shown.Count - slots);
         PlacePageRow(Animates ? RowScrollMs : 0);
@@ -187,6 +196,8 @@ public partial class MainWindow
             button.GotKeyboardFocus += (_, _) => FitPageSwitch();
             button.LostKeyboardFocus += (_, _) => FitPageSwitch();
         }
+        // The buttons' and gaps' whole device pixels change with the monitor's scale.
+        DpiChanged += (_, _) => FitPageSwitch();
         // Handled before the panel's own wheel (PanelWheel), which would otherwise walk the pages.
         PageSwitch.MouseWheel += (_, e) => { if (ScrollPageRow(-e.Delta)) e.Handled = true; };
     }

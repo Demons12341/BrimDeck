@@ -30,12 +30,35 @@ public partial class MainWindow
         return (zone.Top, zone.Height, zone.Left, zone.Width);
     }
 
+    // Lays the HoverExtension strip across and decides whether it takes clicks, for LayoutExpansion (which then sets its height
+    // and offset) and for a pass-through change made without a layout (ClickThroughChanged). Collapsed, it covers the box above
+    // (Stage coordinates; HoverZone starts at the island's left edge). Open, it stretches across the island and shrinks to
+    // nothing, as the NaN box asks. Returns the box and whether the strip stretches.
+    private ((double Top, double Height, double Left, double Width) Box, bool Stretch) PlaceHoverStrip(bool expanded, bool indicator)
+    {
+        var box = HoverExtensionBox(expanded);
+        bool stretch = double.IsNaN(box.Left) || double.IsNaN(box.Width);
+        HoverExtension.HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        HoverExtension.Width = stretch ? double.NaN : Math.Max(0, box.Width);
+        // Collapsed, hovering is detected by polling the cursor (TrackPointer), so the strip is not drawn: its nearly transparent
+        // pixels would still catch clicks for this layered window (Windows only lets clicks through fully transparent pixels).
+        // The indicator that a click opens (ClickToExpand) is the exception: it is a few pixels thick and stands off the screen's
+        // edge, so the strip takes the clicks around it, up to the edge, where the pointer pushed against the edge lands.
+        bool strip = expanded || indicator && Settings.ClickToExpand && !_preview && !ClickThrough;
+        HoverExtension.IsHitTestVisible = strip;
+        HoverExtension.Visibility = strip ? Visibility.Visible : Visibility.Hidden;
+        return (box, stretch);
+    }
+
+    // A capsule docked at the bottom bridges to the frame's edge (MainWindow.Edge.cs).
+    internal DipRect CompactHoverZone => CollapsedHover.Zone(Collapsed.Style, Collapsed.Surface,
+        Collapsed.Style == CompactStyle.Capsule && _frame.Edge != ScreenEdge.Top ? 0 : WorkDip.Y);
+
     // The collapsed shape is relative to the monitor's top-left corner. Stage starts at the window's corner, which Place puts
     // at the top of the monitor and _windowOffset DIPs to the right of its left edge; the island is drawn with the same offset.
     private Rect HoverZoneOnStage()
     {
-        // A capsule docked with the bottom bridges to the line it is docked with (MainWindow.Edge.cs), the frame's edge.
-        var zone = CollapsedHover.Zone(Collapsed.Style, Collapsed.Surface, Collapsed.Style == CompactStyle.Capsule && _frame.Edge != ScreenEdge.Top ? 0 : WorkDip.Y);
+        var zone = CompactHoverZone;
         // The indicator's unread dot is part of it for the pointer (MainWindow.LineDot.cs).
         double dot = Math.Max(0, LineDotReach - CollapsedHover.LinePadX);
         return new Rect(zone.X - _windowOffset, zone.Y, Math.Max(0, zone.Width + dot), Math.Max(0, zone.Height));
@@ -80,7 +103,7 @@ public partial class MainWindow
     // none still leaves the pointer that much room to be seen coming.
     private Rect HoverApproachOnStage()
     {
-        double reach = Math.Max(MinApproach, IslandShadow.Effect is DropShadowEffect shadow ? shadow.BlurRadius + shadow.ShadowDepth : 0);
+        double reach = Math.Max(MinApproach, IslandShadow.ShadowReach);
         var area = SurfaceOnStage();
         area.Inflate(reach, reach);
         area.Union(HoverZoneOnStage());
@@ -261,7 +284,7 @@ public partial class MainWindow
         if (_hoverFrames is null)
         {
             _hoverFrames = new Grid { IsHitTestVisible = false, Opacity = 0, Visibility = Visibility.Hidden };
-            IslandContent.Children.Insert(IslandContent.Children.IndexOf(Compact) + 1, _hoverFrames);
+            ContentLayer.Children.Insert(ContentLayer.Children.IndexOf(Compact) + 1, _hoverFrames);
         }
         var ink = Look.ColorOf("textPrimary");
         bool recolor = ink != _hoverFrameInk || _hoverFill is null;
@@ -307,7 +330,7 @@ public partial class MainWindow
         }
         _hoverFrameAt.Clear(); _hoverFrameAt.AddRange(frames);
         if (_hoverFrameShown) return;
-        _hoverFrameShown = true;
+        _hoverFrameShown = true; RowLayer.Check(this);
         _hoverFrames.Visibility = Visibility.Visible;
         if (Animates) _hoverFrames.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(HoverFrameFade)) { EasingFunction = HoverEaseOut }, HandoffBehavior.SnapshotAndReplace);
         else SetImmediate(_hoverFrames, OpacityProperty, 1d);

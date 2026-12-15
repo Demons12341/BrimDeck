@@ -62,14 +62,19 @@ public static class ChatFlashApps
 // up one notice (the same instance, so the hub updates it instead of listing another); the next flash after that starts a new
 // one. A window of an unknown or not enabled application, and a flash while the user is already in the application, give
 // nothing. Runs on one thread (the UI thread).
-public sealed class ChatFlashFilter(Func<nint, string?> executable, Func<nint, bool> inApplication, Func<DateTimeOffset> now, TimeSpan? window = null, IReadOnlyList<ChatFlashApp>? apps = null)
+// process: the process of a window. Several copies of one application may run at once (two WeChats, each signed in to its own
+// account); the flashes of each make notices of their own, so that a notice says which one it was.
+public sealed class ChatFlashFilter(Func<nint, string?> executable, Func<nint, bool> inApplication, Func<DateTimeOffset> now, TimeSpan? window = null, IReadOnlyList<ChatFlashApp>? apps = null, Func<nint, int>? process = null)
 {
     // WeChat flashes its button for each new message, unread ones before it or not: about four flashes within two to three
     // seconds, then nothing until the next message (measured on WeChat 4.x). Flashes within five seconds of the first of a round
     // are that one message; a later flash is another message and is told again. The user chose five seconds.
     public static readonly TimeSpan DefaultWindow = TimeSpan.FromSeconds(5);
     private readonly TimeSpan _window = window ?? DefaultWindow;
-    private readonly Dictionary<string, (DateTimeOffset Start, DateTimeOffset Latest, int Group)> _groups = new(StringComparer.Ordinal);
+    // The latest round of flashes of each copy of an application (its id and process); the rounds of an application are counted
+    // together, so that each has a key of its own.
+    private readonly Dictionary<(string App, int Process), (DateTimeOffset Start, DateTimeOffset Latest, int Group)> _groups = [];
+    private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
     // The groups count from 1 in each run of BrimDeck, while the notices of an earlier run are kept: without a mark of the run
     // in the key, a new message would take the key of a saved one and only update it, with the same words, so it would not show.
     private readonly string _run = Guid.NewGuid().ToString("N")[..8];
@@ -79,16 +84,18 @@ public sealed class ChatFlashFilter(Func<nint, string?> executable, Func<nint, b
         if (handle == 0 || ChatFlashApps.Find(executable(handle), apps) is not { Enabled: true } app) return null;
         if (inApplication(handle)) return null;
         var at = now();
-        int group = 1;
-        if (_groups.TryGetValue(app.Id, out var last))
+        var copy = (app.Id, process?.Invoke(handle) ?? 0);
+        if (_groups.TryGetValue(copy, out var last))
         {
             // A clock that went back starts a new group rather than merging into one from the future. An application that
             // flashes until read is one message while it keeps flashing; any other, for the window from its first flash.
             bool same = app.QuietGap is { } quiet ? at >= last.Latest && at - last.Latest < quiet : at >= last.Start && at - last.Start < _window;
-            if (same) { _groups[app.Id] = last with { Latest = at }; return Input(app, last.Group); }
-            group = last.Group + 1;
+            if (same) { _groups[copy] = last with { Latest = at }; return Input(app, last.Group); }
         }
-        _groups[app.Id] = (at, at, group);
+        int group = _counts[app.Id] = _counts.GetValueOrDefault(app.Id) + 1;
+        // A copy that ended leaves its round behind; only the rounds of the copies that still flash are worth keeping.
+        if (_groups.Count > 64) foreach (var old in _groups.Where(pair => at - pair.Value.Latest > TimeSpan.FromHours(1)).Select(pair => pair.Key).ToList()) _groups.Remove(old);
+        _groups[copy] = (at, at, group);
         return Input(app, group);
     }
 

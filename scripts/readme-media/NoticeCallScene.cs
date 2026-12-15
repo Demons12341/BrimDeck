@@ -11,7 +11,7 @@ internal sealed partial class Renderer
 {
     private async Task NoticeCallScene()
     {
-        _settings.Animations = false; _settings.NoticeIsland = true; _settings.NoticesPage = true;
+        _settings.Animations = false; _settings.NoticesPage = true;
         // WeChat and Feishu are listed by default; a notice of an application that is not listed is not received.
         foreach (var listed in DeckSettings.DefaultNoticeApps()) if (_settings.NoticeRule(listed.Key) is null) _settings.NoticeApps.Add(listed);
         _settings.NoticeAppsListed = true;

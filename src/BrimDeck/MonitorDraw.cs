@@ -42,7 +42,7 @@ internal static class MonitorDraw
     // Text set once per string, size, weight and color: the same figures come back every second, so they are not laid out again.
     private static readonly Dictionary<(string, double, bool, bool, string, double), FormattedText> Texts = [];
     // Those texts as drawings, each at the height it is drawn at (BaselineKept).
-    private static readonly Dictionary<(FormattedText Text, double Y), Drawing> Drawn = [];
+    private static readonly Dictionary<(FormattedText Text, double Y, PixelGrid Grid), Drawing> Drawn = [];
     // Looked up per use: the user's font may change (Fonts.Version), and the texts and letters kept here were set in the old one.
     private static Typeface Regular => Fonts.Face(UiFontRole.Panel);
     private static Typeface Strong => Fonts.Face(UiFontRole.Panel, FontWeights.SemiBold);
@@ -88,8 +88,27 @@ internal static class MonitorDraw
         => new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, strong ? Strong : Regular, size, UI.Brush(color), pixelsPerDip)
         { MaxTextWidth = Math.Max(1, width), MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
 
+    // The device pixels of the element being drawn (On, in its OnRender): its place and every scale above it, the panel's among
+    // them (PixelGrid.Of). Text is drawn on them, and kept drawings (DrawingCache) are drawn again when they change. Without them
+    // the text was put as if the element began on a whole pixel: half a pixel off, and blurred, at a panel scale of 150 % (#562).
+    [ThreadStatic] private static PixelGrid? _grid;
+    internal static PixelGrid? CurrentGrid => _grid;
+    internal readonly struct GridScope(PixelGrid? previous) : IDisposable { public void Dispose() => _grid = previous; }
+    // While an ancestor moves (a page sliding in), PixelGrid.Of leaves out the scales above: the text is then put as before, on
+    // whole pixels at ppd, and on the element's own grid at its next redraw.
+    public static GridScope On(Visual owner, double ppd)
+    {
+        var scope = new GridScope(_grid);
+        _grid = PixelGrid.Animating(owner) ? new PixelGrid(ppd, ppd, 0, 0) : PixelGrid.Of(owner, VisualTreeHelper.GetDpi(owner).PixelsPerDip);
+        return scope;
+    }
+    // For a part drawn under a translation that puts its origin on grid; null keeps the element's.
+    public static GridScope Within(PixelGrid? grid) { var scope = new GridScope(_grid); _grid = grid ?? _grid; return scope; }
+    private static PixelGrid GridOf(FormattedText text) => _grid ?? new PixelGrid(text.PixelsPerDip, text.PixelsPerDip, 0, 0);
+
     // The text's baseline placed at y, so figures of different sizes on one line sit on one baseline.
-    public static void Baseline(DrawingContext drawing, FormattedText text, double x, double baseline) => GlyphPaint.Draw(drawing, text, new Point(x, baseline - text.Baseline));
+    public static void Baseline(DrawingContext drawing, FormattedText text, double x, double baseline) =>
+        GlyphPaint.Draw(drawing, text, new Point(x, baseline - text.Baseline), GridOf(text), null);
 
     // The same for a text drawn again and again at one height, as most of the collapsed row's figures are from one reading to
     // the next. DrawText lays a text's glyphs out again on every call, whether the text is kept (Text) or not: drawn this way,
@@ -100,15 +119,21 @@ internal static class MonitorDraw
     public static void BaselineKept(DrawingContext drawing, FormattedText text, double x, double baseline)
     {
         double y = baseline - text.Baseline;
-        if (!Drawn.TryGetValue((text, y), out var made))
+        // The drawing is made for the quarter of a pixel its start falls on across (glyphs are put on quarters, GlyphPaint) and
+        // placed on that quarter, at most an eighth of a pixel from x: made at 0 and placed at x alone, it fell between pixels
+        // wherever x did and was resampled, blurred even at 100 %. Each text keeps at most four such drawings for a height.
+        var grid = GridOf(text);
+        double across = x * grid.X + grid.PhaseX, into = across - Math.Floor(across), quarter = PixelGrid.Quarter(into);
+        var at = grid with { PhaseX = PixelGrid.Phase(quarter) };
+        if (!Drawn.TryGetValue((text, y, at), out var made))
         {
             var group = new DrawingGroup();
-            using (var context = group.Open()) GlyphPaint.Draw(context, text, new Point(0, y));
+            using (var context = group.Open()) GlyphPaint.Draw(context, text, new Point(0, y), at, null);
             group.Freeze();
             if (Drawn.Count > 1024) Drawn.Clear();
-            Drawn[(text, y)] = made = group;
+            Drawn[(text, y, at)] = made = group;
         }
-        drawing.PushTransform(Placed(new Matrix(1, 0, 0, 1, x, 0)));
+        drawing.PushTransform(Placed(new Matrix(1, 0, 0, 1, x + (quarter - into) / grid.X, 0)));
         drawing.DrawDrawing(made);
         drawing.Pop();
     }
@@ -405,11 +430,13 @@ internal sealed class DrawingCache<TKey> where TKey : struct, IEquatable<TKey>
     private DrawingGroup? _drawing;
     // The text in it was laid out in the font of its day: another font draws it again.
     private int _font = -1;
+    // Text in it was drawn on the element's pixels (MonitorDraw.On): moved to others, it is drawn again.
+    private PixelGrid? _grid;
 
     public Drawing Get(TKey key, Action<DrawingContext> draw)
     {
-        if (_drawing is not null && key.Equals(_key) && _font == Fonts.Version) return _drawing;
-        _font = Fonts.Version;
+        if (_drawing is not null && key.Equals(_key) && _font == Fonts.Version && _grid == MonitorDraw.CurrentGrid) return _drawing;
+        _font = Fonts.Version; _grid = MonitorDraw.CurrentGrid;
         var group = new DrawingGroup();
         using (var context = group.Open()) draw(context);
         group.Freeze();
@@ -445,6 +472,17 @@ internal static class Motion
         CompositionTarget.Rendering += Tick;
     }
 
+    // The frames a second the motion draws at: the display's, or half of it above 180 Hz (Tick). WPF's own animations that play
+    // in place of a step (Timeline.DesiredFrameRate, IslandNotice's rebound) keep the same pace.
+    public static int FrameRate
+    {
+        get
+        {
+            if (!_pacingCached) { (_period, _every) = Pacing(); _pacingCached = true; }
+            return Math.Max(1, (int)Math.Round(1000 / (_period * _every)));
+        }
+    }
+
     // The display's refresh period in milliseconds, from the desktop compositor, and how many of its frames make one of ours.
     // DWM_TIMING_INFO is packed to the byte and 292 bytes long; only its refresh rate is read (a ratio, after the size).
     [StructLayout(LayoutKind.Explicit, Size = 292)]
@@ -465,7 +503,18 @@ internal static class Motion
     }
     [DllImport("dwmapi")] private static extern int DwmGetCompositionTimingInfo(IntPtr window, ref DwmTimingInfo info);
 
+    private static bool _ticking;
     private static void Tick(object? sender, EventArgs e)
+    {
+        // A step can resize a layered window, which raises Rendering synchronously. A nested tick
+        // would remove entries still indexed by the outer loop, including newly started animations.
+        if (_ticking) return;
+        _ticking = true;
+        try { Advance(e); }
+        finally { _ticking = false; }
+    }
+
+    private static void Advance(EventArgs e)
     {
         // Every display frame, or every other one above 180 Hz. Drawing only every other frame at 144 Hz looked lighter, but a WPF
         // frame with nothing to draw lets the render loop fall out of step, and the next frame then came a refresh late: three

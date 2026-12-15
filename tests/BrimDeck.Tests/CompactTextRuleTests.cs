@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 using BrimDeck.Core;
 
 // The rule of the collapsed row's line (src/BrimDeck/CompactText.cs): every word in the row is drawn through CompactText or
-// CompactWords, which centre it on the row's midline by its own ink, and every icon stands in a CompactMark. A text block, a
+// CompactWords, which centre it on the row's midline by the ink of its kind, and every icon stands in a CompactMark. A text block, a
 // formatted text drawn by hand or a helper that makes one stands where its line box puts it, up to a pixel off the line. The
 // check of the drawn row (tests/BrimDeck.IslandChecks, "line") measures each part it knows; this keeps text from coming in past
 // CompactText where it does not look, and a new part of the row from going unmeasured.

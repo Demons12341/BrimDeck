@@ -95,5 +95,52 @@ static class AjazzDeviceTests
             && BrandFamilies.Find(headset with { Name = "AJAZZ AHW10" })?.Family.Prefix != "ajazz"
             && BrandFamilies.Find(headset with { UsagePage = 1 })?.Family.Prefix != "ajazz"
             && BrandFamilies.Find(headset with { OutputIds = new HashSet<byte> { 3 } })?.Ways.Count is null or 0);
+
+        Ahub(check, Native);
+    }
+
+    // #509: the AJ200P NL AI MC's receiver 363C:ED00, with the reporter's measured answers.
+    private static void Ahub(Action<string, bool> check, Func<HidShape, Dongles.Protocol?> native)
+    {
+        var receiver = Shape(AjazzDevices.AhubVendor, 0xED00, 0xFFA0, 2, iface: 1, outputIds: [0x0B]);
+        byte[] Info(byte charging, byte level, byte linked)
+        {
+            var r = BrandFamilies.Frame(64, 0x0A, 0x13, 0x37, 0x00, 0x00, 0xFE, 0xF6, 0x98, 0xCD, 0xE3, 0x85, 0x2B, 0x01, 0x2B, 0x01, 0x02, 0x01);
+            r[17] = charging; r[18] = level; r[20] = linked;
+            return r;
+        }
+        var found = BrandFamilies.Find(receiver);
+        var way = found?.Ways.Single();
+        check("AJAZZ AHUB receiver asks for sleep first, then the mouse info",
+            native(receiver) is null && found is { Family.Prefix: "ajazz" } f && f.Family.DisplayName(receiver) == "AJAZZ AJ200P NL AI MC"
+            && f.Family.Kind(receiver) == DeviceKind.Mouse
+            && way!.Request.SequenceEqual(BrandFamilies.Frame(64, 0x0B, 0x13))
+            && way.Gate!.SequenceEqual(BrandFamilies.Frame(64, 0x0B, 0x14)));
+        check("AJAZZ AHUB reads the measured level and dock charging",
+            way!.Parse(Info(0, 0x48, 1)) == new BatteryRead(72) && way.Parse(Info(1, 0x60, 1)) == new BatteryRead(96, true)
+            && way.Parse(Info(0, 0x48, 0)) is { Asleep: true, Percent: null }
+            && way.Parse(Info(0, 0, 1)) is null && way.Parse(Info(0, 101, 1)) is null
+            && way.Parse(way.Request) is null && way.Parse(way.Gate!) is null);
+        var failed = Info(0, 0x48, 1); failed[3] = 0x01;
+        check("AJAZZ AHUB skips a failed answer", way!.Parse(failed) is null);
+        check("AJAZZ AHUB sleep answer",
+            way!.Gated!(BrandFamilies.Frame(64, 0x0A, 0x14, 0x03, 0x00, 0x01)) == true
+            && way.Gated(BrandFamilies.Frame(64, 0x0A, 0x14, 0x03, 0x00, 0x00, 0x01)) == false
+            && way.Gated(Info(0, 0x48, 1)) is null && way.Gated(way.Gate!) is null);
+        var cable = BrandFamilies.Find(receiver with { Product = 0xED06 })?.Ways.Single();
+        check("AJAZZ AHUB cable needs no link or sleep answer",
+            cable is { Gate: null } && cable.Parse(Info(1, 0x48, 0)) == new BatteryRead(72, true));
+        int[] products = [0xED01, 0xED02, 0xED50, 0xED51, 0xED03, 0xED05, 0xED06, 0xED00, 0xED07, 0xED08, 0xFC08, 0xED09, 0xED0A, 0xFC0A,
+            0xED0B, 0xED0C, 0xFC0C, 0xED1B, 0xED1C, 0xFC1C, 0xED1D, 0xED1E, 0xFC1E, 0xED25, 0xED26, 0xFC26, 0xED52, 0xED53, 0xED54,
+            0xED55, 0xED56, 0xED57, 0xED58, 0xED59, 0xED5A, 0xED5B, 0xED5C, 0xED5D, 0xED5E, 0xED5F, 0xED0E, 0xED0F, 0xED10, 0xED11,
+            0xED27, 0xED28, 0xED29, 0xED2A, 0xED21, 0xED22, 0xED12, 0xED13, 0xED15, 0xED16, 0xED17, 0xED18, 0xED2B, 0xED2C, 0xEF01,
+            0xEF02];
+        check("AJAZZ AHUB takes the driver's 60 ids on the vendor collection only, not the K203 keyboard",
+            products.Distinct().Count() == 60 && products.All(p => AjazzDevices.TakesAhub(receiver with { Product = p }))
+            && !AjazzDevices.TakesAhub(receiver with { Product = 0xED20 })
+            && !AjazzDevices.TakesAhub(receiver with { UsagePage = 0xFFDF, Usage = 1 })
+            && !AjazzDevices.TakesAhub(receiver with { Vendor = 0x363D })
+            && !AjazzDevices.TakesAhub(receiver with { OutputLength = 32 })
+            && BrandFamilies.Find(receiver with { OutputIds = new HashSet<byte> { 0xA2 } }) is { Ways.Count: 0 });
     }
 }

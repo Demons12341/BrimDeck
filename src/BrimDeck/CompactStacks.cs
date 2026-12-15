@@ -44,8 +44,9 @@ internal static class CompactStacks
         FrameworkElement face;
         if (image is null)
         {
-            face = NoticeLetter.Plate(name, inner, accent, iconRef: iconRef);
-            face.Clip = StreamedGeometry.Circle(new Point(inner / 2, inner / 2), inner / 2, filled: true);
+            // BrimDeck's own notices that name a glyph draw their ring (NoticeMarks), which needs no cutting round.
+            face = NoticeLetter.Plate(name, inner, accent, iconRef: iconRef, look: look);
+            if (face is not NoticeMark) face.Clip = StreamedGeometry.Circle(new Point(inner / 2, inner / 2), inner / 2, filled: true);
         }
         else
         {
@@ -90,21 +91,34 @@ internal static class CompactStacks
         return grid;
     }
 
-    // A call's mark: while it rings, a phone on a disc of the success color with a ring that keeps spreading out from it (animate
-    // false: still); once it has stopped, a phone in the danger color on the panel's fill.
+    // BrimDeck's own marks (NoticeMarks) inside the same gap as an icon: a ring in the mark's color with its glyph inside.
+    public static FrameworkElement Marked(double size, double s, PanelLook look, NoticeMarkKind kind, Color ring)
+    {
+        var grid = Round(size);
+        var mark = NoticeMarks.Mark(kind, size - 2 * Outline(s), ring, look);
+        mark.HorizontalAlignment = HorizontalAlignment.Center; mark.VerticalAlignment = VerticalAlignment.Center;
+        grid.Children.Add(mark);
+        return grid;
+    }
+
+    // The bell of the notices' count when the applications' icons are off.
+    public static FrameworkElement Bell(double size, double s, PanelLook look) => Marked(size, s, look, NoticeMarkKind.Bell, NoticeMarks.Bell(look));
+
+    // A call's mark: a phone in a ring, green while it rings, with a ring that keeps spreading out from it (animate false: still);
+    // in the danger color once it has stopped.
     public static FrameworkElement Call(double size, double s, PanelLook look, bool ringing, bool animate)
     {
-        if (!ringing) return Plate(size, s, look, NoticeBadges.Glyph(Core.Notices.NoticeGlyph.Call, Math.Round(size * .5), look.ColorOf("danger")));
+        if (!ringing) return Marked(size, s, look, NoticeMarkKind.Phone, look.ColorOf("danger"));
         var green = look.ColorOf("success");
-        var grid = new Grid { Width = size, Height = size, IsHitTestVisible = false, UseLayoutRounding = false };
-        double waveStroke = Math.Max(1, s);
-        var wave = RingShape(size, waveStroke, UI.Brush(Color.FromArgb(150, green.R, green.G, green.B)));
+        var grid = Round(size);
+        double inner = size - 2 * Outline(s);
+        var wave = RingShape(inner, Math.Max(1, s), UI.Brush(Color.FromArgb(150, green.R, green.G, green.B)));
+        wave.HorizontalAlignment = HorizontalAlignment.Center; wave.VerticalAlignment = VerticalAlignment.Center;
         wave.Opacity = 0;
-        var spread = new ScaleTransform(1, 1, size / 2, size / 2);
+        var spread = new ScaleTransform(1, 1, inner / 2, inner / 2);
         wave.RenderTransform = spread;
         grid.Children.Add(wave);
-        grid.Children.Add(Disc(size, UI.Brush(green)));
-        var phone = NoticeBadges.Glyph(Core.Notices.NoticeGlyph.Call, Math.Round(size * .55), Color.FromRgb(0x10, 0x10, 0x12));
+        var phone = NoticeMarks.Mark(NoticeMarkKind.Phone, inner, green, look);
         phone.HorizontalAlignment = HorizontalAlignment.Center; phone.VerticalAlignment = VerticalAlignment.Center;
         grid.Children.Add(phone);
         if (animate)
@@ -248,14 +262,12 @@ internal static class CompactStacks
         DrivenMotion? motion = null;
         if (state == AgentState.Working)
         {
-            // A quarter and a little more of the ring in the working color, over the whole ring faint, turning once a second.
+            // A quarter and a little more of the ring in the working color, over the whole ring faint, turning once every 1.1 s.
             ring.Stroke = UI.Brush(Color.FromArgb(56, color.R, color.G, color.B));
             body.Children.Add(ring);
-            double r = (whole - stroke) / 2, c = whole / 2;
-            var turn = new RotateTransform(0, c, c);
-            var spinner = new Path { Data = UI.ShareArc(.25, new Point(c, c), r), Stroke = brush, StrokeThickness = stroke, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, RenderTransform = turn };
+            var spinner = new SpinnerSprite(whole, stroke, color);
             body.Children.Add(spinner);
-            if (animate) motion = new(spinner, t => turn.Angle = (t % 1.1) / 1.1 * 360.0, () => turn.Angle = 0);
+            if (animate) motion = new(spinner, t => spinner.SetPhase((t % 1.1) / 1.1), spinner.Rest);
         }
         else
         {
@@ -349,14 +361,203 @@ internal static class CompactStacks
         return StreamedGeometry.From(new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(-width, -height, 3 * width, 3 * height)), hole));
     }
 
-    // Drives all visible repeating collapsed-row animations (agent spinners, waiting pulses, ringing calls) on one shared 30 FPS
-    // PromptTimer instead of per-element WPF RepeatBehavior.Forever AnimationClocks. Periodic WPF clocks allocate TimeIntervalCollection
-    // (TimeSpan[]/Boolean[]) on every tick and wake MediaContext's 60-80 Hz AnimatedRenderMessageHandler; one shared timer updates
-    // transforms/opacity directly with zero per-tick animation allocations and stops completely when nothing is visible or display is off.
+    // Pre-rendered frozen sprite ring for the working spinner: eliminates per-frame vector arc tessellation and stroke expansion
+    // in wpfgfx. A turn takes 1.1 s: 33 pictures (~150 KB shared) give a new one on every frame at 30 frames a second, and every
+    // other frame at 15; at 60 (MemoryPlan.AgentFrames) it takes 66, so each frame still turns it. A change of the mode takes the
+    // other set at the next frame.
+    private sealed class SpinnerSprite : FrameworkElement
+    {
+        private static int FrameCount => RowFrames.Plan.AgentFrames >= 60 ? 66 : 33;
+        private static readonly Dictionary<(int Px, int StrokeQ, uint Argb, int Count), Frames> Cache = [];
+        // The pictures of one turn: their pixels (premultiplied BGRA, one after another), which the row's layer copies from, and
+        // each as a bitmap for WPF, made when WPF first draws it.
+        private sealed class Frames(int px, int count, byte[] pixels, double dpi)
+        {
+            public readonly int Px = px, Length = count;
+            public readonly byte[] Pixels = pixels;
+            private readonly BitmapSource?[] _pictures = new BitmapSource?[count];
+            public int Bytes => Px * Px * 4;
+            public BitmapSource this[int index]
+            {
+                get
+                {
+                    if (_pictures[index] is { } made) return made;
+                    var bitmap = BitmapSource.Create(Px, Px, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32, null, Pixels.AsSpan(index * Bytes, Bytes).ToArray(), Px * 4);
+                    bitmap.Freeze();
+                    return _pictures[index] = bitmap;
+                }
+            }
+        }
+        private readonly double _size, _stroke;
+        private readonly Color _color;
+        private readonly ImageDrawing _drawing = new();
+        private Frames? _frames;
+        private double _dpi;
+        private int _index = -1;
+        // While the row stands still the turning arc is drawn by the row's layer (RowLayer) and the drawing here holds no
+        // picture: _onLayer, and the picture the layer shows (_shown). _pixels is one picture's pixels, as the layer takes them.
+        private readonly RowPiece _piece;
+        private bool _onLayer;
+        private int _shown = -1;
+
+        public SpinnerSprite(double size, double stroke, Color color)
+        {
+            _size = size; _stroke = stroke; _color = color;
+            Width = size; Height = size;
+            IsHitTestVisible = false;
+            UseLayoutRounding = false;
+            RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.NearestNeighbor);
+            _drawing.Rect = new Rect(0, 0, size, size);
+            _piece = new RowPiece(FromLayer, _ => { if (_onLayer && _shown >= 0) Show(_shown); });
+            Unloaded += (_, _) => Rest();
+        }
+
+        public void SetPhase(double phase)
+        {
+            if (_frames is null) return;
+            int count = FrameCount;
+            if (_frames.Length != count) { _frames = FramesFor(_size, _stroke, _color, _dpi, count); _index = -1; _shown = -1; }
+            int idx = (int)(phase * count) % count;
+            if (idx < 0) idx += count;
+            int px = _frames.Px;
+            bool on = RowLayer.Place(_piece, this, _drawing.Rect, px, px, RowSnap.Nearest);
+            if (on)
+            {
+                // Place has drawn the picture last shown (the piece's paint) where the piece is new or was moved.
+                if (!_onLayer) { _onLayer = true; _index = -1; _drawing.ImageSource = null; }
+                if (idx != _shown || !_piece.On) Show(idx);
+                return;
+            }
+            if (_onLayer) { _onLayer = false; _shown = -1; _index = -1; }
+            if (idx == _index) return;
+            _index = idx;
+            _drawing.ImageSource = _frames[idx];
+        }
+
+        // The spinner stops turning (hidden, unloaded, the display off): it rests at its first picture, drawn here.
+        public void Rest()
+        {
+            _piece.Leave();
+            FromLayer();
+            if (_frames is not null && _index != 0) { _index = 0; _drawing.ImageSource = _frames[0]; }
+        }
+
+        // The layer no longer draws the arc: the drawing takes its picture back.
+        private void FromLayer()
+        {
+            int idx = _shown >= 0 ? _shown : Math.Max(0, _index);
+            _onLayer = false; _shown = -1;
+            if (_frames is null) return;
+            _index = idx % _frames.Length;
+            _drawing.ImageSource = _frames[_index];
+        }
+
+        private unsafe void Show(int idx)
+        {
+            if (_frames is null) return;
+            _shown = idx;
+            int px = _frames.Px;
+            fixed (byte* from = _frames.Pixels) _piece.Blit((IntPtr)(from + idx % _frames.Length * _frames.Bytes), px * 4, 0, 0, px, px);
+        }
+
+        protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+        {
+            base.OnDpiChanged(oldDpi, newDpi);
+            _piece.Leave(); _onLayer = false; _shown = -1;
+            _dpi = 0; _frames = null; _index = -1;
+            InvalidateVisual();
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            if (!(dpi > 0) || !double.IsFinite(dpi)) dpi = 1;
+            if (_frames is null || _dpi != dpi)
+            {
+                _dpi = dpi;
+                _frames = FramesFor(_size, _stroke, _color, dpi, FrameCount);
+                _drawing.Rect = new Rect(0, 0, _frames.Px / dpi, _frames.Px / dpi);
+                int idx = _index >= 0 ? _index % _frames.Length : 0;
+                _index = idx;
+                _drawing.ImageSource = _onLayer ? null : _frames[idx];
+            }
+            dc.DrawDrawing(_drawing);
+        }
+
+        private static Frames FramesFor(double size, double stroke, Color color, double dpi, int count)
+        {
+            int px = Math.Max(4, (int)Math.Ceiling(size * dpi));
+            int strokeQ = Math.Max(1, (int)Math.Round(stroke * dpi * 4));
+            uint argb = ((uint)color.A << 24) | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
+            var key = (px, strokeQ, argb, count);
+            if (Cache.TryGetValue(key, out var frames)) return frames;
+            if (Cache.Count >= 24) Cache.Clear();
+            var all = new byte[count * px * px * 4];
+            double radius = (size - stroke) * 0.5 * dpi;
+            double halfStroke = stroke * 0.5 * dpi;
+            double center = size * 0.5 * dpi;
+            const double sweep = Math.PI * 0.5; // 0.25 of a full circle (UI.ShareArc(.25, ...))
+            var buf = new byte[px * px * 4];
+            for (int f = 0; f < count; f++)
+            {
+                // Matches UI.ShareArc starting at -pi/2 (12 o'clock) + clockwise rotation.
+                double start = -Math.PI * 0.5 + (2 * Math.PI * f) / count;
+                double end = start + sweep;
+                double sx = center + radius * Math.Cos(start), sy = center + radius * Math.Sin(start);
+                double ex = center + radius * Math.Cos(end), ey = center + radius * Math.Sin(end);
+                double mid = start + sweep * 0.5;
+                double halfSpan = sweep * 0.5;
+                Array.Clear(buf);
+                for (int y = 0; y < px; y++)
+                {
+                    double dy = (y + 0.5) - center;
+                    int row = y * px * 4;
+                    for (int x = 0; x < px; x++)
+                    {
+                        double dx = (x + 0.5) - center;
+                        double distToCenter = Math.Sqrt(dx * dx + dy * dy);
+                        double radial = Math.Abs(distToCenter - radius);
+                        if (radial > halfStroke + 1.2) continue;
+                        double angle = Math.Atan2(dy, dx);
+                        double diff = angle - mid;
+                        while (diff > Math.PI) diff -= 2 * Math.PI;
+                        while (diff < -Math.PI) diff += 2 * Math.PI;
+                        double d;
+                        if (Math.Abs(diff) <= halfSpan)
+                        {
+                            d = radial - halfStroke;
+                        }
+                        else
+                        {
+                            double d1 = Math.Sqrt((x + 0.5 - sx) * (x + 0.5 - sx) + (y + 0.5 - sy) * (y + 0.5 - sy)) - halfStroke;
+                            double d2 = Math.Sqrt((x + 0.5 - ex) * (x + 0.5 - ex) + (y + 0.5 - ey) * (y + 0.5 - ey)) - halfStroke;
+                            d = Math.Min(d1, d2);
+                        }
+                        if (d >= 0.5) continue;
+                        double cov = d <= -0.5 ? 1.0 : 0.5 - d;
+                        int a = (int)Math.Round(cov * color.A);
+                        if (a <= 0) continue;
+                        int o = row + x * 4;
+                        buf[o] = (byte)((color.B * a + 127) / 255);
+                        buf[o + 1] = (byte)((color.G * a + 127) / 255);
+                        buf[o + 2] = (byte)((color.R * a + 127) / 255);
+                        buf[o + 3] = (byte)a;
+                    }
+                }
+                Buffer.BlockCopy(buf, 0, all, f * buf.Length, buf.Length);
+            }
+            return Cache[key] = new Frames(px, count, all, dpi);
+        }
+    }
+
+    // Drives the visible repeating collapsed-row animations (agent spinners, waiting pulses, ringing calls) on the row clock
+    // (RowFrames) at the memory mode's MemoryPlan.AgentFrames (15, 30 or 60 a second), on the frames the bars and the scrolling
+    // text also take, instead of per-element WPF RepeatBehavior.Forever AnimationClocks, which woke MediaContext at the display's
+    // refresh rate. At 30 the spinner turns 12° a frame. Each frame makes the layered window compose again, so the rate is what the
+    // spinners cost: 15 a second used about 3.5 points of a core less than 30, and 60 about 4 more (2026-12-10). Nothing runs
+    // when nothing is visible or the display is off.
     private sealed class DrivenMotion(FrameworkElement element, Action<double> step, Action reset)
     {
-        private static readonly List<DrivenMotion> Active = [];
-        private static PromptTimer? s_timer;
         private bool _running, _watchingDisplay;
         private double _start;
 
@@ -374,32 +575,22 @@ internal static class CompactStacks
         }
         private void Update()
         {
-            bool run = element.IsVisible && element.IsLoaded && !Native.DisplayPower.Off;
+            bool run = element.IsVisible && element.IsLoaded && !Native.DisplayPower.Unseen;
             if (run == _running) return;
             _running = run;
             if (run)
             {
                 _start = Eased.Now;
                 step(0);
-                if (!Active.Contains(this)) Active.Add(this);
-                s_timer ??= new PromptTimer(element.Dispatcher, Tick) { Interval = TimeSpan.FromMilliseconds(1000.0 / 30) };
-                if (!s_timer.IsEnabled) s_timer.Start();
+                RowFrames.Start(this, Advance, static plan => plan.AgentFrames);
             }
             else
             {
-                Active.Remove(this);
+                RowFrames.Stop(this);
                 reset();
-                if (Active.Count == 0) s_timer?.Stop();
             }
         }
-        private void Advance(double now) => step(now - _start);
-        private static void Tick()
-        {
-            if (Active.Count == 0) { s_timer?.Stop(); return; }
-            double now = Eased.Now;
-            for (int i = Active.Count - 1; i >= 0; i--)
-                Active[i].Advance(now);
-        }
+        private bool Advance(double now) { step(now - _start); return _running; }
     }
 
     // Where the picture's opaque part lies (relative to its size), whether it is a plate or a mark on a transparent ground, and

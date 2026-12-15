@@ -14,7 +14,7 @@ namespace BrimDeck;
 // The two "通知" pages. General ("通用", NoticesSettingsPage), in this order: the collapsed widget of unread notices and agent
 // sessions, how the two levels look, 闪动 (level 2) and 常驻 (level 3) (level 1 is BrimDeck's own and fixed; the levels themselves
 // are fixed, NoticeLevels.Resolve), the sounds' volume, the quiet times and the history (verification codes are on the 邮箱 page); whether notices
-// show at all is each profile's switch under 收起外观 (NoticeIslandSection). Apps
+// show at all is each profile's notices page switch under 展开外观 ("显示通知"). Apps
 // (NoticeAppsSettingsPage, SettingsNotices.Apps.cs): the common apps, always listed, and the other Windows applications set
 // apart, each one's island, receive and banner switches, the command-line and WSL sources, and the WSL distributions. An application may have its own looks for the levels, under its row, closed until asked for. Source states
 // change while a page is open (access granted, an agent started); their lines follow NoticeCenter.Changed without rebuilding
@@ -26,15 +26,22 @@ public sealed partial class SettingsWindow
     // The applications whose own looks are open under their row.
     private readonly HashSet<string> _noticeAppsOpen = new(StringComparer.Ordinal);
 
-    private static string LevelTitle(NoticeLevel level) => level == NoticeLevel.Persistent ? Loc.T("常驻", "Stay") : Loc.T("闪动", "Flash");
+    private static string LevelTitle(NoticeLevel level) => level switch
+    {
+        NoticeLevel.Plain => Loc.T("轻提示", "Subtle"),
+        NoticeLevel.Persistent => Loc.T("常驻", "Stay"),
+        _ => Loc.T("闪动", "Flash")
+    };
 
     // A level's group title on the General page: its name and which notices use it.
-    private static string LevelHeading(NoticeLevel level) => level == NoticeLevel.Persistent
-        ? Loc.T("常驻 · 来电、提醒等需要处理的通知，处理前持续提示", "Stay · calls, reminders and other notices that need handling, shown until handled")
-        : Loc.T("闪动 · 新消息等普通通知，提示一次后恢复原样", "Flash · everyday notices such as new messages, shown once");
+    private static string LevelHeading(NoticeLevel level) => level switch
+    {
+        NoticeLevel.Plain => Loc.T("轻提示 · 切歌、剪贴板、配额与设备电量等提示，简短显示后恢复原样", "Subtle · track changes, clipboard, quota and device battery notices, shown briefly"),
+        NoticeLevel.Persistent => Loc.T("常驻 · 来电、提醒等需要处理的通知，处理前持续提示", "Stay · calls, reminders and other notices that need handling, shown until handled"),
+        _ => Loc.T("闪动 · 新消息等普通通知，提示一次后恢复原样", "Flash · everyday notices such as new messages, shown once")
+    };
 
-    // The levels whose looks the settings offer; level 1 is BrimDeck's own and looks the same always.
-    private static readonly NoticeLevel[] Levels = [NoticeLevel.Glow, NoticeLevel.Persistent];
+    private static readonly NoticeLevel[] Levels = [NoticeLevel.Plain, NoticeLevel.Glow, NoticeLevel.Persistent];
 
     // ----- General -----
 
@@ -42,7 +49,7 @@ public sealed partial class SettingsWindow
     {
         var center = _app.Notices;
         _noticeStatusLines.Clear();
-        NoticeIslandOffRow();
+        NoticesPageOffRow();
         NoticeStripSection();
         foreach (var level in Levels)
         {
@@ -58,35 +65,23 @@ public sealed partial class SettingsWindow
         WatchNotices(center);
     }
 
-    // Whether arriving notices show on the collapsed island: each profile's switch, under 收起外观 (Compact). Independent of the
-    // notices page under 展开外观; either one receives notices.
-    private void NoticeIslandSection()
+    // The profile in use shows no notices (neither switch, DeckSettings.NoticesOn): said at the top of the page whose levels decide
+    // how they look, with the page of the notices page's switch.
+    private void NoticesPageOffRow()
     {
-        SectionTitle(Loc.T("通知", "Notices"));
-        Group(Toggle(Loc.T("提示新通知", "Show new notices"), S.NoticeIsland, value => Change(s => s.NoticeIsland = value),
-            help: Loc.T("收到通知时，在刘海、胶囊或指示条上按“通知 › 通用”中的样式显示。每块屏幕按自己使用的配置决定是否显示。与“展开外观”中的通知页互不影响。",
-                "Shows an arriving notice on the notch, capsule or indicator, with the styles under Notices › General. Each screen follows the profile it uses. Independent of the notices page under Expanded view.")));
+        if (S.NoticesOn) return;
+        var note = TextLine(Loc.T("使用这份配置的屏幕不显示通知，可在“展开外观”中开启“显示通知”，或在“收起外观 › 显示内容”中开启“通知”",
+            "Screens using this profile show no notices; turn on \"Show notices\" under Expanded view, or \"Notices\" under Collapsed view › Content"), 11.5, TextSecondary);
+        Group(Row(Loc.T("当前配置未开启通知", "Notices are off in this profile"), ActionButton(Loc.T("展开外观", "Expanded view"), () => ShowPage(2)), note));
     }
 
-    // The profile in use shows no notices on its island: said at the top of the page whose levels decide how they look, with the
-    // page where the switch is.
-    private void NoticeIslandOffRow()
-    {
-        if (S.NoticeIsland) return;
-        var note = TextLine(Loc.T("使用这份配置的屏幕不显示提示，可在“收起外观”中开启", "Screens using this profile show no notices; turn it on under Collapsed view"), 11.5, TextSecondary);
-        Group(Row(Loc.T("当前配置未开启“提示新通知”", "\"Show new notices\" is off in this profile"), ActionButton(Loc.T("收起外观", "Collapsed view"), () => ShowPage(1)), note));
-    }
-
-    // No switch is on, so no notices are received: said at the top of the apps page, with the pages where the switches are.
+    // No profile shows notices, so none are received: said at the top of the apps page, with the page of the notices page's switch.
     private void NoticesOffRow()
     {
         if (S.NoticesEnabled) return;
-        var controls = new StackPanel { Orientation = Orientation.Horizontal };
-        controls.Children.Add(ActionButton(Loc.T("收起外观", "Collapsed view"), () => ShowPage(1)));
-        var expanded = ActionButton(Loc.T("展开外观", "Expanded view"), () => ShowPage(2)); expanded.Margin = new Thickness(6, 0, 0, 0);
-        controls.Children.Add(expanded);
-        var note = TextLine(Loc.T("可在“收起外观”或“展开外观”中开启", "Turn it on under Collapsed view or Expanded view"), 11.5, TextSecondary);
-        Group(Row(Loc.T("通知未开启", "Notices are off"), controls, note));
+        var note = TextLine(Loc.T("可在“展开外观”中开启“显示通知”，或在“收起外观 › 显示内容”中开启“通知”",
+            "Turn on \"Show notices\" under Expanded view, or \"Notices\" under Collapsed view › Content"), 11.5, TextSecondary);
+        Group(Row(Loc.T("通知未开启", "Notices are off"), ActionButton(Loc.T("展开外观", "Expanded view"), () => ShowPage(2)), note));
     }
 
     // The collapsed widget of unread notices and agent sessions: switched on for the notch and the capsule under 收起外观 › 显示内容,
@@ -95,42 +90,104 @@ public sealed partial class SettingsWindow
     private void NoticeStripSection()
     {
         SectionTitle(Loc.T("收起外观", "Collapsed view"));
+        var merge = Toggle(Loc.T("合并为一组", "Stack as one group"), S.NoticeAgentsMerged, value => Change(s => s.NoticeAgentsMerged = value),
+            help: Loc.T("Agent 会话与应用图标放在同一组。关闭后分为两组，Agent 在前。", "Puts the agents' sessions and the app icons in one group. Off, two groups, the agents first."));
+        merge.IsEnabled = S.NoticeStripAgents;
         Group(Toggle(Loc.T("显示应用图标", "Show app icons"), S.NoticeStripIcons, value => Change(s => s.NoticeStripIcons = value),
                 help: Loc.T("在未读数量前显示应用图标，最多 5 个。关闭后显示铃铛。", "Shows up to 5 app icons before the unread count. Off, a bell shows.")),
             Toggle(Loc.T("显示最新一条通知", "Show the newest notice"), S.NoticeStripSummary, value => Change(s => s.NoticeStripSummary = value),
                 help: Loc.T("显示最新一条未读通知的发送者和内容。关闭后只显示未读数量。",
                     "Shows the sender and words of the newest unread notice. Off, only the unread count shows.")),
-            Toggle(Loc.T("显示 Agent 会话", "Show agent sessions"), S.NoticeStripAgents, value => { Change(s => s.NoticeStripAgents = value); ShowPage(NoticesSettingsPage); },
+            Toggle(Loc.T("指示条显示未读圆点", "Unread dot on the indicator"), S.NoticeLineDot, value => Change(s => s.NoticeLineDot = value),
+                help: Loc.T("有未读通知时，在指示条末端显示一个小圆点。", "Shows a small dot at the end of the indicator while a notice is unread.")),
+            Toggle(Loc.T("显示 Agent 会话", "Show agent sessions"), S.NoticeStripAgents, value => { Change(s => s.NoticeStripAgents = value, DeckRefresh.AgentStrip); merge.IsEnabled = value; },
                 help: Loc.T("显示 Agent 正在运行、等待处理和刚完成的会话。", "Shows the agents' sessions that are working, waiting for you or just finished.")),
-            Toggle(Loc.T("合并为一组", "Stack as one group"), S.NoticeAgentsMerged, value => Change(s => s.NoticeAgentsMerged = value), enabled: S.NoticeStripAgents,
-                help: Loc.T("Agent 会话与应用图标放在同一组。关闭后分为两组，Agent 在前。", "Puts the agents' sessions and the app icons in one group. Off, two groups, the agents first.")),
+            merge,
             Toggle(Loc.T("有通知时悬停不展开", "No hover expand during a notice"), S.NoticeHoverStays, value => Change(s => s.NoticeHoverStays = value), enabled: !S.ClickToExpand,
                 help: Loc.T("仅在悬停展开时生效。有通知时，鼠标移到刘海或胶囊上不会展开面板，可以直接点击上面的“打开”按钮打开应用。通知消失后恢复悬停展开。",
                     "Works only when the panel opens on hover. While a notice shows, hovering the notch or capsule does not open the panel, so its \"Open\" button can be clicked to open the app. Hovering opens the panel again once the notice is gone.")));
     }
 
-    // The General page's rows of one level's look (style): the effect, the backlight's color, how long level 2 stays or level 3's
-    // longest stay (the same for every application), and the sound. The application's icon always shows, at every level. edit
-    // saves a change to the look; the rows stay as they are, so the control just used keeps its place and focus. name tells the
-    // rows of the two levels apart for screen readers and the segment groups.
+    // The General page's rows of one level's look (style): the motion, the optional backlight & its color, how long level 1/2
+    // stays or level 3's longest stay (the same for every application), and the sound for levels 2 and 3. edit saves a change
+    // to the look; the rows stay as they are, so the control just used keeps its place and focus. name tells the rows of the
+    // levels apart for screen readers and the segment groups.
     private List<FrameworkElement> LevelRows(NoticeLevel level, NoticeStyle style, Action<Action<NoticeStyle>> edit, string name)
     {
+        if (level == NoticeLevel.Plain)
+        {
+            var chosenMotion = style.EffectiveMotion == NoticeShapeMotion.Rebound ? NoticeShapeMotion.Rebound : NoticeShapeMotion.None;
+            return
+            [
+                NoticeChoice<NoticeShapeMotion>(Loc.T("形态", "Motion"), "NoticeMotion" + name, chosenMotion,
+                    [(NoticeShapeMotion.None, Loc.T("无", "None")), (NoticeShapeMotion.Rebound, Loc.T("回弹", "Rebound"))],
+                    value => edit(s => { s.Motion = value; s.Liquid = false; s.Light = false; }), Loc.IsEnglish ? 180 : 150),
+                StepsRow(Loc.T("停留时间", "Shown for"), style.Seconds, NoticeStyle.SecondsSteps, Loc.T(" 秒", " s"), value => edit(s => s.Seconds = value))
+            ];
+        }
+
+        bool stay = level == NoticeLevel.Persistent;
+        var colors = LightRow(style, edit, name);
+        var (motion, glow) = MotionAndGlow(level, style, edit, Loc.T("形态", "Motion"), "NoticeMotion" + name, LevelTitle(level) + " · " + Loc.T("辉光", "Glow"),
+            colors, Loc.IsEnglish ? 270 : 240);
+
         var rows = new List<FrameworkElement>
         {
-            // The backlight, the liquid, or both (NoticeStyle.Liquid and Light).
-            NoticeChoice<(bool Liquid, bool Light)>(Loc.T("效果", "Effect"), "NoticeEffect" + name, (style.Liquid, style.Light || !style.Liquid),
-                [((false, true), Loc.T("辉光", "Glow")), ((true, false), Loc.T("液态", "Liquid")), ((true, true), Loc.T("辉光 + 液态", "Glow + liquid"))],
-                // "Glow + liquid" needs a little more to stay on one line.
-                value => edit(s => { s.Liquid = value.Liquid; s.Light = value.Light; }), Loc.IsEnglish ? 312 : 280),
-            LightRow(style, edit, name)
+            Row(Loc.T("形态", "Motion"), motion),
+            Row(Loc.T("辉光", "Glow"), glow),
+            colors
         };
-        if (level != NoticeLevel.Persistent)
+        if (!stay)
             rows.Add(StepsRow(Loc.T("停留时间", "Shown for"), style.Seconds, NoticeStyle.SecondsSteps, Loc.T(" 秒", " s"), value => edit(s => s.Seconds = value)));
         else
             rows.Add(SliderRow(Loc.T("最长停留", "Stays at most"), S.NoticeStaySeconds, DeckSettings.MinNoticeStay, DeckSettings.MaxNoticeStay, 10, Loc.T(" 秒", " s"),
                 value => Change(s => s.NoticeStaySeconds = (int)Math.Round(value))));
         rows.Add(SoundRow(level, style, edit, name));
         return rows;
+    }
+
+
+    // A look's motion (none, the liquid, or the rebound) and its backlight's switch, shared by the General page (LevelRows) and the
+    // looks of their own (LookForm). A look that stays needs something that plays again (the backlight, the liquid, or the
+    // rebound, which shakes): turning the backlight off with no motion turns the liquid on, and choosing no motion with the
+    // backlight off turns the backlight on. colors (the backlight's color) shows while the backlight is on. title names the motion's
+    // segments and group their radio group; glowName names the switch for screen readers.
+    private (Border Motion, CheckBox Glow) MotionAndGlow(NoticeLevel level, NoticeStyle style, Action<Action<NoticeStyle>> edit, string title, string group,
+        string glowName, FrameworkElement colors, double width)
+    {
+        bool stay = level == NoticeLevel.Persistent;
+        var current = style.EffectiveMotion;
+        (NoticeShapeMotion Value, string Label)[] options =
+            [(NoticeShapeMotion.None, Loc.T("无", "None")), (NoticeShapeMotion.Liquid, Loc.T("液态", "Liquid")), (NoticeShapeMotion.Rebound, Loc.T("回弹", "Rebound"))];
+        bool light = stay && current == NoticeShapeMotion.None || style.Light;
+        colors.Visibility = light ? Visibility.Visible : Visibility.Collapsed;
+        CheckBox? glow = null;
+        // Set while a control is changed from here, whose own handler then does nothing.
+        bool syncing = false;
+        var motion = NoticeSegments(title, group, current, options, value =>
+        {
+            if (syncing) return;
+            current = value;
+            bool forceLight = stay && value == NoticeShapeMotion.None && glow?.IsChecked != true;
+            edit(s => { s.Motion = value; s.Liquid = value == NoticeShapeMotion.Liquid; if (forceLight) s.Light = true; });
+            if (!forceLight || glow is null) return;
+            syncing = true; glow.IsChecked = true; syncing = false;
+            colors.Visibility = Visibility.Visible;
+        }, width);
+        glow = NoticeToggle(glowName, light, on =>
+        {
+            if (syncing) return;
+            bool forceLiquid = stay && !on && current == NoticeShapeMotion.None;
+            edit(s => { s.Light = on; if (forceLiquid) { s.Motion = NoticeShapeMotion.Liquid; s.Liquid = true; } });
+            colors.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            if (!forceLiquid || motion.Child is not UniformGrid grid) return;
+            current = NoticeShapeMotion.Liquid;
+            syncing = true;
+            for (int i = 0; i < options.Length && i < grid.Children.Count; i++)
+                if (grid.Children[i] is RadioButton button) button.IsChecked = options[i].Value == current;
+            syncing = false;
+        });
+        return (motion, glow);
     }
 
     // The sound of level 2 (played once) or level 3 (a loop): none, a built-in sound of the level's kind, a file in the sounds
@@ -251,7 +308,7 @@ public sealed partial class SettingsWindow
             }
             _soundTry.Stop(); _soundTry.Start();
         }
-        Group(SliderRow(Loc.T("音量", "Volume"), S.NoticeSoundVolume, 0, 100, 5, "%", value => { Change(s => s.NoticeSoundVolume = (int)Math.Round(value)); Try(); }));
+        Group(SliderRow(Loc.T("音量", "Volume"), S.NoticeSoundVolume, 0, 100, 5, "%", value => { Change(s => s.NoticeSoundVolume = (int)Math.Round(value), DeckRefresh.None); Try(); }));
     }
 
     // A row of segments, as MusicChoice, whose group is named apart from its title: the same title (Effect) shows in several groups
@@ -271,8 +328,8 @@ public sealed partial class SettingsWindow
         return SegmentBorder(strip);
     }
 
-    // The backlight: white (the island's own), five colors, or the application's color, for either level, on the General page
-    // and in an application's own looks alike.
+    // The backlight: white (the island's own), five colors, a custom color, or the application's color, for either level, on the
+    // General page and in an application's own looks alike.
     private FrameworkElement LightRow(NoticeStyle style, Action<Action<NoticeStyle>> edit, string name)
     {
         string title = Loc.T("颜色", "Color");
@@ -280,26 +337,47 @@ public sealed partial class SettingsWindow
     }
 
     // The swatches of LightRow alone, for a row laid out elsewhere (the coding agents' moments). title names them for screen
-    // readers; appColor is the last one's name (the app's color, or the tool's).
+    // readers; appColor is the last one's name (the app's color, or the tool's). The custom swatch carries a pencil and opens the
+    // color picker, as the clock's and the equalizer's do; the rows are not built again after a change, so it repaints itself.
     private StackPanel LightSwatches(NoticeStyle style, Action<Action<NoticeStyle>> edit, string name, string title, string appColor)
     {
+        const string Custom = "custom";
         var swatches = new StackPanel { Orientation = Orientation.Horizontal };
         var choices = new List<(string Value, string Label)> { ("", Loc.T("白色", "White")) };
         choices.AddRange(NoticeStyle.Swatches.Select(color => (color, ColorWord(color))));
+        choices.Add((Custom, Loc.T("自定义颜色", "Custom color")));
         choices.Add((NoticeStyle.AppColor, appColor));
+        string custom = style.Custom;
         foreach (var (value, label) in choices)
         {
-            var swatch = new RadioButton { Style = (Style)FindResource("SettingsClockSwatch"), GroupName = "NoticeLight" + name, IsChecked = style.Color == value, ToolTip = label,
-                Margin = new Thickness(swatches.Children.Count == 0 ? 0 : 6, 0, 0, 0) };
+            bool isCustom = value == Custom;
+            var swatch = new RadioButton { Style = (Style)FindResource("SettingsClockSwatch"), GroupName = "NoticeLight" + name,
+                IsChecked = isCustom ? style.IsCustom : style.Color == value, ToolTip = label, Margin = new Thickness(swatches.Children.Count == 0 ? 0 : 6, 0, 0, 0) };
             swatch.Background = value switch
             {
                 "" => new SolidColorBrush(IslandNotice.DefaultLight),
                 NoticeStyle.AppColor => AppColorBrush(),
+                Custom => UI.Brush(custom),
                 _ => UI.Brush(value)
             };
             AutomationProperties.SetName(swatch, title + " " + label);
-            string chosen = value;
-            swatch.Checked += (_, _) => edit(s => s.Color = chosen);
+            if (isCustom)
+            {
+                // Choosing this swatch also opens the picker; each later click opens it again.
+                swatch.Content = Pencil(ClockFace.Parse(custom));
+                swatch.Checked += (_, _) => { string kept = custom; edit(s => { s.Color = kept; s.CustomColor = kept; }); };
+                AttachClockPicker(swatch, () => custom, NoticeStyle.DefaultCustom, value =>
+                {
+                    custom = value;
+                    edit(s => { s.Color = value; s.CustomColor = value; });
+                    swatch.Background = UI.Brush(value); swatch.Content = Pencil(ClockFace.Parse(value));
+                });
+            }
+            else
+            {
+                string chosen = value;
+                swatch.Checked += (_, _) => edit(s => s.Color = chosen);
+            }
             swatches.Children.Add(swatch);
         }
         return swatches;
@@ -360,7 +438,7 @@ public sealed partial class SettingsWindow
     // wrong reading the saved file, with what can be done about it.
     private void NoticeHistorySection(NoticeCenter center)
     {
-        var clear = ActionButton(Loc.T($"清空（{center.Hub.Notices.Count} 条）", $"Clear ({center.Hub.Notices.Count})"), () => { center.Clear(); ShowPage(NoticesSettingsPage); });
+        var clear = ActionButton(Loc.T($"清空（{center.Hub.Notices.Count} 条）", $"Clear ({center.Hub.Notices.Count})"), () => { center.Clear(); _app.Agents?.ClearRecords(); ShowPage(NoticesSettingsPage); });
         AutomationProperties.SetName(clear, Loc.T("清空通知历史", "Clear notice history"));
         SectionTitle(Loc.T("通知历史", "Notice history"), clear, () => Loc.T("最多保留 500 条。", "At most 500 are kept."));
         int[] hours = [1, 24, 72, 168, 720];
@@ -432,26 +510,6 @@ public sealed partial class SettingsWindow
         Update();
         _noticeStatusLines.Add(Update);
         return line;
-    }
-
-    // A group whose rows may hide (a status row with nothing to say): the dividers go with the rows they sit above.
-    private void GroupShown(params FrameworkElement[] rows)
-    {
-        var panel = new StackPanel();
-        foreach (var row in rows)
-        {
-            var divider = new Border { Height = 1, Background = UI.Brush(_palette.RowDivider) };
-            if (panel.Children.Count > 0)
-            {
-                panel.Children.Add(divider);
-                void Follow() => divider.Visibility = row.Visibility;
-                Follow();
-                row.IsVisibleChanged += (_, _) => Follow();
-                _noticeStatusLines.Add(Follow);
-            }
-            panel.Children.Add(row);
-        }
-        Target.Children.Add(new Border { Child = panel, Background = Brushes.Transparent, BorderBrush = UI.Brush(Divider), BorderThickness = new Thickness(0, 1, 0, 0), Margin = new Thickness(0, 0, 0, 28) });
     }
 
     // How the settings learn whether brim is found in a terminal and add BrimDeck's folder to PATH; the rendering of this page
@@ -600,21 +658,21 @@ public sealed partial class SettingsWindow
 
     // Whether an application's notices show on the island as they arrive ("岛上提示"); off, they only go to the notices page
     // (NoticeAppRule.Level Silent). The level they show at is fixed (NoticeLevels.Resolve).
-    private CheckBox IslandSwitch(string key, string name, NoticeAppRule? rule)
+    private CheckBox IslandSwitch(string key, string name, NoticeAppRule? rule, Action? refreshLooks = null)
     {
         var toggle = NoticeToggle(name + " · " + Loc.T("岛上提示", "On the island"), rule?.Level != NoticeLevel.Silent, value =>
         {
             EditRule(key, name, r => r.Level = value ? NoticeLevel.Auto : NoticeLevel.Silent);
             foreach (var line in _noticeStatusLines.ToList()) line();
             // The own looks open under the row say whether the notices show.
-            if (_noticeAppsOpen.Contains(key)) ShowPage(_page);
+            refreshLooks?.Invoke();
         });
         CenterInColumn(toggle);
         return toggle;
     }
 
     // Changes an application's rule as a notice's menu on the notices page does (NoticeSourceRules.Edit).
-    private void EditRule(string key, string name, Action<NoticeAppRule> edit) => Change(s => NoticeSourceRules.Edit(s, key, name, edit));
+    private void EditRule(string key, string name, Action<NoticeAppRule> edit) => Change(s => NoticeSourceRules.Edit(s, key, name, edit), DeckRefresh.Notices);
 
     // One kind of an application's notices that its own looks set apart: its name, what it is, the level it shows at, and its look
     // in NoticeLevelStyles. Shown reads the look; Pick does too, making the calls' own look on their first change.
@@ -693,7 +751,7 @@ public sealed partial class SettingsWindow
                 {
                     EditRule(key, name, r =>
                     {
-                        if (own) { r.Styles = r.SavedStyles ?? S.NoticeStyles.Copy(); r.SavedStyles = null; }
+                        if (own) { r.Styles = r.SavedStyles ?? S.NoticeStyles.CopyForApp(); r.SavedStyles = null; }
                         else { r.SavedStyles = r.Styles; r.Styles = null; }
                     });
                     foreach (var line in _noticeStatusLines.ToList()) line();

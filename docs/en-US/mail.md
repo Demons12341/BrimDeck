@@ -2,7 +2,7 @@
 
 With a mailbox connected, BrimDeck sends a notice when new mail arrives:
 
-- The island and the notice list show the sender, subject and a preview. Viewing a message in the notices page loads its full body from the inbox. HTML mail is displayed as text.
+- The island and the notice list show the sender, subject and a preview. BrimDeck reads the full body when the mail arrives, so viewing it in the notices page shows it at once. HTML mail is displayed as text.
 - It carries the mail service's icon; mail from an "Other mailbox" shows an envelope, under the domain of its address (company.com, for example).
 - A verification code in the mail can be copied with the "Copy code" button (Settings › Notices › Mailboxes › Recognize verification codes, on by default).
 - "Open mailbox" opens the mailbox's website in the browser.
@@ -89,7 +89,7 @@ Where the server pushes (IMAP IDLE), new mail is usually announced within second
 ## Privacy
 
 - BrimDeck connects straight to the mailbox's own server; nothing goes through a relay.
-- When new mail arrives, BrimDeck reads the sender, subject, time and a preview. It reads the full body when you view the message details and keeps only the preview in notice history. Attachments are not downloaded, and the message keeps its read status in the mailbox. If it has left the inbox or the mailbox is unavailable, you can still read the saved preview.
+- When new mail arrives, BrimDeck reads the sender, subject, time and full body, and keeps the full body with the notice in notice history. A body longer than 20,000 characters is kept up to that length, and a body part larger than 1 MB only as its start; for these two, viewing the message details reads the full body from the inbox. Attachments are not downloaded, and the message keeps its read status in the mailbox.
 - The inbox is opened read-only: nothing is marked read, sent, moved or deleted.
 - The code is stored with Windows' encryption for the current user (DPAPI) in `%LOCALAPPDATA%\BrimDeck\secrets.dat`; `settings.json` holds only the address and the service's name. An exported configuration does not contain the code, so it has to be entered again after importing on another PC.
 - Mail notices go into the notice history like every other notice, encrypted on this PC; see [Notices](notices.md#privacy) for how long they are kept.

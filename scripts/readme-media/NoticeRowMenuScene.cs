@@ -19,7 +19,7 @@ internal sealed partial class Renderer
 {
     private async Task NoticeRowMenuScene()
     {
-        _settings.Animations = false; _settings.NoticeIsland = true; _settings.NoticesPage = true;
+        _settings.Animations = false; _settings.NoticesPage = true;
         var centerType = Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!;
         NoticeHub hub = null!;
         var now = DateTimeOffset.UtcNow;

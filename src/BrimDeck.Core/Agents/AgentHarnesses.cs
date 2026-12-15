@@ -49,6 +49,11 @@ public sealed record AgentPlugin(string Marker, Func<string, string> Text)
     public bool Ours(string? text) => text is not null && text.StartsWith(Marker, StringComparison.Ordinal);
 }
 
+// A settings file of the tool's own that must name BrimDeck's plugin file before the tool loads it (DeepSeek Harness's
+// cordis.patch.yml): its path, its text with BrimDeck's lines for the plugin at a path (null: a text BrimDeck cannot change),
+// its text without them (empty: nothing is left, and the file is deleted), and whether they are there for that path.
+public sealed record PluginRegistration(Func<AgentPaths, string> File, Func<string?, string, string?> Installed, Func<string, string> Removed, Func<string?, string, HookState> State);
+
 // One hook BrimDeck adds: the event, its matcher (null: every one), and whether the tool waits for it (an approval, a question)
 // or runs it in the background (a state report). Inline: a report the tool runs in place even when "async" asks for the
 // background, so none is written. Timeout: the seconds a report may take, within what the tool allows for the event.
@@ -74,8 +79,8 @@ public sealed record AgentForm(Func<string>? Name, AgentAnswer Approvals, AgentA
 
 // A coding agent ("harness") whose hooks BrimDeck can install: where its settings are, how they hold hooks, and which events
 // it reports. Tools that share one settings file are one harness (the Claude desktop app and the Claude Code CLI; the
-// Antigravity app, IDE and CLI). Only tools whose sessions BrimDeck can connect are listed: one it cannot (DeepSeek Harness and
-// QwenWork have no hooks a settings file could hold) is not looked for, and so never shown.
+// Antigravity app, IDE and CLI). Only tools whose sessions BrimDeck can connect are listed: one it cannot (QwenWork has no hooks
+// a settings file could hold) is not looked for, and so never shown.
 // Components: the apps the hooks cover, in a few words, under the tool's name in the settings page.
 public sealed record AgentHarness(
     string Id, string Name, string Format, Func<string> Components,
@@ -98,7 +103,9 @@ public sealed record AgentHarness(
     bool Tells = false,
     // The table's lines where the tool's apps behave differently (Qoder's CLI, desktop app and IDE), or where its own line is
     // not what Approvals, Questions and Tells give (Codex and Antigravity tell of a question their hooks cannot answer).
-    IReadOnlyList<AgentForm>? Forms = null)
+    IReadOnlyList<AgentForm>? Forms = null,
+    // The file that must name the plugin file before the tool loads it (HookFileShape.PluginFile), when the tool has one.
+    PluginRegistration? Registration = null)
 {
     // The tool shows no approval prompt, or no question, of its own while its hook waits on the island (AgentHook says which
     // tools, and how that is known). Such a one is answered on the island only when the user chose so (AgentAsks); otherwise
@@ -123,7 +130,18 @@ public sealed record AgentPaths(string Home, string Roaming, string Local, Func<
 
     // A folder in the user's home, or the one the variable names.
     public string Under(string? variable, params string[] parts)
-        => variable is not null && Variable(variable) is { Length: > 0 } set ? Path.Combine([set, .. parts.Skip(1)]) : Path.Combine([Home, .. parts]);
+        => variable is not null && DataLocations.AbsolutePath(Variable(variable)) is { } set ? Path.Combine([set, .. parts.Skip(1)]) : Path.Combine([Home, .. parts]);
+
+    internal string EditorData(string name) => Path.Combine(DataLocations.AbsolutePath(Variable("VSCODE_APPDATA")) ?? Roaming, name);
+
+    internal string OpenCodeConfig => DataLocations.AbsolutePath(Variable("OPENCODE_CONFIG_DIR"))
+        ?? Under("XDG_CONFIG_HOME", ".config", "opencode");
+
+    internal string MiMoConfig => DataLocations.AbsolutePath(Variable("MIMOCODE_HOME")) is { } home
+        ? Path.Combine(home, "config") : Under("XDG_CONFIG_HOME", ".config", "mimocode");
+
+    internal string WorkBuddyConfig(string folder) =>
+        WorkBuddyUsage.ConfigOverride(Variable, out var edition) is { } path && edition == folder ? path : Path.Combine(Home, folder);
 
     // A program found in a folder of PATH.
     public IEnumerable<string> OnPath(string file) => (Variable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -236,8 +254,8 @@ public static class AgentHarnesses
     // Bash, one at a time; the app adds hooks of its own, which do not replace them (WorkBuddy AI 5.11.7). WorkBuddy AI tells
     // of a question with a Notification while its prompt shows (AgentHook); WorkBuddy has not been seen to.
     private static AgentHarness WorkBuddy(string id, string name, Func<string> components, string folder, AgentForm[]? forms = null)
-        => new(id, name, AgentHookFormats.CodeBuddy, components, p => Path.Combine(p.Home, folder, "settings.json"),
-            p => [Path.Combine(p.Home, folder, "settings.json"), Path.Combine(p.Home, folder, "projects")],
+        => new(id, name, AgentHookFormats.CodeBuddy, components, p => Path.Combine(p.WorkBuddyConfig(folder), "settings.json"),
+            p => { var root = p.WorkBuddyConfig(folder); return [Path.Combine(root, "settings.json"), Path.Combine(root, "projects")]; },
             HookFileShape.Nested, HookCommandStyle.Shell, CodeBuddyHooks, Approvals: true, Questions: false, Async: false, Forms: forms);
 
     // TRAE and TRAE CN: each reads hooks.json of its own folder, in Claude Code's nesting with a version, and runs a command
@@ -245,7 +263,7 @@ public static class AgentHarnesses
     // commands run locally: in its sandbox, the default, they do not run at all and nothing says so.
     private static AgentHarness Trae(string id, string name, Func<string> components, string folder, string data)
         => new(id, name, AgentHookFormats.Trae, components, p => Path.Combine(p.Home, folder, "hooks.json"),
-            p => [Path.Combine(p.Roaming, data), Path.Combine(p.Home, folder, "argv.json")],
+            p => [p.EditorData(data), Path.Combine(p.Home, folder, "argv.json"), Path.Combine(p.Home, folder, "hooks.json")],
             HookFileShape.Nested, HookCommandStyle.PowerShell, TraeHooks, Approvals: false, Questions: false, Async: false, Versioned: true, Tells: true,
             AfterInstall:
             [
@@ -274,7 +292,7 @@ public static class AgentHarnesses
             HookFileShape.Named, HookCommandStyle.Cmd, AntigravityHooks, Approvals: false, Questions: false, Forms: [new(null, AgentAnswer.None, AgentAnswer.Notice)]),
         new("cursor", "Cursor", AgentHookFormats.Cursor, () => Loc.T("编辑器、命令行", "Editor, CLI"),
             p => Path.Combine(p.Home, ".cursor", "hooks.json"),
-            p => [Path.Combine(p.Local, "Programs", "cursor", "Cursor.exe"), Path.Combine(p.Home, ".cursor", "cli-config.json"), .. p.OnPath("cursor-agent.cmd"), .. p.OnPath("cursor-agent.exe"), .. p.OnPath("cursor.cmd")],
+            p => [Path.Combine(p.Local, "Programs", "cursor", "Cursor.exe"), Path.Combine(p.Home, ".cursor", "cli-config.json"), Path.Combine(p.Home, ".cursor", "hooks.json"), Path.Combine(p.EditorData("Cursor"), "User", "globalStorage", "state.vscdb"), .. p.OnPath("cursor-agent.cmd"), .. p.OnPath("cursor-agent.exe"), .. p.OnPath("cursor.cmd")],
             HookFileShape.Flat, HookCommandStyle.PowerShell, CursorHooks, Approvals: false, Questions: false, Versioned: true),
         ClaudeLike("codeagent", "CodeAgent", () => Loc.T("命令行", "CLI"), ".cac", "CODEAGENT3_CONFIG_DIR",
             p => [Path.Combine(p.Under("CODEAGENT3_CONFIG_DIR", ".cac"), "settings.json"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CodeAgentCLI"), .. p.OnPath("codeagent.exe")]),
@@ -286,8 +304,9 @@ public static class AgentHarnesses
         WorkBuddy("workbuddy-ai", "WorkBuddy AI", () => Loc.T("桌面版（内置 CodeBuddy Code）", "Desktop app (with CodeBuddy Code)"), ".workbuddy-ai",
             [new(null, AgentAnswer.Choice, AgentAnswer.Notice)]),
         new("opencode", "OpenCode", AgentHookFormats.OpenCode, () => Loc.T("命令行、桌面版", "CLI, desktop app"),
-            p => Path.Combine(p.Under("XDG_CONFIG_HOME", ".config", "opencode", "plugins"), OpenCodePlugin.FileName),
-            p => [p.Under("XDG_CONFIG_HOME", ".config", "opencode"), Path.Combine(p.Home, ".local", "share", "opencode", "opencode.db"), .. p.OnPath("opencode.cmd"), .. p.OnPath("opencode.exe")],
+            p => Path.Combine(p.OpenCodeConfig, "plugins", OpenCodePlugin.FileName),
+            p => [p.OpenCodeConfig, OpenCodeUsage.Database(OpenCodeUsage.DataFolder(p.Home, p.Variable("XDG_DATA_HOME")), p.Variable("OPENCODE_DB")),
+                .. p.OnPath("opencode.cmd"), .. p.OnPath("opencode.exe")],
             // OpenCode 2.x shows its own question at once, which the plugin can only tell of (AgentHook).
             HookFileShape.PluginFile, HookCommandStyle.Exec, [], Approvals: true, Questions: true, Plugin: OpenCodePlugin.Plugin, AfterInstall: Restart("OpenCode"),
             Forms: [new(() => "1.x", AgentAnswer.Both, AgentAnswer.Both), new(() => "2.x", AgentAnswer.Both, AgentAnswer.Notice)]),
@@ -302,8 +321,8 @@ public static class AgentHarnesses
             HookFileShape.PluginFile, HookCommandStyle.Exec, [], Approvals: true, Questions: true, Plugin: CommandCodeMod.Plugin,
             AfterInstall: [() => Loc.T("在 Command Code 中新开一个会话。", "Start a new session in Command Code.")]),
         new("mimo", "MiMo Code", AgentHookFormats.OpenCode, () => Loc.T("命令行", "CLI"),
-            p => Path.Combine(p.Variable("MIMOCODE_HOME") is { Length: > 0 } home ? Path.Combine(home, "config") : p.Under("XDG_CONFIG_HOME", ".config", "mimocode"), "plugins", OpenCodePlugin.FileName),
-            p => [Path.Combine(p.Home, ".mimocode", "bin", "mimo.exe"), .. p.OnPath("mimo.exe")],
+            p => Path.Combine(p.MiMoConfig, "plugins", OpenCodePlugin.FileName),
+            p => [Path.Combine(p.Home, ".mimocode", "bin", "mimo.exe"), Path.Combine(p.MiMoConfig, "plugins", OpenCodePlugin.FileName), .. p.OnPath("mimo.exe")],
             HookFileShape.PluginFile, HookCommandStyle.Exec, [], Approvals: true, Questions: true, Plugin: OpenCodePlugin.MiMo,
             AfterInstall: Restart("MiMo Code")),
         Trae("trae", "TRAE", () => Loc.T("TRAE、TRAE SOLO", "TRAE, TRAE SOLO"), ".trae", "Trae"),
@@ -311,7 +330,14 @@ public static class AgentHarnesses
         new("zcode", "ZCode", AgentHookFormats.Claude, () => Loc.T("桌面版", "Desktop app"),
             p => Path.Combine(p.Home, ".zcode", "cli", "config.json"),
             p => [Path.Combine(p.Home, ".zcode", "cli", "config.json"), Path.Combine(p.Home, ".zcode", "cli")],
-            HookFileShape.Events, HookCommandStyle.Process, ZCodeHooks, Approvals: true, Questions: true, Async: false)
+            HookFileShape.Events, HookCommandStyle.Process, ZCodeHooks, Approvals: true, Questions: true, Async: false),
+        // Its plugin is loaded by a row of its home patch layer, which its desktop app, web and headless runs all read when they
+        // start. Its own card shows only once the plugin hands an approval or a question over (DshPlugin).
+        new("dsh", "DeepSeek Harness", AgentHookFormats.Claude, () => Loc.T("桌面版、Web、Headless", "Desktop app, web, headless"),
+            p => Path.Combine(p.Under("DSH_HOME", ".dsh"), DshPlugin.FileName),
+            p => [Path.Combine(p.Under("DSH_HOME", ".dsh"), "profiles"), Path.Combine(p.Under("DSH_HOME", ".dsh"), "sessions"), .. p.OnPath("dsh.cmd")],
+            HookFileShape.PluginFile, HookCommandStyle.Exec, [], Approvals: true, Questions: true, Plugin: DshPlugin.Plugin, Registration: DshPlugin.Registration,
+            AfterInstall: Restart("DeepSeek Harness"))
     ];
 
     public static AgentHarness? Find(string id) => All.FirstOrDefault(h => h.Id == id);
@@ -320,16 +346,48 @@ public static class AgentHarnesses
     // copies its global fields back into the settings (Profiles.Store), so it must carry the mark too.
     public static bool MarkSeen(string id, DeckSettings current, IEnumerable<DeckSettings> cached)
     {
-        if (current.AgentHarnessesSeen.Contains(id) || Find(id) is null) return false;
+        bool known = Find(id) is not null || (WslAgentHarnesses.TryParseSeenKey(id, out _, out var wslHarness) && Find(wslHarness) is not null);
+        if (current.AgentHarnessesSeen.Contains(id) || !known) return false;
         current.AgentHarnessesSeen.Add(id);
         foreach (var settings in cached)
             if (!settings.AgentHarnessesSeen.Contains(id)) settings.AgentHarnessesSeen.Add(id);
         return true;
     }
 
-    public static bool Detected(AgentHarness harness, AgentPaths paths, Func<string, bool> exists) => harness.Evidence(paths).Any(exists);
+    public static bool Detected(AgentHarness harness, AgentPaths paths, Func<string, bool> exists, Func<string, string?>? runningData = null)
+    {
+        if (harness.Evidence(paths).Any(exists)) return true;
+        // An editor can have no default profile at all. Its running profile is evidence of
+        // installation only; the global hooks still live under the user's home.
+        if (runningData is null) return false;
+        return harness.Id switch
+        {
+            "trae" => TraeUsage.International.Folders.Any(name => runningData(name) is not null),
+            "trae-cn" => TraeUsage.China.Folders.Any(name => runningData(name) is not null),
+            "cursor" => runningData("Cursor") is not null,
+            _ => false
+        };
+    }
 
     // ----- The command written into the settings -----
+
+    internal static bool IsPosixPath(string path) => path.StartsWith('/');
+
+    private static bool IsBrimExecutable(string path)
+    {
+        string trimmed = path.Trim().Trim('"', '\'');
+        if (trimmed.Length == 0) return false;
+        string name = Path.GetFileName(trimmed.Replace('/', '\\'));
+        return name.Equals("brim.exe", StringComparison.OrdinalIgnoreCase) || name.Equals("brim", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string QuotePosix(string value)
+    {
+        bool quote = value.Length == 0;
+        foreach (char c in value)
+            if (char.IsWhiteSpace(c) || "'\"\\$`;&|()<>*?[]".Contains(c)) { quote = true; break; }
+        return quote ? "'" + value.Replace("'", "'\\''") + "'" : value;
+    }
 
     // brim's own arguments for the harness.
     public static string[] Arguments(AgentHarness harness) => harness.Format == harness.Id && AgentHookFormats.DefaultName(harness.Format) == harness.Name
@@ -339,6 +397,7 @@ public static class AgentHarnesses
     public static string CommandLine(AgentHarness harness, string brim)
     {
         string args = string.Join(' ', Arguments(harness).Select(a => a.Contains(' ') ? "\"" + a + "\"" : a));
+        if (IsPosixPath(brim)) return QuotePosix(brim) + " " + args;
         bool spaces = brim.Contains(' ');
         return harness.Style switch
         {
@@ -350,21 +409,71 @@ public static class AgentHarnesses
         };
     }
 
-    // Whether a hook in a settings file is one BrimDeck added: its program is brim.exe and its first argument "hook".
+    // Whether a hook in a settings file is one BrimDeck added: its program is brim.exe or brim and its first argument "hook".
     public static bool Ours(JsonNode? hook)
     {
         if (hook is not JsonObject handler) return false;
         string command = handler["command"] is JValue value && value.TryGetValue(out string? text) ? text : "";
         if (handler["args"] is JsonArray args)
-            return Path.GetFileName(command.Trim().Trim('"').Replace('/', '\\')).Equals("brim.exe", StringComparison.OrdinalIgnoreCase) && args.Count > 0 && args[0] is JValue first && first.TryGetValue(out string? word) && word == "hook";
+            return IsBrimExecutable(command) && args.Count > 0 && args[0] is JValue first && first.TryGetValue(out string? word) && word == "hook";
         return Ours(command);
     }
 
     // Whether a command line is one of BrimDeck's hooks.
     public static bool Ours(string command)
     {
-        int at = command.IndexOf("brim.exe", StringComparison.OrdinalIgnoreCase);
-        return at >= 0 && command[(at + "brim.exe".Length)..].TrimStart('"', '\'', ' ').StartsWith("hook ", StringComparison.Ordinal);
+        var span = command.AsSpan().TrimStart();
+        if (span.Length > 1 && span[0] == '&' && char.IsWhiteSpace(span[1]))
+            span = span[1..].TrimStart();
+        if (span.IsEmpty) return false;
+
+        string token;
+        int restAt;
+        if (span[0] == '\'')
+        {
+            var sb = new System.Text.StringBuilder();
+            int i = 1;
+            bool closed = false;
+            while (i < span.Length)
+            {
+                if (span[i] == '\'')
+                {
+                    if (i + 1 < span.Length && span[i + 1] == '\'') { sb.Append('\''); i += 2; continue; }
+                    if (i + 3 < span.Length && span[i + 1] == '\\' && span[i + 2] == '\'' && span[i + 3] == '\'') { sb.Append('\''); i += 4; continue; }
+                    i++;
+                    closed = true;
+                    break;
+                }
+                sb.Append(span[i++]);
+            }
+            if (!closed) return false;
+            token = sb.ToString();
+            restAt = i;
+        }
+        else if (span[0] == '"')
+        {
+            var sb = new System.Text.StringBuilder();
+            int i = 1;
+            bool closed = false;
+            while (i < span.Length)
+            {
+                if (span[i] == '\\' && i + 1 < span.Length && span[i + 1] == '"') { sb.Append('"'); i += 2; continue; }
+                if (span[i] == '"') { i++; closed = true; break; }
+                sb.Append(span[i++]);
+            }
+            if (!closed) return false;
+            token = sb.ToString();
+            restAt = i;
+        }
+        else
+        {
+            int i = 0;
+            while (i < span.Length && !char.IsWhiteSpace(span[i])) i++;
+            token = span[..i].ToString();
+            restAt = i;
+        }
+
+        return IsBrimExecutable(token) && restAt < span.Length && char.IsWhiteSpace(span[restAt]) && span[restAt..].TrimStart().StartsWith("hook ", StringComparison.Ordinal);
     }
 
     // ----- Reading and changing a settings file's text -----
@@ -398,16 +507,20 @@ public static class AgentHarnesses
     public static string? Installed(AgentHarness harness, string? text, string brim)
         => harness.Plugin is { } plugin ? (text is null || plugin.Ours(text) ? plugin.Text(brim) : null)
             : harness.Shape == HookFileShape.Toml ? TomlHooks.Installed(harness, text, brim)
-            : Parse(text, out _) is { } root ? Write(Install(harness, root, brim)) : null;
+            : Parse(text, out _) is { } root ? Write(Install(harness, root, brim), IsPosixPath(brim)) : null;
 
     // The text without BrimDeck's hooks, or null when the file cannot be read as JSON. Groups and events left empty go too.
     // A plugin file of BrimDeck's own is removed whole: the text is then empty, and the file is deleted.
     public static string? Removed(AgentHarness harness, string? text)
         => harness.Plugin is { } plugin ? (text is null || plugin.Ours(text) ? "" : null)
             : harness.Shape == HookFileShape.Toml ? TomlHooks.Removed(text ?? "")
-            : Parse(text, out _) is { } root ? Write(Remove(harness, root)) : null;
+            : Parse(text, out _) is { } root ? Write(Remove(harness, root), text is not null && !text.Contains("\r\n", StringComparison.Ordinal) && text.Contains('\n')) : null;
 
-    private static string Write(JsonObject root) => root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) + Environment.NewLine;
+    private static string Write(JsonObject root, bool posix = false)
+    {
+        string json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        return posix ? json.Replace("\r\n", "\n") + "\n" : json + Environment.NewLine;
+    }
 
     // The object that holds the events: "hooks" of the file, or BrimDeck's own named hook.
     private static JsonObject Events(AgentHarness harness, JsonObject root)
@@ -556,7 +669,7 @@ internal static class TomlHooks
     {
         string kept = Removed(text ?? "");
         if (Lines(kept).TakeWhile(line => !line.TrimStart().StartsWith('[')).Any(line => Key(line) == "hooks")) return null;
-        string newline = Newline(text);
+        string newline = text is { Length: > 0 } ? Newline(text) : AgentHarnesses.IsPosixPath(brim) ? "\n" : Environment.NewLine;
         var builder = new System.Text.StringBuilder(kept.TrimEnd());
         foreach (var table in Tables(harness, brim))
         {
@@ -646,21 +759,36 @@ public static class AgentHookFiles
 
     // brim as a tool that runs its hooks through Git Bash or cmd is given it: a path with spaces in its short form where the
     // volume has short names, which no shell needs to quote (a tool may hand cmd the quotes escaped, which cmd does not read).
+    // A POSIX path (inside WSL) is kept as-is.
     public static string Program(AgentHarness harness, string brim)
-        => harness.Style is HookCommandStyle.Shell or HookCommandStyle.Cmd && brim.Contains(' ') && Short(brim) is { } shortened && !shortened.Contains(' ') ? shortened : brim;
+        => AgentHarnesses.IsPosixPath(brim) ? brim
+            : harness.Style is HookCommandStyle.Shell or HookCommandStyle.Cmd && brim.Contains(' ') && Short(brim) is { } shortened && !shortened.Contains(' ') ? shortened : brim;
 
     public static HookState State(AgentHarness harness, AgentPaths paths, string brim)
     {
-        try { return AgentHarnesses.State(harness, Read(harness.SettingsFile(paths)), Program(harness, brim)); }
+        try
+        {
+            string file = harness.SettingsFile(paths);
+            var state = AgentHarnesses.State(harness, Read(file), Program(harness, brim));
+            if (harness.Registration is not { } registration || state == HookState.Unreadable) return state;
+            var named = registration.State(Read(registration.File(paths)), file);
+            // Both in place, or neither; a plugin file nothing loads, or a row that loads none, needs installing again.
+            return state == named && state is HookState.Missing or HookState.Installed ? state : HookState.Outdated;
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return HookState.Unreadable; }
     }
 
-    // Null when done; otherwise why not.
+    // Null when done; otherwise why not. A plugin is written before the file that names it, and taken out after it.
     public static string? Install(AgentHarness harness, AgentPaths paths, string brim)
-        => Change(harness.SettingsFile(paths), text => AgentHarnesses.Installed(harness, text, Program(harness, brim)), plugin: harness.Shape == HookFileShape.PluginFile);
+    {
+        string file = harness.SettingsFile(paths);
+        return Change(file, text => AgentHarnesses.Installed(harness, text, Program(harness, brim)), plugin: harness.Shape == HookFileShape.PluginFile)
+            ?? (harness.Registration is { } registration ? Change(registration.File(paths), text => registration.Installed(text, file), emptyGoes: true) : null);
+    }
 
     public static string? Uninstall(AgentHarness harness, AgentPaths paths)
-        => Change(harness.SettingsFile(paths), text => text is null ? null : AgentHarnesses.Removed(harness, text), missingIsDone: true, plugin: harness.Shape == HookFileShape.PluginFile);
+        => (harness.Registration is { } registration ? Change(registration.File(paths), text => text is null ? null : registration.Removed(text), missingIsDone: true, emptyGoes: true) : null)
+            ?? Change(harness.SettingsFile(paths), text => text is null ? null : AgentHarnesses.Removed(harness, text), missingIsDone: true, plugin: harness.Shape == HookFileShape.PluginFile);
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "GetShortPathNameW")]
     private static extern uint GetShortPathName(string longPath, System.Text.StringBuilder shortPath, uint size);
@@ -680,8 +808,9 @@ public static class AgentHookFiles
     private static string? Read(string file) => File.Exists(file) ? File.ReadAllText(file) : null;
 
     // plugin: the file is a plugin of BrimDeck's own, kept without a copy and deleted when emptied; one of the same name that is
-    // not BrimDeck's is left as it is.
-    private static string? Change(string file, Func<string?, string?> change, bool missingIsDone = false, bool plugin = false)
+    // not BrimDeck's is left as it is. emptyGoes: a settings file left empty is deleted (one BrimDeck created, or that held
+    // BrimDeck's lines alone), as the tool would not start with it empty.
+    private static string? Change(string file, Func<string?, string?> change, bool missingIsDone = false, bool plugin = false, bool emptyGoes = false)
     {
         try
         {
@@ -690,9 +819,10 @@ public static class AgentHookFiles
             // The settings page shows the file's path beside the reason.
             if (change(text) is not { } changed)
                 return plugin ? Loc.T("同名文件不是 BrimDeck 写入的，BrimDeck 没有修改它。", "A file of the same name that BrimDeck did not write was left as it is.")
+                    : emptyGoes ? Loc.T("设置文件的格式无法识别，BrimDeck 没有修改它。", "The settings file is in a form BrimDeck does not know, so BrimDeck left it as it is.")
                     : Loc.T("设置文件不是有效的 JSON，BrimDeck 没有修改它。", "The settings file is not valid JSON, so BrimDeck left it as it is.");
             if (changed == text) return null;
-            if (plugin && changed.Length == 0) { File.Delete(file); return null; }
+            if ((plugin || emptyGoes) && changed.Length == 0) { if (text is not null) File.Delete(file); return null; }
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             if (text is not null && !plugin && !File.Exists(file + BackupSuffix)) File.Copy(file, file + BackupSuffix);
             string temporary = file + ".brimdeck-tmp";

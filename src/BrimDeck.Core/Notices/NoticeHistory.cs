@@ -8,6 +8,11 @@ public interface INoticeProtector
 {
     byte[] Protect(byte[] data);
     byte[] Unprotect(byte[] data);
+    bool TryProtect(ReadOnlySpan<byte> data, Span<byte> destination, out int written)
+    {
+        written = 0;
+        return false;
+    }
 }
 
 // Unreadable: the file is there but damaged (not BrimDeck's, not decryptable); "clear" replaces it. Unavailable: the file or
@@ -29,6 +34,13 @@ public sealed class NoticeHistory(string directory, INoticeProtector protector)
     private const string TemporaryPattern = ".notices.*.tmp";
     // One writer at a time: the app saves in the background and once more on exit.
     private readonly object _write = new();
+    // A large history used to allocate a whole JSON array and a second encrypted array
+    // on every save. Large-object collections then paged the rest of the app back in.
+    // Reuse both buffers under the writer lock, with room for a few more notices.
+    private const int KeepCapacity = 4 * 1024 * 1024;
+    private MemoryStream? _json;
+    private byte[]? _encrypted;
+    private static int CapacityFor(int length) => length + Math.Clamp(length / 8, 4096, 256 * 1024);
     // The order of the lists given to Save, taken when each list is copied: a list copied earlier never replaces one copied
     // later, even when its (background) write reaches the file last.
     private long _issued, _written;
@@ -64,16 +76,26 @@ public sealed class NoticeHistory(string directory, INoticeProtector protector)
             }
             if ((attributes & FileAttributes.ReparsePoint) != 0 && Linked(FilePath)) return NoticeHistoryState.Refused;
             byte[] data;
+            int length;
             using (var stream = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 if (stream.Length > MaxFileSize) return NoticeHistoryState.Unreadable;
-                data = new byte[stream.Length];
-                stream.ReadExactly(data);
+                length = (int)stream.Length;
+                data = new byte[CapacityFor(length)];
+                stream.ReadExactly(data.AsSpan(0, length));
             }
-            if (data.Length < Magic.Length || !data.AsSpan(0, Magic.Length).SequenceEqual(Magic)) return NoticeHistoryState.Unreadable;
-            var json = protector.Unprotect(data[Magic.Length..]);
+            if (length < Magic.Length || !data.AsSpan(0, Magic.Length).SequenceEqual(Magic)) return NoticeHistoryState.Unreadable;
+            var json = protector.Unprotect(data[Magic.Length..length]);
             var contents = JsonSerializer.Deserialize<Contents>(json, Options);
             if (contents is null) return NoticeHistoryState.Unreadable;
+            if (data.Length <= KeepCapacity)
+            {
+                lock (_write)
+                {
+                    _encrypted ??= data;
+                    _json ??= new MemoryStream(data.Length);
+                }
+            }
             notices = contents.Notices ?? []; apps = contents.Apps ?? []; agents = contents.Agents ?? [];
             return NoticeHistoryState.Loaded;
         }
@@ -150,10 +172,10 @@ public sealed class NoticeHistory(string directory, INoticeProtector protector)
         long own = order ?? NextOrder();
         // A transient notice is never written (Notice.Transient).
         var contents = new Contents { Notices = notices.Where(notice => !notice.Transient).ToList(), Apps = apps.ToList(), Agents = agents?.ToList() ?? [] };
-        var json = JsonSerializer.SerializeToUtf8Bytes(contents, Options);
-        var protectedData = protector.Protect(json);
         lock (_write)
         {
+            if (own < _written) return false;
+            var protectedData = Encode(contents);
             if (wanted?.Invoke() == false || own < _written) return false;
             Directory.CreateDirectory(DirectoryPath);
             // The folder may have been swapped for a link since it was checked (S1).
@@ -165,7 +187,7 @@ public sealed class NoticeHistory(string directory, INoticeProtector protector)
             {
                 using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    stream.Write(Magic); stream.Write(protectedData);
+                    stream.Write(Magic); stream.Write(protectedData.Span);
                     stream.Flush(true);
                 }
                 File.Move(temporary, FilePath, true);
@@ -180,12 +202,36 @@ public sealed class NoticeHistory(string directory, INoticeProtector protector)
         }
     }
 
+    private ReadOnlyMemory<byte> Encode(Contents contents)
+    {
+        var json = _json ??= new MemoryStream();
+        try
+        {
+            JsonSerializer.Serialize(json, contents, Options);
+            var bytes = json.GetBuffer().AsSpan(0, (int)json.Length);
+            if (_encrypted is null || _encrypted.Length < bytes.Length + 1024)
+                _encrypted = new byte[CapacityFor(bytes.Length)];
+            if (protector.TryProtect(bytes, _encrypted, out int written))
+                return _encrypted.AsMemory(0, written);
+            return protector.Protect(bytes.ToArray());
+        }
+        finally
+        {
+            json.GetBuffer().AsSpan(0, (int)json.Length).Clear();
+            json.SetLength(0);
+            if (json.Capacity > KeepCapacity) _json = null;
+            if (_encrypted?.Length > KeepCapacity) _encrypted = null;
+        }
+    }
+
     // Removes the file, for "clear" and when keeping notices is switched off. A save under way finishes first, so it cannot
     // put the file back afterwards. Temporary files a crash left behind go too.
     public void Delete()
     {
         lock (_write)
         {
+            _json = null;
+            _encrypted = null;
             // Never inside a folder that became a link: the files where it leads are not BrimDeck's (S1).
             if (Linked(DirectoryPath)) return;
             var paths = new List<string> { FilePath, FilePath + ".tmp" };

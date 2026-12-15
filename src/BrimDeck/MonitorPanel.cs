@@ -38,23 +38,22 @@ public partial class MainWindow
     // Asked whenever the panel opens, closes, changes page or is hidden, and whenever the collapsed row is built.
     private void UpdateMonitorDemand()
     {
-        // Nothing is read for a display that is off (DisplayPower), nor for a row whose readings got no room (RenderCompactMusic).
-        // A page left open while the display is off stays as it was (its card, the list held under the pointer); it only stops
-        // being read, and takes the current readings when the display is back.
+        // Nothing is read while the screen is unseen (the display off or the session locked, DisplayPower.Unseen), nor for a row
+        // whose readings got no room (RenderCompactMusic). A page left open meanwhile stays as it was (its card, the list held under
+        // the pointer); it only stops being read, and takes the current readings when the screen is seen again.
         bool shown = _expanded && IsMonitorPage && IsVisible && !IsSuppressed;
-        bool page = shown && !DisplayPower.Off;
+        bool page = shown && !DisplayPower.Unseen;
         // A row whose chosen readings all wait for their first figures has no width, yet must be read for them (StripAwaits). A row
         // only hidden for now (the panel open) keeps its temperatures read while the sampler runs (App.UpdateMonitorExtras). A row
         // whose only chosen reading is the battery reads the devices (UpdateDevicesDemand), not the system.
-        bool heldStrip = StripNeedsSystem && (_compactStrip is not null || StripAwaits()) && IsVisible && !IsSuppressed && !DisplayPower.Off && EffectiveStyle != CompactStyle.Line;
-        // A notice covers the row for a few seconds only: the row keeps being read under it, so it shows current figures again as the
-        // notice goes instead of dashes while a paused sampler starts over. It takes no readings while covered (MonitorUpdated), only
-        // the newest one as it shows again.
-        bool strip = heldStrip && !_expanded, stripShown = strip && !_islandCovered;
-        // The line that opens into the capsule or the notch keeps the readings that style shows current, as that style does, so they
-        // show as soon as it opens (MainWindow.Peek.cs); the line that opens the panel reads none.
-        bool ahead = StripNeedsSystem && LineIsland is { } island && Settings.ShowsMonitor(island) && EffectiveStyle == CompactStyle.Line
-            && !_expanded && SurfaceOnScreen;
+        // A notice hides HoverZone, but the row must keep receiving samples, including when rebuilt
+        // under a long notice. Its return snapshot is drawn before HoverZone becomes visible again.
+        bool canRead = IsVisible && !IsSuppressed && !DisplayPower.Unseen;
+        bool heldStrip = canRead && StripNeedsSystem && EffectiveStyle != CompactStyle.Line && (_compactStrip is not null || StripAwaits());
+        bool strip = heldStrip && !_expanded;
+        // The line that opens into the capsule or the notch keeps that style's readings current too (MainWindow.Peek.cs).
+        bool ahead = canRead && !_expanded && EffectiveStyle == CompactStyle.Line && StripNeedsSystem
+            && LineIsland is { } island && Settings.ShowsMonitor(island);
         if (!shown)
         {
             // A list that is not on screen cannot be under the pointer, and a closed page keeps no card open.
@@ -69,8 +68,8 @@ public partial class MainWindow
         // Neither took readings while hidden: they show the current ones, or dashes once the sampler has paused, never the
         // figures they showed last time.
         if (page && !_monitorShowing) _monitorView?.Update(_app.Monitor?.Latest ?? WaitingSnapshot, motion: false);
-        if (stripShown && !_stripShowing) UpdateCompactStrips(_app.Monitor?.Latest, motion: false);
-        _monitorShowing = page; _stripShowing = stripShown;
+        if (strip && !_stripShowing) UpdateCompactStrips(_app.Monitor?.Latest, motion: false);
+        _monitorShowing = page; _stripShowing = strip;
         // The devices page and the collapsed battery reading ask on the same occasions.
         UpdateDevicesDemand();
     }
@@ -86,6 +85,10 @@ public partial class MainWindow
     } : SensorStates.Unknown;
     // Whether this panel's open page shows the frame rate's line (its layout had room for it): the frame rate is read for it then.
     internal bool PageShowsFrames => _monitorView?.ShowsFrames == true;
+    // What this panel's monitor page reads, for the smooth mode's readings kept before it is first opened (App.StartKeptReadings):
+    // null when the panel has no such page; its power line by the settings, as the page is not laid out yet.
+    internal ExpandedDemand? KeptMonitorDemand => DeckPages.Shown(Settings, DeckPage.Monitor) ? PageDemand() : null;
+    internal bool KeptMonitorPower => Settings.ShowsExpanded(ExpandedItem.Power);
     // Whether this surface shows the system readings and waits for the first figures of one it does not show yet.
     private bool StripAwaits()
     {
@@ -109,10 +112,10 @@ public partial class MainWindow
             // The drives or the battery got their first figure: the row is built again with them, and they come in with the row's own
             // entrance while the others slide aside. Until then the row did not show them, so nothing else changes. A temperature or
             // a letter that joins or leaves changes its reading's width, and the row is built again for it.
-            if (admitted || _islandCovered) return;
+            if (admitted) return;
             // A row still waiting for its first figures stops asking for readings once its sensors turn out to be missing.
             if (_compactStrip is null) { if (EffectiveStyle != CompactStyle.Line) UpdateMonitorDemand(); return; }
-            UpdateCompactStrips(snapshot, MonitorMotion && Settings.CompactSmoothing != CompactSmoothing.Off); return;
+            UpdateCompactStrips(snapshot, !_islandCovered && MonitorMotion && _app.MemoryPlan.Smoothing != CompactSmoothing.Off); return;
         }
         if (!IsMonitorPage || _monitorView is null) return;
         if (Settings.ExpandedCustomCards)

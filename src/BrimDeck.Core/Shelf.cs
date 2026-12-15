@@ -33,6 +33,10 @@ public sealed class ClipEntry
     [JsonPropertyName("Category")] public Guid? LegacyCategory { get => Shelf.First(Categories); set => Shelf.AddLegacy(Categories, value); }
     // A phrase the user wrote here instead of copying it.
     public bool Manual { get; set; }
+    // A note the user writes on the entry to tell it from others like it (which service a key is for), shown beside it and found
+    // by the search; empty when there is none. Written only when there is one (Shelf.CleanNote keeps it to one short line).
+    [JsonIgnore] public string Note { get; set; } = "";
+    [JsonPropertyName("Note"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? SavedNote { get => Note.Length > 0 ? Note : null; set => Note = Shelf.CleanNote(value); }
 }
 
 public sealed class TransferFile
@@ -67,8 +71,19 @@ public sealed class ShelfData
 {
     // "常用", the clipboard's own category: always first, never renamed or deleted; the phrases the user writes go there.
     public static readonly Guid Favorites = new("5f1c2b7e-0c4a-4f2e-9a61-3d2f8e1b6c01");
+    // "表情" and "符号" under "常用": not categories but pages to type from (PickerCatalog), shown as the clipboard's filters are
+    // (ShelfService.ClipTab).
+    public static readonly Guid EmojiPage = new("a3d9e0b4-6f21-4c8e-b7a5-1e2f3c4d5e61");
+    public static readonly Guid SymbolPage = new("a3d9e0b4-6f21-4c8e-b7a5-1e2f3c4d5e62");
+    public static PickerPage? PickerPageOf(Guid? tab) => tab == EmojiPage ? PickerPage.Emoji : tab == SymbolPage ? PickerPage.Symbols : null;
 
     public List<ClipEntry> Clips { get; set; } = [];
+    // What was typed from each of those pages, newest first (PickerCatalog.Used): the emoji page's emoji and kaomoji, and the
+    // symbols. Kept with the clipboard's data, and not cleared with its history.
+    public List<string> RecentEmoji { get; set; } = [];
+    public List<string> RecentSymbols { get; set; } = [];
+    public List<string> Recent(PickerPage page) => page == PickerPage.Emoji ? RecentEmoji : RecentSymbols;
+    public void SetRecent(PickerPage page, List<string> list) { if (page == PickerPage.Emoji) RecentEmoji = list; else RecentSymbols = list; }
     public List<TransferFile> Files { get; set; } = [];
     public List<ShelfCategory> ClipCategories { get; set; } = [new ShelfCategory { Id = Favorites, Name = "常用" }];
     public List<ShelfCategory> FileCategories { get; set; } = [];
@@ -83,6 +98,60 @@ public sealed class ShelfData
 
     private static readonly JsonSerializerOptions Options = new() { Converters = { new JsonStringEnumConverter() } };
     public byte[] Serialize() => JsonSerializer.SerializeToUtf8Bytes(this, Options);
+    public void SerializeTo(Stream stream) => JsonSerializer.Serialize(stream, this, Options);
+
+    // Shallow-copies list structure and entry headers on the UI thread (reusing immutable string references) so background
+    // streaming serialization avoids 1+ MB LOH byte[] allocations and Gen 2 GC working-set spikes on every copy.
+    public ShelfData SnapshotForSave() => new()
+    {
+        Clips = Clips.ConvertAll(clip => new ClipEntry
+        {
+            Id = clip.Id,
+            Kind = clip.Kind,
+            Text = clip.Text,
+            SavedHtml = clip.SavedHtml,
+            SavedRtf = clip.SavedRtf,
+            PixelWidth = clip.PixelWidth,
+            PixelHeight = clip.PixelHeight,
+            Copied = clip.Copied,
+            Source = clip.Source,
+            Categories = clip.Categories.Count > 0 ? [.. clip.Categories] : [],
+            Manual = clip.Manual,
+            Note = clip.Note,
+        }),
+        RecentEmoji = [.. RecentEmoji],
+        RecentSymbols = [.. RecentSymbols],
+        Files = Files.ConvertAll(file => new TransferFile
+        {
+            Id = file.Id,
+            Path = file.Path,
+            Added = file.Added,
+            Categories = file.Categories.Count > 0 ? [.. file.Categories] : [],
+        }),
+        ClipCategories = ClipCategories.ConvertAll(CloneCategory),
+        FileCategories = FileCategories.ConvertAll(CloneCategory),
+    };
+
+    private static ShelfCategory CloneCategory(ShelfCategory category) => new()
+    {
+        Id = category.Id,
+        Name = category.Name,
+        Color = category.Color,
+        KeepChosen = category.KeepChosen,
+        Rule = category.Rule is { } rule
+            ? new ShelfRule
+            {
+                Match = rule.Match,
+                Conditions = rule.Conditions.ConvertAll(c => new RuleCondition
+                {
+                    Field = c.Field,
+                    Test = c.Test,
+                    Values = c.Values.Count > 0 ? [.. c.Values] : [],
+                    Value = c.Value,
+                }),
+            }
+            : null,
+    };
     public static ShelfData Deserialize(byte[] bytes)
     {
         var data = JsonSerializer.Deserialize<ShelfData>(bytes, Options) ?? new();
@@ -90,6 +159,8 @@ public sealed class ShelfData
         data.Files = [.. (data.Files ?? []).Where(file => file is not null && file.Path.Length > 0)];
         data.ClipCategories = [.. (data.ClipCategories ?? []).Where(category => category is not null)];
         data.FileCategories = [.. (data.FileCategories ?? []).Where(category => category is not null && category.Id != Favorites)];
+        data.RecentEmoji = [.. (data.RecentEmoji ?? []).Where(text => !string.IsNullOrEmpty(text)).Distinct().Take(PickerCatalog.RecentKept)];
+        data.RecentSymbols = [.. (data.RecentSymbols ?? []).Where(text => !string.IsNullOrEmpty(text)).Distinct().Take(PickerCatalog.RecentKept)];
         foreach (var category in data.ClipCategories.Concat(data.FileCategories))
             if (category.Rule is { } rule) rule.Conditions = [.. (rule.Conditions ?? []).Where(condition => condition is not null)];
         // "常用" comes first, also in history saved before it existed, and the phrases written then are in it.
@@ -293,8 +364,16 @@ public static class Shelf
         return new(first.TrimEnd(), Cut(rest, width - measure(extension)), extension, true);
     }
 
-    // A copy is added at the top. The same text copied again moves its entry up instead of adding a second one, keeping its categories
-    // (and its rich forms, unless the new copy brings its own: ShelfService.Copied).
+    // The Snipping Tool (Win+Shift+S included) writes each screenshot to the clipboard twice, the second time about 0.3 s after
+    // the first and with no owner (seen on 2026-12-09); Windows' own clipboard history shows one. The picture at the top of the
+    // history, when one of this size was copied within PictureRepeat: if its bytes are the same too (ShelfService.Copied), the
+    // copy is that one written again, not a new entry.
+    public static readonly TimeSpan PictureRepeat = TimeSpan.FromSeconds(5);
+    public static ClipEntry? RecentPicture(ShelfData data, int width, int height, DateTimeOffset now) =>
+        data.Clips.FirstOrDefault() is { Kind: ClipKind.Image } top && top.PixelWidth == width && top.PixelHeight == height
+        && now - top.Copied is var age && age >= TimeSpan.Zero && age <= PictureRepeat ? top : null;
+
+    // A copy is added at the top. The same text copied again moves its entry up instead of adding a second one, keeping its categories.
     public static ClipEntry Add(ShelfData data, ClipEntry entry)
     {
         if (entry.Kind != ClipKind.Image)
@@ -449,6 +528,27 @@ public static class Shelf
 
     // A search matches the text of an entry, or a file's name, ignoring case; pictures match nothing.
     public static bool Matches(string text, string query) => query.Trim().Length > 0 && text.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase);
+    // A clipboard entry matches by its text or by its note; a picture only by its note.
+    public static bool Matches(ClipEntry clip, string query) => clip.Kind != ClipKind.Image && Matches(clip.Text, query) || Matches(clip.Note, query);
+
+    // The longest note an entry keeps, in characters.
+    public const int MaxNote = 100;
+    // A note as it is kept: one line, its line breaks and tabs turned into spaces, without spaces at its ends, at most MaxNote
+    // characters (never cut between the two halves of an emoji).
+    public static string CleanNote(string? note)
+    {
+        if (string.IsNullOrWhiteSpace(note)) return "";
+        var line = string.Join(' ', note.Split(['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        return Cut(line, MaxNote).Trim();
+    }
+    // The start of a text at most `length` characters long, not between the two halves of a character outside the basic plane.
+    public static string Cut(string text, int length)
+    {
+        if (text.Length <= length) return text;
+        int end = length;
+        if (end > 0 && char.IsHighSurrogate(text[end - 1])) end--;
+        return text[..end];
+    }
 
     // Where the query occurs in a line, for the blue background under the match.
     public static IEnumerable<(int Start, int Length)> MatchesIn(string line, string query)

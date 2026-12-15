@@ -36,6 +36,9 @@ internal sealed partial class ClipboardSyncService : IDisposable
     private readonly Dictionary<bool, (string Text, SyncLevel Level)> _status = [];
     // What was last sent to each service, as a hash: its own application on this computer may hand the same thing back.
     private readonly ConcurrentDictionary<bool, string> _lastSent = new();
+    // What is queued for each service or on its way there, as a hash, until it is sent or fails: the Snipping Tool writes each
+    // screenshot twice, 0.3 s apart, while the first is still being uploaded.
+    private readonly ConcurrentDictionary<bool, string> _sending = new();
     private readonly object _saveGate = new();
     private readonly ConcurrentQueue<string> _logQueue = new();
     private int _logWorker;
@@ -55,6 +58,7 @@ internal sealed partial class ClipboardSyncService : IDisposable
     public ClipboardSyncService(App app, string folder)
     {
         _app = app; Folder = Path.Combine(folder, "clipboard-sync"); _file = Path.Combine(Folder, "accounts.dat");
+        RecentCopies.Active = () => !_disposed && _workers.Count > 0;
         System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += NetworkChanged;
         try
         {
@@ -313,6 +317,8 @@ internal sealed partial class ClipboardSyncService : IDisposable
         _pending.TryRemove(doubao, out _);
         _status.Remove(doubao);
         _lastSent.TryRemove(doubao, out _);
+        _sending.TryRemove(doubao, out _);
+        if (_workers.Count == 0) RecentCopies.Store.Clear();
     }
     // Which services a copy goes to. Not to the one whose own application put it on the clipboard: an input method installed
     // here and syncing by itself writes there what it received, and sends by itself what is copied here. And not what was
@@ -323,12 +329,15 @@ internal sealed partial class ClipboardSyncService : IDisposable
         foreach (bool doubao in _workers.Keys)
         {
             bool own = copy.SourcePath.Contains(doubao ? "\\DoubaoIME\\" : "\\WeType\\", StringComparison.OrdinalIgnoreCase);
-            if (own || _lastSent.TryGetValue(doubao, out var sent) && sent == hash)
+            bool sent = _lastSent.TryGetValue(doubao, out var last) && last == hash;
+            bool going = _sending.TryGetValue(doubao, out var underway) && underway == hash;
+            if (own || sent || going)
             {
-                Log((doubao ? "doubao" : "wetype") + " not sent: " + (own ? "written by its own application" : "the same as last sent"));
+                Log((doubao ? "doubao" : "wetype") + " not sent: " + (own ? "written by its own application" : sent ? "the same as last sent" : "the same is being sent"));
                 continue;
             }
             _pending[doubao] = copy;
+            _sending[doubao] = hash;
             queued = true;
         }
         if (queued) SignalSendWake();
@@ -409,8 +418,10 @@ internal sealed partial class ClipboardSyncService : IDisposable
                     }
                     if (_pending.TryRemove(doubao, out var copy))
                     {
+                        string hash = copy.Png is { } png ? HashImage(png) : Hash(copy.Text);
                         sending = true;
-                        await SendAsync(client, doubao, copy, stop.Token).ConfigureAwait(false);
+                        try { await SendAsync(client, doubao, copy, stop.Token).ConfigureAwait(false); }
+                        finally { _sending.TryRemove(new KeyValuePair<bool, string>(doubao, hash)); }
                         sending = false;
                     }
                     uint sequence = ClipboardWatch.GetClipboardSequenceNumber();
@@ -427,9 +438,9 @@ internal sealed partial class ClipboardSyncService : IDisposable
                     {
                         Log((doubao ? "doubao" : "wetype") + " received " + (remote.Image is { } bytes ? "image " + bytes.Length + " bytes" : "text " + remote.Text.Length + " chars") + " id=" + remote.Id);
                         lastId = remote.Id;
-                        // Another device's copy is now the latest there: what was sent before may be sent again.
-                        _lastSent.TryRemove(doubao, out _);
-                        await AcceptAsync(remote, source, doubao, sequence, stop.Token).ConfigureAwait(false);
+                        // Another device's copy is now the latest there: what was sent before may be sent again. Not when
+                        // it is a copy made here, which the input method's own client sent as well.
+                        if (!await AcceptAsync(remote, source, doubao, sequence, stop.Token).ConfigureAwait(false)) _lastSent.TryRemove(doubao, out _);
                     }
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
@@ -489,6 +500,7 @@ internal sealed partial class ClipboardSyncService : IDisposable
                 {
                     _workers.Remove(doubao);
                     _pending.TryRemove(doubao, out _);
+                    if (_workers.Count == 0) RecentCopies.Store.Clear();
                     if (!doubao) ApplyFileOffers();
                     ReleaseIdleWatcher();
                 }
@@ -530,14 +542,22 @@ internal sealed partial class ClipboardSyncService : IDisposable
         }
     }
 
-    private async Task AcceptAsync(RemoteClip remote, string source, bool doubao, uint sequence, CancellationToken ct)
+    // True when what came is a copy made on this computer: the input method's own client here sent it as well as BrimDeck,
+    // and the service handed back the client's. It is on the clipboard already and is not written there again.
+    private async Task<bool> AcceptAsync(RemoteClip remote, string source, bool doubao, uint sequence, CancellationToken ct)
     {
+        string name = doubao ? "doubao" : "wetype";
         try
         {
             if (remote.Image is { } encoded)
             {
                 var (png, image) = ShelfService.DecodeRemotePicture(encoded);
                 ct.ThrowIfCancellationRequested();
+                if (RecentCopies.Store.HasPicture(png.Width, png.Height) && RecentCopies.Store.FindPicture(png.Width, png.Height, known => PicturePixels.Same(known, image), out _))
+                {
+                    Log(name + " not accepted: copied on this computer (same pixels)");
+                    return true;
+                }
                 // A copy made here while the picture was on its way stays on the clipboard.
                 bool accepted = await _app.Dispatcher.InvokeAsync(() =>
                     !_disposed && sequence == ClipboardWatch.GetClipboardSequenceNumber() && !_pending.ContainsKey(doubao) && AcceptImage(png, image, source)).Task.ConfigureAwait(false);
@@ -545,6 +565,11 @@ internal sealed partial class ClipboardSyncService : IDisposable
             }
             else
             {
+                if (RecentCopies.Store.FindText(remote.Text, out _))
+                {
+                    Log(name + " not accepted: copied on this computer (same text)");
+                    return true;
+                }
                 bool accepted = await _app.Dispatcher.InvokeAsync(() =>
                 {
                     if (_disposed || sequence != ClipboardWatch.GetClipboardSequenceNumber() || _pending.ContainsKey(doubao)) return false;
@@ -556,7 +581,8 @@ internal sealed partial class ClipboardSyncService : IDisposable
         }
         // The clipboard is held by another application, or the picture cannot be read: this one copy is skipped.
         catch (Exception ex) when (ex is ExternalException or IOException or InvalidDataException or FormatException or NotSupportedException
-            or ArgumentException or InvalidOperationException or OverflowException) { Log((doubao ? "doubao" : "wetype") + " not accepted: " + Describe(ex)); }
+            or ArgumentException or InvalidOperationException or OverflowException) { Log(name + " not accepted: " + Describe(ex)); }
+        return false;
     }
 
     public void Dispose()
@@ -569,5 +595,6 @@ internal sealed partial class ClipboardSyncService : IDisposable
         _fileOffersLife?.Cancel();
         foreach (var source in _workers.Values) source.Cancel();
         _workers.Clear(); _pending.Clear(); _watch?.Dispose(); _watch = null;
+        RecentCopies.Store.Clear();
     }
 }

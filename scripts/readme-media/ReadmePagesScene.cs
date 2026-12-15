@@ -45,7 +45,7 @@ internal sealed partial class Renderer
         data.GetProperty("Located", Program.Any)!.SetValue(null, true);
         data.GetProperty("LocatedByWindows", Program.Any)!.SetValue(null, true);
 
-        _settings.NoticeIsland = true; _settings.NoticesPage = true; _settings.AgendaPage = true; _settings.WeatherPage = true;
+        _settings.NoticesPage = true; _settings.AgendaPage = true; _settings.WeatherPage = true;
         _settings.NoticesWidth = 760; _settings.NoticesHeight = 330;
         _settings.AgendaWidth = 760; _settings.AgendaHeight = 300;
         _settings.WeatherWidth = 760; _settings.WeatherHeight = 310;

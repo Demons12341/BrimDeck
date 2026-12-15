@@ -27,14 +27,18 @@ internal sealed class PasteHelper : IDisposable
 
     // Pastes into the window through the helper, starting the helper first when it is not running; false when the UAC prompt was
     // declined or the paste could not be made.
-    public async Task<bool> PasteAsync(IntPtr window)
+    public Task<bool> PasteAsync(IntPtr window) => AskAsync(HelperLine.Make("paste", window.ToInt64().ToString()));
+    // Types the text into the window as characters (PasteInput.SendText), as the clipboard page's "表情" and "符号" do.
+    public Task<bool> TypeAsync(IntPtr window, string text) => AskAsync(HelperLine.Make("type", window.ToInt64().ToString(), text));
+
+    private async Task<bool> AskAsync(string line)
     {
         await _one.WaitAsync();
         try
         {
             if (_disposed) return false;
             if (_pipe is not { IsConnected: true } && !await StartAsync()) return false;
-            await _writer!.WriteLineAsync(HelperLine.Make("paste", window.ToInt64().ToString()));
+            await _writer!.WriteLineAsync(line);
             var reply = await _reader!.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3));
             return reply is not null && HelperLine.Parse(reply) is ["pasted", "1"];
         }
@@ -118,8 +122,9 @@ internal sealed class PasteHelper : IDisposable
         {
             while (reader.ReadLine() is { } line)
             {
-                if (HelperLine.Parse(line) is not ["paste", var value] || !long.TryParse(value, out long handle)) continue;
-                bool pasted = Paste(new IntPtr(handle), bringForward: first);
+                var fields = HelperLine.Parse(line);
+                if (fields is not (["paste", _] or ["type", _, _]) || !long.TryParse(fields[1], out long handle)) continue;
+                bool pasted = Paste(new IntPtr(handle), bringForward: first, fields is ["type", _, var text] ? text : null);
                 first = false;
                 writer.WriteLine(HelperLine.Make("pasted", pasted ? "1" : "0"));
             }
@@ -129,7 +134,8 @@ internal sealed class PasteHelper : IDisposable
     }
 
     // As BrimDeck pastes (ShelfService.Paste): once the window is in front and no modifier is still held, within a second.
-    private static bool Paste(IntPtr window, bool bringForward)
+    // text: typed as characters instead of Ctrl+V.
+    private static bool Paste(IntPtr window, bool bringForward, string? text)
     {
         if (!PasteInput.IsOther(window)) return false;
         long started = Environment.TickCount64;
@@ -141,7 +147,7 @@ internal sealed class PasteHelper : IDisposable
                 if (!bringForward) return false;
                 if (!asked) { asked = true; PasteInput.Activate(window); }
             }
-            else if (!PasteInput.ModifiersDown) return PasteInput.SendPaste();
+            else if (!PasteInput.ModifiersDown) return text is null ? PasteInput.SendPaste() : PasteInput.SendText(text);
             if (Environment.TickCount64 - started > 1000) return false;
             Thread.Sleep(20);
         }

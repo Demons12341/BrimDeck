@@ -32,11 +32,13 @@ static class ReferenceMchoseTests
     private static void RealtekAndA5V2(Action<string, bool> check)
     {
         // Safety guard: RealTek exchange on 0x3837 only for listed PIDs; firmware-update PIDs & MagDock excluded everywhere.
-        int[] listed = [0x100A, 0x100B, 0x1020, 0x4015, 0x4018, 0x4019, 0x4021, 0x4022, 0x4023];
+        // 1001: the K7 Ultra's receiver, read on a user's mouse since 1.3.1 (#250); the rest from the reference project.
+        int[] listed = [0x1001, 0x100A, 0x100B, 0x1020, 0x4015, 0x4018, 0x4019, 0x4021, 0x4022, 0x4023];
         int[] updatePids = [0x1017, 0x2024, 0x2026, 0x2010, 0x200F, 0x303D];
         check("MCHOSE RealTek allowlist & firmware-update exclusion: only listed 0x3837 PIDs get RealTek; update PIDs and MagDock get nothing",
             Dongles.MchoseRealtekProducts.SetEquals(listed)
             && listed.All(p => Dongles.MchoseReads(p, "", 0xFF01, 1, 65, 65).Contains(Dongles.MchoseRead.Realtek))
+            && Dongles.MchoseReads(0x1001, "MCHOSE K7 Ultra", 0xFF01, 1, 65, 65) is [Dongles.MchoseRead.Realtek, ..]
             && !Dongles.MchoseReads(0x1018, "", 0xFF01, 1, 65, 65).Contains(Dongles.MchoseRead.Realtek)
             && !Dongles.MchoseReads(0x1014, "MCHOSE A7 V3 Ultra+", 0xFF01, 1, 65, 65).Contains(Dongles.MchoseRead.Realtek)
             && !Dongles.MchoseReads(0x5011, "迈从无线鼠标", 0xFF01, 1, 65, 64).Contains(Dongles.MchoseRead.Realtek)
@@ -68,12 +70,15 @@ static class ReferenceMchoseTests
         var longReq = Dongles.MchoseA5V2Request(65)!;
         byte[] fields = [0x37, 0x38, 0x21, 0x40, 1, 0, 0, 0, 0x09, 41, 0];
         var payload = Dongles.MchoseA5V2Payload(Inverted(0x11, fields));
-        check("MCHOSE A5 V2 (3837:100C): 21/65B request, 0xFF01/1 report 0x11 alone, vendor 3837 check and 0% kept",
+        // The mouse behind a 100C answers with its own id 41E4:1101 (WanCixiong/MCHOSE-Tray-Indicator's test sample).
+        var a5Mouse = Dongles.MchoseA5V2Payload(Inverted(0x11, [0xE4, 0x41, 0x01, 0x11, 0x06, 0x02, 0x06, 0x00, 0x09, 81, 0]));
+        check("MCHOSE A5 V2 (3837:100C): 21/65B request, 0xFF01/1 report 0x11 alone, vendor 3837/41E4 check and 0% kept",
             shortReq.Length == 21 && longReq.Length == 65 && longReq[..21].SequenceEqual(shortReq) && Dongles.MchoseA5V2Request(64) is null
             && Dongles.MchoseReads(0x100C, "MCHOSE A5 V2 Ultra", 0xFF01, 1, 21, 64).SequenceEqual([Dongles.MchoseRead.Realtek])
             && Dongles.MchoseReads(0x100C, "MCHOSE A5 V2 Ultra", 0xFF01, 1, 64, 64).Count == 0
             && Dongles.MchoseReads(0x100C, "MCHOSE A5 V2 Ultra", 0xFF01, 1, 65, 64, new HashSet<byte>(), new HashSet<byte> { 0x12 }).Count == 0
             && payload is not null && Dongles.MchoseA5V2Battery(payload) == (new BatteryRead(41), 0x4021)
+            && a5Mouse is not null && Dongles.MchoseA5V2Battery(a5Mouse) == (new BatteryRead(81), 0x1101)
             && Dongles.MchoseA5V2Battery(Dongles.MchoseA5V2Payload(Inverted(0x11, [0x37, 0x38, 0x21, 0x40, 1, 0, 0, 0, 0x09, 41, 2]))!) == (new BatteryRead(41, true), 0x4021)
             && Dongles.MchoseA5V2Battery(Dongles.MchoseA5V2Payload(Inverted(0x11, [0x37, 0x38, 0x21, 0x40, 1, 0, 0, 0, 0x09, 0, 0]))!) == (new BatteryRead(0), 0x4021)
             && Dongles.MchoseA5V2Payload(Inverted(0x11, [0x53, 0x52, 0x21, 0x40, 1, 0, 0, 0, 0x09, 41, 0])) is null

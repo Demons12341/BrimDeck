@@ -32,6 +32,7 @@ public static class MediaAppTarget
         if (!isExe && path) return "";
         string name = isExe ? Path.GetFileNameWithoutExtension(appId) : appId;
         string lower = name.ToLowerInvariant();
+        if (lower is "cloudy" or "io.github.nya-owo.cloud-nya") return "Cloudy";
         if (lower.Contains("cloudmusic") || lower.Contains("netease")) return "cloudmusic";
         if (lower.Contains("qqmusic")) return "QQMusic";
         if (lower.Contains("msedge")) return "msedge";
@@ -68,6 +69,7 @@ public static class MediaAppTarget
     public static string DisplayName(string appId, Func<string, string?> registered)
     {
         string lower = appId.ToLowerInvariant();
+        if (ProcessName(appId) == "Cloudy") return "Cloudy";
         if (lower.Contains("cloudmusic") || lower.Contains("netease")) return "网易云音乐";
         if (lower.Contains("qqmusic")) return "QQ 音乐";
         if (lower == "kugou") return "酷狗音乐";

@@ -145,9 +145,11 @@ public partial class MainWindow
 
     private void EnterMoveMode()
     {
-        _moveArmed = true; _movePressed = false; _moveAway = 0; _moveStyle = EffectiveStyle;
+        RestoreFullWindowSize();
+        _moveArmed = true; RowLayer.Check(this); _movePressed = false; _moveAway = 0; _moveStyle = EffectiveStyle;
         // A notice that shows on the island leaves it and waits for the move to end (HoldsNotices), as one that arrives meanwhile does.
         if (_noticeWindow?.Item is { } shown) { _noticeWindow.HandOver(); ShowAfterBoot(shown); }
+        else if (NoticeCovering) _noticeWindow?.Abort();
         _hover.Stop(); _pointerInside = false;
         SetHoverEdge(ResizeEdges.None);
         _grips.Cursor = Cursors.SizeAll;
@@ -166,6 +168,8 @@ public partial class MainWindow
         _grips.Cursor = null;
         _dragHold = true; _cursorInCompact = false;
         UpdateGrips();
+        // Only the final (or restored) surface should decide whether another window overlaps it.
+        if (IsVisible && !_poweringOff) _host.Poll();
     }
 
     // Leaves move mode at once, the surface back where it was if it was being dragged.
@@ -173,11 +177,17 @@ public partial class MainWindow
     {
         var overlay = _moveOverlay;
         _moveOverlay = null;
-        // A panel being hidden keeps its island cleared (HideBlank); showing it again brings the island back.
-        if (overlay is not null) { overlay.Close(); if (IsVisible && !IsSuppressed) SetImmediate(HoverZone, OpacityProperty, 1d); }
-        EndMoveMode();
-        // The island goes back to the edge it was on.
+        overlay?.Close();
+        // Restore the original edge while the move still holds the window rules.
         if (_dockOverride is not null) { _dockOverride = null; if (overlay is not null) ApplySettings(); }
+        EndMoveMode();
+        if (overlay is not null) ShowAfterMove();
+    }
+
+    // HideBlank and a move to another edge manage the island's visibility themselves.
+    private void ShowAfterMove()
+    {
+        if (IsVisible && !IsSuppressed && !_hiding && !_edgeArriving && !_edgeClearing) SetImmediate(HoverZone, OpacityProperty, 1d);
     }
 
     // The panel opened, hid, turned into another form or became a preview: move mode gives way.
@@ -315,11 +325,11 @@ public partial class MainWindow
             moved.NotchEdge = place.Edge; moved.NotchOffsetX = place.Offset;
             if (place.Anchor is { } anchor) moved.NotchAnchor = anchor;
         }
-        EndMoveMode();
         _app.UpdateSettingsFor(Profile, moved);
+        EndMoveMode();
         // A capsule dropped by the bottom or back at the top docks with another edge: the island comes in there once laid out
         // (FadeInOnNewEdge); otherwise it shows at once under the fading overlay.
-        if (!_edgeArriving && !_edgeClearing) SetImmediate(HoverZone, OpacityProperty, 1d);
+        ShowAfterMove();
         overlay.FadeOut(Animates);
     }
 

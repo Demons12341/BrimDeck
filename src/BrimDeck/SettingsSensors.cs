@@ -129,17 +129,18 @@ public sealed partial class SettingsWindow
     private sealed class StepState
     {
         private readonly SettingsWindow _owner;
-        private readonly Ellipse _dot = new() { Width = 7, Height = 7, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        private readonly Ellipse _dot = new() { Width = 7, Height = 7 };
         private readonly TextBlock _word;
+        private readonly Border _action = new() { Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         public StackPanel Root { get; } = new() { Orientation = Orientation.Horizontal };
         public TextBlock Detail { get; }
 
         public StepState(SettingsWindow owner)
         {
             _owner = owner;
-            _word = owner.TextLine("", 12.5, owner.TextSecondary); _word.VerticalAlignment = VerticalAlignment.Center;
+            _word = owner.TextLine("", 12.5, owner.TextSecondary);
             Detail = owner.TextLine("", 12, owner.TextTertiary); Detail.TextWrapping = TextWrapping.Wrap; Detail.Margin = new Thickness(0, 4, 0, 0);
-            Root.Children.Add(_dot); Root.Children.Add(_word); Root.Children.Add(new Border());
+            Root.Children.Add(new MarkedLine(_dot, _word, 6)); Root.Children.Add(_action);
         }
 
         public void Show(Step step, string word, Button button, string? detail = null, Step detailTone = Step.Off)
@@ -148,7 +149,7 @@ public sealed partial class SettingsWindow
             _word.Text = word;
             // The buttons share one width, so the dots and words of both steps end at the same place.
             button.MinWidth = 64;
-            Root.Children.RemoveAt(2); button.Margin = new Thickness(16, 0, 0, 0); button.VerticalAlignment = VerticalAlignment.Center; Root.Children.Add(button);
+            _action.Child = button;
             Detail.Text = detail ?? "";
             Detail.Visibility = detail is null ? Visibility.Collapsed : Visibility.Visible;
             Detail.Foreground = UI.Brush(detailTone == Step.Off ? _owner.TextTertiary : Color(detailTone));

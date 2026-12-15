@@ -18,8 +18,9 @@ internal interface IDeviceSource : IDisposable
     void Stop();
     // Read again now (the page opened), as far as the source's own interval allows.
     void Refresh();
-    // Read every device at once, whatever the intervals: the computer woke, or the user came back after a while.
-    void ReadNow();
+    // Read every device at once, whatever the intervals: the computer woke (woke), or the user came back after a while. The user
+    // coming back reads a keyboard or mouse only if it is the one used (DeviceUse); the computer waking reads every device.
+    void ReadNow(bool woke);
     // Whether it has listed what is connected since it started (an empty list then means none).
     bool Listed { get; }
 }
@@ -114,7 +115,7 @@ internal sealed class DeviceBatteries : IDisposable
         if (_running != DeviceDemand.Watch || Environment.TickCount64 - _readNowAt < (long)Again.TotalMilliseconds) return;
         _readNowAt = Environment.TickCount64;
         if (input) DeviceReadStore.Book.Again(_readNowAt, woke: false);
-        foreach (var source in _sources) source.ReadNow();
+        foreach (var source in _sources) source.ReadNow(woke: !input);
     }
 
     private void Idle()
@@ -122,7 +123,8 @@ internal sealed class DeviceBatteries : IDisposable
         var info = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
         if (!GetLastInputInfo(ref info)) return;
         uint idle = unchecked((uint)Environment.TickCount - info.dwTime);
-        if (idle >= Away.TotalMilliseconds) { _away = true; DevicePolling.Away = true; return; }
+        // A game controller in play counts as the user being there (DeviceUse heard it): Windows does not count it as input.
+        if (idle >= Away.TotalMilliseconds && !DeviceUse.PadUsedWithin((long)Away.TotalMilliseconds)) { _away = true; DevicePolling.Away = true; return; }
         if (_away) { _away = false; DevicePolling.Away = false; ReadNow(input: true); }
     }
 
@@ -147,7 +149,7 @@ internal sealed class DeviceBatteries : IDisposable
         var was = _running;
         _running = demand;
         _away = false; DevicePolling.Away = false;
-        if (demand == DeviceDemand.Watch) _idle.Start(); else _idle.Stop();
+        if (demand == DeviceDemand.Watch) { _idle.Start(); DeviceUse.Start(); } else { _idle.Stop(); DeviceUse.Stop(); }
         if (demand == DeviceDemand.None)
         {
             foreach (var source in _sources) source.Stop();
@@ -186,7 +188,7 @@ internal sealed class DeviceBatteries : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true; _linger.Stop(); _settle?.Stop(); _idle.Stop();
+        _disposed = true; _linger.Stop(); _settle?.Stop(); _idle.Stop(); DeviceUse.Stop();
         SystemEvents.PowerModeChanged -= PowerModeChanged;
         foreach (var source in _sources) { try { source.Dispose(); } catch { } }
     }
@@ -206,13 +208,20 @@ internal sealed class DeviceBatteries : IDisposable
 // from its receiver as use and never reach its own sleep (a LEOBOG Hi98C did). A plain TimeSpan here is for what reaches no
 // device. A brand added to the brand readers (BrandFamilies, Dongles) is asked in HidBatteries' pass and keeps the rule with
 // nothing more; a new source (IDeviceSource) has to be entered in DevicePollingTests, which checks it.
+//
+// EACH DEVICE IS TOLD APART FROM THE OTHERS: due on its timer, a mouse, keyboard, game controller or headset is asked only if it
+// has itself been used since it was last asked (DeviceUse.Due): moved, typed on, played, or sounding. Typing on one keyboard keeps
+// the computer from counting as away, and would otherwise keep an unused wireless mouse from its sleep (#470: a DELUX M800 Pro
+// lost 10 % an hour, 2 % with its reading off). A read made at once (a device that came, the computer woken) still reads it, and
+// tells DeviceUse so (DeviceUse.Asked).
 internal static class DevicePolling
 {
     public static readonly DeviceAsk Ask = new(TimeSpan.FromSeconds(15)), Logitech = new(TimeSpan.FromSeconds(30)),
         Gatt = new(TimeSpan.FromSeconds(60)), Slow = new(TimeSpan.FromSeconds(60));
     public static readonly TimeSpan Cached = TimeSpan.FromSeconds(5), Listen = TimeSpan.FromSeconds(5), Local = TimeSpan.FromSeconds(15);
 
-    // Set while no keyboard or mouse input has come for DeviceBatteries.Away (20 seconds). What reaches no device goes on
+    // Set while no keyboard or mouse input has come, and no game controller has been played, for DeviceBatteries.Away (20
+    // seconds). What reaches no device goes on
     // meanwhile (Windows' cached Bluetooth levels, the PlayStation controllers listened to, the receivers that push their
     // battery), and so do the reads made at once (a device plugged in or linked again, the computer woken). Input again reads
     // every device at once (DeviceBatteries.ReadNow).

@@ -156,9 +156,15 @@ internal sealed partial class WeatherView
             var first = new StackPanel { Orientation = Orientation.Horizontal, Height = 22 };
             // Faded with outdated data, as the temperature is grayed.
             first.Children.Add(new WeatherIcon(WeatherIcons.For(code, s.IsDay), Inks, 22) { VerticalAlignment = VerticalAlignment.Center, Opacity = outdated ? .5 : 1 });
-            var name = Text(WeatherText.Condition(code, s.IsDay), 15, Look.Primary, FontWeights.SemiBold);
+            var name = Text(WeatherText.Condition(s), 15, Look.Primary, FontWeights.SemiBold);
             name.Margin = new Thickness(6, 0, 0, 0);
             first.Children.Add(name);
+            right.Children.Add(first);
+        }
+        else
+        {
+            var first = new StackPanel { Orientation = Orientation.Horizontal, Height = 22 };
+            first.Children.Add(Text(WeatherText.Condition(s), 15, Look.Secondary, FontWeights.SemiBold));
             right.Children.Add(first);
         }
         int today = TodayIndex(s, now);
@@ -179,7 +185,7 @@ internal sealed partial class WeatherView
     private FrameworkElement Hints(WeatherSnapshot s, DateTimeOffset now, double width, int lines, bool compact)
     {
         var stack = new StackPanel { ClipToBounds = false };
-        var warnings = WeatherText.Active(s.Warnings, now);
+        var warnings = WeatherText.Active(s.Warnings, now, s.FetchedAt);
         var (rain, sentences) = SummaryFor(s, now);
         bool unreachable = Unreachable(s);
         bool raining = rain is { Any: true } && !unreachable;
@@ -336,7 +342,7 @@ internal sealed partial class WeatherView
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var icon = Line(WarningIcon, 13, color);
+        var icon = Line(WeatherIcons.WarningGlyph(WeatherText.WarningIcon(first)), 13, color);
         grid.Children.Add(icon);
         var label = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 6, 0) };
         var named = Text(name, 12.5, color, FontWeights.SemiBold);
@@ -349,8 +355,16 @@ internal sealed partial class WeatherView
             named.MaxWidth = Math.Max(0, e.NewSize.Width - rest);
         };
         Grid.SetColumn(label, 1); grid.Children.Add(label);
+        var tail = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (warnings.Length > 1)
+        {
+            int extraDots = Math.Min(warnings.Length - 1, 3);
+            for (int i = 1; i <= extraDots; i++)
+                tail.Children.Add(new Ellipse { Width = 4.5, Height = 4.5, Fill = UI.Brush(ToneColor(WeatherText.Tone(warnings[i]))), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 3, 0) });
+        }
         var chevron = Line(NextIcon, 10, color); chevron.Opacity = .8;
-        Grid.SetColumn(chevron, 2); grid.Children.Add(chevron);
+        tail.Children.Add(chevron);
+        Grid.SetColumn(tail, 2); grid.Children.Add(tail);
         bool open = _warning is not null;
         string rest = AgendaDraw.Tint(color, tone == WarningTone.Yellow ? .13 : .15);
         var face = new Border

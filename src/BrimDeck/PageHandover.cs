@@ -173,14 +173,14 @@ internal sealed class PageHandover
         {
             if (_version != version) return;
             _holding = null;
-            if (motion == Handover.Dissolve) { content.BeginAnimation(UIElement.OpacityProperty, Arrival(Faint, 1, Soft.Short)); return; }
+            if (motion == Handover.Dissolve) { FadeIn(content, Faint, Soft.Short); return; }
             if (_waiting is not { } batch) return;
             _waiting = null;
             int leave = motion == Handover.Morph ? Soft.Hover : PageLeave;
             var away = Soft.Fade(opacity, 0, leave, Soft.Follow);
             away.Completed += (_, _) => Remove(batch);
             batch.BeginAnimation(UIElement.OpacityProperty, away);
-            content.BeginAnimation(UIElement.OpacityProperty, Arrival(0, 1, Soft.Short));
+            FadeIn(content, 0, Soft.Short);
             if (motion == Handover.Morph) return;
             double direction = motion == Handover.Back ? -1 : 1;
             batch.RenderTransform.BeginAnimation(TranslateTransform.XProperty, Soft.Fade(x, x - direction * Travel, leave, Soft.Follow));
@@ -238,7 +238,16 @@ internal sealed class PageHandover
     {
         if (!Soft.At(element)) return;
         element.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(from, from, TimeSpan.Zero));
-        element.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => element.BeginAnimation(UIElement.OpacityProperty, Arrival(from, 1, milliseconds)));
+        element.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => FadeIn(element, from, milliseconds));
+    }
+
+    private static void FadeIn(UIElement element, double from, int milliseconds)
+    {
+        // Opacity animations do not cause layout. A label painted during the fade
+        // otherwise keeps its grayscale bitmap until an unrelated layout change.
+        var animation = Arrival(from, 1, milliseconds);
+        animation.Completed += (_, _) => BrowserLabel.RefreshAfterFade(element);
+        element.BeginAnimation(UIElement.OpacityProperty, animation);
     }
 
     // An arrival returns the property to its value when it ends, so nothing is left animated.

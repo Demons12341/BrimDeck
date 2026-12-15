@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using BrimDeck.Core;
 
 namespace BrimDeck.Core;
@@ -8,6 +9,8 @@ public sealed class MinutePoint
     public string Time { get; set; } = "";
     public double? Precip { get; set; }
     public int SpanMinutes { get; set; }
+    // 降水类型（rain / snow 等，和风 /v7/minutely/5m 的 type 字段），没有时为空。
+    public string? PrecipType { get; set; }
 }
 
 // 气象预警：一条预警的标题、正文、等级与类型。Level 是和风的颜色代码（blue、yellow、orange、red 等），
@@ -24,8 +27,12 @@ public sealed class WarningItem
     // 发布单位（和风 senderName），来源没给时为空。
     public string Sender { get; set; } = "";
     public DateTimeOffset? IssuedAt { get; set; }
+    // 预警生效时间（和风 effectiveTime / NWS onset）；尚未生效时为 Upcoming，没有时按已生效处理。
+    public DateTimeOffset? EffectiveAt { get; set; }
     // 和风 expireTime：到点即失效；来源没给（null）时按仍有效处理。
     public DateTimeOffset? ExpireTime { get; set; }
+    // 更新/升级链上所取代的旧预警编号列表（和风 messageType.supersedes 数组），没有时为空。
+    public string[]? SupersedesIds { get; set; }
 }
 
 // 生活指数：和风的 type ID、名称、等级、类别与说明
@@ -63,6 +70,8 @@ public sealed class CurrentPart
     // 降水强度（mm/h）与降水类型（rain/snow/ice/mixed/none/unknown），和风 precipitation.intensity/type。
     public double? PrecipRateMmH;
     public string? PrecipType;
+    // 来源给出的实况现象原文（和风 condition.text、中国天气网格点 weather），用于无损保留细分语义。
+    public string? Condition;
 }
 
 // 空气质量：AQI、首要污染物、健康建议与全部污染物浓度。
@@ -85,7 +94,7 @@ public sealed class AirPart
     public Dictionary<string, double> Pollutants { get; set; } = [];
     // 和风空气质量逐时预报：整点键（yyyy-MM-ddTHH:mm）→ 该小时 AQI，供快照按逐时时刻对齐。
     public Dictionary<string, int> HourAqi { get; set; } = [];
-    public bool HasData => Aqi is not null || Pm25 is not null || Pm10 is not null || Pollutants.Count > 0 || HourAqi.Count > 0;
+    [JsonIgnore] public bool HasData => Aqi is not null || Pm25 is not null || Pm10 is not null || Pollutants.Count > 0 || HourAqi.Count > 0;
 }
 
 // 一个小时的观测/预报，时间统一为 yyyy-MM-ddTHH:mm。
@@ -217,37 +226,37 @@ public sealed class WeatherSnapshot
 
     // 当前实况的只读代理：视图沿用的平铺访问名，实际读结构化 Current，null 即缺失（出口显示 --）。
     // 零成本 —— 直接转发，不分配、不转换。FeelsLike 保留「体感缺失取气温」的既有语义。
-    public double? Temperature => Current.Temperature;
-    public double? FeelsLike => Current.FeelsLike ?? Current.Temperature;
-    public int? HumidityPercent => Current.Humidity;
-    public double? WindKmh => Current.WindKmh;
-    public double? WindGustKmh => Current.WindGustKmh;
-    public double? WindDirectionDeg => Current.WindDirDeg;
-    public string WindDirection => Current.WindDir ?? "";
-    public double? PressureHpa => Current.PressureHpa;
-    public double? VisibilityKm => Current.VisibilityKm;
-    public double? DewPointC => Current.DewPointC;
-    public double? UvIndex => Current.Uv;
-    public double? CloudPercent => Current.CloudPercent;
-    public double? PrecipitationMm => Current.PrecipMm;
-    public int? WindScale => Current.WindScale;
-    public double? PrecipRateMmH => Current.PrecipRateMmH;
-    public string PrecipType => Current.PrecipType ?? "";
-    public int? WeatherCode => Current.Code;
-    public bool IsDay => Current.IsDay ?? true;   // 昼夜兜底由聚合器按日出日落算好后写回 Current.IsDay。
+    [JsonIgnore] public double? Temperature => Current.Temperature;
+    [JsonIgnore] public double? FeelsLike => Current.FeelsLike ?? Current.Temperature;
+    [JsonIgnore] public int? HumidityPercent => Current.Humidity;
+    [JsonIgnore] public double? WindKmh => Current.WindKmh;
+    [JsonIgnore] public double? WindGustKmh => Current.WindGustKmh;
+    [JsonIgnore] public double? WindDirectionDeg => Current.WindDirDeg;
+    [JsonIgnore] public string WindDirection => Current.WindDir ?? "";
+    [JsonIgnore] public double? PressureHpa => Current.PressureHpa;
+    [JsonIgnore] public double? VisibilityKm => Current.VisibilityKm;
+    [JsonIgnore] public double? DewPointC => Current.DewPointC;
+    [JsonIgnore] public double? UvIndex => Current.Uv;
+    [JsonIgnore] public double? CloudPercent => Current.CloudPercent;
+    [JsonIgnore] public double? PrecipitationMm => Current.PrecipMm;
+    [JsonIgnore] public int? WindScale => Current.WindScale;
+    [JsonIgnore] public double? PrecipRateMmH => Current.PrecipRateMmH;
+    [JsonIgnore] public string PrecipType => Current.PrecipType ?? "";
+    [JsonIgnore] public int? WeatherCode => Current.Code;
+    [JsonIgnore] public bool IsDay => Current.IsDay ?? true;   // 昼夜兜底由聚合器按日出日落算好后写回 Current.IsDay。
 
     // 空气质量的只读代理，同理读结构化 Air。
-    public int? Aqi => Air?.Aqi;
-    public int? AqiGlobal => Air?.AqiGlobal;
-    public int? Pm25 => Air?.Pm25;
-    public int? Pm10 => Air?.Pm10;
-    public int? AqiLevel => Air?.Level;
-    public string AqiText => Air?.Text ?? "";
-    public string AqiStandard => Air?.Standard ?? "";
-    public string AirPrimary => Air?.PrimaryName ?? Air?.Primary ?? "";
-    public string AirEffect => Air?.HealthEffect ?? "";
-    public string AirAdvice => Air?.HealthGeneral ?? "";
-    public string AirAdviceSensitive => Air?.HealthSensitive ?? "";
+    [JsonIgnore] public int? Aqi => Air?.Aqi;
+    [JsonIgnore] public int? AqiGlobal => Air?.AqiGlobal;
+    [JsonIgnore] public int? Pm25 => Air?.Pm25;
+    [JsonIgnore] public int? Pm10 => Air?.Pm10;
+    [JsonIgnore] public int? AqiLevel => Air?.Level;
+    [JsonIgnore] public string AqiText => Air?.Text ?? "";
+    [JsonIgnore] public string AqiStandard => Air?.Standard ?? "";
+    [JsonIgnore] public string AirPrimary => Air?.PrimaryName ?? Air?.Primary ?? "";
+    [JsonIgnore] public string AirEffect => Air?.HealthEffect ?? "";
+    [JsonIgnore] public string AirAdvice => Air?.HealthGeneral ?? "";
+    [JsonIgnore] public string AirAdviceSensitive => Air?.HealthSensitive ?? "";
 
     // 只需替换扩展域时的浅拷贝：数组按引用共享，调用方只改写自己替换的属性。
     public WeatherSnapshot ShallowCopy() => (WeatherSnapshot)MemberwiseClone();

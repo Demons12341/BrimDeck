@@ -44,8 +44,9 @@ internal static class NoticeSoundChecks
         using (var source = NoticeSoundPlayer.Source.FromClip(once, .5f))
         {
             var read = Read(source, once.Frames * 3);
-            bool same = read.Length == once.Samples.Length;
-            for (int i = 0; same && i < read.Length; i++) same = Math.Abs(read[i] - once.Samples[i] * .5f) < 1e-6f;
+            var samples = once.ToArray();
+            bool same = read.Length == samples.Length;
+            for (int i = 0; same && i < read.Length; i++) same = Math.Abs(read[i] - samples[i] * .5f) < 1e-6f;
             check("Sound source: a clip played once gives its samples at the chosen volume and then ends",
                 same && source.WaveFormat is { Encoding: WaveFormatEncoding.IeeeFloat, Channels: 2, SampleRate: NoticeSoundSynth.Rate } && source.Read(new byte[64], 0, 64) == 0);
         }
@@ -55,7 +56,8 @@ internal static class NoticeSoundChecks
             int frames = loop.Frames;
             var read = Read(source, frames * 2 + 500);
             bool rounds = read.Length == 2 * (frames * 2 + 500);
-            for (int i = 0; rounds && i < 2 * (frames + 500); i++) rounds = read[i] == read[i % (2 * frames)] && read[i] == loop.Samples[i % (2 * frames)];
+            var samples = loop.ToArray();
+            for (int i = 0; rounds && i < 2 * (frames + 500); i++) rounds = read[i] == read[i % (2 * frames)] && read[i] == samples[i % (2 * frames)];
             // Asked to end, it fades to nothing within the fade's time and then gives no more.
             source.End();
             var tail = Read(source, NoticeSoundSynth.Rate);

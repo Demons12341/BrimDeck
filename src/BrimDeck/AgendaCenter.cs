@@ -7,10 +7,16 @@ using BrimDeck.Core.Notices;
 
 namespace BrimDeck;
 
-// The planner's data for the whole application: every panel draws from this one AgendaBook and changes it here. It reads
-// agenda.json from the data folder (next to settings.json) in the background at the start, saves a second after the last
-// change, and writes what is left at exit. A file that cannot be read for now (in use, no permission) is read again every
-// half minute, and nothing is written until it has been: what is changed meanwhile joins what it holds. Runs on the UI thread.
+// The planner's data for the whole application: every panel draws from this one AgendaBook and changes it here. It reads the
+// planner's folder (AgendaFolder: "agenda" next to settings.json, one iCalendar file an item) in the background at the start,
+// moving an earlier version's agenda.json into it, saves a second after the last change (only the items that changed,
+// AgendaLedger), and writes what is left at exit. A folder that cannot be read for now (in use, no permission) is read again
+// every half minute, and nothing is written until it has been: what is changed meanwhile joins what it holds.
+//
+// The folder may be changed by others: a sync tool keeping it in step with a calendar server. A FileSystemWatcher tells of
+// changes; a second after the last one the folder is looked through (only files whose time or size changed are read) and the
+// changes join the book, unless the same item was changed here and not written yet. Reading and writing run one after
+// another off the UI thread (_work). Runs on the UI thread.
 //
 // It also gives the events' reminders (AgendaReminders) once the file was read, as notices of BrimDeck's own (Notices). Each check
 // gives the reminders since the last one: one due within NoticeClock.MissedLimit shows as it arrives; one missed longer (BrimDeck
@@ -28,14 +34,16 @@ internal sealed class AgendaCenter : IDisposable
     internal static DeckSettings Habits => (Application.Current as App)?.Settings ?? NoSettings;
     private static readonly DeckSettings NoSettings = new();
 
-    private static readonly TimeSpan SaveDelay = TimeSpan.FromSeconds(1), RetryDelay = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan SaveDelay = TimeSpan.FromSeconds(1), RetryDelay = TimeSpan.FromSeconds(30), ScanDelay = TimeSpan.FromSeconds(1);
     // Reminders are rechecked at least this often when one is scheduled (clock changes and wakeups also recheck via SystemEvents).
     private static readonly TimeSpan RemindRecheck = TimeSpan.FromMinutes(15);
     // Missed reminders are looked for this far back at most.
     private static readonly TimeSpan RemindLookBack = TimeSpan.FromDays(2);
-    private readonly AgendaStore _store;
+    private readonly AgendaFolder _folder;
+    private readonly AgendaLedger _ledger = new();
     private readonly Dispatcher _dispatcher;
-    private readonly DispatcherTimer _save, _retry;
+    private readonly DispatcherTimer _save, _retry, _scan, _rescan;
+    private FileSystemWatcher? _watcher;
     private readonly PromptTimer _remind;
     // The time reminders were checked up to; null until the file was read.
     private DateTime? _checkedTo;
@@ -43,10 +51,11 @@ internal sealed class AgendaCenter : IDisposable
     private DateOnly? _movedOn;
     // Reminders put off: the event, the start of its time, and when to remind again.
     private readonly List<(string Id, DateTime Start, DateTime At)> _snoozed = [];
-    // The writes in the background, one after another; each one's text was taken when it was queued.
-    private Task _writing = Task.CompletedTask;
-    // _loaded: the file was read (or there was none, or it was moved aside), so it may be written. _dirty: changes not written yet.
-    private bool _loaded, _loading, _merging, _dirty, _disposed;
+    // The readings and writes of the folder in the background, one after another.
+    private Task _work = Task.CompletedTask;
+    // _loaded: the folder was read, so it may be written. _dirty: changes not written yet. _indexStale: the folder's index is
+    // behind what was read or written.
+    private bool _loaded, _loading, _merging, _dirty, _indexStale, _disposed;
 
     public AgendaBook Book { get; } = new();
     // How the last reading went; null until the first one has finished.
@@ -55,7 +64,29 @@ internal sealed class AgendaCenter : IDisposable
     public string? KeptAs { get; private set; }
     // The last write failed; it is tried again.
     public bool SaveFailed { get; private set; }
-    public string FilePath => _store.FilePath;
+    // How many files of the folder cannot be read (left as they are, not shown).
+    public int Unreadable { get; private set; }
+    public string FolderPath => _folder.RootPath;
+
+    // The bytes of a picture of the day's note: one not written yet from the book, else read from the note's files. Null when it
+    // cannot be found or read.
+    public byte[]? NotePicture(DateOnly day, AgendaPicture picture)
+        => Book.PendingPicture(picture.Key) ?? _folder.ReadPictures(_ledger.NotePaths(day)).GetValueOrDefault(picture.Key);
+
+    // Every picture of the day's note that can be found, by Key, read at once (to show the note).
+    public Dictionary<string, byte[]> NotePictures(DateOnly day)
+    {
+        var found = _folder.ReadPictures(_ledger.NotePaths(day));
+        foreach (var picture in Book.NotePictures(day)) if (Book.PendingPicture(picture.Key) is { } bytes) found[picture.Key] = bytes;
+        return found;
+    }
+
+    // The pictures of what was written are in the folder now; the book lets their bytes go.
+    private void Written(IReadOnlyList<AgendaFileOp> ops, AgendaFolderWrite result)
+    {
+        var failed = result.Failed.ToHashSet();
+        foreach (var op in ops) if (op.Item?.Bytes is { Count: > 0 } bytes && !failed.Contains(op)) Book.PicturesWritten(bytes.Keys);
+    }
     // Raised after the data changed or was read, and after the reading or saving state changed.
     public event Action? Changed;
 
@@ -71,14 +102,20 @@ internal sealed class AgendaCenter : IDisposable
     // The clock reminders are worked out by; the README renderer may set another.
     public Func<DateTime> Clock { get; set; } = () => DateTime.Now;
 
-    public AgendaCenter(string dataFolder, Dispatcher dispatcher)
+    // apart: the planner is kept in a folder of its own (DataHome); it is read only once that folder is there.
+    public AgendaCenter(string dataFolder, Dispatcher dispatcher) : this(dataFolder, dispatcher, false) { }
+    public AgendaCenter(string dataFolder, Dispatcher dispatcher, bool apart)
     {
-        _store = new AgendaStore(dataFolder);
+        _folder = new AgendaFolder(dataFolder, apart);
         _dispatcher = dispatcher;
         _save = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = SaveDelay };
         _save.Tick += (_, _) => { _save.Stop(); _save.Interval = SaveDelay; Save(); };
         _retry = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = RetryDelay };
         _retry.Tick += (_, _) => { _retry.Stop(); Load(); };
+        _scan = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = ScanDelay };
+        _scan.Tick += (_, _) => { _scan.Stop(); Scan(); };
+        _rescan = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = RetryDelay };
+        _rescan.Tick += (_, _) => { _rescan.Stop(); Scan(); };
         _remind = new PromptTimer(dispatcher, CheckReminders);
         Book.Changed += BookChanged;
         Microsoft.Win32.SystemEvents.TimeChanged += ClockMoved;
@@ -112,7 +149,16 @@ internal sealed class AgendaCenter : IDisposable
     // ---- Reminders ----
 
     private void ClockMoved(object? sender, EventArgs e) => _dispatcher.BeginInvoke(ScheduleReminders);
-    private void PowerChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e) { if (e.Mode == Microsoft.Win32.PowerModes.Resume) ClockMoved(sender, e); }
+    private void PowerChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != Microsoft.Win32.PowerModes.Resume) return;
+        ClockMoved(sender, e);
+        // What a sync tool did while the PC slept may not have been told.
+        _dispatcher.BeginInvoke(Poke);
+    }
+
+    // The events that remind: BrimDeck's own, and those of other programs' calendars when the settings say so.
+    private IEnumerable<AgendaEvent> Reminding => Habits.AgendaRemindOthers ? Book.Events : Book.Events.Where(item => _ledger.IsOwn(item.Id));
 
     // Gives what is due and waits for the next reminder.
     private void ScheduleReminders()
@@ -142,7 +188,7 @@ internal sealed class AgendaCenter : IDisposable
         bool gave = false;
         if (Notices is { } notices)
         {
-            if (now > from) foreach (var due in AgendaReminders.Due(Book.Events, from, now)) gave |= Give(notices, due.Event, due.At, now);
+            if (now > from) foreach (var due in AgendaReminders.Due(Reminding, from, now)) gave |= Give(notices, due.Event, due.At, now);
             for (int i = _snoozed.Count - 1; i >= 0; i--)
             {
                 var (id, start, at) = _snoozed[i];
@@ -153,7 +199,7 @@ internal sealed class AgendaCenter : IDisposable
         }
         _checkedTo = now;
         if (gave) Keep(now);
-        var next = Notices is not null ? AgendaReminders.Next(Book.Events, now) : null;
+        var next = Notices is not null ? AgendaReminders.Next(Reminding, now) : null;
         if (Notices is not null)
             foreach (var (_, _, at) in _snoozed) if (next is null || at < next) next = at;
         if (Habits.AgendaLeftTodos == AgendaLeftTodos.Move && Book.Todos.Any(todo => !todo.Done && todo.Day is not null))
@@ -215,7 +261,7 @@ internal sealed class AgendaCenter : IDisposable
         var today = DateOnly.FromDateTime(Clock());
         if (_movedOn == today) return;
         _movedOn = today;
-        Book.MoveToToday(today);
+        Book.MoveToToday(today, todo => _ledger.IsOwn(todo.Id));
     }
 
     // "查看日程": the day and the event a reminder's notice is about, or null when the event is gone.
@@ -231,26 +277,43 @@ internal sealed class AgendaCenter : IDisposable
         _save.Start();
     }
 
+    // Runs work off the UI thread after what is queued before it, then done with its result on the UI thread.
+    private void Queue<T>(Func<T> work, Action<T> done)
+    {
+        var previous = _work;
+        _work = Task.Run(async () =>
+        {
+            try { await previous.ConfigureAwait(false); } catch (Exception) { }
+            var result = work();
+            _ = _dispatcher.BeginInvoke(() => { if (!_disposed) done(result); });
+        });
+    }
+
     private async void Load()
     {
         if (_loading || _loaded || _disposed) return;
         _loading = true;
-        AgendaRead read;
-        // Anything else going wrong (a path the system refuses) is treated as a file that cannot be reached now.
-        try { read = await Task.Run(() => _store.Read(DateTime.Now)); }
-        catch (Exception) { read = new(AgendaReadState.Unavailable, new()); }
+        AgendaFolderRead read;
+        // Anything else going wrong (a path the system refuses) is treated as a folder that cannot be reached now.
+        try { read = await Task.Run(() => _folder.Open(DateTime.Now, TimeZoneInfo.Local, DateTime.UtcNow)); }
+        catch (Exception) { read = new(AgendaReadState.Unavailable, [], null, null, null, false, false, 0); }
         finally { _loading = false; }
         if (_disposed) return;
         ReadState = read.State;
         if (read.KeptAs is not null) KeptAs = read.KeptAs;
-        if (read.Writable)
+        if (read.State is AgendaReadState.Loaded or AgendaReadState.Recovered or AgendaReadState.Empty)
         {
             _loaded = true;
+            var data = _ledger.Load(read);
+            Unreadable = _ledger.Unreadable;
             _merging = true;
-            try { Book.MergeLoaded(read.Data); }
+            try { Book.MergeLoaded(data); }
             finally { _merging = false; }
-            // Changed before the file could be read: what was changed is written now, together with what the file held.
-            if (_dirty) QueueSave();
+            _indexStale = read.IndexStale;
+            // Changed before the folder could be read: what was changed is written now, together with what it held.
+            if (_dirty || _indexStale) QueueSave();
+            Watch();
+            if (read.Retry) _rescan.Start();
             MoveLeftTodos();
             ScheduleReminders();
         }
@@ -260,46 +323,123 @@ internal sealed class AgendaCenter : IDisposable
 
     private void Save()
     {
-        if (!_loaded || !_dirty || _disposed) return;
+        if (!_loaded || _disposed) return;
         _dirty = false;
-        var snapshot = Book.Snapshot();
-        _writing = WriteAfter(_writing, snapshot);
+        var (ops, state) = _ledger.Plan(Book.Snapshot());
+        if (ops.Count == 0 && state is null && !_indexStale) return;
+        var index = _ledger.Index();
+        _indexStale = false;
+        var zone = TimeZoneInfo.Local;
+        Queue(() =>
+        {
+            AgendaFolderWrite result;
+            try { result = _folder.Apply(ops, state, zone, DateTime.UtcNow); }
+            catch (Exception) { result = new(ops, state is not null, 0); }
+            if (result.Failed.Count == 0) _folder.WriteIndex(index, zone);
+            return result;
+        }, result =>
+        {
+            _ledger.Done(ops, result);
+            Written(ops, result);
+            bool failed = result.Failed.Count > 0 || result.StateFailed;
+            if (failed)
+            {
+                // Written again, with whatever changed since, after a while.
+                _dirty = true; _indexStale = true;
+                _save.Stop(); _save.Interval = RetryDelay; _save.Start();
+            }
+            Watch();
+            if (failed != SaveFailed) { SaveFailed = failed; Changed?.Invoke(); }
+        });
     }
 
-    // Runs without the UI thread, so Flush can wait for it there.
-    private async Task WriteAfter(Task previous, AgendaData snapshot)
+    // ---- Changes made by others ----
+
+    // Watches the folder for changes made by others (a sync tool). Its own writes are told too; the scan finds nothing new in them.
+    private void Watch()
     {
-        try { await previous.ConfigureAwait(false); } catch (Exception) { }
+        if (_watcher is not null || _disposed || !Directory.Exists(_folder.RootPath)) return;
         try
         {
-            await Task.Run(() => _store.Write(snapshot)).ConfigureAwait(false);
-            _ = _dispatcher.BeginInvoke(() => { if (SaveFailed) { SaveFailed = false; Changed?.Invoke(); } });
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _ = _dispatcher.BeginInvoke(() =>
+            var watcher = new FileSystemWatcher(_folder.RootPath)
             {
-                if (_disposed) return;
-                // Written again, with whatever changed since, after a while.
-                _dirty = true; SaveFailed = true;
-                _save.Stop(); _save.Interval = RetryDelay; _save.Start();
-                Changed?.Invoke();
-            });
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size
+            };
+            watcher.Created += Touched; watcher.Changed += Touched; watcher.Deleted += Touched; watcher.Renamed += Touched;
+            // Too many changes at once (the buffer ran over): the whole folder is compared again, as a scan does anyway.
+            watcher.Error += (_, _) => _dispatcher.BeginInvoke(Poke);
+            watcher.EnableRaisingEvents = true;
+            _watcher = watcher;
         }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException) { }
     }
 
-    // On exit: the writes under way finish, and what is not written yet is written now.
+    // Runs on a thread of the watcher's.
+    private void Touched(object sender, FileSystemEventArgs e)
+    {
+        var name = e.Name ?? "";
+        if (name.StartsWith(AgendaFolder.Meta, StringComparison.OrdinalIgnoreCase) || name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) return;
+        _dispatcher.BeginInvoke(Poke);
+    }
+
+    // A scan a second after the last change told, so the many files of one sync are read at once.
+    private void Poke()
+    {
+        if (_disposed || !_loaded) return;
+        _scan.Stop(); _scan.Start();
+    }
+
+    private void Scan()
+    {
+        if (_disposed || !_loaded) return;
+        var zone = TimeZoneInfo.Local;
+        Queue(() =>
+        {
+            try { return _folder.Scan(zone); }
+            catch (Exception) { return new AgendaFolderScan([], [], true, false, 0); }
+        }, scan =>
+        {
+            if (scan.Missing)
+            {
+                // The folder was removed: what the planner shows is written into a new one.
+                _watcher?.Dispose(); _watcher = null;
+                _ledger.Forget();
+                _indexStale = true; _dirty = true;
+                QueueSave();
+                return;
+            }
+            int unreadable = Unreadable;
+            _merging = true;
+            try { _ledger.Merge(scan, Book); }
+            finally { _merging = false; }
+            if (scan.Changed.Count > 0 || scan.Removed.Count > 0) { _indexStale = true; QueueSave(); }
+            if (scan.Retry) { _rescan.Stop(); _rescan.Start(); }
+            Unreadable = _ledger.Unreadable;
+            if (Unreadable != unreadable) Changed?.Invoke();
+        });
+    }
+
+    // On exit: the work under way finishes, and what is not written yet is written now.
     public void Flush()
     {
         if (!_loaded) return;
         _save.Stop();
         // The reminders checked while running count as given: a later start looks for those missed from here on.
-        if (_checkedTo is { } checkedTo && !(Book.RemindedTo >= checkedTo)) { Book.RemindedTo = checkedTo; _dirty = true; }
-        try { _writing.Wait(TimeSpan.FromSeconds(5)); } catch (AggregateException) { }
-        if (!_dirty) return;
-        _dirty = false;
-        try { _store.Write(Book.Snapshot()); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _dirty = true; }
+        if (_checkedTo is { } checkedTo && !(Book.RemindedTo >= checkedTo)) Book.RemindedTo = checkedTo;
+        try { _work.Wait(TimeSpan.FromSeconds(5)); } catch (AggregateException) { }
+        var (ops, state) = _ledger.Plan(Book.Snapshot());
+        if (ops.Count == 0 && state is null && !_indexStale) return;
+        var zone = TimeZoneInfo.Local;
+        try
+        {
+            var result = _folder.Apply(ops, state, zone, DateTime.UtcNow);
+            _ledger.Done(ops, result);
+            Written(ops, result);
+            _folder.WriteIndex(_ledger.Index(), zone);
+            _indexStale = false;
+        }
+        catch (Exception) { }
     }
 
     public void Dispose()
@@ -307,7 +447,8 @@ internal sealed class AgendaCenter : IDisposable
         if (_disposed) return;
         Flush();
         _disposed = true;
-        _save.Stop(); _retry.Stop(); _remind.Stop();
+        _save.Stop(); _retry.Stop(); _remind.Stop(); _scan.Stop(); _rescan.Stop();
+        _watcher?.Dispose(); _watcher = null;
         Book.Changed -= BookChanged;
         Microsoft.Win32.SystemEvents.TimeChanged -= ClockMoved;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= PowerChanged;

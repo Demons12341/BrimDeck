@@ -32,6 +32,7 @@ public partial class MainWindow
         double width = CompactRings.ActualWidth, height = CompactRings.ActualHeight;
         if (!(width > 1) || !(height > 1) || PresentationSource.FromVisual(CompactRings) is null) return null;
         double dpi = VisualTreeHelper.GetDpi(CompactRings).DpiScaleX;
+        RowLayerBack(RowFadeMs);
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(width * dpi), (int)Math.Ceiling(height * dpi), 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
         bitmap.Render(CompactRings);
         bitmap.Freeze();

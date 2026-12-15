@@ -16,7 +16,7 @@ internal sealed partial class Renderer
 {
     private async Task NoticeColumnsScene()
     {
-        _settings.Animations = false; _settings.NoticeIsland = true; _settings.NoticesPage = true;
+        _settings.Animations = false; _settings.NoticesPage = true;
         // The panel's own use of the wheel is off: a wheel that arrives at the window is then left unhandled.
         _settings.MouseWheel = MouseWheelAction.None;
         var centerType = Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!;

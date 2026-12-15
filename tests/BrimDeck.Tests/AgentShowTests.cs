@@ -74,7 +74,7 @@ internal static class AgentShowTests
                 var island = show switch { AgentShow.None => TimeSpan.Zero, AgentShow.Flash or AgentShow.Text => TimeSpan.FromSeconds(shown.Style.Seconds), _ => stay };
                 check($"AgentShows: Show={show} Own={mine} resolves level, look and stay",
                     shown.Level == level && styled && shown.Stay == stay && shown.OnIsland == island
-                    && AgentShows.OnIsland(settings.AgentStyleFor("claude").Approval, null, settings) == island);
+                    && AgentShows.Shows(settings.AgentStyleFor("claude").Approval, null) == (show != AgentShow.None));
             }
         var staying = With(style => { style.Done = new() { Show = AgentShow.Stay }; style.Start = new() { Show = AgentShow.Flash }; });
         var gone = Ask(); gone.SourcePresent = false;
@@ -86,9 +86,9 @@ internal static class AgentShowTests
         var generalDone = With(style => style.Done = new() { Show = AgentShow.Flash });
         check("AgentShows: application rules silence or supply general looks when the moment has no own look",
             Show(Ask(), new DeckSettings(), silenced).Level == NoticeLevel.Silent && Show(Done(), staying, silenced).Level == NoticeLevel.Silent
-            && AgentShows.OnIsland(new AgentMomentLook { Show = AgentShow.Stay }, silenced, new DeckSettings()) == TimeSpan.Zero
+            && !AgentShows.Shows(new AgentMomentLook { Show = AgentShow.Stay }, silenced)
             && Show(Done(), generalDone, appLooks).Style.Seconds == 9
-            && AgentShows.OnIsland(new AgentMomentLook { Show = AgentShow.Flash }, appLooks, new DeckSettings()) == TimeSpan.FromSeconds(9));
+            && AgentShows.Shows(new AgentMomentLook { Show = AgentShow.Flash }, appLooks));
         var waited = Ask(); waited.Timeout = TimeSpan.FromMinutes(30);
         var shortWait = Ask(); shortWait.Timeout = TimeSpan.FromSeconds(12);
         check("AgentShows: hook wait timeout does not alter agent stay duration",
@@ -140,16 +140,16 @@ internal static class AgentShowTests
         flashing.AgentApprovalsHeld.Add("codex");
         var ownStay = With(style => style.Approval = new AgentMomentLook { Show = AgentShow.Stay, Own = true, StaySeconds = 600 }, "codex");
         ownStay.AgentApprovalsHeld.Add("codex");
-        check("AgentShows.Wait: chosen or unknown holding tool waits for the island duration",
-            AgentShows.Wait(settings, Asked("codex", holds: true), null) == new AgentWait(AgentWaitKind.Island, TimeSpan.FromSeconds(90))
-            && AgentShows.Wait(settings, Asked("codeagent", holds: true, questions: true), null) == new AgentWait(AgentWaitKind.Island, TimeSpan.FromSeconds(90))
-            && AgentShows.Wait(flashing, Asked("codex", true), null) == new AgentWait(AgentWaitKind.Island, TimeSpan.FromSeconds(6))
-            && AgentShows.Wait(ownStay, Asked("codex", true), null) == new AgentWait(AgentWaitKind.Island, TimeSpan.FromSeconds(600))
-            && AgentShows.Wait(settings, Asked("hand-made", holds: true), null) == new AgentWait(AgentWaitKind.Island, TimeSpan.FromSeconds(90)));
-        var longest = TimeSpan.FromMilliseconds(NoticeProtocol.MaxTimeoutMs);
+        var longest = new AgentWait(AgentWaitKind.Answer, TimeSpan.FromMilliseconds(NoticeProtocol.MaxTimeoutMs));
+        check("AgentShows.Wait: chosen or unknown holding tool waits until answered, however long the notice is on the island",
+            AgentShows.Wait(settings, Asked("codex", holds: true), null) == longest
+            && AgentShows.Wait(settings, Asked("codeagent", holds: true, questions: true), null) == longest
+            && AgentShows.Wait(flashing, Asked("codex", true), null) == longest && AgentShows.Wait(ownStay, Asked("codex", true), null) == longest
+            && AgentShows.Wait(settings, Asked("hand-made", holds: true), null) == longest
+            && longest.For < TimeSpan.FromSeconds(AgentHarnesses.WaitingTimeoutSeconds));
         check("AgentShows.Wait: non-holding tool always waits up to protocol max",
-            AgentShows.Wait(settings, Asked("claude", holds: false), null) == new AgentWait(AgentWaitKind.Long, longest)
-            && AgentShows.Wait(With(style => style.Approval = new AgentMomentLook { Show = AgentShow.None }), Asked("claude", holds: false), null) == new AgentWait(AgentWaitKind.Long, longest));
+            AgentShows.Wait(settings, Asked("claude", holds: false), null) == longest
+            && AgentShows.Wait(With(style => style.Approval = new AgentMomentLook { Show = AgentShow.None }), Asked("claude", holds: false), null) == longest);
     }
 
     private static void StylesAndMigration(Action<string, bool> check)

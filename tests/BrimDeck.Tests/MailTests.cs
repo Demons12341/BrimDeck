@@ -16,9 +16,34 @@ internal static class MailTests
         Providers(check);
         Notices(check);
         Microsoft(check);
+        Proxy(check);
         await Watching(check);
         await FullBodies(check);
         await Failures(check);
+    }
+
+    // A mailbox is asked of the system proxy as https://host:port, so the HTTPS proxy and its bypass list apply; a bypassed host,
+    // or a proxy MailKit cannot speak, means a direct connection.
+    private static void Proxy(Action<string, bool> check)
+    {
+        var system = new FakeProxy();
+        var gmail = MailProxy.For(system, "imap.gmail.com", 993);
+        var socks = MailProxy.For(new FakeProxy(new Uri("socks5://127.0.0.1:7891")), "imap.gmail.com", 993);
+        check("Mail proxy: asks for the mailbox as an HTTPS address, uses the proxy it names, and connects directly to a bypassed host",
+            gmail is MailKit.Net.Proxy.HttpProxyClient { ProxyHost: "127.0.0.1", ProxyPort: 7890 } && system.Asked.Contains("https://imap.gmail.com:993/")
+            && socks is MailKit.Net.Proxy.Socks5Client { ProxyPort: 7891 }
+            && MailProxy.For(system, "imap.qq.com", 993) is null
+            && MailProxy.For(new FakeProxy(new Uri("ftp://127.0.0.1:21")), "imap.gmail.com", 993) is null);
+    }
+
+    private sealed class FakeProxy(Uri? address = null) : IWebProxy
+    {
+        private readonly Uri _address = address ?? new Uri("http://127.0.0.1:7890");
+        public readonly List<string> Asked = [];
+        public ICredentials? Credentials { get; set; }
+        // Like WebProxy: an address for every https request, bypassed ones included; nothing for any other scheme.
+        public Uri? GetProxy(Uri destination) { Asked.Add(destination.AbsoluteUri); return destination.Scheme == Uri.UriSchemeHttps ? _address : null; }
+        public bool IsBypassed(Uri host) => host.Host.EndsWith("qq.com", StringComparison.Ordinal);
     }
 
     private static void Providers(Action<string, bool> check)
@@ -98,6 +123,15 @@ internal static class MailTests
             && notice.Actions is [{ Kind: NoticeActionKind.Open, Value: "https://wx.mail.qq.com/" }]
             && VerificationCode.Find(notice.Title, notice.Body) is not null);
 
+        var whole = MailNotices.Notice(account, new MailMessage(7, 43, "GitHub", "noreply@github.com", "Report", "First line", now, "First line\n\nSecond paragraph"), now);
+        string longText = new string('a', MailNotices.MaxText - 1) + "😀" + "tail";
+        var cut = MailNotices.Notice(account, new MailMessage(7, 44, "GitHub", "noreply@github.com", "Long", "aaa", now, longText), now);
+        var empty = MailNotices.Notice(account, new MailMessage(7, 45, "GitHub", "noreply@github.com", "Empty", "", now, ""), now);
+        check("Mail notice: keeps the whole text read with the message and marks it whole; a longer text is cut and read on opening",
+            whole is { Body: "Report\nFirst line\n\nSecond paragraph" } && whole.InstanceKey == $"mail:{account.Id:N}:7:43" + MailNotices.WholeMark
+            && cut.InstanceKey == $"mail:{account.Id:N}:7:44" && cut.Body == "Long\n" + new string('a', MailNotices.MaxText - 1) + "…"
+            && empty is { Body: "Empty" } && empty.InstanceKey.EndsWith(MailNotices.WholeMark, StringComparison.Ordinal));
+
         var bare = MailNotices.Notice(new MailAccount { Provider = MailProviders.Custom, Address = "me@example.com", Host = "imap.example.com" }, new MailMessage(1, 1, "", "a@b.c", "", "", now.AddHours(-2)), now);
         check("Mail notice: custom/empty sender falls back to address, domain, envelope icon, and marks old mail Missed",
             bare is { Title: "a@b.c", AppName: "example.com", IconRef: MailProviders.EnvelopeIcon, Actions.Count: 0, Missed: true } && bare.Body.Length > 0);
@@ -112,6 +146,8 @@ internal static class MailTests
         check("Mail preview: collapses whitespace and truncates long text",
             MailWatch.Preview("  Hello   there \r\n\r\n\r\n  second\tline  ") == "Hello there\nsecond line"
             && MailWatch.Preview(null) == "" && MailWatch.Preview(new string('a', 1000)).Length == MailWatch.MaxPreview + 1);
+        check("Mail text: drops trailing spaces and closes up runs of blank lines",
+            MailWatch.Tidy("\r\n  Hi  \r\n\r\n\r\n \r\n  next\t\r\nlast\r\n\r\n") == "  Hi\n\n  next\nlast" && MailWatch.Tidy(" \n ") == "");
     }
 
     private static void Microsoft(Action<string, bool> check)
@@ -187,8 +223,9 @@ internal static class MailTests
             server.Add("张三", "zhang@example.com", "=?UTF-8?B?" + Convert.ToBase64String(Encoding.UTF8.GetBytes("你的验证码")) + "?=", "验证码：482913，10 分钟内有效。", push: true);
             bool pushed = await Until(() => seen.Count == 1, 3000);
             MailMessage? first = null; if (pushed) { lock (seen.Mail) first = seen.Mail[0]; }
-            check("Mail watch: ignores pre-existing mail and decodes pushed UTF-8 mail immediately",
-                ignoredOld && pushed && first is { FromName: "张三", FromAddress: "zhang@example.com", Subject: "你的验证码", UidValidity: FakeImap.Validity, Uid: 3 } && first.Preview.Contains("482913"));
+            check("Mail watch: ignores pre-existing mail and decodes pushed UTF-8 mail immediately, with its whole text",
+                ignoredOld && pushed && first is { FromName: "张三", FromAddress: "zhang@example.com", Subject: "你的验证码", UidValidity: FakeImap.Validity, Uid: 3, Text: "验证码：482913，10 分钟内有效。" }
+                && first.Preview.Contains("482913"));
 
             server.Add("Quiet", "quiet@example.com", "No push", "the server said nothing", push: false);
             bool polled = await Until(() => seen.Count == 2);
@@ -230,7 +267,23 @@ internal static class MailTests
             byte[] text = [0xA3, 0xBA, 0x31, 0x31, 0x2F, 0x32, 0x38, 0x28, 0xD6, 0xDC, 0xC1, 0xF9, 0x29];
             server.Add("Sender", "s@example.com", "=?gb2312?B?" + Convert.ToBase64String(subject) + "?=", text, "gb2312", push: true);
             check("Mail watch: a subject and a text in GB2312 (Chinese mail from Outlook and Exchange) are read as Chinese",
-                await Until(() => seen.Count == 1) && seen.Mail[0] is { Subject: "【议题征集】", Preview: "：11/28(周六)" });
+                await Until(() => seen.Count == 1) && seen.Mail[0] is { Subject: "【议题征集】", Preview: "：11/28(周六)", Text: "：11/28(周六)" });
+        }
+
+        using (var server = new FakeImap())
+        {
+            var seen = new Seen();
+            using var watch = seen.Watch(server);
+            watch.Start();
+            await Until(() => seen.State == MailState.Watching);
+            string longText = new string('长', 4000) + "\r\n\r\n\r\n结尾";
+            server.Add("Long", "l@example.com", "Long", longText, push: true);
+            server.Add("Huge", "h@example.com", "Huge", new string('x', MailWatch.MaxDownload + 1), push: true);
+            bool both = await Until(() => seen.Count == 2);
+            MailMessage[] mail; lock (seen.Mail) mail = [.. seen.Mail];
+            check("Mail watch: reads each new message's whole text past the preview, and only the preview of a text larger than MaxDownload",
+                both && mail[0].Text == new string('长', 4000) + "\n\n结尾" && mail[0].Preview.Length == MailWatch.MaxPreview + 1
+                && mail[1].Text is null && mail[1].Preview.Length > 0 && mail[1].Preview.Trim('…').All(c => c == 'x'));
         }
 
         using (var server = new FakeImap())

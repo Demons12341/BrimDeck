@@ -185,7 +185,8 @@ public partial class MainWindow
             undo = () => _app.Agenda.Book.RemoveTodo(todo.Id);
         }
         var (line, _) = StripTitle(title, offer.Open.Times.Count > 1 ? TimesMenuButton(notice, offer) : null);
-        texts.Children.Add(chip is null ? line : new StackPanel { Orientation = Orientation.Horizontal, Children = { line, chip } });
+        var withDay = chip is null ? null : new StackPanel { Orientation = Orientation.Horizontal, Children = { line, chip } };
+        texts.Children.Add(withDay ?? line);
         TextBlock? detail = null;
         if (second is not null) texts.Children.Add(detail = StripDetail(second));
         string id = item?.Id ?? todo!.Id;
@@ -199,8 +200,8 @@ public partial class MainWindow
         ];
         foreach (var link in links) actions.Children.Add(link);
         actions.Children.Add(StripClose(notice));
-        // Narrow, the words keep their line and the links go under them, at the right.
-        FitStrip(frame, compact => StackStrip(actions, compact));
+        // Narrow, or too narrow for the day button beside the words, the words keep their line and the links go under them, at the right.
+        FitStrip(frame, compact => StackStrip(actions, compact), withDay);
         return frame;
     }
 
@@ -351,17 +352,22 @@ public partial class MainWindow
         return (frame, texts, actions);
     }
 
-    // The strip's first line, cut short where it must, with "+N" right after its words rather than at the far end.
+    // The strip's first line, cut short where it must, with "+N" right after its words rather than at the far end. Its letters are
+    // centred by their ink (InkCentredText), as the day button beside "已加入待办" and the icon are: centred by its line box, the
+    // panel font's Chinese sat about 1.5 DIP below them.
     private static (FrameworkElement Line, TextBlock Words) StripTitle(string text, Button? more)
     {
-        var words = StripLine(12.5, 18, UI.Primary, FontWeights.SemiBold);
-        words.Text = text;
-        if (more is null) return (words, words);
+        var label = AgendaDraw.Label(text, 12.5, UI.Primary, FontWeights.SemiBold);
+        IslandNotice.Directed(label.Text);
+        label.Height = 20; label.VerticalAlignment = VerticalAlignment.Center;
+        label.FitHeight(label, 20);
+        var words = label.Text;
+        if (more is null) return (label, words);
         // Left-aligned, the star column is as wide as the words when they fit and gives way to "+N" when they do not.
         var line = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
         line.ColumnDefinitions.Add(new ColumnDefinition());
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        line.Children.Add(words);
+        line.Children.Add(label);
         Grid.SetColumn(more, 1); line.Children.Add(more);
         return (line, words);
     }
@@ -389,16 +395,31 @@ public partial class MainWindow
         actions.Margin = new Thickness(narrow ? 0 : 10, narrow ? 6 : 0, 0, 0);
     }
 
-    // fit(compact) whenever the strip's width crosses CompactStripWidth (the narrowest page, or a panel being made narrower).
-    private static void FitStrip(FrameworkElement frame, Action<bool> fit)
+    // fit(compact) whenever the strip's width crosses CompactStripWidth (the narrowest page, or a panel being made narrower), or,
+    // given words (the first line of "已加入待办" with its day button), whenever they stop or start fitting beside the buttons: a
+    // day written out ("12月5日 周六") does not fit there on the usual page, and the day button was cut in half.
+    private static void FitStrip(Border frame, Action<bool> fit, Panel? words = null)
     {
         bool? shown = null;
         frame.SizeChanged += (_, e) =>
         {
-            bool compact = e.NewSize.Width < CompactStripWidth;
+            bool compact = e.NewSize.Width < CompactStripWidth || words is not null && !WordsFit(frame, words, e.NewSize.Width);
             if (shown == compact) return;
             shown = compact; fit(compact);
         };
+    }
+
+    // Whether words, at their full width, fit between the strip's icon and its buttons on one line. Each part of words was measured
+    // at its full width (a horizontal StackPanel gives its parts all the room they ask for); the buttons' width leaves out their
+    // margin, which differs between the two layouts, and counts the 10 they keep from the words on one line.
+    private static bool WordsFit(Border frame, Panel words, double width)
+    {
+        if (frame.Child is not Grid { Children: [FrameworkElement icon, _, FrameworkElement actions] }) return true;
+        double need = 0;
+        foreach (UIElement part in words.Children) need += part.DesiredSize.Width;
+        double buttons = actions.DesiredSize.Width - actions.Margin.Left - actions.Margin.Right + 10;
+        double room = width - frame.Padding.Left - frame.Padding.Right - frame.BorderThickness.Left - frame.BorderThickness.Right - icon.DesiredSize.Width - buttons;
+        return need <= room + .5;
     }
 
     // A small grey capsule button on the strip: 24 high, its words in the face (CopyCode writes into it).
@@ -434,8 +455,10 @@ public partial class MainWindow
     // A word on the strip that acts ("查看", "撤销"): no fill until the pointer is on it.
     private static Button StripLink(string text, string name, Action click)
     {
-        var face = new Border { CornerRadius = new CornerRadius(PanelTheme.Corner(6)), Padding = new Thickness(6, 2, 6, 2), Background = Brushes.Transparent };
-        face.Child = UI.Fixed(text, 11.5, 16, UI.Secondary);
+        // Its words centred by their ink, as the strip's title and day button are.
+        var label = AgendaDraw.Label(text, 11.5, UI.Secondary);
+        var face = new Border { CornerRadius = new CornerRadius(PanelTheme.Corner(6)), Padding = new Thickness(6, 0, 6, 0), Height = 20, Background = Brushes.Transparent, Child = label };
+        label.FitHeight(face, 20);
         var button = new Button { Content = face, Cursor = Cursors.Hand, Margin = new Thickness(4, 0, 0, 0), FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"), Template = NoticeButtonTemplate };
         Feel(button, (over, down) => face.Background = down ? UI.Brush(PanelTheme.Hex("pressed")) : over ? UI.Brush(PanelTheme.Hex("hover")) : Brushes.Transparent);
         button.Click += (_, _) => click();

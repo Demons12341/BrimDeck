@@ -141,7 +141,10 @@ public sealed record MusicLayout(MusicMetrics Metrics, double Density, double Bo
         bool showMessage = message && room >= c.LyricLine;
         // The play button sits at the centre of the panel, with previous and next spread out with the panel's width
         // rather than packed beside it. The mode button is left of previous, with the same gap as between the others.
+        // The speaker sits at the right end of the transport row and keeps its place as the panel narrows: the gaps give way
+        // first.
         double gap = Math.Round(Math.Clamp(bodyW * .14, c.Play * 1.2, c.Play * 2.6));
+        gap = Math.Max(4, Math.Min(gap, Math.Round((bodyW - 2 * c.Skip - c.Play - 4 * c.Mode) / 6)));
         double tripletW = c.Skip * 2 + c.Play + 2 * gap;
         double tripletX = Math.Floor((bodyW - tripletW) / 2 + .5), modeX = tripletX - gap - c.Mode;
         // Netease and Apple Music without full control offer the entry at the right end of the transport row. The entry

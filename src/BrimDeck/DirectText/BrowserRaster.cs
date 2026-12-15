@@ -1,36 +1,26 @@
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Vortice.Direct2D1;
+using Vortice;
 using Vortice.DirectWrite;
-using Vortice.WIC;
-using TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode;
 
 namespace BrimDeck;
 
 // Skia's source (SkScalerContext_win_dw.cpp, SkScalerContext.cpp, SkMaskGamma.cpp) and Chromium's skia/BUILD.gn:
-// 1. the glyphs are rasterized as ClearType (DWRITE_TEXTURE_CLEARTYPE_3x1, natural symmetric, hinted), i.e. at three times
-//    the horizontal resolution, and the three coverages are averaged into one gray coverage (RGBToA8, kGenA8FromLCD);
+// 1. the glyphs are rasterized as ClearType (DWRITE_TEXTURE_CLEARTYPE_3x1, natural symmetric, hinted) directly through
+//    IDWriteFactory3::CreateGlyphRunAnalysis + CreateAlphaTexture (zero Direct2D / WARP / D3D11 / WIC render-target overhead),
+//    and for grayscale the three subpixel coverages are averaged into one gray coverage (RGBToA8, kGenA8FromLCD);
 // 2. that coverage goes through a correcting table for the text's luminance (sRGB gamma, contrast 1.0 on Windows), so a
 //    plain blend in the screen's own space looks like a blend in linear light. Light text on a dark ground gets fuller.
-// Raw coverage comes from Direct2D drawing white on black with gamma 1 and no contrast boost.
 internal static partial class BrowserRaster
 {
-    private static readonly ID2D1Factory Draw = D2D1.D2D1CreateFactory<ID2D1Factory>();
-    private static readonly IWICImagingFactory Wic = new();
     private static readonly IDWriteFactory3 Write = DWrite.DWriteCreateFactory<IDWriteFactory3>();
     // Skia picks the rendering mode per font from its gasp table: smoothed vertically too (natural symmetric) only where the
     // font asks for symmetric smoothing at that size. Microsoft YaHei asks for it only above 21 ppem (Bold: 16), so Chinese
     // at panel sizes is smoothed across only, with its horizontal strokes on whole pixels; Segoe UI Variable asks for it.
     // Skia rasterizes ClearType glyphs through IDWriteFactory::CreateGlyphRunAnalysis, which leaves grid fitting to DirectWrite.
     private static readonly GridFitMode Fit = GridFitMode.Default;
-    private static readonly IDWriteRenderingParams3 Symmetric =
-        Write.CreateCustomRenderingParams(1f, 0f, 0f, 1f, PixelGeometry.Rgb, RenderingMode1.NaturalSymmetric, Fit);
-    private static readonly IDWriteRenderingParams3 Across =
-        Write.CreateCustomRenderingParams(1f, 0f, 0f, 1f, PixelGeometry.Rgb, RenderingMode1.Natural, Fit);
-    private static readonly IDWriteRenderingParams3 Classic =
-        Write.CreateCustomRenderingParams(1f, 0f, 0f, 1f, PixelGeometry.Rgb, RenderingMode1.GdiClassic, Fit);
 
-    private sealed class Runs(ID2D1RenderTarget target, ID2D1Brush brush, float scale, float scaleX, float originX, bool preserveAdvances) : TextRendererBase
+    private sealed class Runs(byte[] pixels, int width, int height, float scale, float scaleX, float originX, bool preserveAdvances) : TextRendererBase
     {
         public override void DrawGlyphRun(nint context, float x, float y, Vortice.DCommon.MeasuringMode measuring, Vortice.DirectWrite.GlyphRun run, GlyphRunDescription description, SharpGen.Runtime.IUnknown effect)
         {
@@ -41,24 +31,19 @@ internal static partial class BrowserRaster
 
         internal void Paint(float x, float y, Vortice.DCommon.MeasuringMode measuring, Vortice.DirectWrite.GlyphRun run)
         {
+            if (run.FontFace is null || run.Indices is not { Length: > 0 } indices) return;
             // Blink truncates the device font size to hundredths before shaping.
             // HarfBuzz positions then truncate to 16.16; both conversions matter at eighth-pixel ties.
             float deviceSize = run.FontEmSize * scale;
             float size = MathF.Floor(deviceSize * 100) / 100;
             float ratio = preserveAdvances ? 1 : size / deviceSize;
-            var mode = Mode(run.FontFace!, size);
-            target.TextRenderingParams = mode switch { RenderingMode1.GdiClassic => Classic, RenderingMode1.Natural => Across, _ => Symmetric };
+            var mode = Mode(run.FontFace, size);
             // Skia draws horizontal text with its baseline on a whole device pixel (subpixel positions only across).
             y = MathF.Floor(y * scale + .5f);
-            if (run.Indices is not { Length: > 0 } indices)
-            {
-                target.DrawGlyphRun(new System.Numerics.Vector2(x * scaleX, y), run, brush, measuring);
-                return;
-            }
             // Skia places each glyph on a quarter of a device pixel across (SkPackedGlyphID's subpixel positions).
             long pen = Fixed(originX + (x * scaleX - originX) * ratio);
             GlyphMetrics[]? metrics = null;
-            int units = run.FontFace!.Metrics.DesignUnitsPerEm;
+            int units = run.FontFace.Metrics.DesignUnitsPerEm;
             if (mode == RenderingMode1.GdiClassic && !preserveAdvances)
             {
                 size = MathF.Floor(size * 64 + .5f) / 64;
@@ -81,17 +66,83 @@ internal static partial class BrowserRaster
                     pen += direction * Fixed(MathF.Floor(size * metrics[i].AdvanceWidth / units + .5f));
                 else if (run.Advances is { Length: > 0 } widths) pen += direction * Fixed(widths[i] * scaleX * ratio);
             }
-            // All advances now land exactly on the chosen quarters. Submit the entire run
-            // at once so adding a character does not require a native draw call per glyph.
-            var glyphs = new Vortice.DirectWrite.GlyphRun { FontFace = run.FontFace, FontEmSize = size,
-                Indices = indices, Advances = advances, Offsets = offsets, IsSideways = run.IsSideways, BidiLevel = run.BidiLevel };
-            target.DrawGlyphRun(new System.Numerics.Vector2(first, y), glyphs, brush, measuring);
+            var glyphs = new Vortice.DirectWrite.GlyphRun
+            {
+                FontFace = run.FontFace, FontEmSize = size,
+                Indices = indices, Advances = advances, Offsets = offsets,
+                IsSideways = run.IsSideways, BidiLevel = run.BidiLevel
+            };
+            using var analysis = Write.CreateGlyphRunAnalysis(glyphs, null, mode, measuring, Fit, TextAntialiasMode.Cleartype, first, y);
+            BlitAnalysis(analysis, pixels, width, height);
         }
         private static long Fixed(double value) => (long)(value * 65536);
 
         public override float GetPixelsPerDip(nint context) => scale;
         public override SharpGen.Runtime.RawBool IsPixelSnappingDisabled(nint context) => true;
         public override System.Numerics.Matrix3x2 GetCurrentTransform(nint context) => System.Numerics.Matrix3x2.Identity;
+    }
+
+    [ThreadStatic] private static byte[]? _alphaScratch;
+
+    private static void BlitAnalysis(IDWriteGlyphRunAnalysis analysis, byte[] pixels, int width, int height)
+    {
+        var bounds = analysis.GetAlphaTextureBounds(TextureType.Cleartype3x1);
+        int bw = bounds.Right - bounds.Left, bh = bounds.Bottom - bounds.Top;
+        bool cleartype = bw > 0 && bh > 0;
+        if (!cleartype)
+        {
+            bounds = analysis.GetAlphaTextureBounds(TextureType.Aliased1x1);
+            bw = bounds.Right - bounds.Left; bh = bounds.Bottom - bounds.Top;
+            if (bw <= 0 || bh <= 0) return;
+        }
+        int channels = cleartype ? 3 : 1;
+        int need = checked(bw * bh * channels);
+        byte[] alpha;
+        if (need <= 64 * 1024) alpha = _alphaScratch ??= new byte[64 * 1024];
+        else alpha = new byte[need];
+        analysis.CreateAlphaTexture(cleartype ? TextureType.Cleartype3x1 : TextureType.Aliased1x1, bounds, alpha, (uint)need);
+
+        int x0 = Math.Max(0, bounds.Left), y0 = Math.Max(0, bounds.Top);
+        int x1 = Math.Min(width, bounds.Right), y1 = Math.Min(height, bounds.Bottom);
+        if (x0 >= x1 || y0 >= y1) return;
+
+        int dstStride = width * 4;
+        if (cleartype)
+        {
+            int srcStride = bw * 3;
+            for (int py = y0; py < y1; py++)
+            {
+                int srcRow = (py - bounds.Top) * srcStride + (x0 - bounds.Left) * 3;
+                int dstRow = py * dstStride + x0 * 4;
+                for (int px = x0; px < x1; px++, srcRow += 3, dstRow += 4)
+                {
+                    // Cleartype3x1 is R, G, B; destination buffer is BGRA (B, G, R, A).
+                    int sr = alpha[srcRow], sg = alpha[srcRow + 1], sb = alpha[srcRow + 2];
+                    if ((sr | sg | sb) == 0) continue;
+                    int db = pixels[dstRow], dg = pixels[dstRow + 1], dr = pixels[dstRow + 2];
+                    pixels[dstRow] = db == 0 ? (byte)sb : (byte)(db + sb - (db * sb + 127) / 255);
+                    pixels[dstRow + 1] = dg == 0 ? (byte)sg : (byte)(dg + sg - (dg * sg + 127) / 255);
+                    pixels[dstRow + 2] = dr == 0 ? (byte)sr : (byte)(dr + sr - (dr * sr + 127) / 255);
+                }
+            }
+        }
+        else
+        {
+            for (int py = y0; py < y1; py++)
+            {
+                int srcRow = (py - bounds.Top) * bw + (x0 - bounds.Left);
+                int dstRow = py * dstStride + x0 * 4;
+                for (int px = x0; px < x1; px++, srcRow++, dstRow += 4)
+                {
+                    int sa = alpha[srcRow];
+                    if (sa == 0) continue;
+                    int db = pixels[dstRow], dg = pixels[dstRow + 1], dr = pixels[dstRow + 2];
+                    pixels[dstRow] = db == 0 ? (byte)sa : (byte)(db + sa - (db * sa + 127) / 255);
+                    pixels[dstRow + 1] = dg == 0 ? (byte)sa : (byte)(dg + sa - (dg * sa + 127) / 255);
+                    pixels[dstRow + 2] = dr == 0 ? (byte)sa : (byte)(dr + sa - (dr * sa + 127) / 255);
+                }
+            }
+        }
     }
 
     // The rendering mode SkScalerContext_DW picks for a size, in its order: an embedded bitmap strike for this size (GDI classic,
@@ -184,80 +235,36 @@ internal static partial class BrowserRaster
     // for ordinary text runs instead of allocating one managed array per label.
     [ThreadStatic] private static byte[]? _scratch;
 
-    // Reuse a single software WIC bitmap + Direct2D render target + solid white brush on the UI thread
-    // instead of creating and destroying a D2D1/WARP render target thousands of times per minute.
-    private const int ScratchMaxW = 1024, ScratchMaxH = 128;
-    [ThreadStatic] private static IWICBitmap? _scratchBitmap;
-    [ThreadStatic] private static ID2D1RenderTarget? _scratchTarget;
-    [ThreadStatic] private static ID2D1SolidColorBrush? _scratchWhite;
-    [ThreadStatic] private static int _scratchW, _scratchH;
-
     internal static void ReleaseScratchTarget()
     {
-        _scratchWhite?.Dispose(); _scratchWhite = null;
-        _scratchTarget?.Dispose(); _scratchTarget = null;
-        _scratchBitmap?.Dispose(); _scratchBitmap = null;
-        _scratchW = 0; _scratchH = 0;
+        _scratch = null;
+        _alphaScratch = null;
     }
 
-    internal static void WarmScratchTarget()
-    {
-        if (_scratchTarget is not null) return;
-        EnsureScratchTarget(512, 64);
-    }
+    internal static void WarmScratchTarget() { }
 
-    private static (IWICBitmap Bitmap, ID2D1RenderTarget Target, ID2D1SolidColorBrush White) EnsureScratchTarget(int width, int height)
-    {
-        if (_scratchTarget is not null && _scratchW >= width && _scratchH >= height)
-            return (_scratchBitmap!, _scratchTarget, _scratchWhite!);
-        int newW = Math.Clamp(Math.Max(_scratchW, Math.Max(512, width)), 1, ScratchMaxW);
-        int newH = Math.Clamp(Math.Max(_scratchH, Math.Max(64, height)), 1, ScratchMaxH);
-        ReleaseScratchTarget();
-        var bmp = Wic.CreateBitmap((uint)newW, (uint)newH, Vortice.WIC.PixelFormat.Format32bppBGR);
-        var tgt = Draw.CreateWicBitmapRenderTarget(bmp, new RenderTargetProperties(RenderTargetType.Software,
-            new Vortice.DCommon.PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Ignore),
-            96, 96, RenderTargetUsage.None, FeatureLevel.Default));
-        tgt.TextAntialiasMode = TextAntialiasMode.Cleartype;
-        var brush = tgt.CreateSolidColorBrush(new Vortice.Mathematics.Color4(1, 1, 1, 1));
-        _scratchBitmap = bmp; _scratchTarget = tgt; _scratchWhite = brush;
-        _scratchW = newW; _scratchH = newH;
-        return (bmp, tgt, brush);
-    }
-
-    private static unsafe byte[] RasterizeToBuffer(DirectTextRenderer.RasterKey key, Action<Runs> paint, bool preserveAdvances, out int length)
+    private static byte[] RasterizeToBuffer(DirectTextRenderer.RasterKey key, Action<Runs> paint, bool preserveAdvances, out int length)
     {
         length = checked(key.Width * key.Height * 4);
         var pixels = length <= 64 * 1024 ? _scratch ??= new byte[64 * 1024] : new byte[length];
-        if (key.Width <= ScratchMaxW && key.Height <= ScratchMaxH)
-        {
-            var (bitmap, target, white) = EnsureScratchTarget(key.Width, key.Height);
-            using var runs = new Runs(target, white, (float)key.ScaleY, (float)key.ScaleX, (float)key.OriginX, preserveAdvances);
-            target.BeginDraw();
-            target.PushAxisAlignedClip(new Vortice.RawRectF(0, 0, key.Width, key.Height), AntialiasMode.Aliased);
-            target.Clear(new Vortice.Mathematics.Color4(0, 0, 0, 1));
-            paint(runs);
-            target.PopAxisAlignedClip();
-            target.EndDraw().CheckError();
-            var rect = new Vortice.Mathematics.RectI(0, 0, key.Width, key.Height);
-            fixed (byte* dst = pixels)
-                bitmap.CopyPixels(rect, (uint)(key.Width * 4), (uint)length, (nint)dst);
-        }
-        else
-        {
-            using var bitmap = Wic.CreateBitmap((uint)key.Width, (uint)key.Height, Vortice.WIC.PixelFormat.Format32bppBGR);
-            using var target = Draw.CreateWicBitmapRenderTarget(bitmap, new RenderTargetProperties(RenderTargetType.Software,
-                new Vortice.DCommon.PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Ignore),
-                96, 96, RenderTargetUsage.None, FeatureLevel.Default));
-            target.TextAntialiasMode = TextAntialiasMode.Cleartype;
-            using var white = target.CreateSolidColorBrush(new Vortice.Mathematics.Color4(1, 1, 1, 1));
-            using var runs = new Runs(target, white, (float)key.ScaleY, (float)key.ScaleX, (float)key.OriginX, preserveAdvances);
-            target.BeginDraw();
-            target.Clear(new Vortice.Mathematics.Color4(0, 0, 0, 1));
-            paint(runs);
-            target.EndDraw().CheckError();
-            bitmap.CopyPixels((uint)key.Width * 4, pixels);
-        }
+        Array.Clear(pixels, 0, length);
+        using var runs = new Runs(pixels, key.Width, key.Height, (float)key.ScaleY, (float)key.ScaleX, (float)key.OriginX, preserveAdvances);
+        paint(runs);
         return pixels;
+    }
+
+    // Rasterizes a DirectLayout into its raw grayscale coverage (0..255 per pixel, gamma-corrected for `lum`),
+    // for zero-OpacityMask karaoke rendering without allocating a BitmapSource.
+    internal static byte[] RenderGrayCoverage(DirectTextRenderer.RasterKey key, DirectLayout layout, byte lum)
+    {
+        var pixels = RasterizeToBuffer(key, runs =>
+            layout.Native.Draw(0, runs, (float)(key.OriginX / key.ScaleX), (float)(key.OriginY / key.ScaleY)), preserveAdvances: false, out _);
+        var table = Table(lum);
+        int count = checked(key.Width * key.Height);
+        var coverage = new byte[count];
+        for (int i = 0, p = 0; i < count; i++, p += 4)
+            coverage[i] = table[(pixels[p] + pixels[p + 1] + pixels[p + 2]) / 3];
+        return coverage;
     }
 
     // Measures vertical ink middle directly from the Direct2D coverage buffer without creating a WPF BitmapSource.
@@ -285,7 +292,7 @@ internal static partial class BrowserRaster
         return first < 0 ? double.NaN : (first + 1 - upper / 255d + last + lower / 255d) / 2;
     }
 
-    private static BitmapSource RenderMask(DirectTextRenderer.RasterKey key, Color color, Color? opaque, bool solid, Action<Runs> paint, bool preserveAdvances = false)
+    private static BitmapSource RenderMask(DirectTextRenderer.RasterKey key, Color color, Color? opaque, bool solid, Action<Runs> paint, bool preserveAdvances = false, TextGlow.Map? glow = null)
     {
 #if MEM_BENCH
         long benchT0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -294,7 +301,7 @@ internal static partial class BrowserRaster
 #endif
         var pixels = RasterizeToBuffer(key, paint, preserveAdvances, out int length);
 
-        if (opaque is { } back && key.Request.Style.Size * key.ScaleY <= 48) return Lcd(key, pixels, color, back, solid);
+        if (opaque is { } back && key.Request.Style.Size * key.ScaleY <= 48) return Lcd(key, pixels, color, back, solid, glow);
         var table = Table(Gray(color));
         for (int i = 0; i < length; i += 4)
         {
@@ -317,7 +324,7 @@ internal static partial class BrowserRaster
     // solid: every pixel blended over the background, an opaque rectangle. Otherwise only where a channel is covered: alpha is the
     // largest of the three coverages and the color is the one that, over the background, gives exactly the blended color; whatever
     // else is drawn under the text (a selection) stays visible, the text's fringes then being as over the background.
-    private static BitmapSource Lcd(DirectTextRenderer.RasterKey key, byte[] pixels, Color color, Color back, bool solid)
+    private static BitmapSource Lcd(DirectTextRenderer.RasterKey key, byte[] pixels, Color color, Color ground, bool solid, TextGlow.Map? glow)
     {
         int length = checked(key.Width * key.Height * 4);
         byte[] r = Table(color.R), g = Table(color.G), b = Table(color.B);
@@ -327,6 +334,9 @@ internal static partial class BrowserRaster
         {
             // Bgr32 from Direct2D: B, G, R.
             int cr = (Expand5(r[pixels[i + 2]]) * color.A + 127) / 255, cg = (Expand6(g[pixels[i + 1]]) * color.A + 127) / 255, cb = (Expand5(b[pixels[i]]) * color.A + 127) / 255;
+            // Equal channel coverage needs no background correction.
+            var back = glow != null && (cr != cg || cg != cb)
+                ? glow.At(i / 4 % key.Width + .5, i / 4 / key.Width + .5, ground) : ground;
             int or = (back.R * (255 - cr) + color.R * cr + 127) / 255, og = (back.G * (255 - cg) + color.G * cg + 127) / 255, ob = (back.B * (255 - cb) + color.B * cb + 127) / 255;
             if (solid) { pixels[i + 2] = (byte)or; pixels[i + 1] = (byte)og; pixels[i] = (byte)ob; pixels[i + 3] = 255; continue; }
             int a = Math.Max(cr, Math.Max(cg, cb));

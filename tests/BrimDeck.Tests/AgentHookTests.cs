@@ -138,6 +138,8 @@ internal static partial class AgentHookTests
             && AgentHarnesses.State(mimo, mimoPlugin, brim) == HookState.Installed
             && mimo.SettingsFile(new AgentPaths(@"C:\Users\me", "", "", name => name == "MIMOCODE_HOME" ? @"D:\mimo" : null)) == @"D:\mimo\config\plugins\brimdeck.js");
 
+        DeepSeekHarness(check, paths, brim);
+
         check("Cursor: ignores Claude Code hooks when cursor_version is present so sessions report once",
             Claude("""{"hook_event_name":"Stop","session_id":"s1","cursor_version":"3.27.22"}""") is { Report: null, Notice: null }
             && AgentHook.Plan(AgentHookFormats.Cursor, "cursor", "Cursor", Input("""{"hook_event_name":"stop","conversation_id":"c1","status":"completed","cursor_version":"3.27.22"}"""), true).Report?.State == "done");
@@ -147,12 +149,78 @@ internal static partial class AgentHookTests
             && AgentHook.Plan(AgentHookFormats.Codex, "codex", "Codex", Input("""{"hook_event_name":"SessionStart","session_id":"m","cwd":"C:\\w\\memories","transcript_path":"C:\\r.jsonl"}"""), true).Report?.State == "started"
             && AgentHook.Plan(AgentHookFormats.Codex, "codex", "Codex", Input("""{"hook_event_name":"SessionEnd","session_id":"t","cwd":"C:\\w\\app"}"""), true).Report?.State == "ended"
             && AgentHook.Plan(AgentHookFormats.Codex, "codex", "Codex", Input("""{"hook_event_name":"PermissionRequest","session_id":"t","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch"}}"""), true).Ask?.Title == "请求修改文件");
+        CodexShellCompletion(check);
 
         var form = AgentHook.Plan(AgentHookFormats.OpenCode, "opencode", "OpenCode", Input("""{"hook_event_name":"Notification","session_id":"ses_1","notification_type":"ask_user_question","title":"Style","message":"Which style?"}"""), true);
         check("OpenCode: ask_user_question notification reports question without waiting and Claude ignores it",
             form is { Ask: null, Report: { State: "question", Call: null }, Notice: { Title: "Style", Body: "Which style?", Level: "persistent", ReplaceId: "agent:opencode:ses_1" } }
             && Claude("""{"hook_event_name":"Notification","session_id":"s","notification_type":"ask_user_question","message":"Q"}""") is { Report: null, Notice: null }
             && AgentHook.Plan(AgentHookFormats.OpenCode, "opencode", "OpenCode", Input("""{"hook_event_name":"PostToolUse","session_id":"ses_1","tool_name":"session"}"""), true).Report is { State: "working", Call.Length: 16 });
+    }
+
+    // DeepSeek Harness: the plugin, the row of its home patch layer that loads it, and both written and taken out together.
+    private static void DeepSeekHarness(Action<string, bool> check, AgentPaths paths, string brim)
+    {
+        var dsh = AgentHarnesses.Find("dsh")!;
+        string plugin = AgentHarnesses.Installed(dsh, null, brim)!;
+        const string pluginPath = @"C:\Users\me\.dsh\brimdeck.mjs";
+        const string user = "# mine\n- id: ui-chat\n  config:\n    transcriptView: standard\n";
+        string? registered = DshPlugin.Registered(user, pluginPath);
+        check("DeepSeek Harness: plugin speaks Claude Code's hooks under its own name, beside cordis.patch.yml of DSH_HOME",
+            dsh.SettingsFile(paths) == pluginPath && dsh.Registration!.File(paths) == @"C:\Users\me\.dsh\cordis.patch.yml"
+            && dsh.SettingsFile(new AgentPaths(@"C:\Users\me", "", "", name => name == "DSH_HOME" ? @"D:\dsh" : null)) == @"D:\dsh\brimdeck.mjs"
+            && plugin.Contains("[\"hook\", \"claude\", \"--name\", \"DeepSeek Harness\", \"--id\", \"dsh\"]", StringComparison.Ordinal)
+            && plugin.Contains("const BRIM = " + JsonSerializer.Serialize(brim), StringComparison.Ordinal)
+            && AgentHarnesses.State(dsh, plugin, brim) == HookState.Installed && AgentHarnesses.State(dsh, plugin, @"D:\B\brim.exe") == HookState.Outdated
+            && AgentHook.ApprovalHolds(AgentHookFormats.Claude, "dsh") && dsh.HoldsApprovals && dsh.HoldsQuestions);
+        check("DeepSeek Harness: its row is added after the user's rows, replaces an empty list, and comes out whole",
+            registered is not null && registered == user + "\n" + DshPlugin.PatchMarker + "\n- insert:\n    - id: brimdeck\n      name: 'C:\\Users\\me\\.dsh\\brimdeck.mjs'\n"
+            && DshPlugin.RegistrationState(registered, pluginPath) == HookState.Installed && DshPlugin.RegistrationState(registered, @"D:\x.mjs") == HookState.Outdated
+            && DshPlugin.RegistrationState(user, pluginPath) == HookState.Missing && DshPlugin.RegistrationState(null, pluginPath) == HookState.Missing
+            && DshPlugin.Registered(registered, pluginPath) == registered && DshPlugin.Unregistered(registered) == user && DshPlugin.Unregistered(user) == user
+            && DshPlugin.Registered("[]\n", pluginPath) is { } fromEmpty && !fromEmpty.Contains("[]", StringComparison.Ordinal)
+            && DshPlugin.Unregistered(DshPlugin.Registered(null, pluginPath)!) == "" && DshPlugin.Unregistered(DshPlugin.Registered("# note\n[]\n", pluginPath)!) == "# note\n[]\n"
+            && DshPlugin.Registered("[{id: x}]\n", pluginPath) is null && DshPlugin.Registered(@"C:\it's", @"C:\it's") is null
+            && DshPlugin.Registered(null, @"C:\it's\brimdeck.mjs")!.Contains(@"name: 'C:\it''s\brimdeck.mjs'", StringComparison.Ordinal));
+
+        string home = Path.Combine(Path.GetTempPath(), "brimdeck-dsh-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var here = new AgentPaths(home, home, home, _ => null);
+            string patch = Path.Combine(home, ".dsh", "cordis.patch.yml");
+            Directory.CreateDirectory(Path.GetDirectoryName(patch)!);
+            File.WriteAllText(patch, user);
+            bool installed = AgentHookFiles.Install(dsh, here, brim) is null && File.Exists(dsh.SettingsFile(here)) && AgentHookFiles.State(dsh, here, brim) == HookState.Installed;
+            File.WriteAllText(patch, user);
+            bool unnamed = AgentHookFiles.State(dsh, here, brim) == HookState.Outdated;
+            bool removed = AgentHookFiles.Install(dsh, here, brim) is null && AgentHookFiles.Uninstall(dsh, here) is null
+                && File.ReadAllText(patch) == user && !File.Exists(dsh.SettingsFile(here)) && AgentHookFiles.State(dsh, here, brim) == HookState.Missing;
+            File.Delete(patch);
+            bool created = AgentHookFiles.Install(dsh, here, brim) is null && File.Exists(patch) && AgentHookFiles.Uninstall(dsh, here) is null && !File.Exists(patch);
+            check("DeepSeek Harness: installing writes both files, a plugin nothing loads needs updating, and removing restores the file",
+                installed && unnamed && removed && created);
+        }
+        finally
+        {
+            try { Directory.Delete(home, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void CodexShellCompletion(Action<string, bool> check)
+    {
+        const string pending = """{"hook_event_name":"PermissionRequest","session_id":"m","turn_id":"t","agent_id":"agent-a","tool_name":"Bash","tool_input":{"command":"git status","description":"Read repository status"}}""";
+        const string completed = """{"hook_event_name":"PostToolUse","session_id":"m","turn_id":"t","agent_id":"agent-a","tool_name":"Bash","tool_use_id":"c1","tool_input":{"command":"git status"}}""";
+        static NoticeMessage Report(string json) => AgentHook.Plan(AgentHookFormats.Codex, "codex", "Codex", Input(json), false).Report!;
+        var shell = new AgentSessions();
+        var now = DateTimeOffset.UtcNow;
+        shell.Apply(Report(pending), now);
+        check("Codex: another command, turn or subagent does not clear a shell approval",
+            !shell.Apply(Report(completed.Replace("git status", "git log", StringComparison.Ordinal)), now)
+            && !shell.Apply(Report(completed.Replace("\"turn_id\":\"t\"", "\"turn_id\":\"previous\"", StringComparison.Ordinal)), now)
+            && !shell.Apply(Report(completed.Replace("agent-a", "agent-b", StringComparison.Ordinal)), now)
+            && shell.Find("codex", "m")?.State == AgentState.Approval);
+        check("Codex: Bash completion closes the approval when the approval alone carried a description",
+            shell.Apply(Report(completed), now) && shell.Find("codex", "m")?.State == AgentState.Working);
     }
 
     private static JsonElement Input(string json) { using var document = JsonDocument.Parse(json); return document.RootElement.Clone(); }
@@ -173,6 +241,58 @@ internal static partial class AgentHookTests
             && BrimCommandLine.Parse(["agent", "report", "--tool", "x", "--state", "working"]).Kind == NotifyCommandKind.Error
             && BrimCommandLine.Parse(["agent", "report", "--tool", "x", "--session", "s", "--state", "busy"]).Kind == NotifyCommandKind.Error
             && BrimCommandLine.Parse(["agent", "start"]).Kind == NotifyCommandKind.Error);
+        check("Agent icon: report and hook take --icon, and none takes the session's away",
+            BrimCommandLine.Parse(["agent", "report", "--tool", "DSH", "--session", "s", "--state", "working", "--icon", @"D:\icons\dsh.png"]).Message is { Icon: @"D:\icons\dsh.png", HideIcon: null }
+            && BrimCommandLine.Parse(["agent", "report", "--tool", "DSH", "--session", "s", "--state", "working", "--icon", "None"]).Message is { Icon: null, HideIcon: true }
+            && BrimCommandLine.Parse(["agent", "report", "--tool", "DSH", "--session", "s", "--state", "working", "--icon", " "]).Kind == NotifyCommandKind.Error
+            && BrimCommandLine.Parse(["hook", "claude", "--name", "DSH", "--icon", @"D:\icons\dsh.png"]).Hook is { Name: "DSH", Id: "dsh", Icon: @"D:\icons\dsh.png" }
+            && BrimCommandLine.Parse(["hook", "claude"]).Hook is { Icon: null });
+        AgentIconsSent(check);
+    }
+
+    // What brim sends of an icon: a picture file as its full path, with every report of a hook and none of its notices; a file
+    // BrimDeck would not take not at all, said why, while the report itself still goes.
+    private static void AgentIconsSent(Action<string, bool> check)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "brim-agent-icon-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string png = Path.Combine(folder, "dsh.png"), text = Path.Combine(folder, "dsh.txt");
+            File.WriteAllBytes(png, [0x89, (byte)'P', (byte)'N', (byte)'G', 0, 0]);
+            File.WriteAllText(text, "no picture");
+            (int Code, List<NoticeMessage> Sent, string Error) Run(string[] args, string? input = null)
+            {
+                var sent = new List<NoticeMessage>();
+                var sender = new NotifySender("test", message => { lock (sent) sent.Add(message); return Task.FromResult<NoticeMessage?>(NoticeProtocol.Reply(NoticeResults.Accepted)); }, _ => (null, 1, false), "", "")
+                {
+                    SendWaiting = message => { lock (sent) sent.Add(message); return Task.FromResult<(NoticeMessage?, NoticeMessage?)>((NoticeProtocol.Reply(NoticeResults.Accepted), null)); },
+                    Input = () => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(input ?? "{}"))
+                };
+                var before = Console.Error;
+                var error = new StringWriter();
+                Console.SetError(error);
+                try { int code = NotifyCli.RunAsync(BrimCommandLine.Parse(args), sender).GetAwaiter().GetResult(); lock (sent) return (code, [.. sent], error.ToString()); }
+                finally { Console.SetError(before); }
+            }
+            string[] Report(string icon) => ["agent", "report", "--tool", "DSH", "--session", "s", "--state", "working", "--icon", icon];
+            var good = Run(Report(png));
+            var missing = Run(Report(Path.Combine(folder, "gone.png")));
+            var other = Run(Report(text));
+            check("Agent icon: a report sends a picture file's full path, and leaves out a missing or other file with a warning",
+                good is { Code: 0, Error: "" } && good.Sent is [{ Type: NoticeTypes.Agent }] && good.Sent[0].Icon == png
+                && missing.Code == 0 && missing.Sent is [{ Icon: null, State: "working" }] && missing.Error.Contains("does not exist", StringComparison.Ordinal)
+                && other.Code == 0 && other.Sent is [{ Icon: null }] && other.Error.Contains("PNG", StringComparison.Ordinal));
+            string ask = """{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"D:\\app","tool_name":"Bash","tool_input":{"command":"npm test"}}""";
+            var hooked = Run(["hook", "claude", "--name", "DSH", "--icon", png], ask);
+            var cleared = Run(["hook", "claude", "--name", "DSH", "--icon", "none"], ask);
+            check("Agent icon: a hook puts its icon on every state report and on none of its notices",
+                hooked.Sent.Count >= 2 && hooked.Sent.Where(m => m.Type == NoticeTypes.Agent).All(m => m.Icon == png)
+                && hooked.Sent.Where(m => m.Type != NoticeTypes.Agent).All(m => m.Icon is null) && hooked.Error.Length == 0
+                && cleared.Sent.Where(m => m.Type == NoticeTypes.Agent).All(m => m is { Icon: null, HideIcon: true })
+                && cleared.Sent.Where(m => m.Type != NoticeTypes.Agent).All(m => m.HideIcon is null));
+        }
+        finally { try { Directory.Delete(folder, recursive: true); } catch (IOException) { } }
     }
 
     private static void Plans(Action<string, bool> check)
@@ -187,6 +307,27 @@ internal static partial class AgentHookTests
             && Claude("""{"hook_event_name":"Notification","session_id":"s","notification_type":"permission_prompt"}""").Report is null
             && Claude("""{"hook_event_name":"SessionEnd","session_id":"s1"}""").Report?.State == "ended"
             && Claude("""{"hook_event_name":"Stop"}""").Report is null && Claude("[]").Report is null);
+
+        // CodeAgent: a subagent's tool calls name the subagent as their session; its approval names the parent. Claude Code and
+        // Qoder name the parent throughout, with agent_id beside it.
+        var codeAgent = (string json) => AgentHook.Plan(AgentHookFormats.Claude, "codeagent", "CodeAgent", Input(json), chinese: true);
+        check("Hook plan: a subagent's own calls (session_id == agent_id) are no session; the parent's approval and calls still are",
+            codeAgent("""{"hook_event_name":"PostToolUse","session_id":"abae9b0119cdd827f","agent_id":"abae9b0119cdd827f","agent_type":"general-purpose","tool_name":"Bash","tool_input":{"command":"echo ok"}}""") is { Report: null, Notice: null, Ask: null }
+            && codeAgent("""{"hook_event_name":"PermissionRequest","session_id":"b64f4af9","agent_id":"abae9b0119cdd827f","tool_name":"Bash","tool_input":{"command":"echo ok"}}""") is { Ask: not null, Report.Session: "b64f4af9" }
+            && Claude("""{"hook_event_name":"PostToolUse","session_id":"s1","agent_id":"a61c8c","tool_name":"Bash","tool_input":{"command":"echo ok"}}""").Report is { Session: "s1", State: "working" });
+
+        // Cursor: a subagent's calls name its own conversation, with the parent's as generation_id; the parent's name itself.
+        var cursorCall = (string json) => AgentHook.Plan(AgentHookFormats.Cursor, "cursor", "Cursor", Input(json), chinese: true);
+        check("Hook plan: a Cursor subagent's calls (generation_id is another conversation) are no session; the parent's still are",
+            cursorCall("""{"hook_event_name":"postToolUse","conversation_id":"e6b9","session_id":"e6b9","generation_id":"983e","tool_name":"Shell"}""") is { Report: null, Notice: null, Ask: null }
+            && cursorCall("""{"hook_event_name":"postToolUse","conversation_id":"983e","session_id":"983e","generation_id":"983e","tool_name":"Shell"}""").Report is { Session: "983e", State: "working" }
+            && cursorCall("""{"hook_event_name":"stop","conversation_id":"983e","session_id":"983e","generation_id":"e7bf","status":"completed"}""").Report is { Session: "983e" });
+
+        // Antigravity: a subagent is a conversation of its own whose rootConversationId names the parent; it shows as a session
+        // of its own, its task as its prompt (the user's decision, 2026-12-11).
+        check("Hook plan: an Antigravity subagent (rootConversationId is another conversation) is a session of its own with its task",
+            Antigravity("""{"hookEventName":"PreInvocation","conversationId":"3838","rootConversationId":"b0fb","lastUserInput":"Run echo D"}""").Report is { Session: "3838", State: "working", Title: "Run echo D" }
+            && Antigravity("""{"hookEventName":"Stop","conversationId":"3838","rootConversationId":"b0fb","terminationReason":"NO_TOOL_CALL","fullyIdle":true}""") is { Report.Session: "3838", Quiet: """{"decision":"stop"}""" });
 
         var approval = Claude("""
             {"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"C:\\x\\app","tool_name":"Bash","tool_input":{"command":"dotnet test","description":"Run the tests"},

@@ -311,7 +311,7 @@ public partial class MainWindow
             var text = centerText ? UI.Centered(item.Text, fontSize, Look.Secondary) : UI.Fixed(item.Text, fontSize, lineHeight, Look.Secondary);
             text.ClearValue(TextBlock.ForegroundProperty); text.ClearValue(TextBlock.FontWeightProperty);
             var button = new Button { Style = (Style)Application.Current.FindResource("SegmentButton"), Content = text, Height = lineHeight, FontSize = fontSize,
-                Padding = new Thickness(padX, 0, padX, 0), Tag = item.Active ? glide is null ? "Selected" : "Chosen" : null, ToolTip = item.Tip };
+                Padding = new Thickness(padX, 0, padX, 0), Tag = item.Active ? "Selected" : null, ToolTip = item.Tip };
             button.Click += (_, _) =>
             {
                 // The strip that replaces this one glides from here (see below).
@@ -333,13 +333,22 @@ public partial class MainWindow
         {
             if (chosen < 0 || chosen >= strip.Children.Count || strip.Children[chosen] is not FrameworkElement button || button.ActualWidth <= 0) return;
             double x = button.TranslatePoint(new Point(), host).X, width = button.ActualWidth;
-            fill.Height = button.ActualHeight; fill.Visibility = Visibility.Visible;
             // Only a strip that replaces one just chosen in glides; one shown afresh (model details opened again) starts in place.
             bool slide = SegmentFills.TryGetValue(glide, out var was) && Environment.TickCount64 - was.At < 1500 && Animates && strip.IsVisible && Math.Abs(was.X - x) > .5;
             SegmentFills[glide] = (x, width, 0);
-            shift.X = x; fill.Width = width;
             if (!slide) return;
-            shift.BeginAnimation(TranslateTransform.XProperty, Soft.Fade(was.X, x, Soft.Choose, Soft.Follow));
+            // Only the moving fill needs to be a sibling. At rest the button owns
+            // its background, so the label can composite against the theme color.
+            button.Tag = "Chosen";
+            shift.X = x; fill.Width = width; fill.Height = button.ActualHeight; fill.Visibility = Visibility.Visible;
+            var move = Soft.Fade(was.X, x, Soft.Choose, Soft.Follow);
+            move.Completed += (_, _) =>
+            {
+                fill.Visibility = Visibility.Hidden;
+                button.Tag = "Selected";
+                BrowserLabel.RefreshBackground(strip);
+            };
+            shift.BeginAnimation(TranslateTransform.XProperty, move);
             if (StretchGlide.From(was.Width, width) is { } stretchFrom)
             {
                 var widen = Soft.Fade(stretchFrom, 1, Soft.Choose, Soft.Follow); widen.FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop;
@@ -354,7 +363,6 @@ public partial class MainWindow
     private QuotaView Quotas(AppEntry entry, ProviderSnapshot snapshot)
     {
         const int capacity = 2;
-        var quotas = snapshot.Metrics.OrderBy(x => x.Window is > 0 ? x.Window.Value : int.MaxValue).ToList();
         // Antigravity labels its quotas "Gemini · 5 小时", "Claude · 每周" and so on. Each group starts its own page, Gemini first,
         // so the first page shows rows 1 and 2 (Gemini) and a click on the column shows rows 3 and 4 (Claude), the same rows and
         // click-to-page as any other app with more than two quotas. Google AI Pro's weekly Argon quota follows Gemini; labels
@@ -362,13 +370,12 @@ public partial class MainWindow
         // Claude groups by organization when an account reads several ("Pro · 5 小时额度", "Team · 每周额度"): each organization
         // starts its own page, in the order the service gave them, so Pro's 5-hour and weekly quotas come first, then its Fable
         // quota, then Team's.
-        string Group(UsageMetric metric) => UI.QuotaGroup(new Quota(metric.Label, 0, null));
-        var order = snapshot.Metrics.Select(Group).Distinct().ToList();
         var sets = snapshot.Id switch
         {
-            ProviderId.Antigravity => quotas.GroupBy(Group).OrderBy(x => x.Key switch { "Gemini" => 0, "Argon" => 1, { Length: > 0 } => 2, _ => 3 }).Select(x => x.ToList()).ToList(),
-            ProviderId.Claude => quotas.GroupBy(Group).OrderBy(x => order.IndexOf(x.Key)).Select(x => x.ToList()).ToList(),
-            _ => [quotas]
+            ProviderId.Antigravity or ProviderId.Claude => QuotaRing.OrderGroups(snapshot.Metrics, m => m.Label, entry.QuotaGroupOrder, snapshot.Id, m => m.Window)
+                .Select(group => group.OrderBy(x => x.Window is > 0 ? x.Window.Value : int.MaxValue).ToList())
+                .ToList(),
+            _ => [snapshot.Metrics.OrderBy(x => x.Window is > 0 ? x.Window.Value : int.MaxValue).ToList()]
         };
         var pages = sets.SelectMany(set => set.Chunk(capacity)).Select(x => x.ToList()).ToList();
         if (pages.Count == 0) pages.Add([]);

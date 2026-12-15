@@ -27,9 +27,9 @@ internal static class NoticeFilterTests
         var mailbox = new Notice { Origin = NoticeOrigin.Internal, AppKey = new BrimDeck.Core.Mail.MailAccount().AppKey, AppName = "QQ 邮箱" };
         var webMail = Windows("Chrome", "Gmail · Chrome"); webMail.Timing = new NoticeTiming { Kind = NoticeTimeKind.Mail };
         var reminder = Windows("Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows", "Outlook"); reminder.Timing = new NoticeTiming { Kind = NoticeTimeKind.Event };
-        check("Filter: classifies Agents (hooks + desktop app ids), Mail (mailbox + webmail, not calendar reminders), and Apps",
+        check("Filter: classifies Agents (hooks only; a tool's own Windows notification is an app's), Mail (mailbox + webmail, not calendar reminders), and Apps",
             NoticeFamilies.Of(done) == NoticeFamily.Agents && NoticeFamilies.Of(ask) == NoticeFamily.Agents && NoticeFamilies.Of(wsl) == NoticeFamily.Agents
-            && NoticeFamilies.Of(Windows("ByteDance.Trae", "TRAE")) == NoticeFamily.Agents && NoticeFamilies.Of(Windows("anysphere.cursor", "Cursor")) == NoticeFamily.Agents
+            && NoticeFamilies.Of(Windows("ByteDance.Trae", "TRAE")) == NoticeFamily.Apps && NoticeFamilies.Of(Windows("AlibabaCloud.Qoder", "Qoder IDE")) == NoticeFamily.Apps
             && NoticeFamilies.Of(Windows("Some.Other.App", "Claude Code")) == NoticeFamily.Apps
             && NoticeFamilies.Of(new Notice { Origin = NoticeOrigin.Cli, AppId = "ByteDance.Trae", AppName = "x" }) == NoticeFamily.Apps
             && NoticeFamilies.Of(mailbox) == NoticeFamily.Mail && NoticeFamilies.Of(webMail) == NoticeFamily.Mail

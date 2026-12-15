@@ -233,19 +233,31 @@ internal static class WeatherIcons
         1 or 2 => day ? WeatherIconKind.PartlyCloudyDay : WeatherIconKind.PartlyCloudyNight,
         3 or null => WeatherIconKind.Cloudy,
         5 => WeatherIconKind.Haze,
-        7 => WeatherIconKind.Dust,
+        6 or 7 or 9 or 34 => WeatherIconKind.Dust,
         18 => WeatherIconKind.Wind,
-        45 or 48 => WeatherIconKind.Fog,
+        10 or 45 or 47 or 48 => WeatherIconKind.Fog,
         51 or 53 or 55 or 56 or 57 or 61 or 66 or 80 => WeatherIconKind.RainLight,
         63 or 67 or 81 => WeatherIconKind.Rain,
         65 or 82 => WeatherIconKind.RainHeavy,
         68 or 69 => WeatherIconKind.Sleet,
         71 or 77 or 85 => WeatherIconKind.SnowLight,
         73 => WeatherIconKind.Snow,
-        75 or 86 => WeatherIconKind.SnowHeavy,
-        95 => WeatherIconKind.Thunderstorm,
+        38 or 75 or 86 => WeatherIconKind.SnowHeavy,
+        95 or 97 => WeatherIconKind.Thunderstorm,
         96 or 99 => WeatherIconKind.Hail,
         _ => WeatherIconKind.Cloudy
+    };
+
+    // 24x24 stroked hazard icons (Lucide-style geometry) for weather warning chips, rows, and reader headers.
+    internal static string WarningGlyph(WarningIconFamily family) => family switch
+    {
+        WarningIconFamily.Wind => "M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2 M9.6 4.6A2 2 0 1 1 11 8H2 M12.6 19.4A2 2 0 1 0 14 16H2",
+        WarningIconFamily.Rain => "M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2 M8 19v2 M12 17v4 M16 19v2",
+        WarningIconFamily.Thunder => "M13 2 3 14h9l-1 8 10-12h-9l1-8z",
+        WarningIconFamily.Cold => "M12 2v20 M2 12h20 M4.9 4.9l14.2 14.2 M19.1 4.9 4.9 19.1",
+        WarningIconFamily.Heat => "M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z",
+        WarningIconFamily.FogDust => "M3 8h14 M5 12h16 M3 16h12 M19 8h2 M17 16h4",
+        _ => "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01"
     };
 }
 

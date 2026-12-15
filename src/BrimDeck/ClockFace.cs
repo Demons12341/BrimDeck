@@ -381,9 +381,9 @@ internal sealed class ClockFace : FrameworkElement
                     : ChineseFace() is { } chinese ? new Run(part, chinese, ink / InkPerEm(chinese, "日"), Cells: false)
                     : new Run(part, Plain, ink / InkPerEm(Plain) * other, Cells: false);
                 // Place the measured ink on the closest whole-pixel baseline.
-                double baseline = CompactText.PlaceClockText(run.Face, run.Size * _scale, CompactText.Kind(part), middle * _scale, PixelsPerDip, part);
+                double baseline = CompactText.PlaceClockText(run.Face, run.Size * _scale, CompactText.Kind(part), middle * _scale, PixelsPerDip);
                 var kind = CompactText.Kind(part);
-                _dateExtent = Math.Max(_dateExtent, kind == InkKind.Digits ? DigitsInk(run).Height : CompactText.InkHeight(run.Face, run.Size, kind, part));
+                _dateExtent = Math.Max(_dateExtent, kind == InkKind.Digits ? DigitsInk(run).Height : CompactText.InkHeight(run.Face, run.Size, kind));
                 // As for the drawn digits: a narrow first digit (a 1 in its digit's cell) starts where a 0's ink would.
                 if (i == 0 && own && char.IsAsciiDigit(part[0])) x -= FontLead(part[0], run) - FontLead('0', run);
                 double from = x;
@@ -406,7 +406,7 @@ internal sealed class ClockFace : FrameworkElement
     {
         if (dc is not null && CompactText.Drawn is not null)
         {
-            if (ink <= 0 && face is { } font) ink = kind == InkKind.Digits ? DigitsInk(new Run(text, font, size)).Height : CompactText.InkHeight(font, size, kind, text);
+            if (ink <= 0 && face is { } font) ink = kind == InkKind.Digits ? DigitsInk(new Run(text, font, size)).Height : CompactText.InkHeight(font, size, kind);
             CompactText.Record(new CompactText.Piece(this, text, face, size * _scale, kind, middle * _scale, x * _scale, width * _scale, outline, ink * _scale));
         }
         return width;
@@ -537,7 +537,7 @@ internal sealed class ClockFace : FrameworkElement
         return ClockBaseline(run, InkKind.Digits, middle);
     }
     private double ClockBaseline(Run run, InkKind kind, double middle) =>
-        CompactText.PlaceClockText(run.Face, run.Size * _scale, kind, middle * _scale, PixelsPerDip, run.Text) / _scale;
+        CompactText.PlaceClockText(run.Face, run.Size * _scale, kind, middle * _scale, PixelsPerDip) / _scale;
     private Rect DigitsInk(Run run)
     {
         KeepClockCachesFresh();
@@ -618,7 +618,9 @@ internal sealed class ClockFace : FrameworkElement
     {
         double device = Device;
         double Snap(double value) => Math.Round(value * device, MidpointRounding.AwayFromZero) / device;
-        double gap = block, top = Snap(middle - 7 * block / 2), start = x;
+        // Seven rows of an odd number of device pixels lie half a pixel off the line either way; they take the upper, as the text does
+        // (CompactRaster.Higher).
+        double gap = block, top = CompactRaster.Higher((middle - 7 * block / 2) * device) / device, start = x;
         for (int i = 0; i < text.Length; i++)
         {
             var rows = DotFont[text[i]];

@@ -91,6 +91,8 @@ public static class NotifyCli
                     }
                     message = whole;
                 }
+                // An agent's icon that is no picture BrimDeck would take is left out, said why; the report still goes.
+                if (message.Type == NoticeTypes.Agent && message.Icon is { } icon) message.Icon = AgentIconFile(icon, warn: true);
                 if (message.Wait == true && message.Stop != true) return await WaitAsync(sender, message);
                 int code = Report(await SendAsync(sender, message), sender.Unreachable, message);
                 // A timer, stopwatch or event: its key, for stopping it later.
@@ -131,6 +133,7 @@ public static class NotifyCli
         catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { return Print(AgentHook.Quiet(hook.Format, "")); }
         bool chinese = System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
         var plan = AgentHook.Plan(hook.Format, hook.Id, hook.Name, input, chinese);
+        if (hook.Icon is { } icon) Stamp(plan, icon);
         var quick = sender.SendQuick ?? sender.Send;
         // BrimDeck is not running: nothing more is tried, so the tool waits for nothing.
         if (plan.Report is { } report && await quick(report) is null) return Print(plan.Quiet);
@@ -158,6 +161,46 @@ public static class NotifyCli
         Print(output);
         if (plan.Answered is { } answered) await quick(answered);
         return 0;
+    }
+
+    // The hook's --icon on every report of the session's state it may send. Its notices name none of their own: they show the
+    // session's, BrimDeck's copy of the picture. "none" takes the session's icon away. A file BrimDeck would not take is left
+    // out without a word: a hook's output belongs to the tool.
+    private static void Stamp(AgentHookPlan plan, string icon)
+    {
+        bool none = icon.Equals("none", StringComparison.OrdinalIgnoreCase);
+        string? file = none ? null : AgentIconFile(icon, warn: false);
+        foreach (var message in new[] { plan.Report, plan.Answered, plan.Watch?.Moved, plan.Watch?.Interrupted })
+        {
+            if (message?.Type != NoticeTypes.Agent) continue;
+            if (none) message.HideIcon = true;
+            else message.Icon = file;
+        }
+    }
+
+    // The largest icon file BrimDeck reads (NoticeIcons), and the kinds it decodes.
+    private const long MaxIconFile = 2_000_000;
+    private static readonly string[] IconKinds = [".png", ".ico", ".jpg", ".jpeg", ".bmp"];
+
+    // An agent's icon as a full path, or null when it is no file BrimDeck would take: missing, too large, of another kind, or on a
+    // network share. BrimDeck checks it again on its side. warn: says why on standard error.
+    internal static string? AgentIconFile(string icon, bool warn)
+    {
+        string? full = NotifyCommandLine.ResolveIcon(icon, OperatingSystem.IsWindows(), Path.GetFullPath, File.Exists);
+        string? problem;
+        try
+        {
+            var file = full is null ? null : new FileInfo(full);
+            problem = file is null || full!.StartsWith(@"\\", StringComparison.Ordinal) ? "is not on a local drive"
+                : !file.Exists ? "does not exist"
+                : !IconKinds.Contains(file.Extension.ToLowerInvariant()) ? "is not a PNG, ICO, JPEG or BMP file"
+                : file.Length is 0 or > MaxIconFile ? "is empty or larger than 2 MB"
+                : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException) { problem = "is not a valid path"; }
+        if (problem is null) return full;
+        if (warn) Console.Error.WriteLine(Name + ": the icon " + icon + " " + problem + "; the report is sent without it.");
+        return null;
     }
 
     // How often a waiting hook looks at the session's transcript, and how long after the call's result a stop of the turn may

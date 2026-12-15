@@ -103,7 +103,7 @@ public sealed class HeFengSource : IWeatherSource
             }, token)
             : Task.FromResult<WeatherPart?>(null);
         var warning = Want(WeatherDomain.Warning)
-            ? FetchParsedAsync(context, "v2|v7w|" + context.Site, TimeSpan.FromMinutes(10), $"{host}/weatheralert/v1/current/{context.Lat}/{context.Lon}?{lang}", ParseWarningV7, token)
+            ? FetchParsedAsync(context, "v3|v7w|" + context.Site, TimeSpan.FromMinutes(10), $"{host}/weatheralert/v1/current/{context.Lat}/{context.Lon}?{lang}", ParseWarningV7, token)
             : Task.FromResult<List<WarningItem>?>(null);
         var indices = Want(WeatherDomain.Indices)
             ? FetchParsedAsync(context, "v2|v7i|" + context.Site + "|" + context.Day, TimeSpan.FromHours(2), $"{host}/v7/indices/1d?location={loc}&type=0&{lang}", ParseIndicesV7, token)
@@ -379,7 +379,8 @@ public sealed class HeFengSource : IWeatherSource
             var wind = Json.Get(root, "wind");
             var direction = wind is { } w && Json.Get(w, "direction") is { } dir ? dir : (JsonElement?)null;
             var precipitation = Json.Get(root, "precipitation");
-            double offset = Geo.UtcOffsetHours(city);
+            string? condCode = Json.Text(condition, "code");
+            bool? apiDay = Json.Get(root, "isDaytime") is { ValueKind: JsonValueKind.True or JsonValueKind.False } dt ? dt.GetBoolean() : null;
             return new CurrentPart
             {
                 // v1 实况的观测时间是 validTime（官方响应示例里就是它，没有 observationTime/obsTime）。
@@ -401,9 +402,10 @@ public sealed class HeFengSource : IWeatherSource
                 WindScale = wind is { } scaleBox ? Json.Number(scaleBox, "scale") is { } sc ? (int)Math.Round(sc) : null : null,
                 PrecipRateMmH = precipitation is { } pr && Json.Get(pr, "intensity") is { } inten ? PrecipMmValue(inten) : null,
                 PrecipType = precipitation is { } pt ? Json.Text(pt, "type") : null,
-                Code = WeatherCodes.FromHeFeng(Json.Text(condition, "code")),
-                // v1 不给昼夜标记，按城市当地时刻判断，国外城市才不会用本机时区算错。
-                IsDay = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(offset)).Hour is >= 6 and < 18
+                Code = WeatherCodes.FromHeFeng(condCode),
+                Condition = Json.Text(condition, "text"),
+                // 优先取接口昼夜标记 / 昼夜专属图标码，其余由天文太阳高度角计算，全量合并时再以实际日出日落为准。
+                IsDay = apiDay ?? WeatherCodes.HeFengIsDay(condCode) ?? WeatherPhenomenon.SolarIsDay(city.Latitude, city.Longitude, DateTimeOffset.UtcNow)
             };
         }
         catch { return null; }
@@ -627,14 +629,20 @@ public sealed class HeFengSource : IWeatherSource
             {
                 string? time = Json.Text(item, "fxTime") ?? Json.Text(item, "time");
                 if (time is null) continue;
-                result.Add(new MinutePoint { Time = time, Precip = Json.Number(item, "precip"), SpanMinutes = 5 });
+                result.Add(new MinutePoint
+                {
+                    Time = time,
+                    Precip = Json.Number(item, "precip"),
+                    SpanMinutes = 5,
+                    PrecipType = Json.Text(item, "type")
+                });
             }
             return (result.Count > 0 ? result : null, summary);
         }
         catch { return (null, null); }
     }
 
-    private static List<WarningItem>? ParseWarningV7(string? body)
+    internal static List<WarningItem>? ParseWarningV7(string? body)
     {
         if (body is null) return null;
         try
@@ -651,7 +659,17 @@ public sealed class HeFengSource : IWeatherSource
             {
                 // messageType.code=cancel 是「撤销」而不是一条新预警：官方文档写明它的有效期只有 1 小时。
                 // 视图只按 expireTime 过滤，不过滤就会把已撤销的预警继续当成生效预警画一小时。
-                if (Json.Get(item, "messageType") is { } message && Json.Text(message, "code") is "cancel") continue;
+                var message = Json.Get(item, "messageType");
+                if (message is { } msg && Json.Text(msg, "code") is { } msgCode && msgCode.Equals("cancel", StringComparison.OrdinalIgnoreCase)) continue;
+                string[]? supersedes = null;
+                if (message is { } sup && Json.Get(sup, "supersedes") is { ValueKind: JsonValueKind.Array } supArray)
+                {
+                    var ids = new List<string>();
+                    foreach (var entry in supArray.EnumerateArray())
+                        if (entry.ValueKind == JsonValueKind.String && entry.GetString() is { } s && !string.IsNullOrWhiteSpace(s))
+                            ids.Add(s.Trim());
+                    if (ids.Count > 0) supersedes = [.. ids];
+                }
                 string type = Json.Text(item, "headline") ?? "";
                 if (Json.Get(item, "eventType") is { } evt) type = Json.Text(evt, "name") ?? type;
                 string level = Json.Text(item, "severity") ?? "";
@@ -667,8 +685,11 @@ public sealed class HeFengSource : IWeatherSource
                     Sender = Json.Text(item, "senderName") ?? "",
                     IssuedAt = Json.Text(item, "issuedTime") is { } issued
                         && DateTimeOffset.TryParse(issued, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : null,
+                    EffectiveAt = (Json.Text(item, "effectiveTime") ?? Json.Text(item, "onsetTime")) is { } eff
+                        && DateTimeOffset.TryParse(eff, CultureInfo.InvariantCulture, DateTimeStyles.None, out var effAt) ? effAt : null,
                     ExpireTime = Json.Text(item, "expireTime") is { } expiry
-                        && DateTimeOffset.TryParse(expiry, CultureInfo.InvariantCulture, DateTimeStyles.None, out var expires) ? expires : null
+                        && DateTimeOffset.TryParse(expiry, CultureInfo.InvariantCulture, DateTimeStyles.None, out var expires) ? expires : null,
+                    SupersedesIds = supersedes
                 });
             }
             // 空数组是一次有效回答（当前无预警），不能折叠成 null，否则聚合器分不清「没预警」和「没请求到」。

@@ -390,10 +390,12 @@ public partial class MainWindow
         return grid;
     }
 
-    // A line's width in whole DIPs as a Centered text block measures it, kept across rebuilds: the details are built again every
-    // minute and when a resize ends, mostly with the same figures.
+    // A line's width in whole DIPs as a Centered text block (tabular figures) measures it, kept across rebuilds: the details are
+    // built again every minute and when a resize ends, mostly with the same figures. Named apart from the shelf's TextWidth: with
+    // the same name it was the closer match for the shelf's three-argument calls, which then measured "123" 3 DIP too wide and
+    // gave whole category names a tip.
     private static readonly Dictionary<(string Text, string Font, double Size, int Weight), double> TextWidths = [];
-    private static double TextWidth(string text, double size, FontWeight weight)
+    private static double ModelTextWidth(string text, double size, FontWeight weight)
     {
         var key = (text, UI.PanelFont.Source, size, weight.ToOpenTypeWeight());
         if (TextWidths.TryGetValue(key, out var width)) return width;
@@ -409,7 +411,9 @@ public partial class MainWindow
         var (expanded, compact, tiny) = ModelTiers;
         _modelTiersBuilt = ((expanded, compact, tiny), PanelHeader.ToolbarFor(ContentCanvas.Height));
         double font = tiny ? 11.5 : 12.5, rowHeight = tiny ? 22 : 27, headerHeight = tiny ? 18 : 22, totalHeight = tiny ? 24 : 29;
-        double inset = tiny ? 14 : 20, gap = expanded ? 8 : 12;
+        // Give the hover background room on both sides without shifting the columns or narrowing the model name.
+        double rowPadding = _modelChart ? 0 : tiny ? 4 : 6;
+        double inset = (tiny ? 14 : 20) - rowPadding, gap = expanded ? 8 : 12;
         UsageContent.Margin = new Thickness(inset, 0, inset, tiny ? 8 : 10);
         bool incomplete = result.IncompleteProviders.Count > 0;
         TextBlock? Empty()
@@ -471,10 +475,10 @@ public partial class MainWindow
         for (int n = 0; n < totals.Length; n++)
         {
             // English headings are longer than the numbers under them; a column also fits its heading.
-            widths[n + 2] = Math.Max(widths[n + 2], TextWidth(headings[n], tiny ? 10 : 11, FontWeights.Normal));
+            widths[n + 2] = Math.Max(widths[n + 2], ModelTextWidth(headings[n], tiny ? 10 : 11, FontWeights.Normal));
             // Amounts such as $1,234.56 + give up model-name space, never numeric digits.
             foreach (var value in values.Select(row => row[n]).Append(totals[n]))
-                widths[n + 2] = Math.Max(widths[n + 2], TextWidth(value, font, FontWeights.SemiBold));
+                widths[n + 2] = Math.Max(widths[n + 2], ModelTextWidth(value, font, FontWeights.SemiBold));
         }
         var panel = new Grid { Name = "ModelTable" };
         panel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(headerHeight + 1) });
@@ -486,7 +490,8 @@ public partial class MainWindow
         (Grid Row, FrameworkElement[] Cells) Row(string app, string model, string[] numbers, bool header, bool total, ProviderId? provider = null)
         {
             double height = header ? headerHeight : total ? totalHeight : rowHeight;
-            var row = new Grid { Height = height, Name = header ? "ModelHeader" : total ? "ModelTotal" : "ModelDataRow" };
+            var row = new Grid { Height = height, Margin = new Thickness(rowPadding, 0, rowPadding, 0),
+                Name = header ? "ModelHeader" : total ? "ModelTotal" : "ModelDataRow" };
             foreach (var width in new[] { new GridLength(widths[0]), new GridLength(gap), new GridLength(1, GridUnitType.Star), new GridLength(gap), new GridLength(figuresWidth) })
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
             var figures = new Grid();

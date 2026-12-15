@@ -91,7 +91,13 @@ internal sealed class StepLine : Panel
     // A collapsed mark takes no room.
     private double MarkWidth() => _mark.Visibility == Visibility.Collapsed ? 0 : _mark.DesiredSize.Width + _gap;
 
-    private static readonly Dictionary<(string Text, string Font, double Size, int Weight, TextFormattingMode Mode, double Line, double Pixels, Color Color), (int First, int Last)> Spans = [];
+    private static readonly Dictionary<(string Text, string Font, double Size, int Weight, FontStyle Style, TextFormattingMode Mode, double Line, double Pixels, Color Color), (int First, int Last)> Spans = [];
+
+    internal static double Middle(TextBlock text, double pixels)
+    {
+        var (first, last) = Ink(text, pixels);
+        return text.Padding.Top + (first + last) / (2 * pixels);
+    }
 
     // The rows of device pixels where text's letters start and end (the row after the last) below the top of its first line
     // when drawn at pixels device pixels per DIP. The letters are drawn in their own color on a background as dark or light as
@@ -102,21 +108,30 @@ internal sealed class StepLine : Panel
         var mode = TextOptions.GetTextFormattingMode(text);
         double line = text.LineStackingStrategy == LineStackingStrategy.BlockLineHeight && double.IsFinite(text.LineHeight) ? text.LineHeight : double.NaN;
         var color = (text.Foreground as SolidColorBrush)?.Color ?? Colors.Black;
-        var key = (text.Text, text.FontFamily.Source, text.FontSize, text.FontWeight.ToOpenTypeWeight(), mode, line, pixels, color);
+        var key = (text.Text, text.FontFamily.Source, text.FontSize, text.FontWeight.ToOpenTypeWeight(), text.FontStyle, mode, line, pixels, color);
         if (Spans.TryGetValue(key, out var span)) return span;
         static double Light(byte r, byte g, byte b) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
         double ink = Light(color.R, color.G, color.B), back = ink < 0.5 ? 1 : 0;
-        var probe = new BrowserLabel { Text = text.Text, FontFamily = text.FontFamily, FontSize = text.FontSize, FontWeight = text.FontWeight, FontStyle = text.FontStyle,
+        var probe = new TextBlock { Text = text.Text, FontFamily = text.FontFamily, FontSize = text.FontSize, FontWeight = text.FontWeight, FontStyle = text.FontStyle,
             Foreground = new SolidColorBrush(Color.FromRgb(color.R, color.G, color.B)) };
         if (double.IsFinite(line)) { probe.LineHeight = line; probe.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; }
-        var host = new Border { Child = probe, Background = back > 0 ? Brushes.White : Brushes.Black, UseLayoutRounding = true };
-        TextOptions.SetTextFormattingMode(host, mode);
-        VisualTreeHelper.SetRootDpi(host, new DpiScale(pixels, pixels));
-        host.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        host.Arrange(new Rect(host.DesiredSize));
-        int width = Math.Max(1, (int)Math.Ceiling(host.ActualWidth * pixels)), height = Math.Max(1, (int)Math.Ceiling(host.ActualHeight * pixels));
+        probe.UseLayoutRounding = true;
+        TextOptions.SetTextFormattingMode(probe, mode);
+        VisualTreeHelper.SetRootDpi(probe, new DpiScale(pixels, pixels));
+        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        probe.Arrange(new Rect(probe.DesiredSize));
+        int width = Math.Max(1, (int)Math.Round(probe.ActualWidth * pixels)), height = Math.Max(1, (int)Math.Round(probe.ActualHeight * pixels));
         var bitmap = new RenderTargetBitmap(width, height, 96 * pixels, 96 * pixels, PixelFormats.Pbgra32);
-        bitmap.Render(host);
+        // A BrowserLabel replaces the WPF glyphs after layout. During measure that hasn't happened yet.
+        // Paint the probe through the same DirectWrite path explicitly, including the background.
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(back > 0 ? Brushes.White : Brushes.Black, null, new Rect(0, 0, width / pixels, height / pixels));
+            if (VisualTreeHelper.GetDrawing(probe) is { } drawing)
+                GlyphPaint.Copy(dc, drawing, new PixelGrid(pixels, pixels, 0, 0), new Point(), back > 0 ? Colors.White : Colors.Black, false);
+        }
+        bitmap.Render(visual);
         var bytes = new byte[width * height * 4];
         bitmap.CopyPixels(bytes, width * 4, 0);
         // A pixel is the letters' where it is at least halfway from the background to their color.
@@ -129,7 +144,7 @@ internal sealed class StepLine : Panel
                 if (Math.Abs(Light(bytes[i + 2], bytes[i + 1], bytes[i]) - back) >= reach) { if (first < 0) first = y; last = y; break; }
             }
         span = first < 0 ? (height / 2, height / 2) : (first, last + 1);
-        if (Spans.Count > 64) Spans.Clear();
+        if (Spans.Count >= 256) Spans.Clear();
         Spans[key] = span;
         return span;
     }

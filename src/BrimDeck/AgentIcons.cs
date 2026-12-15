@@ -15,7 +15,8 @@ namespace BrimDeck;
 // their installed applications (Cursor's resources\app\resources\win32\code.ico, the rounded dark square its program shows; the
 // dark icon of its site draws the cube smaller); Codex, the icon of openai.com (the mark on its white plate: the Codex app's own
 // is a white mark alone, which a light theme's plate would hide, so Codex shows the built-in icon even with its app installed); OpenCode and Command Code, the icons of their official sites; Kimi Code, the
-// logo in its official repository (MoonshotAI/kimi-code). MiMo Code publishes no square icon, only the wide "Xiaomi MiMo"
+// logo in its official repository (MoonshotAI/kimi-code); DeepSeek Harness, its desktop application's resources\icon.png (0.2.2-rc.5,
+// 2026-12-11, scaled to 128 pixels). MiMo Code publishes no square icon, only the wide "Xiaomi MiMo"
 // wordmark, which is not cut down into one: without its desktop application it shows its letter.
 internal static class AgentIcons
 {
@@ -45,10 +46,12 @@ internal static class AgentIcons
         ["zcode"] = () => [.. Aumids("zcode")],
         ["mimo"] = () => [.. Aumids("mimo")],
         ["commandcode"] = () => [.. Aumids("commandcode"), Brand("commandcode")],
+        // Its CLI is run by Node, which carries no icon of its own.
+        ["dsh"] = () => [.. Aumids("dsh"), Brand("dsh")],
     };
 
     // The tools whose icon is built in (Assets\Agents\<id>.png).
-    private static readonly HashSet<string> s_brands = new(StringComparer.Ordinal) { "claude", "codex", "cursor", "antigravity", "kimi", "opencode", "commandcode" };
+    private static readonly HashSet<string> s_brands = new(StringComparer.Ordinal) { "claude", "codex", "cursor", "antigravity", "kimi", "opencode", "commandcode", "dsh" };
 
     private static IEnumerable<string> Aumids(string harness) => AgentApps.Ids(harness).Select(id => "aumid:" + id);
 

@@ -11,7 +11,8 @@ namespace BrimDeck.Core;
 // with independent accounts and data folders under %APPDATA% (Trae / TRAE SOLO, and Trae CN / TRAE SOLO CN). Everything read
 // lives in the current user's AppData folder, independent of where the app is installed.
 //
-// Sign-in. Each app persists its auth payload in User\globalStorage\storage.json under "iCubeAuthInfo://icube.cloudide",
+// Sign-in. Each app persists its auth payload in User\globalStorage\storage.json under "iCubeAuthInfo://icube.cloudide" (or another
+// provider's "iCubeAuthInfo://<provider>" key),
 // encoded with byteCrypto.js ("tc\x05\x10\x00\x00" + 32-byte salt + AES-128-CBC(SHA-512(plain) || plain), base64; older
 // versions stored plain JSON). The payload holds { token, expiredAt, host, userId, account: { scope, ... } }. BrimDeck reads
 // the token only and never refreshes or modifies it. SaaS (team/enterprise, account.scope == "saas") accounts do not use the
@@ -37,7 +38,10 @@ public static class TraeUsage
     public static readonly Edition China = new(ProviderId.TraeCn, ["Trae CN", "TRAE SOLO CN"], "trae.cn", "https://api.trae.cn", "/trae/api/v2/pay/ide_user_ent_usage", true);
     public static Edition For(ProviderId id) => id == ProviderId.TraeCn ? China : International;
 
+    // The sign-in is "iCubeAuthInfo://<provider>". The provider is usually icube.cloudide, but builds that use another one exist (#538).
+    // "iCubeAuthInfo://usertag" and "iCubeAuthInfo://icube-dc:<device>" share the prefix and are not sign-ins.
     public const string AuthKey = "iCubeAuthInfo://icube.cloudide";
+    private const string AuthPrefix = "iCubeAuthInfo://", UserTagKey = "iCubeAuthInfo://usertag", DeviceKeyPrefix = "iCubeAuthInfo://icube-dc:";
     private const int PageSize = 4096, Reserved = 80;
     private static readonly byte[] SqliteHeader = "SQLite format 3\0"u8.ToArray();
 
@@ -53,6 +57,23 @@ public static class TraeUsage
 
     public static IReadOnlyList<string> DataFolders(string roaming, Edition edition) =>
         edition.Folders.Select(folder => Path.Combine(roaming, folder)).ToList();
+
+    internal static IReadOnlyList<string> DataFolders(DataLocations locations, IDesktopSources desktop, Edition edition)
+    {
+        var root = locations.EditorAppData ?? locations.Roaming;
+        var folders = new List<string>();
+        bool redirected = false;
+        foreach (var name in edition.Folders)
+        {
+            var folder = desktop.UserDataDirectory(name);
+            if (folder is null) continue;
+            folders.Add(folder);
+            redirected |= !string.Equals(folder, Path.Combine(root, name), StringComparison.OrdinalIgnoreCase);
+        }
+        // Keep the usual combined IDE + SOLO history unless an instance actually redirected
+        // its profile. Then exclude stale defaults from both sign-in selection and history.
+        return redirected ? folders.Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : DataFolders(root, edition);
+    }
 
     public static string StorageFile(string folder) => Path.Combine(folder, "User", "globalStorage", "storage.json");
 
@@ -132,23 +153,51 @@ public static class TraeUsage
     }
 
     // Reads the most recently updated valid sign-in across the edition's data folders (Trae and TRAE SOLO, or Trae CN and TRAE SOLO CN).
-    public static SignIn? ReadSignIn(string roaming, Edition edition)
+    public static SignIn? ReadSignIn(string roaming, Edition edition) => ReadSignIn(DataFolders(roaming, edition), edition, out _);
+
+    // Ordered by how much they tell: a file that was read outranks one that could not be opened, so a profile folder that is a
+    // broken link does not hide that the folder in use has no sign-in (#538).
+    internal enum SignInIssue { MissingFile, Unreadable, MissingAccount, Invalid }
+
+    internal static SignIn? ReadSignIn(IReadOnlyList<string> folders, Edition edition, out SignInIssue issue)
     {
-        var files = DataFolders(roaming, edition).Select(StorageFile).Where(File.Exists)
-            .OrderByDescending(path => { try { return File.GetLastWriteTimeUtc(path); } catch (IOException) { return DateTime.MinValue; } });
+        var worst = SignInIssue.MissingFile;
+        void Note(SignInIssue found) { if (found > worst) worst = found; }
+        var files = folders.Select(StorageFile)
+            .OrderByDescending(path => { try { return File.GetLastWriteTimeUtc(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return DateTime.MinValue; } });
         foreach (var file in files)
         {
             try
             {
-                using var doc = SharedFile.ReadJson(file);
-                if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object) continue;
-                var raw = doc.RootElement.Get(AuthKey).Text();
-                if (raw.Length == 0) continue;
-                if (ParseSignIn(DecryptAuth(raw), edition) is { } signIn) return signIn;
+                using var doc = SharedFile.Parse(file);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) { Note(SignInIssue.Invalid); continue; }
+                var values = AuthValues(doc.RootElement);
+                if (values.Count == 0) { Note(SignInIssue.MissingAccount); continue; }
+                foreach (var raw in values)
+                    if (ParseSignIn(DecryptAuth(raw), edition) is { } signIn) { issue = worst; return signIn; }
+                Note(SignInIssue.Invalid);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+            catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException) { }
+            catch (JsonException) { Note(SignInIssue.Invalid); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Note(SignInIssue.Unreadable); }
         }
+        issue = worst;
         return null;
+    }
+
+    // The stored sign-in values, icube.cloudide first, then any other provider's in file order.
+    internal static IReadOnlyList<string> AuthValues(JsonElement root)
+    {
+        var values = new List<string>();
+        if (root.Get(AuthKey).Text() is { Length: > 0 } preferred) values.Add(preferred);
+        foreach (var property in root.EnumerateObject())
+        {
+            var key = property.Name;
+            if (!key.StartsWith(AuthPrefix, StringComparison.Ordinal) || key.Length == AuthPrefix.Length || key == AuthKey
+                || key == UserTagKey || key.StartsWith(DeviceKeyPrefix, StringComparison.Ordinal)) continue;
+            if (property.Value.Text() is { Length: > 0 } value) values.Add(value);
+        }
+        return values;
     }
 
     public static SignIn? ParseSignIn(string? json, Edition edition)
@@ -409,10 +458,12 @@ public static class TraeUsage
         value.ValueKind == JsonValueKind.String && decimal.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out number) ? Math.Round(number, 4) : null;
 
     // Local ModularData databases for the edition (ai-agent preferred, ai-chat fallback per data folder).
-    public static IReadOnlyList<string> Databases(string roaming, Edition edition)
+    public static IReadOnlyList<string> Databases(string roaming, Edition edition) => Databases(DataFolders(roaming, edition));
+
+    private static IReadOnlyList<string> Databases(IReadOnlyList<string> folders)
     {
         var list = new List<string>();
-        foreach (var folder in DataFolders(roaming, edition))
+        foreach (var folder in folders)
         {
             foreach (var module in new[] { "ai-agent", "ai-chat" })
             {
@@ -865,9 +916,12 @@ public static class TraeUsage
     public static void ClearParsedCache() => ParsedCache.Clear();
 
     public static void ReadTokens(ProviderSnapshot snapshot, IDesktopSources desktop, string roaming, Edition edition, DateTimeOffset start, DateTimeOffset now)
+        => ReadTokens(snapshot, desktop, DataFolders(roaming, edition), edition, start, now);
+
+    internal static void ReadTokens(ProviderSnapshot snapshot, IDesktopSources desktop, IReadOnlyList<string> folders, Edition edition, DateTimeOffset start, DateTimeOffset now)
     {
         var name = ProviderCatalog.Name(edition.Id);
-        var databases = Databases(roaming, edition);
+        var databases = Databases(folders);
         snapshot.UsageAvailable = databases.Count > 0;
         if (!snapshot.UsageAvailable)
         {

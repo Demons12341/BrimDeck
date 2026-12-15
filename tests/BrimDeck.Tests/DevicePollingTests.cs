@@ -20,6 +20,12 @@ static class DevicePollingTests
         ["EncoDeckBatteries"] = (Reads.NoDevice, "asks the EncoDeck program over its pipe, which reads the device on its own terms"),
     };
 
+    // The sources whose timed reads reach mice, keyboards, game controllers or headsets: each also asks DeviceUse whether the
+    // device itself has been used since it was last asked (DeviceUse.Due), so typing on one keyboard does not keep an unused mouse
+    // awake (#470). CorsairReader is HidBatteries' helper on a thread of its own.
+    private static readonly string[] TellsDevicesApart = ["HidBatteries", "BluetoothBatteries", "GamingBatteries"];
+    private static readonly string[] TellsDevicesApartFiles = ["CorsairReader.cs"];
+
     // The places a DeviceAsk's bare interval may be used, by file: none of them times a read of a device.
     private static readonly Dictionary<string, int> BareIntervals = new()
     {
@@ -54,6 +60,11 @@ static class DevicePollingTests
             && !Regex.IsMatch(text, @"DevicePolling\.\w+\.(Due|Left|Timer)\(")).Select(source => source.Key).ToList();
         check("Device polling: each source whose timed reads reach a device times them by a DeviceAsk" + (untimed.Count > 0 ? " (" + string.Join(", ", untimed) + ")" : ""),
             untimed.Count == 0);
+
+        var apart = TellsDevicesApart.Where(name => !declared.TryGetValue(name, out var text) || !Regex.IsMatch(text, @"DeviceUse\.Due\(")).ToList();
+        apart.AddRange(TellsDevicesApartFiles.Where(name => !files.Any(pair => Path.GetFileName(pair.Key) == name && Regex.IsMatch(pair.Value, @"DeviceUse\.Due\("))));
+        check("Device polling: each source that reads keyboards and mice on a timer asks DeviceUse whether the device was used" + (apart.Count > 0 ? " (" + string.Join(", ", apart) + ")" : ""),
+            apart.Count == 0);
 
         var bare = new List<string>();
         foreach (var (file, text) in files)

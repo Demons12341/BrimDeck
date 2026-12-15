@@ -18,6 +18,24 @@ public static class ZCodeUsage
     // The name ZCode gives its key in the system's credential store.
     private const string KeyService = "ZCode Credential Encryption";
     public static string Database(string home) => Path.Combine(home, "cli", "db", "db.sqlite");
+
+    // The CLI reads the hook configuration first. storage.sessionDbPath moves just the DB,
+    // independently of that config file, the account and the desktop's Electron profile.
+    internal static string SessionDatabase(string home, string? configured)
+    {
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            try
+            {
+                using var doc = SharedFile.ReadJson(Path.Combine(home, "cli", "config.json"));
+                configured = doc?.RootElement.Get("storage").Get("sessionDbPath").Text();
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { }
+        }
+        if (configured?.StartsWith("~/", StringComparison.Ordinal) == true && Path.GetDirectoryName(home) is { } profile)
+            configured = Path.Combine(profile, configured[2..]);
+        return DataLocations.AbsolutePath(configured) ?? Database(home);
+    }
     public static string Credentials(string home) => Path.Combine(home, "v2", "credentials.json");
 
     // ZCode stores each credential encrypted (base64url, AES-256-GCM), in one of two forms; a file can hold both.
@@ -181,9 +199,9 @@ public static class ZCodeUsage
     public static void Read(ProviderSnapshot snapshot, IDesktopSources desktop, string home, DateTimeOffset start, DateTimeOffset now)
         => Read(snapshot, desktop, home, start, now, null);
 
-    internal static void Read(ProviderSnapshot snapshot, IDesktopSources desktop, string home, DateTimeOffset start, DateTimeOffset now, SqliteUsageCache? cache)
+    internal static void Read(ProviderSnapshot snapshot, IDesktopSources desktop, string home, DateTimeOffset start, DateTimeOffset now, SqliteUsageCache? cache, string? configured = null)
     {
-        var database = Database(home);
+        var database = SessionDatabase(home, configured);
         snapshot.UsageAvailable = File.Exists(database);
         if (!snapshot.UsageAvailable) { snapshot.UsageNote = Loc.T("未找到本机 ZCode 记录。", "No local ZCode records were found."); return; }
         var stamp = cache is not null ? SqliteUsageCache.ReadDbStamp(database) : null;

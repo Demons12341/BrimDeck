@@ -18,13 +18,14 @@ internal sealed class TaskbarFlashWatch : IDisposable
     private readonly HwndSource _window;
     private readonly uint _shellHook;
     private readonly ChatFlashFilter _filter;
-    private readonly Action<NoticeInput> _flashed;
+    // The notice, and the process of the window that flashed.
+    private readonly Action<NoticeInput, int> _flashed;
     private bool _disposed;
 
-    public TaskbarFlashWatch(Action<NoticeInput> flashed)
+    public TaskbarFlashWatch(Action<NoticeInput, int> flashed)
     {
         _flashed = flashed;
-        _filter = new ChatFlashFilter(ImageName, InApplication, () => DateTimeOffset.UtcNow);
+        _filter = new ChatFlashFilter(ImageName, InApplication, () => DateTimeOffset.UtcNow, process: ProcessOf);
         _shellHook = RegisterWindowMessage("SHELLHOOK");
         // A hidden pop-up window that is never shown (the tool window style keeps it off the taskbar): a message-only window
         // is not sent shell hook messages.
@@ -41,7 +42,7 @@ internal sealed class TaskbarFlashWatch : IDisposable
     private IntPtr Hook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (_disposed || (uint)message != _shellHook || wParam.ToInt64() != HShellFlash) return IntPtr.Zero;
-        try { if (_filter.OnFlash(lParam) is { } input) _flashed(input); }
+        try { if (_filter.OnFlash(lParam) is { } input) _flashed(input, ProcessOf(lParam)); }
         // A process that ended meanwhile, or one that cannot be opened, is no notice.
         catch (Exception ex) when (ex is Win32Exception or ArgumentException or InvalidOperationException) { }
         return IntPtr.Zero;
@@ -52,6 +53,8 @@ internal sealed class TaskbarFlashWatch : IDisposable
         GetWindowThreadProcessId(window, out uint pid);
         return pid == 0 || pid == Environment.ProcessId ? null : System.IO.Path.GetFileName(AppIdentity.ImagePath((int)pid));
     }
+
+    private static int ProcessOf(nint window) { GetWindowThreadProcessId(window, out uint pid); return (int)pid; }
 
     // The foreground window is the flashing one or belongs to the same process.
     private static bool InApplication(nint window)

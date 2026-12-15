@@ -21,7 +21,7 @@ internal sealed partial class ClipboardSyncService
     public string LanStatus { get; private set; } = "";
     public SyncLevel LanLevel { get; private set; }
     // Put in the outgoing queue to tell the other computer that this one ends the pairing.
-    private static readonly ClipCopy LanGoodbye = new("", "", "", null, 0, 0, "");
+    private static readonly ClipCopy LanGoodbye = new("", "", null, 0, 0, "");
     private TaskCompletionSource? _lanGoodbyeSent;
 
     // Ends the pairing. The other computer, when it is connected, is told, and ends it on its side too; one that is away

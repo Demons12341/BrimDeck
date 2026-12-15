@@ -17,6 +17,9 @@
     <EmbeddedResource Include="Assets\Apps\*.png" LogicalName="BrimDeck.Apps.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\Mail\*.png" LogicalName="BrimDeck.Mail.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\Agents\*.png" LogicalName="BrimDeck.Agents.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\MusicPlayers\*.png" LogicalName="BrimDeck.MusicPlayers.%(Filename)%(Extension)" />
+    <!-- Trial (#559): the picker's emoji as PNG, made by scripts/emoji-png/export.mjs. -->
+    <EmbeddedResource Include="Assets\EmojiPng.bin" LogicalName="BrimDeck.EmojiPng.bin" />
     <Content Include="ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
@@ -42,12 +45,14 @@
     <!-- The app translates itself (Loc.T); the other satellite folders only hold the framework's own message strings. -->
     <SatelliteResourceLanguages>en;zh-Hans;zh-Hant</SatelliteResourceLanguages>
   </PropertyGroup>
-  <!-- Gen0MaxBudget: the youngest generation is collected after 4 MB of allocation instead of a budget taken from the processor's
-       cache (12 MB on a 24 MB cache). What the panel allocates while it sits (readings, players) otherwise refills that room within
-       a minute of a trim, and it all counts in the working set; a collection of this generation takes well under a millisecond. -->
+  <!-- ConserveMemory=9 + Gen0MaxBudget=1MB: keeps the managed heap compact and aggressively returns committed segments
+       to Windows so Task Manager working set stays low even during continuous collapsed animations. -->
   <ItemGroup>
-    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
-    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="4194304" />
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="1048576" />
+    <!-- A pool thread with nothing to do goes to sleep at once rather than spinning for more work first: the pool's work here is
+         small and scattered (timers, awaits), and each wake spun for nothing. -->
+    <RuntimeHostConfigurationOption Include="System.Threading.ThreadPool.UnfairSemaphoreSpinLimit" Value="0" />
   </ItemGroup>
 
   <!-- A test build for one report passes -p:PlannerTrace=true: PlannerTrace then writes planner-trace.log. Without it (every release)

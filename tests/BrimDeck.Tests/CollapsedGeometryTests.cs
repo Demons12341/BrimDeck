@@ -109,6 +109,14 @@ internal static class CollapsedGeometryTests
             && PageSwitchFit.Width(slots + 1, width, padding) > tighter
             && PageSwitchFit.Slots(0, 300, normal, padding) == 0 && PageSwitchFit.Slots(pages, 1, normal, padding) == 1);
 
+        // At 150% layout rounding draws a 1 DIP gap as 2 pixels: the window measured with the snapped gap is as wide as the row
+        // as drawn (8 buttons of 42 pixels and 7 gaps of 2), so the last button is not cut off.
+        double gapAt150 = PageSwitchFit.Snap(1, 1.5), buttonAt150 = PageSwitchFit.Snap(normal, 1.5);
+        check("Page switch gaps and buttons take whole device pixels",
+            Math.Abs(PageSwitchFit.Width(pages, buttonAt150, 0, gapAt150) * 1.5 - (8 * 42 + 7 * 2)) < 1e-9
+            && PageSwitchFit.Snap(1, 1.25) * 1.25 == 1 && PageSwitchFit.Snap(1, 1) == 1 && PageSwitchFit.Snap(27, 1.5, down: true) * 1.5 == 40
+            && PageSwitchFit.Width(pages, normal, padding) == PageSwitchFit.Width(pages, normal, padding, 1));
+
         // The window of slots keeps the chosen page in the middle (left of the middle for an even count), stands against an end
         // rather than leave a slot empty, and moves no further than needed to show a page the keyboard moves to.
         int[] sixOfEight = Enumerable.Range(0, 8).Select(chosen => PageSwitchFit.Start(8, 6, chosen)).ToArray();

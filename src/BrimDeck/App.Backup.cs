@@ -94,7 +94,7 @@ public partial class App
     // is replaced cannot be written, before anything changes.
     internal ImportOutcome Import(BackupPackage package, IReadOnlyDictionary<string, BackupDisplay?> map)
     {
-        var folder = ConfigBackup.BackupFolder(Store.DirectoryPath);
+        var folder = ConfigBackup.BackupFolder(DataHome.Folder(DataPart.Backups));
         Directory.CreateDirectory(folder);
         var backup = Path.Combine(folder, ConfigBackup.BackupName(DateTime.Now));
         WritePackage(backup, ExportContent(themes: true, sounds: true, prices: true, keys: false, beforeImport: true));

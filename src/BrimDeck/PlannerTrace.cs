@@ -84,7 +84,7 @@ internal static class PlannerTrace
 
     private static void Write(string line)
     {
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck");
+        var folder = Core.DataHome.Root;
         var file = Path.Combine(folder, "planner-trace.log");
         try
         {

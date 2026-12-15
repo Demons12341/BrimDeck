@@ -1,4 +1,6 @@
+using System.IO;
 using System.Reflection;
+using System.Reflection.PortableExecutable;
 using System.Runtime.CompilerServices;
 using System.Windows.Threading;
 using BrimDeck.Core;
@@ -7,15 +9,28 @@ namespace BrimDeck;
 
 // The smooth memory mode prepares the code that builds and draws the pages once the app has started and has nothing else to do
 // (MemoryPlan.WarmAtStart), as PowerWarm does for the power rows: code compiled when a page is first built otherwise runs on the UI
-// thread as the page opens, which shows as a stall the first time each page is opened. A build without precompiled code (a local
-// build) compiles everything on first use; a published build has most of it precompiled and this pass finds little to do. The
-// pages every panel builds are prepared at the first call; the planner, the weather page and the island's notices only while
-// they are switched on, so one switched on later is prepared then (the settings changed). One pass on a pool thread for each,
-// once per run; the compiled code stays for the run.
+// thread as the page opens, which shows as a stall the first time each page is opened. A published ReadyToRun build already ships
+// native code for these types, so reflecting over 60+ classes only bloats CLR metadata and loader heaps; skip the sweep when R2R.
 internal static class PageWarm
 {
+    private static readonly bool IsReadyToRun = DetectReadyToRun();
+
+    private static bool DetectReadyToRun()
+    {
+        try
+        {
+            var path = typeof(PageWarm).Assembly.Location;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+            using var stream = File.OpenRead(path);
+            using var reader = new PEReader(stream);
+            return reader.PEHeaders.CorHeader is { ManagedNativeHeaderDirectory.Size: > 0 };
+        }
+        catch { return false; }
+    }
+
     public static void Start(Dispatcher dispatcher, DeckSettings settings)
     {
+        if (IsReadyToRun) return;
         var due = Enumerable.Range(0, Groups.Length).Where(i => !Started[i] && Groups[i].Wanted(settings)).ToArray();
         if (due.Length == 0) return;
         foreach (int i in due) Started[i] = true;
@@ -48,7 +63,7 @@ internal static class PageWarm
         ], []),
         new(settings => DeckPages.Shown(settings, DeckPage.Weather),
             [typeof(WeatherView), typeof(WeatherIcons), typeof(WeatherIcon), typeof(WeatherInkText)], []),
-        new(settings => settings.NoticeIsland, [typeof(IslandNotice)], []),
+        new(settings => settings.NoticesOn, [typeof(IslandNotice)], []),
     ];
 
     // Which groups have been prepared, or are being prepared, in this run. Declared after Groups, which it is sized by. Used on the UI thread only.

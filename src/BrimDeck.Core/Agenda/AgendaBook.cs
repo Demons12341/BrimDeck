@@ -21,6 +21,8 @@ public sealed class AgendaBook
     private List<AgendaEvent> _events => _items.Events;
     private List<AgendaTodo> _todos => _items.Todos;
     private Dictionary<DateOnly, string> _notes => _items.Notes;
+    private Dictionary<DateOnly, IReadOnlyList<AgendaPicture>> _pictures => _items.NotePictures;
+    private Dictionary<string, byte[]> _pictureBytes => _items.PictureBytes;
     private System.Text.Json.Nodes.JsonObject? _extra;
 
     public AgendaBook() { }
@@ -37,12 +39,16 @@ public sealed class AgendaBook
     public event Action? Changed;
 
     // A copy of the data to save; the items themselves are shared, as they never change.
-    public AgendaData Snapshot() => new() { Events = [.. _events], Todos = [.. _todos], Notes = new(_notes), RemindedTo = RemindedTo, Extra = _extra };
+    public AgendaData Snapshot() => new()
+    {
+        Events = [.. _events], Todos = [.. _todos], Notes = new(_notes), NotePictures = new(_pictures), PictureBytes = new(_pictureBytes, StringComparer.Ordinal),
+        RemindedTo = RemindedTo, Extra = _extra
+    };
 
     // Replaces everything with what was read.
     public void Load(AgendaData data)
     {
-        _events.Clear(); _todos.Clear(); _notes.Clear();
+        _events.Clear(); _todos.Clear(); _notes.Clear(); _pictures.Clear(); _pictureBytes.Clear();
         Merge(data, mine: false);
     }
 
@@ -63,7 +69,11 @@ public sealed class AgendaBook
         var todos = _todos.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var item in data.Events) if (events.Add(item.Id) && !todos.Contains(item.Id)) _events.Add(item);
         foreach (var item in data.Todos) if (todos.Add(item.Id) && !events.Contains(item.Id)) _todos.Add(item);
-        foreach (var (day, text) in data.Notes) if (!string.IsNullOrWhiteSpace(text) && !(mine && _notes.ContainsKey(day))) _notes[day] = text;
+        // A note made here is kept whole, its words and pictures together.
+        HashSet<DateOnly> made = mine ? [.. _notes.Keys, .. _pictures.Keys] : [];
+        foreach (var (day, text) in data.Notes) if (!string.IsNullOrWhiteSpace(text) && !made.Contains(day)) _notes[day] = text;
+        foreach (var (day, pictures) in data.NotePictures) if (pictures.Count > 0 && !made.Contains(day)) _pictures[day] = pictures;
+        foreach (var (key, bytes) in data.PictureBytes) _pictureBytes.TryAdd(key, bytes);
     }
 
     // Takes in the data of another file (an export, a copy of agenda.json from another PC): the events and to-dos whose Id is not
@@ -75,17 +85,60 @@ public sealed class AgendaBook
         int events = 0, todos = 0, notes = 0;
         foreach (var item in other.Events) if (ids.Add(item.Id)) { _events.Add(item); events++; }
         foreach (var item in other.Todos) if (ids.Add(item.Id)) { _todos.Add(item); todos++; }
-        foreach (var (day, text) in other.Notes)
+        foreach (var day in other.Notes.Keys.Concat(other.NotePictures.Keys).Distinct().ToList())
         {
-            if (string.IsNullOrWhiteSpace(text)) continue;
-            if (!_notes.TryGetValue(day, out var mine)) _notes[day] = text;
-            else if (mine.Contains(text.Trim(), StringComparison.Ordinal)) continue;
-            else _notes[day] = mine.TrimEnd() + "\n" + text.Trim();
-            notes++;
+            bool added = false;
+            if (other.Notes.GetValueOrDefault(day) is { } text && !string.IsNullOrWhiteSpace(text))
+            {
+                if (!_notes.TryGetValue(day, out var mine)) { _notes[day] = text; added = true; }
+                else if (!mine.Contains(text.Trim(), StringComparison.Ordinal)) { _notes[day] = mine.TrimEnd() + "\n" + text.Trim(); added = true; }
+            }
+            // The pictures the day does not have yet, when the file carries them.
+            var have = NotePictures(day);
+            var fresh = (other.NotePictures.GetValueOrDefault(day) ?? []).Where(each => other.PictureBytes.ContainsKey(each.Key) && have.All(kept => kept.Key != each.Key)).ToList();
+            if (fresh.Count > 0)
+            {
+                foreach (var each in fresh) _pictureBytes[each.Key] = other.PictureBytes[each.Key];
+                _pictures[day] = [.. have, .. fresh];
+                added = true;
+            }
+            if (added) notes++;
         }
         var taken = new AgendaImport(events, todos, notes);
         if (taken.Any) Raise();
         return taken;
+    }
+
+    // Takes in what changed in the planner's folder (AgendaLedger.Merge), in one change: the items given replace those with their
+    // Id (an event may replace a to-do, or the other way) or are added at the end; the items of drop go; a day's note becomes the
+    // text given, or goes with null. Whether anything changed.
+    public bool MergeExternal(IReadOnlyList<AgendaEvent> events, IReadOnlyList<AgendaTodo> todos, IReadOnlyCollection<string> drop, IReadOnlyDictionary<DateOnly, AgendaNote?> notes)
+    {
+        bool changed = false;
+        foreach (var id in drop) changed |= _events.RemoveAll(item => item.Id == id) + _todos.RemoveAll(item => item.Id == id) > 0;
+        foreach (var item in events)
+        {
+            int at = _events.FindIndex(each => each.Id == item.Id);
+            if (at >= 0) _events[at] = item;
+            else { _todos.RemoveAll(each => each.Id == item.Id); _events.Add(item); }
+            changed = true;
+        }
+        foreach (var item in todos)
+        {
+            int at = _todos.FindIndex(each => each.Id == item.Id);
+            if (at >= 0) _todos[at] = item;
+            else { _events.RemoveAll(each => each.Id == item.Id); _todos.Add(item); }
+            changed = true;
+        }
+        foreach (var (day, note) in notes)
+        {
+            var wanted = note is { Blank: false } ? note : null;
+            if (AgendaNote.Same(DayNote(day), wanted)) continue;
+            PutNote(day, wanted);
+            changed = true;
+        }
+        if (changed) Raise();
+        return changed;
     }
 
     private void Raise() { Revision++; Changed?.Invoke(); }
@@ -94,7 +147,13 @@ public sealed class AgendaBook
 
     public AgendaEvent? FindEvent(string id) => _events.Find(item => item.Id == id);
     public AgendaTodo? FindTodo(string id) => _todos.Find(item => item.Id == id);
+    // The day's words.
     public string? Note(DateOnly day) => _notes.GetValueOrDefault(day);
+    // The day's note, words and pictures; null when it has neither.
+    public AgendaNote? DayNote(DateOnly day) => _items.Note(day);
+    public IReadOnlyList<AgendaPicture> NotePictures(DateOnly day) => _pictures.GetValueOrDefault(day) ?? [];
+    // The bytes of a picture added and not written yet; null for one that is in the folder (read from there).
+    public byte[]? PendingPicture(string key) => _pictureBytes.GetValueOrDefault(key);
 
     // ---- Events ----
 
@@ -102,9 +161,11 @@ public sealed class AgendaBook
     // before or as it starts, an all-day event whose last day is before its first. Times are cut to the minute; a timed event
     // without an end lasts an hour; an all-day event keeps only the dates. An event that does not repeat keeps no last day or
     // skipped days; a series keeps its last day only when it is not before its first day, and the skipped days from its first day.
-    // A reminder out of range for the kind of event is dropped (AgendaReminders.Normalize).
+    // A reminder out of range for the kind of event is dropped (AgendaReminders.Normalize). rule: a rule of another calendar
+    // application, kept only when repeat is None; changes: times changed alone, kept for a series, from its first day.
     public static AgendaEvent? Shape(string id, string title, DateTime start, DateTime? end, bool allDay, string? detail, AgendaSource? source, DateTime created,
-        AgendaRepeat repeat = AgendaRepeat.None, DateOnly? until = null, IReadOnlyList<DateOnly>? skipped = null, int? remind = null)
+        AgendaRepeat repeat = AgendaRepeat.None, DateOnly? until = null, IReadOnlyList<DateOnly>? skipped = null, int? remind = null,
+        AgendaRule? rule = null, IReadOnlyList<AgendaChange>? changes = null)
     {
         if (Clean(title) is not { } name) return null;
         DateTime from, to;
@@ -121,13 +182,17 @@ public sealed class AgendaBook
             if (to <= from) return null;
         }
         var first = DateOnly.FromDateTime(from);
-        if (!Enum.IsDefined(repeat) || repeat == AgendaRepeat.None) { repeat = AgendaRepeat.None; until = null; skipped = null; }
+        if (!Enum.IsDefined(repeat)) repeat = AgendaRepeat.None;
+        if (repeat != AgendaRepeat.None) rule = null;
+        if (repeat == AgendaRepeat.None && rule is null) { until = null; skipped = null; changes = null; }
         if (until < first) until = null;
         IReadOnlyList<DateOnly> skip = skipped is null ? [] : skipped.Any(day => day < first) ? skipped.Where(day => day >= first).ToList() : skipped;
+        IReadOnlyList<AgendaChange> changed = changes is null ? [] : changes.Any(change => change.Day < first || change.Day > until || skip.Contains(change.Day))
+            ? changes.Where(change => change.Day >= first && !(change.Day > until) && !skip.Contains(change.Day)).ToList() : changes;
         return new AgendaEvent
         {
             Id = id, Title = name, Start = from, End = to, AllDay = allDay, Detail = Clean(detail), Source = source, Created = AgendaTime.Second(created),
-            Repeat = repeat, Until = until, Skipped = skip, Remind = AgendaReminders.Normalize(remind, allDay)
+            Repeat = repeat, Until = until, Skipped = skip, Remind = AgendaReminders.Normalize(remind, allDay), Rule = rule, Changes = changed
         };
     }
 
@@ -140,7 +205,8 @@ public sealed class AgendaBook
     }
 
     // Changes an event's title, times, all-day, detail and, when given, how it repeats (null keeps it); its Id, source and creation
-    // stay, and a series keeps its last day and skipped days (see Shape). A series' times are its first time's: every time of it
+    // stay, and a series keeps its last day and skipped days (see Shape). A rule of another calendar application stays while the
+    // repeat given is None (the editor shows it so), as do the times changed alone while the series repeats as it did. A series' times are its first time's: every time of it
     // changes. Null when there is no such event or the new values are refused (see Shape); the event is unchanged then.
     // The reminder stays as it was (made to fit an event that became all-day or timed, AgendaReminders.Normalize); the overload
     // with remind sets it.
@@ -157,22 +223,26 @@ public sealed class AgendaBook
         if (index < 0) return null;
         var old = _events[index];
         if (keepRemind) remind = old.Remind;
-        if (Shape(id, title, start, end, allDay, detail, old.Source, old.Created, repeat ?? old.Repeat, old.Until, old.Skipped, remind) is not { } shaped) return null;
+        var kind = repeat ?? old.Repeat;
+        var changes = kind == old.Repeat ? old.Changes : null;
+        if (Shape(id, title, start, end, allDay, detail, old.Source, old.Created, kind, old.Until, old.Skipped, remind, old.Rule, changes) is not { } shaped) return null;
         var item = shaped with { Extra = _events[index].Extra };
         if (item == _events[index]) return item;
         _events[index] = item; Raise();
         return item;
     }
 
-    // Deletes the time of a series that starts on day: the day is skipped. A series left without any time is removed whole, as is
-    // an event that does not repeat. Returns the series as it is now; null when it was removed or has no time on day.
+    // Deletes the time of a series that starts on day: the day it was due on is skipped (for a time changed alone, the day of the
+    // rule, not the day it was moved to). A series left without any time is removed whole, as is an event that does not repeat.
+    // Returns the series as it is now; null when it was removed or has no time on day.
     public AgendaEvent? SkipOccurrence(string id, DateOnly day)
     {
         int index = _events.FindIndex(item => item.Id == id);
-        if (index < 0 || !_events[index].Occurs(day)) return null;
+        if (index < 0 || _events[index].DueDay(day) is not { } due) return null;
         var item = _events[index];
-        if (item.Repeat == AgendaRepeat.None) { RemoveEvent(id); return null; }
-        var changed = item with { Skipped = [.. item.Skipped, day] };
+        if (!item.Repeats) { RemoveEvent(id); return null; }
+        day = due;
+        var changed = item with { Skipped = [.. item.Skipped, day], Changes = item.Changes.Where(change => change.Day != day).ToList() };
         if (changed.Until is { } until && !changed.OccursBefore(until.AddDays(1))) { RemoveEvent(id); return null; }
         _events[index] = changed; Raise();
         return changed;
@@ -185,8 +255,12 @@ public sealed class AgendaBook
         int index = _events.FindIndex(item => item.Id == id);
         if (index < 0) return null;
         var item = _events[index];
-        if (item.Repeat == AgendaRepeat.None || !item.OccursBefore(day)) { RemoveEvent(id); return null; }
-        var changed = item with { Until = day.AddDays(-1), Skipped = item.Skipped.Where(skip => skip < day).ToList() };
+        if (item.Repeats && item.DueDay(day) is { } due) day = due;
+        if (!item.Repeats || !item.OccursBefore(day)) { RemoveEvent(id); return null; }
+        var changed = item with
+        {
+            Until = day.AddDays(-1), Skipped = item.Skipped.Where(skip => skip < day).ToList(), Changes = item.Changes.Where(change => change.Day < day).ToList()
+        };
         _events[index] = changed; Raise();
         return changed;
     }
@@ -221,9 +295,10 @@ public sealed class AgendaBook
         return item;
     }
 
-    // Ticks (now is kept as the time it was done) or unticks a to-do. Null when there is no such to-do.
-    public AgendaTodo? SetDone(string id, bool done, DateTime now)
-        => ChangeTodo(id, item => item.Done == done ? item : item with { Done = done, DoneAt = done ? AgendaTime.Second(now) : null });
+    // Ticks or unticks a to-do. Null when there is no such to-do. A tick is kept as now (DoneAt), moved to shown when it is given:
+    // the day whose list it was ticked on, so a "长期" one ticked on another day's list stays done on that day, not on today.
+    public AgendaTodo? SetDone(string id, bool done, DateTime now, DateOnly? shown = null)
+        => ChangeTodo(id, item => item.Done == done ? item : item with { Done = done, DoneAt = done ? AgendaTime.Second(shown is { } day ? day.ToDateTime(TimeOnly.FromDateTime(now)) : now) : null });
 
     // Null when there is no such to-do or the text is blank.
     public AgendaTodo? SetTodoText(string id, string text)
@@ -241,19 +316,88 @@ public sealed class AgendaBook
         return item;
     }
 
-    // AgendaLeftTodos.Move: the to-dos left on earlier days unfinished (AgendaQuery.Overdue) now belong to today. Returns how many moved.
-    public int MoveToToday(DateOnly today)
+    // AgendaLeftTodos.Move: the to-dos left on earlier days unfinished (AgendaQuery.Overdue) now belong to today; only those which
+    // takes when it is given (BrimDeck's own, not another program's). Returns how many moved.
+    public int MoveToToday(DateOnly today, Func<AgendaTodo, bool>? which = null)
     {
         int moved = 0;
         for (int i = 0; i < _todos.Count; i++)
-            if (AgendaQuery.Overdue(_todos[i], today)) { _todos[i] = _todos[i] with { Day = today }; moved++; }
+            if (AgendaQuery.Overdue(_todos[i], today) && (which is null || which(_todos[i]))) { _todos[i] = _todos[i] with { Day = today }; moved++; }
         if (moved > 0) Raise();
         return moved;
     }
 
     // ---- Notes ----
 
-    // Sets a day's note; blank text removes it. Whether anything changed.
+    // Sets a day's note to note (its words and pictures), or removes it (null).
+    private void PutNote(DateOnly day, AgendaNote? note)
+    {
+        if (note is null || string.IsNullOrWhiteSpace(note.Text)) _notes.Remove(day); else _notes[day] = note.Text;
+        if (note is null || note.Pictures.Count == 0) _pictures.Remove(day); else _pictures[day] = note.Pictures;
+    }
+
+    // Adds pictures (MIME type and bytes) to the end of the day's note; one the note has already is left out. Whether any was added.
+    public bool AddNotePictures(DateOnly day, IEnumerable<(string Type, byte[] Bytes)> pictures)
+    {
+        var have = NotePictures(day);
+        var added = new List<AgendaPicture>();
+        foreach (var (type, bytes) in pictures)
+        {
+            var picture = AgendaPicture.Of(type, bytes);
+            if (have.Concat(added).Any(each => each.Key == picture.Key)) continue;
+            _pictureBytes[picture.Key] = bytes;
+            added.Add(picture);
+        }
+        if (added.Count == 0) return false;
+        _pictures[day] = [.. have, .. added];
+        Raise();
+        return true;
+    }
+
+    public bool RemoveNotePicture(DateOnly day, string key)
+    {
+        var have = NotePictures(day);
+        if (have.All(each => each.Key != key)) return false;
+        var left = have.Where(each => each.Key != key).ToList();
+        if (left.Count == 0) _pictures.Remove(day); else _pictures[day] = left;
+        if (!_pictures.Values.Any(list => list.Any(each => each.Key == key))) _pictureBytes.Remove(key);
+        Raise();
+        return true;
+    }
+
+    // Sets a day's note as its editor has it: the words, and the pictures in order with their places and widths (AgendaPicture
+    // .Line, Width). bytes: those of pictures the note does not have now (added, or put back by undoing a deletion); one whose
+    // bytes are nowhere is left out. Whether anything changed.
+    public bool SetNoteContent(DateOnly day, string? text, IReadOnlyList<AgendaPicture> pictures, IReadOnlyDictionary<string, byte[]> bytes)
+    {
+        var have = NotePictures(day);
+        var kept = new List<AgendaPicture>();
+        // The same picture may be in the note more than once (pasted again), each in a place of its own.
+        foreach (var picture in pictures)
+        {
+            if (kept.All(each => each.Key != picture.Key) && have.All(each => each.Key != picture.Key) && !_pictureBytes.ContainsKey(picture.Key))
+            {
+                if (!bytes.TryGetValue(picture.Key, out var found)) continue;
+                _pictureBytes[picture.Key] = found;
+            }
+            kept.Add(picture);
+        }
+        var want = new AgendaNote(string.IsNullOrWhiteSpace(text) ? "" : text, kept);
+        if (AgendaNote.Same(DayNote(day) ?? new AgendaNote("", []), want)) return false;
+        PutNote(day, want.Blank ? null : want);
+        foreach (var gone in have.Where(each => kept.All(left => left.Key != each.Key)))
+            if (!_pictures.Values.Any(list => list.Any(each => each.Key == gone.Key))) _pictureBytes.Remove(gone.Key);
+        Raise();
+        return true;
+    }
+
+    // The pictures of keys are in the folder now: their bytes are let go and read from the files from here on. Changes nothing shown.
+    public void PicturesWritten(IEnumerable<string> keys)
+    {
+        foreach (var key in keys) _pictureBytes.Remove(key);
+    }
+
+    // Sets a day's words; blank text removes them (its pictures stay). Whether anything changed.
     public bool SetNote(DateOnly day, string? text)
     {
         if (string.IsNullOrWhiteSpace(text))

@@ -29,6 +29,10 @@ internal static class NoticeGlyphTests
             && !Together(Made(outlook, "Outlook", "Luohuidong"), Made(outlook, "Outlook", "Luohuidong"))
             && !Together(Made(mailAccount, "someone@qq.com", "Luohuidong"), Made(mailAccount, "someone@qq.com", "Luohuidong"))
             && !Together(Made(NoticeKeys.Windows("Claude"), "Claude", "BrimDeck"), Made(NoticeKeys.Windows("Claude"), "Claude", "BrimDeck")));
+        // The plain "有新消息" of a taskbar flash is titled with the application's name, not a chat's: each stands alone.
+        Notice Flash(int group) => new() { AppKey = wechat, AppName = "微信", Origin = NoticeOrigin.Windows, Title = "微信", Body = "有新消息", InstanceKey = $"flash:wechat:1:{group}" };
+        check("Conversations: taskbar flash notices are not grouped by their application-name title",
+            !Together(Flash(1), Flash(2)) && !Together(Flash(1), Made(wechat, "微信", "微信")));
 
         var custom = PanelThemes.Build("glyph-test", PanelThemes.Parse("""
             {"base":"light","colors":{"surface":"#F4F1EA","danger":"#FFB3B3","accent":"#C8E6FF","fill":"#0F000000"},

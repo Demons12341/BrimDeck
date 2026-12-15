@@ -110,7 +110,7 @@ public partial class SettingsWindow
         var button = GlyphButton(FunnelIcon, 12, 12, Loc.T($"{category.Name}的自动规则", $"{category.Name}: what goes in by itself"), () =>
         {
             _openCategory = _openCategory == category.Id ? null : category.Id;
-            ShowPage(_page);
+            RefreshCategories();
         });
         if (ShelfRules.Active(category.Rule, side) || ShelfRules.Problem(category.Rule, side) is not null) button.Foreground = UI.Brush(_palette.Accent);
         // No hover tip: the name stays for screen readers.
@@ -175,7 +175,7 @@ public partial class SettingsWindow
         var add = AddLink(Loc.T("添加条件", "Add a condition"), () =>
         {
             (category.Rule ??= new ShelfRule()).Conditions.Add(ShelfRules.NewCondition(side));
-            ShelfEdited(); ShowPage(_page);
+            ShelfEdited(); RefreshCategories();
         });
         add.Margin = new Thickness(0, conditions.Count == 0 ? 2 : 0, 0, 0);
         AutomationProperties.SetName(add, Loc.T($"给{category.Name}添加条件", $"Add a condition to {category.Name}"));
@@ -189,7 +189,7 @@ public partial class SettingsWindow
             {
                 if (side == ShelfSide.Clipboard) foreach (var clip in ShelfRules.Outside(ShelfData, category)) clip.Categories.Add(category.Id);
                 else foreach (var file in ShelfRules.OutsideFiles(ShelfData, category)) file.Categories.Add(category.Id);
-                ShelfEdited(); ShowPage(_page);
+                ShelfEdited(); RefreshCategories();
             });
             putIn.Style = (Style)FindResource("SettingsOutlineButton"); putIn.Padding = new Thickness(12, 4, 12, 4);
             DockPanel.SetDock(putIn, Dock.Right); foot.Children.Add(putIn);
@@ -209,7 +209,7 @@ public partial class SettingsWindow
         foreach (var width in new[] { new GridLength(116), new GridLength(112), new GridLength(1, GridUnitType.Star), new GridLength(32) })
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
         line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        void Rebuild() { ShelfEdited(); Dispatcher.BeginInvoke(() => ShowPage(_page)); }
+        void Rebuild() { ShelfEdited(); Dispatcher.BeginInvoke(() => { if (line.IsLoaded) RefreshCategories(); }); }
         void Saved() { ShelfEdited(); refresh(); }
 
         var fields = ShelfRules.Fields(side);
@@ -325,7 +325,7 @@ public partial class SettingsWindow
                 rule.Conditions.Remove(condition);
                 if (rule.Conditions.Count == 0) category.Rule = null;
             }
-            ShelfEdited(); ShowPage(_page);
+            ShelfEdited(); RefreshCategories();
         });
         remove.ToolTip = null;
         remove.Width = 28; remove.Height = 31; remove.HorizontalAlignment = HorizontalAlignment.Right; remove.VerticalAlignment = VerticalAlignment.Top;

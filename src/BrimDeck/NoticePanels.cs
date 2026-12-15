@@ -295,10 +295,32 @@ internal sealed class ViewportStack : Panel
 
 // What a row says: the title and when, and a line of preview. The time sits at the right of the title; when that would leave the
 // title under RowTitleMinimum it moves to the front of the preview line, so the title is read whole. Children in order: title,
-// time, preview.
+// time, preview. EndRoom is kept free at the right end of the title line for a button over the row (the row's bin, shown under the
+// pointer), which the time gives its place to.
 internal sealed class NoticeRowTexts : Panel
 {
     private FitLine? _title, _preview;
+    private double _endRoom;
+
+    // The raster includes transparent padding around the ink. Keep each bitmap
+    // inside its line so the title's padding cannot obscure the preview's backdrop.
+    protected override void OnVisualChildrenChanged(DependencyObject? added, DependencyObject? removed)
+    {
+        base.OnVisualChildrenChanged(added, removed);
+        if (added is BrowserLabel line) line.ClipToBounds = true;
+    }
+
+    public double EndRoom
+    {
+        get => _endRoom;
+        set
+        {
+            if (_endRoom == value) return;
+            _endRoom = value;
+            Children[1].Visibility = value > 0 && NoticeLines.TimeBesideTitle(ActualWidth) ? Visibility.Hidden : Visibility.Visible;
+            InvalidateArrange();
+        }
+    }
 
     protected override Size MeasureOverride(Size available)
     {
@@ -325,17 +347,20 @@ internal sealed class NoticeRowTexts : Panel
         double secondY = NoticeLines.RowTitleLine + NoticeLines.RowGap;
         bool beside = NoticeLines.TimeBesideTitle(final.Width);
         double remaining = Math.Max(0, final.Width - timeWidth - NoticeLines.Gap);
-        title.Measure(beside ? remaining : final.Width, NoticeLines.RowTitleLine);
+        // The title's width beside the time, or alone on its line; either leaves EndRoom free.
+        double titleWidth = Math.Max(0, beside ? final.Width - Math.Max(timeWidth, _endRoom) - NoticeLines.Gap
+            : _endRoom > 0 ? final.Width - _endRoom - NoticeLines.Gap : final.Width);
+        title.Measure(titleWidth, NoticeLines.RowTitleLine);
         preview.Measure(beside ? final.Width : remaining, NoticeLines.RowPreviewLine);
         if (beside)
         {
             time.Arrange(new Rect(Math.Max(0, final.Width - timeWidth), 0, timeWidth, NoticeLines.RowTitleLine));
-            title.Arrange(new Rect(0, 0, remaining, NoticeLines.RowTitleLine));
+            title.Arrange(new Rect(0, 0, titleWidth, NoticeLines.RowTitleLine));
             preview.Arrange(new Rect(0, secondY, final.Width, NoticeLines.RowPreviewLine));
         }
         else
         {
-            title.Arrange(new Rect(0, 0, final.Width, NoticeLines.RowTitleLine));
+            title.Arrange(new Rect(0, 0, titleWidth, NoticeLines.RowTitleLine));
             time.Arrange(new Rect(0, secondY, timeWidth, NoticeLines.RowPreviewLine));
             preview.Arrange(new Rect(timeWidth + NoticeLines.Gap, secondY, remaining, NoticeLines.RowPreviewLine));
         }
@@ -432,6 +457,39 @@ internal sealed class NoticeButtons : Panel
 // end, has no mask.
 internal static class NoticeFade
 {
+    // A mask on the whole viewer also puts the fully visible rows on a transparent
+    // layer. Limit the list's fade to the rows crossing its foot. The stack is the
+    // viewer's direct content and scrolls in DIPs, with only a bottom margin.
+    public static void Rows(ScrollViewer viewer, Panel list, double height)
+    {
+        void Fit()
+        {
+            double end = viewer.VerticalOffset + viewer.ViewportHeight;
+            double start = Math.Max(viewer.VerticalOffset, end - height);
+            bool more = viewer.ViewportHeight > 0 && viewer.VerticalOffset < viewer.ScrollableHeight - 1;
+            foreach (UIElement row in list.Children)
+            {
+                double y = VisualTreeHelper.GetOffset(row).Y;
+                bool fade = more && y < end && y + row.RenderSize.Height > start;
+                if (fade)
+                {
+                    var mask = row.OpacityMask as LinearGradientBrush ?? new LinearGradientBrush(Colors.Black, Colors.Transparent, 90)
+                        { MappingMode = BrushMappingMode.Absolute };
+                    mask.StartPoint = new Point(0, start - y);
+                    mask.EndPoint = new Point(0, end - y);
+                    if (row.OpacityMask == mask) continue;
+                    row.OpacityMask = mask;
+                }
+                else if (row.OpacityMask != null) row.OpacityMask = null;
+                else continue;
+                BrowserLabel.RefreshBackground(row);
+            }
+        }
+        viewer.ScrollChanged += (_, _) => Fit();
+        list.SizeChanged += (_, _) => Fit();
+        viewer.Loaded += (_, _) => Fit();
+    }
+
     public static void Foot(ScrollViewer viewer, double height)
     {
         // Only the alpha of the mask's colors counts: opaque down to the fade, transparent at the foot.

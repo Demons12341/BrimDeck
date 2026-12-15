@@ -20,9 +20,12 @@ internal sealed partial class IslandNotice
     private TextBlock? _ringTime;
 
     // The session a coding agent's notice waits for an answer from, and what it waits for; null for any other notice.
-    private (string Harness, AgentState State)? AgentAsk(Notice? notice)
-        => notice is { Awaited: true } && AgentKeys.Ask(notice.ReplaceKey) is var (harness, _)
-            ? (harness, notice.Questions.Count > 0 ? AgentState.Question : AgentState.Approval) : null;
+    private (string Harness, string Session, AgentState State)? AgentAsk(Notice? notice)
+        => notice is { Awaited: true } && AgentKeys.Ask(notice.ReplaceKey) is var (harness, session)
+            ? (harness, session, notice.Questions.Count > 0 ? AgentState.Question : AgentState.Approval) : null;
+
+    // The icon in an agent's mark: the notice's own, else its session's (NoticeCenter.AgentIcon).
+    private string? AgentMarkIcon(Notice notice, string harness, string session) => notice.IconRef ?? Center.AgentIcon(harness, session);
 
     private FrameworkElement? OwnMark(double size)
     {
@@ -33,9 +36,9 @@ internal sealed partial class IslandNotice
         // A device's notice (DeviceNotices): the device as the collapsed row draws it, its battery ring with its icon inside.
         if (notice.Origin == NoticeOrigin.Internal && DeviceIcon.Read(notice.IconRef) is { } device)
             return new DeviceNoticeMark(device, size, s, new DeviceInks(MonitorThemeColors.For(Settings, look), Settings.DeviceChoices, Settings.DeviceWarningPercent, Settings.DeviceLowPercent, look), look);
-        if (AgentAsk(notice) is not var (harness, state)) return null;
+        if (AgentAsk(notice) is not var (harness, session, state)) return null;
         double diameter = CompactStacks.Diameter(s), whole = diameter + 2 * CompactStacks.RingPad(s);
-        var icon = Center.Icons.Get(AgentIcons.Ref(harness), out _);
+        var icon = Center.Icons.Get(AgentMarkIcon(notice, harness, session), out _);
         var face = CompactStacks.Icon(icon, diameter, s, look, notice.AppName, PanelTheme.Readable(look.ColorOf("accent")));
         var ringed = CompactStacks.State(face, state, s, look, Soft.Enabled);
         // The ring reaches past the icon's room; it is placed around the room's middle and left unclipped.
@@ -46,15 +49,18 @@ internal sealed partial class IslandNotice
     }
 
     // Whether the icon that arrived is the one a coding agent's notice shows.
-    private bool OwnMarkIcon(string iconRef) => AgentAsk(Notice) is var (harness, _) && AgentIcons.Ref(harness) == iconRef;
+    private bool OwnMarkIcon(string iconRef) => Notice is { } notice && AgentAsk(notice) is var (harness, session, _) && AgentMarkIcon(notice, harness, session) == iconRef;
 
     // The words at the right of the content, left of the buttons: a ringing call's time (in the success color, counting) or
     // what an agent waits for (in the caution color). Returns the room they take with the gap before them; none when the words
     // would be left less than about four characters.
-    private double BuildTrailing(double scale, double left, double available, double gap)
+    private double BuildTrailing(double scale, double left, double available, double gap, bool measureOnly = false)
     {
-        _ringTime = null;
-        _ringClock?.Stop();
+        if (!measureOnly)
+        {
+            _ringTime = null;
+            _ringClock?.Stop();
+        }
         if (_item is not { Kind: AttentionKind.Notice } || Notice is not { } notice || _part is not null) return 0;
         var look = PanelLook.Of(_deck);
         string text, color, widest;
@@ -63,7 +69,7 @@ internal sealed partial class IslandNotice
             var time = DateTimeOffset.UtcNow - notice.CreatedAt;
             text = AgentStacks.Elapsed(time); widest = AgentStacks.ElapsedPattern(time); color = look.Hex("success");
         }
-        else if (AgentAsk(notice) is var (_, state))
+        else if (AgentAsk(notice) is var (_, _, state))
         {
             text = widest = state == AgentState.Question ? Loc.T("待回答", "Question") : Loc.T("待批准", "Approval"); color = look.Hex("caution");
         }
@@ -75,6 +81,7 @@ internal sealed partial class IslandNotice
         measure.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double width = Math.Ceiling(measure.DesiredSize.Width) + 1;
         if (available - width - gap < 64 * scale) return 0;
+        if (measureOnly) return width + gap;
         words.Width = width;
         words.Measure(new Size(width, double.PositiveInfinity));
         Canvas.SetLeft(words, left + available - width);

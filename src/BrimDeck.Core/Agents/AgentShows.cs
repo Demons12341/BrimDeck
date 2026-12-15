@@ -15,10 +15,9 @@ public sealed record NoticeShow(NoticeLevel Level, NoticeStyle Style, TimeSpan S
 }
 
 // How a sender's wait for a coding agent's approval or question ends (AgentShows.Wait). Tell: nobody waits, the notice only
-// tells (AgentAsks.Tell) and the tool asks in its own window. Island: the wait lasts as long as the notice is on the island
-// (For), and then ends as an expired one does, though not while a panel is open. Long: the tool shows its own prompt beside
-// the island, so the wait lasts up to NoticeProtocol.MaxTimeoutMs, until either is answered.
-public enum AgentWaitKind { Tell, Island, Long }
+// tells (AgentAsks.Tell) and the tool asks in its own window. Answer: the wait lasts until it is answered, here or (beside the
+// island) in the tool, up to NoticeProtocol.MaxTimeoutMs (For), which ends before the hook's own timeout.
+public enum AgentWaitKind { Tell, Answer }
 
 public readonly record struct AgentWait(AgentWaitKind Kind, TimeSpan For);
 
@@ -86,28 +85,25 @@ public static class AgentShows
     // How long a staying moment stays at most: the general time, or the moment's own.
     private static TimeSpan Stay(AgentMomentLook look, DeckSettings settings) => TimeSpan.FromSeconds(look.Own ? look.StaySeconds : settings.NoticeStaySeconds);
 
-    // How long a moment is on the island once it shows, by its look alone (Of says the same of a notice with that look): nothing
-    // when it does not show or its application is silenced, else the flashing time or the longest stay.
-    public static TimeSpan OnIsland(AgentMomentLook look, NoticeAppRule? rule, DeckSettings settings)
-    {
-        if (look.Show == AgentShow.None || rule?.Level == NoticeLevel.Silent) return TimeSpan.Zero;
-        var level = LevelOf(look.Show);
-        return new NoticeShow(level, Style(look, level, rule, settings, false), Stay(look, settings)).OnIsland;
-    }
+    // Whether a moment with this look shows on the island at all: not when its look shows nothing or its application is silenced.
+    public static bool Shows(AgentMomentLook look, NoticeAppRule? rule) => look.Show != AgentShow.None && rule?.Level != NoticeLevel.Silent;
 
     // How the hook of an approval or a question that waits for an answer is answered (rule: the user's rule for its
     // application); null for any other message, which waits as it asked.
     // - A tool that holds its own prompt back while the hook waits (NoticeMessage.Holds): unless the user chose to answer it on
-    //   the island (AgentAsks.OnlyTold), the island only tells. Chosen, the hook waits exactly as long as the notice is on the
-    //   island; a moment that does not show there (or whose application is silenced) is only told, since nobody could answer it.
-    // - A tool that shows its own prompt beside the island: the hook waits up to the longest time a sender may, so that the ask
-    //   can still be answered on the notices page until it is answered in the tool (AgentCenter closes it then).
+    //   the island (AgentAsks.OnlyTold), the island only tells. Chosen, the hook waits until it is answered here, however long
+    //   the notice is on the island: once it leaves, the ask stays on the notices page with its buttons and the collapsed bar
+    //   shows the session waiting. A moment that does not show (or whose application is silenced) is only told, since nobody
+    //   would hear of it.
+    // - A tool that shows its own prompt beside the island: the hook waits as long, so that the ask can still be answered on
+    //   the notices page until it is answered in the tool (AgentCenter closes it then).
+    // Either waits up to the longest time a sender may, which ends before the hook's own timeout (AgentHarnesses.WaitingTimeoutSeconds),
+    // so that the tool asks in its own window rather than failing the hook.
     public static AgentWait? Wait(DeckSettings settings, NoticeMessage ask, NoticeAppRule? rule)
     {
         if (ask.Wait != true || AgentKeys.Ask(ask.ReplaceId) is not var (harness, _) || Moment(ask) is not { } moment) return null;
-        if (AgentAsks.OnlyTold(settings, ask)) return new(AgentWaitKind.Tell, TimeSpan.Zero);
-        if (ask.Holds != true) return new(AgentWaitKind.Long, TimeSpan.FromMilliseconds(NoticeProtocol.MaxTimeoutMs));
-        var shown = OnIsland(settings.AgentStyleFor(harness).Of(moment), rule, settings);
-        return shown > TimeSpan.Zero ? new(AgentWaitKind.Island, shown) : new(AgentWaitKind.Tell, TimeSpan.Zero);
+        if (AgentAsks.OnlyTold(settings, ask) || ask.Holds == true && !Shows(settings.AgentStyleFor(harness).Of(moment), rule))
+            return new(AgentWaitKind.Tell, TimeSpan.Zero);
+        return new(AgentWaitKind.Answer, TimeSpan.FromMilliseconds(NoticeProtocol.MaxTimeoutMs));
     }
 }

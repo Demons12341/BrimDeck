@@ -80,6 +80,24 @@ public static partial class WeChatRows
     public static string? ChatOf(Notice? notice)
         => notice is { AppKey: AppKey, Title.Length: > 0 } && notice.InstanceKey.StartsWith(KeyPrefix, StringComparison.Ordinal) ? notice.Title : null;
     public const string KeyPrefix = "wechat:";
+    private const string AccountMark = "p";
+
+    // The key of a message read from the WeChat of process `account` ("wechat:p<pid>:…"). Several WeChats may run at once, one
+    // account in each; the process says which window a chat is opened and answered in. A key without it (account 0) was made
+    // before several were read.
+    public static string Key(int account, long ticks, int index, string chat)
+        => account > 0 ? $"{KeyPrefix}{AccountMark}{account}:{ticks}:{index}:{chat}" : $"{KeyPrefix}{ticks}:{index}:{chat}";
+
+    // The process of the WeChat a message notice was read from; 0 when its key does not say.
+    public static int AccountOf(Notice? notice)
+    {
+        if (ChatOf(notice) is null) return 0;
+        var rest = notice!.InstanceKey.AsSpan(KeyPrefix.Length);
+        if (!rest.StartsWith(AccountMark, StringComparison.Ordinal)) return 0;
+        rest = rest[AccountMark.Length..];
+        int end = rest.IndexOf(':');
+        return end > 0 && int.TryParse(rest[..end], out int pid) && pid > 0 ? pid : 0;
+    }
 }
 
 // What one reading of the list changed: the messages to tell the user about, and the notices (by instance key) whose chat has
@@ -93,7 +111,8 @@ public sealed record WeChatChange(IReadOnlyList<NoticeInput> Incoming, IReadOnly
 // WeChat's taskbar button (flashed), whichever of the two is seen first. A muted chat tells only of a message that mentions the
 // user, a row standing for many accounts tells nothing, and nothing is told while the user is in WeChat. Each message is a
 // notice of its own under the chat's name, so the notices page lists a chat's messages together. One thread at a time.
-public sealed class WeChatWatch(string appName)
+// account: the process of the WeChat whose list this watches, put into each notice's key (WeChatRows.Key).
+public sealed class WeChatWatch(string appName, int account = 0)
 {
     public static readonly TimeSpan Confirm = TimeSpan.FromSeconds(3);
     private const int MaxRemembered = 400;
@@ -127,7 +146,7 @@ public sealed class WeChatWatch(string appName)
                 _waiting = flashed ? null : changed ? (row.Name, now) : _waiting;
             }
             if (!(grew || open) || row.Muted && !row.MentionsMe) continue;
-            string key = $"{WeChatRows.KeyPrefix}{now.Ticks}:{incoming.Count}:{row.Name}";
+            string key = WeChatRows.Key(account, now.Ticks, incoming.Count, row.Name);
             if (grew)
             {
                 if (!_told.TryGetValue(row.Name, out var told)) _told[row.Name] = told = [];

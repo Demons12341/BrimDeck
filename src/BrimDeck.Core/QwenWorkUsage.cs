@@ -170,7 +170,8 @@ public static class QwenWorkUsage
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
 
-    public static string TextsFile(string roaming, Edition edition) => Path.Combine(DataFolder(roaming, edition), "data", "dynamic-text", "qwenwork.json");
+    public static string TextsFile(string roaming, Edition edition) => TextsFile(DataFolder(roaming, edition));
+    private static string TextsFile(string folder) => Path.Combine(folder, "data", "dynamic-text", "qwenwork.json");
 
     // The names the app shows for its model levels, in the display language: data.<zh|en>.model.<id>.label.
     public static Dictionary<string, string> LevelNames(string file) => LevelNames(file, null, ProviderId.QwenWorkCn);
@@ -206,15 +207,15 @@ public static class QwenWorkUsage
 
     // home is the edition's engine folder (DataLocations.QwenWorkCnHome or QwenWorkHome).
     public static void ReadTokens(ProviderSnapshot snapshot, IDesktopSources desktop, string home, string roaming, Edition edition, DateTimeOffset start, DateTimeOffset now)
-        => ReadTokens(snapshot, desktop, home, roaming, edition, start, now, null);
+        => ReadTokens(snapshot, desktop, home, DataFolder(roaming, edition), edition, start, now, null);
 
-    internal static void ReadTokens(ProviderSnapshot snapshot, IDesktopSources desktop, string home, string roaming, Edition edition, DateTimeOffset start, DateTimeOffset now, SqliteUsageCache? cache)
+    internal static void ReadTokens(ProviderSnapshot snapshot, IDesktopSources desktop, string home, string folder, Edition edition, DateTimeOffset start, DateTimeOffset now, SqliteUsageCache? cache)
     {
         var name = ProviderCatalog.Name(edition.Id);
         var databases = Databases(home);
         snapshot.UsageAvailable = databases.Count > 0;
         if (!snapshot.UsageAvailable) { snapshot.UsageNote = Loc.T(Loc.Joined($"未找到本机 {name} 记录。"), $"No local {name} records were found."); return; }
-        var textsFile = TextsFile(roaming, edition);
+        var textsFile = TextsFile(folder);
         var textsStamp = cache is not null ? SqliteUsageCache.ReadFileStamp(textsFile) : null;
         bool english = Loc.IsEnglish;
         var dbStamps = cache is not null ? new SqliteUsageCache.DbStamp[databases.Count] : null;

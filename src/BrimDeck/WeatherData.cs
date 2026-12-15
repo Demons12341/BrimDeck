@@ -98,11 +98,20 @@ internal static class WeatherData
 
     internal static string ActiveCityKey(DeckSettings settings)
     {
+        Start();
         var city = settings.WeatherCities.ElementAtOrDefault(settings.WeatherSelected);
         if (city is not null) return CacheKey(city, settings.Weather.SourceFor(city));
         if (!settings.Weather.UseLocation) return "";
         string suffix = "|" + settings.Weather.SourceFor(null);
         return _autoKey.EndsWith(suffix, StringComparison.Ordinal) ? _autoKey : "";
+    }
+
+    internal static bool TryReadActiveSnapshot(DeckSettings settings, out WeatherSnapshot snapshot)
+    {
+        string key = ActiveCityKey(settings);
+        if (key.Length > 0 && TryReadSnapshot(key, out snapshot)) return true;
+        snapshot = null!;
+        return false;
     }
 
     internal static void PrewarmSnapshotAsync(string key)

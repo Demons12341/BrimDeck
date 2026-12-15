@@ -11,7 +11,7 @@ namespace BrimDeck.Core;
 // 国外由 Open-Meteo 的补充通道补齐日期轴缺口。
 public static class WeatherAggregator
 {
-    private static readonly TimeSpan SourceTimeout = TimeSpan.FromSeconds(15);
+    internal static readonly TimeSpan SourceTimeout = TimeSpan.FromSeconds(15);
     // 时光机（昨天一天）单独计时，不与预警/指数共用 15 秒预算。
     private static readonly TimeSpan HistoryTimeout = TimeSpan.FromSeconds(25);
     // 日预报补充通道的补回结果与来源名：合并时按实际贡献记到页脚来源里。
@@ -387,7 +387,7 @@ public static class WeatherAggregator
             if (night?.Code is { } code) point.NightCode = code;
         }
         var localNow = localStart.DateTime;
-        bool daylight = current.IsDay ?? (localNow.Hour is >= 6 and < 18);
+        bool daylight = current.IsDay ?? WeatherPhenomenon.SolarIsDay(city.Latitude, city.Longitude, anchor);
         if (dayMap.TryGetValue(WeatherClock.DateKey(localNow), out var localDay)
             && DateTime.TryParse(localDay.Sunrise, out var sunrise) && DateTime.TryParse(localDay.Sunset, out var sunset)
             && sunrise.Date == localNow.Date && sunset.Date == localNow.Date && sunrise < sunset)
@@ -456,6 +456,7 @@ public static class WeatherAggregator
         any |= Set(ref target.PrecipRateMmH, source.PrecipRateMmH);
         any |= FillString(ref target.WindDir, source.WindDir);
         any |= FillString(ref target.PrecipType, source.PrecipType);
+        any |= FillString(ref target.Condition, source.Condition);
         return any;
     }
 

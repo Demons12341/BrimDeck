@@ -70,6 +70,10 @@ internal sealed class InputInk : Adorner
         if (box.Foreground == null) return null;
         if (box.Template?.FindName("PART_ContentHost", box) is not ScrollViewer { Content: UIElement view }) return null;
         if (AdornerLayer.GetAdornerLayer(view) is not { } layer) return null;
+        // The ink keeps DirectWrite's unrounded advances; WPF places the caret and the selection by its own layout. In a window
+        // laid out for Display, each advance is rounded to a whole pixel, so the caret drifted right of the text, by about two
+        // spaces at the end of a long path. Ideal layout keeps them in step.
+        TextOptions.SetTextFormattingMode(box, TextFormattingMode.Ideal);
         var ink = new InputInk(box, view, layer);
         Active.Add(box, ink);
         layer.Add(ink);

@@ -29,14 +29,13 @@ public sealed partial class SettingsWindow
     // The notch or the line on a side edge runs down the screen: its width is a length there and its offset vertical.
     private bool Across(CompactStyle style) => style != CompactStyle.Capsule && S.CompactEdge(style) is ScreenEdge.Left or ScreenEdge.Right;
 
-    // The edge the notch or the line hangs from. A new edge builds the page again, for the names of the rows and the anchor row.
+    // The edge the notch or the line hangs from. CollapsedChanged refreshes the options, for the names of the rows and the anchor row.
     private FrameworkElement EdgeRow(CompactStyle style) => MusicChoice(Loc.T("贴靠位置", "Edge"), S.CompactEdge(style),
         [(ScreenEdge.Top, Loc.T("顶部", "Top")), (ScreenEdge.Bottom, Loc.T("底部", "Bottom")), (ScreenEdge.Left, Loc.T("左侧", "Left")), (ScreenEdge.Right, Loc.T("右侧", "Right"))],
         value =>
         {
             if (S.CompactEdge(style) == value) return;
             Change(s => { if (style == CompactStyle.Line) s.LineEdge = value; else s.NotchEdge = value; });
-            ShowPage(1);
         });
 
     // Whether the notch or the line covers a taskbar on its edge or hangs from its inner edge; shown only where the edge has a
@@ -183,11 +182,14 @@ public sealed partial class SettingsWindow
 
     // The panel changed the collapsed size or switch from outside this window (a drag, a double click, or content that
     // changed the auto width).
-    // A notch or line moved to another edge or anchor on the panel builds the page again, for its choices and the names of its rows.
+    // A notch or line moved to another edge or anchor on the panel refreshes the options, for their choices and the names of its rows.
     internal void CollapsedChanged()
     {
         if (!IsLoaded || _page != 1) return;
-        if (_builtDock is { } built && (built.Edge != S.CompactEdge(built.Style) || built.Anchor != (built.Style == CompactStyle.Line ? S.LineAnchor : S.NotchAnchor))) ShowPage(1);
+        if (_builtDock is { } built && (built.Edge != S.CompactEdge(built.Style) || built.Anchor != (built.Style == CompactStyle.Line ? S.LineAnchor : S.NotchAnchor)))
+        {
+            using (OwnFonts()) ShowStyleOptions(built.Style, null);
+        }
         else _refreshCollapsedRanges?.Invoke();
     }
     // The edge and the anchor the shown notch or line group was built for; null for the capsule.
@@ -223,7 +225,7 @@ public sealed partial class SettingsWindow
         var defaults = new DeckSettings();
         Change(s => CopyCollapsedSize(s, defaults, style));
         StartCollapsedPreview();
-        ShowPage(1);
+        using (OwnFonts()) ShowStyleOptions(style, null);
     }
 
     // Copies one style's size and position, or every style's when none is named; Restore defaults uses the latter.

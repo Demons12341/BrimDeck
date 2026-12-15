@@ -1,8 +1,9 @@
 namespace BrimDeck.Core.Notices;
 
 // What the island plays for a notice: nothing (it only shows the words), the indicator's one brightening, the backlight
-// alone (the indicator: its breathing bloom), the backlight with the liquid, or the liquid alone.
-public enum NoticeEffect { Still, Brighten, Glow, Liquid, LiquidOnly }
+// alone (the indicator: its breathing bloom), the backlight with the liquid, the liquid alone, the shrink-and-rebound spring
+// alone, or the spring together with the backlight.
+public enum NoticeEffect { Still, Brighten, Glow, Liquid, LiquidOnly, Rebound, ReboundGlow }
 
 // How strongly a notice shows on the island (NoticeLevel), from what the notice is and what its sender asked. The levels are
 // fixed: the user chooses no level, only whether an application's notices show on the island at all (NoticeAppRule.Level Silent).
@@ -36,20 +37,52 @@ public static class NoticeLevels
     // where Lively plays the liquid and Glow the backlight alone. light: the style asks for the backlight (NoticeStyle.Light);
     // false with the liquid plays the liquid alone. The indicator has no room for words: a plain notice lights its line once,
     // without the bloom.
-    public static NoticeEffect Effect(NoticeLevel level, bool subdued, IslandForm form, bool? liquid = null, bool light = true) => (subdued ? NoticeLevel.Plain : level) switch
+    public static NoticeEffect Effect(NoticeLevel level, bool subdued, IslandForm form, bool? liquid = null, bool light = true, NoticeShapeMotion? motion = null)
     {
-        NoticeLevel.Glow or NoticeLevel.Lively or NoticeLevel.Persistent when liquid is { } chosen => !chosen ? NoticeEffect.Glow : light ? NoticeEffect.Liquid : NoticeEffect.LiquidOnly,
-        NoticeLevel.Lively or NoticeLevel.Persistent => NoticeEffect.Liquid,
-        NoticeLevel.Glow => NoticeEffect.Glow,
-        NoticeLevel.Plain when form == IslandForm.Line => NoticeEffect.Brighten,
-        _ => NoticeEffect.Still
-    };
+        var effective = subdued ? NoticeLevel.Plain : level;
+        if (effective == NoticeLevel.Plain)
+        {
+            if (form == IslandForm.Line) return NoticeEffect.Brighten;
+            // A notice beyond the rate limit (subdued) with the rebound springs still, without its backlight: shown still, it took
+            // the island's whole width at once, over an island just at another width, and the island seemed to flash.
+            return motion == NoticeShapeMotion.Rebound ? NoticeEffect.Rebound : NoticeEffect.Still;
+        }
+        // A notice that stays plays something that repeats: the backlight, or the liquid. With the rebound it springs in once and
+        // keeps its width, then shakes now and then, the backlight (when on) flashing between the shakes (the indicator has no
+        // rebound: the backlight alone).
+        if (effective == NoticeLevel.Persistent)
+        {
+            var stay = motion ?? (liquid is false ? NoticeShapeMotion.None : NoticeShapeMotion.Liquid);
+            return stay switch
+            {
+                NoticeShapeMotion.Liquid => light ? NoticeEffect.Liquid : NoticeEffect.LiquidOnly,
+                NoticeShapeMotion.Rebound when form != IslandForm.Line => light ? NoticeEffect.ReboundGlow : NoticeEffect.Rebound,
+                _ => NoticeEffect.Glow
+            };
+        }
+        if (motion is { } chosenMotion)
+        {
+            return chosenMotion switch
+            {
+                NoticeShapeMotion.Rebound => form == IslandForm.Line
+                    ? (light ? NoticeEffect.Glow : NoticeEffect.Brighten)
+                    : (light ? NoticeEffect.ReboundGlow : NoticeEffect.Rebound),
+                NoticeShapeMotion.Liquid => light ? NoticeEffect.Liquid : NoticeEffect.LiquidOnly,
+                _ => light ? NoticeEffect.Glow : (form == IslandForm.Line ? NoticeEffect.Brighten : NoticeEffect.Still)
+            };
+        }
+        if (liquid is { } chosen)
+            return !chosen ? (light ? NoticeEffect.Glow : (form == IslandForm.Line ? NoticeEffect.Brighten : NoticeEffect.Still)) : light ? NoticeEffect.Liquid : NoticeEffect.LiquidOnly;
+        return effective == NoticeLevel.Lively ? NoticeEffect.Liquid : NoticeEffect.Glow;
+    }
 
     // How long the effect plays, in seconds, without the liquid (whose model knows its own length).
     public static double EffectLength(NoticeEffect effect, IslandForm form) => effect switch
     {
         NoticeEffect.Brighten => IslandLiquid.Breath,
         NoticeEffect.Glow => form == IslandForm.Line ? 2 * IslandLiquid.Breath : IslandLiquid.GlowLength,
+        NoticeEffect.Rebound => NoticeRebound.EnterSeconds,
+        NoticeEffect.ReboundGlow => form == IslandForm.Line ? 2 * IslandLiquid.Breath : Math.Max(NoticeRebound.EnterSeconds, NoticeRebound.GlowDelay + IslandLiquid.GlowLength),
         _ => 0
     };
 }

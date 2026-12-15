@@ -36,7 +36,8 @@ public static class RequestGate
         [XiaomiSource.Id] = 1000,
         [WeatherCnGrid.Id] = 600,
         // 地名搜索与天气取数分通道：冷却互不牵连，额度单独配置，不落到默认 500 次且无月上限的策略。
-        [HeFengSource.GeoId] = 500
+        [HeFengSource.GeoId] = 500,
+        [WeatherTerrainService.SourceId] = 200
     };
     private static readonly Dictionary<string, int> MonthlyLimit = new(StringComparer.Ordinal)
     {

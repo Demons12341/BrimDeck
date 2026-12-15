@@ -26,7 +26,14 @@ internal static class WeChatGate
 
     private sealed class Written { public int Pid { get; set; } public long Started { get; set; } public uint Check { get; set; } public uint Flag { get; set; } public string Module { get; set; } = ""; }
     private sealed class Scanned { public string Module { get; set; } = ""; public long Size { get; set; } public long Changed { get; set; } public List<uint[]> Sites { get; set; } = []; }
-    private sealed class State { public Written? Written { get; set; } public Scanned? Scanned { get; set; } }
+    // Writes: one record for each WeChat written to; several WeChats may run at once, one account in each. Written: the single
+    // record of a BrimDeck from before that, read once and moved into Writes.
+    private sealed class State
+    {
+        public Written? Written { get; set; }
+        public List<Written> Writes { get; set; } = [];
+        public Scanned? Scanned { get; set; }
+    }
 
     public static WeChatGateResult Open(int pid, Func<bool> treeOpen, string folder)
     {
@@ -44,42 +51,48 @@ internal static class WeChatGate
                 // Already on (a screen reader was running, or an earlier BrimDeck wrote it and its record is still there).
                 if (flag == 1) { if (treeOpen()) return WeChatGateResult.Open; continue; }
                 if (flag != 0 || Started(pid) is not { } started) continue;
-                state.Written = new Written { Pid = pid, Started = started, Check = site.Check, Flag = site.Flag, Module = module.Path };
+                // A record of a WeChat that has ended (its id may be another process's by now) has nothing left to put back.
+                state.Writes.RemoveAll(old => old.Pid == pid || Started(old.Pid) != old.Started);
+                var written = new Written { Pid = pid, Started = started, Check = site.Check, Flag = site.Flag, Module = module.Path };
+                state.Writes.Add(written);
                 Save(folder, state);
-                if (!Write(process, module.Base, site, 1)) { state.Written = null; Save(folder, state); continue; }
+                if (!Write(process, module.Base, site, 1)) { state.Writes.Remove(written); Save(folder, state); continue; }
                 var wait = Stopwatch.StartNew();
                 do { if (treeOpen()) return WeChatGateResult.Open; Thread.Sleep(150); } while (wait.Elapsed < OpenWait);
                 Write(process, module.Base, site, 0);
-                state.Written = null; Save(folder, state);
+                state.Writes.Remove(written); Save(folder, state);
             }
             return WeChatGateResult.Refused;
         }
         finally { CloseHandle(process); }
     }
 
-    // Writes 0 back where this or an earlier BrimDeck wrote 1, if that WeChat still runs, and forgets the record.
+    // Writes 0 back wherever this or an earlier BrimDeck wrote 1, in each WeChat that still runs, and forgets the records.
     public static void Restore(string folder)
     {
         var state = Load(folder);
-        if (state.Written is not { } written) return;
-        state.Written = null;
-        try
-        {
-            if (Started(written.Pid) != written.Started || Module(written.Pid) is not { } module || !string.Equals(module.Path, written.Module, StringComparison.OrdinalIgnoreCase)) return;
-            nint process = OpenProcess(QueryLimited | VmOperation | VmRead | VmWrite, false, written.Pid);
-            if (process == 0) return;
-            try
-            {
-                var site = new WeChatGateSite(written.Check, written.Flag);
-                if (Matches(process, module.Base, site) && Flag(process, module.Base, site) == 1) Write(process, module.Base, site, 0);
-            }
-            finally { CloseHandle(process); }
-        }
+        if (state.Writes.Count == 0) return;
+        var writes = state.Writes;
+        state.Writes = [];
+        try { foreach (var written in writes) Restore(written); }
         finally { Save(folder, state); }
     }
 
+    private static void Restore(Written written)
+    {
+        if (Started(written.Pid) != written.Started || Module(written.Pid) is not { } module || !string.Equals(module.Path, written.Module, StringComparison.OrdinalIgnoreCase)) return;
+        nint process = OpenProcess(QueryLimited | VmOperation | VmRead | VmWrite, false, written.Pid);
+        if (process == 0) return;
+        try
+        {
+            var site = new WeChatGateSite(written.Check, written.Flag);
+            if (Matches(process, module.Base, site) && Flag(process, module.Base, site) == 1) Write(process, module.Base, site, 0);
+        }
+        finally { CloseHandle(process); }
+    }
+
     // Whether a record of a written byte is waiting to be put back.
-    public static bool Pending(string folder) => Load(folder).Written is not null;
+    public static bool Pending(string folder) => Load(folder).Writes.Count > 0;
 
     private static (nint Base, string Path)? Module(int pid)
     {
@@ -136,8 +149,12 @@ internal static class WeChatGate
 
     private static State Load(string folder)
     {
-        try { return JsonSerializer.Deserialize<State>(File.ReadAllText(Path.Combine(folder, FileName))) ?? new State(); }
+        State state;
+        try { state = JsonSerializer.Deserialize<State>(File.ReadAllText(Path.Combine(folder, FileName))) ?? new State(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return new State(); }
+        state.Writes ??= [];
+        if (state.Written is { } single) { state.Writes.Add(single); state.Written = null; }
+        return state;
     }
 
     private static void Save(string folder, State state)

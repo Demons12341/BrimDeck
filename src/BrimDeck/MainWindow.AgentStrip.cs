@@ -31,7 +31,7 @@ public partial class MainWindow
         => _app.Agents is { } agents && Settings.ShowsAgents(EffectiveStyle) ? agents.Active : [];
 
     private static string AgentStripKey(IReadOnlyList<AgentSession> sessions)
-        => string.Join('|', sessions.Select(s => s.Key + "/" + s.State + "/" + s.Since.UtcTicks));
+        => string.Join('|', sessions.Select(s => s.Key + "/" + s.State + "/" + s.Since.UtcTicks + "/" + s.Icon));
 
     private void SubscribeAgents()
     {
@@ -63,7 +63,7 @@ public partial class MainWindow
         AgentState.Started => Loc.T("已启动", "Started"),
         AgentState.Done => Loc.T("已完成", "Done"),
         AgentState.Idle => Loc.T("空闲", "Idle"),
-        _ => Loc.T("已结束", "Ended")
+        _ => Loc.T("历史", "History")
     };
 
     // The agents' group of the notices shown apart (MainWindow.CompactAttention.cs). words: whether it says in words what the
@@ -119,7 +119,7 @@ public partial class MainWindow
                 if (_agentElapsed is not { } shown || _expanded) { StopAgentClock(); return; }
                 var time = DateTimeOffset.UtcNow - _agentSince;
                 if (AgentStacks.ElapsedPattern(time) != _agentElapsedPattern) { RenderCompact(); return; }
-                shown.Text = AgentStacks.Elapsed(time);
+                shown.SetTextInPlace(AgentStacks.Elapsed(time));
             };
         }
         if (!_agentClock.IsEnabled) _agentClock.Start();
@@ -138,12 +138,13 @@ public partial class MainWindow
         StartAgentClock();
     }
 
-    // The tool's own program icon (AgentIcons), round; while it is read or when the tool has none, its first letter in its color.
+    // The icon the session's reports gave it, else the tool's own program icon (AgentIcons), round; while it is read or when there
+    // is none, the tool's first letter in its color.
     private FrameworkElement AgentIcon(AgentSession session, double s)
     {
         double size = CompactStacks.Diameter(s);
         var color = PanelTheme.Readable(AgentColor(session.Harness));
-        if (_app.Notices?.Icons is not { } icons || AgentIcons.Ref(session.Harness) is not { } iconRef) return CompactStacks.Icon(null, size, s, Look, session.Name, color);
+        if (_app.Notices?.Icons is not { } icons || (session.Icon ?? AgentIcons.Ref(session.Harness)) is not { } iconRef) return CompactStacks.Icon(null, size, s, Look, session.Name, color);
         // Still being read: the letter for now, the icon once it arrives (NoticeStripIconLoaded).
         _agentStripIcons.Add(iconRef);
         return CompactStacks.Icon(icons.Get(iconRef, out _), size, s, Look, session.Name, color);
@@ -157,6 +158,7 @@ public partial class MainWindow
             "claude" => ProviderId.Claude, "codex" => ProviderId.Codex, "cursor" => ProviderId.Cursor, "antigravity" => ProviderId.Antigravity, "codeagent" => ProviderId.CodeAgent,
             "qoder" => ProviderId.Qoder, "qoder-cn" => ProviderId.QoderCn, "workbuddy" => ProviderId.WorkBuddy, "workbuddy-ai" => ProviderId.WorkBuddyAi, "zcode" => ProviderId.ZCode,
             "opencode" => ProviderId.OpenCode, "kimi" => ProviderId.Kimi, "commandcode" => ProviderId.CommandCode, "mimo" => ProviderId.MiMo, "trae" => ProviderId.Trae, "trae-cn" => ProviderId.TraeCn,
+            "dsh" => ProviderId.Dsh,
             _ => (ProviderId?)null
         };
         try { return (Color)ColorConverter.ConvertFromString(provider is { } id ? AppPresets.ThemeColor(id) : "#8E8E93"); }

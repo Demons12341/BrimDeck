@@ -168,6 +168,53 @@ internal static partial class AgentHookTests
                 first.SequenceEqual([use]) && second.SequenceEqual(["{\"type\":\"x\"}", stop]) && rangeOk
                 && tail.Read().Count == 0 && tail.Position == 6 && new TranscriptTail(missing, 0).Read().Count == 0 && AgentTranscripts.Length(missing) == -1);
 
+            // Codex: the last turn's reviewer, read from the end past long lines and across blocks; an approval of an
+            // automatically reviewed turn is left to Codex at once.
+            static string Turn(string reviewer) => """{"timestamp":"t","type":"turn_context","payload":{"approval_policy":"on-request","approvals_reviewer":"R","sandbox_policy":{"type":"workspace-write"}}}""".Replace("R", reviewer);
+            string rollout = Path.Combine(folder, "rollout.jsonl"), quoted = """{"type":"response_item","payload":{"output":"\"type\":\"turn_context\" \"approvals_reviewer\":\"user\""}}""";
+            string longLine = """{"type":"response_item","payload":{"output":"X"}}""".Replace("X", new string('x', 3 << 20));
+            File.WriteAllText(rollout, Turn("user") + "\n" + longLine + "\n" + Turn("auto_review") + "\n" + longLine + "\n" + quoted + "\n" + longLine + "\n");
+            string? auto = CodexTranscripts.Reviewer(rollout);
+            string codexAsk = "{\"hook_event_name\":\"PermissionRequest\",\"session_id\":\"t\",\"permission_mode\":\"default\",\"transcript_path\":" + JsonSerializer.Serialize(rollout)
+                + ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push\"}}";
+            var reviewed = AgentHook.Plan(AgentHookFormats.Codex, "codex", "Codex", Input(codexAsk), true);
+            File.AppendAllText(rollout, Turn("user") + "\n" + "{\"type\":\"event_msg\"}\n");
+            string? user = CodexTranscripts.Reviewer(rollout);
+            var asked = AgentHook.Plan(AgentHookFormats.Codex, "codex", "Codex", Input(codexAsk), true);
+            File.WriteAllText(rollout, Turn("guardian_subagent") + "\n" + longLine);
+            check("Codex transcript: reads the last turn's approvals reviewer, and leaves automatically reviewed approvals to Codex",
+                auto == "auto_review" && reviewed is { Ask: null, Report: null, Notice: null } && user == "user" && asked.Ask is { Wait: true, Holds: true }
+                && CodexTranscripts.AutoReviewed(rollout) && CodexTranscripts.Reviewer(missing) is null && CodexTranscripts.Reviewer(null) is null
+                && AgentHook.Plan(AgentHookFormats.Claude, "claude", "Claude Code", Input(codexAsk), true).Ask is { Wait: true });
+
+            // The Qoder IDE: a subagent's calls and approvals are its parent's while the parent's Agent call has no result; a
+            // session's own transcript, or a parent whose call ended, leaves the event to its own session.
+            string qoder = Path.Combine(folder, "qoder"); Directory.CreateDirectory(qoder);
+            string parentFile = Path.Combine(qoder, "p1.jsonl"), childFile = Path.Combine(qoder, "c1.jsonl"), otherFile = Path.Combine(qoder, "o1.jsonl");
+            const string meta = """{"type":"session_meta","sessionId":"p1","data":{}}""";
+            const string agentCall = """{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"call_a","name":"Agent","input":{"description":"Write","prompt":"echo ok"}}]}}""";
+            const string agentDone = """{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_a","content":"done"}]}}""";
+            File.WriteAllText(otherFile, """{"type":"progress","data":{"hookEvent":"SessionStart"}}""" + "\n" + use + "\n");
+            File.WriteAllText(parentFile, meta + "\n" + agentCall + "\n" + """{"type":"progress","data":{"hookEvent":"SubagentStart"}}""" + "\n");
+            File.WriteAllText(childFile, """{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"call_b","name":"Bash","input":{"command":"echo ok"}}]}}""" + "\n");
+            File.SetLastWriteTimeUtc(otherFile, DateTime.UtcNow.AddMinutes(-1));
+            string QoderEvent(string evt, string sid, string file) => "{\"hook_event_name\":\"" + evt + "\",\"session_id\":\"" + sid + "\",\"cwd\":\"d:\\\\x\\\\app\",\"transcript_path\":"
+                + JsonSerializer.Serialize(file) + ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo ok\"},\"tool_use_id\":\"call_b\",\"extra\":{\"user\":{}}}";
+            AgentHookPlan Qoder(string evt, string sid, string file, string id = "qoder-cn") => AgentHook.Plan(AgentHookFormats.Claude, id, "Qoder CN", Input(QoderEvent(evt, sid, file)), true);
+            var childPost = Qoder("PostToolUse", "c1", childFile);
+            var childAsk = Qoder("PermissionRequest", "c1", childFile);
+            var childEnd = Qoder("SessionEnd", "c1", childFile);
+            var parentPost = Qoder("PostToolUse", "p1", parentFile);
+            var appPost = AgentHook.Plan(AgentHookFormats.Claude, "qoder-cn", "Qoder CN", Input(QoderEvent("PostToolUse", "c1", childFile).Replace(",\"extra\":{\"user\":{}}", "")), true);
+            var found = QoderTranscripts.Parent(childFile);
+            File.AppendAllText(parentFile, agentDone + "\n");
+            var afterDone = Qoder("PostToolUse", "c1", childFile);
+            check("Qoder IDE transcript: a subagent's calls and approvals are told as the parent's while its Agent call is open, nothing else, and only in the IDE",
+                found is { Session: "p1" } && childPost.Report is { Session: "p1", State: "working" } && childAsk.Report?.Session == "p1" && childAsk.Ask is not null
+                && childEnd is { Report: null, Notice: null } && parentPost.Report?.Session == "p1" && appPost.Report?.Session == "c1"
+                && afterDone.Report?.Session == "c1" && QoderTranscripts.Parent(parentFile) is null && QoderTranscripts.Parent(otherFile) is null
+                && QoderTranscripts.Parent(missing) is null && QoderTranscripts.Parent(null) is null);
+
             (int Code, List<NoticeMessage> Sent, string Printed) Wait(string added)
             {
                 string transcript = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".jsonl");

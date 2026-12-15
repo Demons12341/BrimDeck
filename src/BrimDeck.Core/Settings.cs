@@ -90,9 +90,10 @@ public enum PausedMusicHide { None, Text, Cover, Both }
 // on the right. Saved as numbers, so new members go at the end; a file without it, or with a number not listed, is Flow.
 public enum EqualizerMode { Flow = 0, Spectrum = 1 }
 // How the collapsed quota rings are drawn (QuotaRing). Nested: up to three rings about one centre, at least 16 DIP across, each quota in
-// a ring of its own. Single: one 12 DIP ring per application with its highest share, as before there were nested rings. Saved
-// as numbers, so new members go at the end; a file without it, or with a number not listed, is Single.
-public enum QuotaRingStyle { Nested = 0, Single = 1 }
+// a ring of its own. Single: one 12 DIP ring per application with its highest share, as before there were nested rings. None: no
+// ring at all, only the words chosen beside where the rings would be (DeckSettings.ShowsQuotaRings). Saved as numbers, so new
+// members go at the end; a file without it, or with a number not listed, is Single.
+public enum QuotaRingStyle { Nested = 0, Single = 1, None = 2 }
 
 // Weather configuration lives with every other setting in settings.json. City is a saved value, so it belongs here rather
 // than in the UI project: the settings store serializes it as part of DeckSettings.
@@ -168,6 +169,7 @@ public sealed class WeatherSettings
     public WindUnit Wind { get; set; }
     public WeatherPane Pane { get; set; }
     public WeatherViewStyle Style { get; set; } = WeatherViewStyle.Standard;
+    public WeatherDotBackdropMode DotBackdrop { get; set; } = WeatherDotBackdropMode.Auto;
     public bool Warnings { get; set; } = true;
     public bool RainAlerts { get; set; } = true;
     // The collapsed part: the icon and the temperature always; the place (its last level) and the condition when switched on;
@@ -193,6 +195,7 @@ public sealed class WeatherSettings
         if (!Enum.IsDefined(Wind)) Wind = WindUnit.Scale;
         if (!Enum.IsDefined(Pane)) Pane = WeatherPane.Hours;
         if (!Enum.IsDefined(Style)) Style = WeatherViewStyle.Standard;
+        if (!Enum.IsDefined(DotBackdrop)) DotBackdrop = WeatherDotBackdropMode.Auto;
         HeFengHost = (HeFengHost ?? "").Trim();
     }
 }
@@ -337,6 +340,10 @@ public sealed class AppEntry
     // notices all follow it (DashboardUsage.Quota).
     public string SingleRingQuota { get; set; } = "";
     public List<string> RingQuotas { get; set; } = [];
+    // The quotas written beside the collapsed ring (UsageMetric.Id); empty writes the ones the ring shows (QuotaRing.DetailMetrics).
+    public List<string> CompactQuotas { get; set; } = [];
+    // Display priority for quota groups in the expanded panel (group names in preferred order).
+    public List<string> QuotaGroupOrder { get; set; } = [];
     public Dictionary<string, decimal> QuotaTargets { get; set; } = [];
     public bool IsOffPeak(DateTime local) => OffPeak?.Any(period => period.Contains(local)) == true;
     // The next minute at which this row enters or leaves its off-peak time; null without periods, or when they cover the
@@ -356,6 +363,8 @@ public sealed class AppEntry
         copy.UsageSource = UsageSource;
         copy.OffPeak = [.. (OffPeak ?? []).Select(period => period.Copy())];
         copy.RingQuotas = [.. RingQuotas ?? []];
+        copy.CompactQuotas = [.. CompactQuotas ?? []];
+        copy.QuotaGroupOrder = [.. QuotaGroupOrder ?? []];
         copy.QuotaTargets = new(QuotaTargets ?? []);
         return copy;
     }
@@ -379,6 +388,8 @@ public sealed class AppEntry
         SingleRingQuota = (SingleRingQuota ?? "").Trim();
         if (SingleRingQuota.Length > 500) SingleRingQuota = "";
         RingQuotas = QuotaRing.Slots(RingQuotas);
+        CompactQuotas = (CompactQuotas ?? []).Select(id => id?.Trim() ?? "").Where(id => id.Length is > 0 and <= 500).Distinct(StringComparer.Ordinal).Take(100).ToList();
+        QuotaGroupOrder = (QuotaGroupOrder ?? []).Select(group => group?.Trim() ?? "").Where(group => group.Length is > 0 and <= 100).Distinct(StringComparer.Ordinal).Take(32).ToList();
         QuotaTargets = (QuotaTargets ?? []).Where(pair => pair.Key.Length is > 0 and <= 500 && pair.Value > 0 && pair.Value <= AppPresets.MaximumBalanceTarget).Take(32)
             .ToDictionary(pair => pair.Key, pair => decimal.Round(pair.Value, 2, MidpointRounding.AwayFromZero));
     }
@@ -499,7 +510,8 @@ public sealed class DeckSettings
     private int _equalizerBars = CompactMusicLayout.DefaultBars, _musicEqualizerBars = 5;
     private EqualizerMode _equalizerMode = EqualizerMode.Flow;
     private PausedMusicHide _musicPausedHide;
-    private MusicGestureAction _musicDragLeft = MusicGestureAction.PreviousTrack, _musicDragRight = MusicGestureAction.NextTrack, _musicDragUp, _musicDragDown,
+    private MusicGestureAction _musicDragLeft = MusicGestureAction.PreviousTrack, _musicDragRight = MusicGestureAction.NextTrack,
+        _musicDragUp = MusicGestureAction.PlayerVolumeUp, _musicDragDown = MusicGestureAction.PlayerVolumeDown,
         _musicSwipeLeft = MusicGestureAction.PreviousTrack, _musicSwipeRight = MusicGestureAction.NextTrack;
     // Version of the BrimDeck that last saved settings.json; see SettingsMigrations. Empty in files saved before 0.1.0.
     public string AppVersion { get; set; } = "";
@@ -595,6 +607,8 @@ public sealed class DeckSettings
     public string NextProfileHotkey { get; set; } = "";
     // Held: clicks pass through only while it is down (App.HoldPassThrough). It may be a single key such as Esc or CapsLock.
     public string HoldClickThroughHotkey { get; set; } = "";
+    // Frees memory now, as the tray menu's entry does (App.ReleaseMemoryNow).
+    public string ReleaseMemoryHotkey { get; set; } = "";
     public string Hotkey(HotkeyKind kind) => (kind switch
     {
         HotkeyKind.Hide => HideHotkey, HotkeyKind.Expand => ExpandHotkey, HotkeyKind.Resize => ResizeHotkey, HotkeyKind.Move => MoveHotkey,
@@ -604,7 +618,7 @@ public sealed class DeckSettings
         HotkeyKind.Page9 => Page9Hotkey, HotkeyKind.Page10 => Page10Hotkey, HotkeyKind.Refresh => RefreshHotkey,
         HotkeyKind.CycleStyle => CycleStyleHotkey, HotkeyKind.LineStyle => LineStyleHotkey, HotkeyKind.NextProfile => NextProfileHotkey,
         HotkeyKind.HoldClickThrough => HoldClickThroughHotkey,
-        HotkeyKind.Notices => NoticeHotkey, _ => ""
+        HotkeyKind.Notices => NoticeHotkey, HotkeyKind.ReleaseMemory => ReleaseMemoryHotkey, _ => ""
     }) ?? "";
     public void SetHotkey(HotkeyKind kind, string value)
     {
@@ -632,6 +646,7 @@ public sealed class DeckSettings
             case HotkeyKind.NextProfile: NextProfileHotkey = value; break;
             case HotkeyKind.HoldClickThrough: HoldClickThroughHotkey = value; break;
             case HotkeyKind.Notices: NoticeHotkey = value; break;
+            case HotkeyKind.ReleaseMemory: ReleaseMemoryHotkey = value; break;
         }
     }
     // Mouse pass-through: hovering does not open the panel and every click goes to the window beneath; only the shortcuts open
@@ -653,6 +668,19 @@ public sealed class DeckSettings
     // Writes each application's first letter (or digit) of its name inside its collapsed quota ring, in the notch, the capsule and
     // the side column. Off by default; a file without it reads as off.
     public bool QuotaRingLetters { get; set; }
+    // Shows each application's name, quota label, quota figure (a share, or an amount for a balance or a spend) or reset countdown
+    // beside its collapsed quota ring. Off by default.
+    public bool QuotaRingNames { get; set; }
+    public bool QuotaRingLabels { get; set; }
+    public bool QuotaRingFigures { get; set; }
+    public bool QuotaRingResets { get; set; }
+    // Without rings the words are all that shows: they are always written, and with none chosen (a file edited by hand) the name
+    // and the figure are (WritesQuotaName, WritesQuotaFigure).
+    [JsonIgnore] public bool ShowsQuotaRings => QuotaRingStyle != QuotaRingStyle.None;
+    [JsonIgnore] private bool ChoosesQuotaDetails => QuotaRingNames || QuotaRingLabels || QuotaRingFigures || QuotaRingResets;
+    [JsonIgnore] public bool ShowsQuotaDetails => !ShowsQuotaRings || ChoosesQuotaDetails;
+    [JsonIgnore] public bool WritesQuotaName => QuotaRingNames || !ShowsQuotaRings && !ChoosesQuotaDetails;
+    [JsonIgnore] public bool WritesQuotaFigure => QuotaRingFigures || !ShowsQuotaRings && !ChoosesQuotaDetails;
     // The quota rings' style (QuotaRingStyle), in every style and in the side column; each application's choice of quotas for it is
     // its own (AppEntry.SingleRingQuota, AppEntry.RingQuotas).
     public QuotaRingStyle QuotaRingStyle { get => _quotaRingStyle; set => _quotaRingStyle = Enum.IsDefined(value) ? value : QuotaRingStyle.Single; }
@@ -740,8 +768,6 @@ public sealed class DeckSettings
     // The music page's current lyric, its color chosen as the equalizer's is (EqualizerColor): White is the theme's primary text color.
     public ClockColor MusicLyricColor { get; set; } = ClockColor.Cover;
     public string MusicLyricCustomColor { get; set; } = ClockColors.DefaultCustom;
-    // Offers "网易云音乐 · 完整控制" in the source menu, or alone in its place when nothing plays.
-    public bool NeteaseFullControlEntry { get; set; }
     // Restarts a player started the normal way with full control, without asking again; switching it on asks once.
     public bool NeteaseAutoFullControl { get; set; }
     // NetEase Cloud Music's full control, which the user confirmed when switching it on: its libcef.dll is kept changed, also after
@@ -752,11 +778,15 @@ public sealed class DeckSettings
     public bool KugouFullControl { get; set; }
     // Enables Apple Music's full control when BrimDeck starts, without the entry and its explanation.
     public bool AppleMusicFullControl { get; set; }
+    public bool CloudyFullControl { get; set; }
     // Applications whose playback is not shown: their songs stay off the panel and out of the source menu.
     public List<IgnoredMediaApp> IgnoredMediaApps { get; set; } = [];
     public DefaultDeckPage DefaultPage { get; set; }
     // A right click on the expanded panel opens the settings window.
     public bool RightClickSettings { get; set; } = true;
+    // The expanded panel's handles (ResizeGripLayer): its edges resize it and the handle above its clock moves it. Turned off,
+    // none of them shows or works; the resize shortcut still does.
+    public bool PanelHandles { get; set; } = true;
     // A notch or capsule wider than every page opens its panel under the pointer when hovered, instead of at its middle.
     public bool ExpandAtPointer { get; set; }
     // What the mouse wheel does while the panel is expanded; scrolling parts of a page keep their wheel.
@@ -773,10 +803,27 @@ public sealed class DeckSettings
     // BrimDeck drawn larger, in percent (PanelScales): the collapsed surface and the expanded panel, its pages, header and menus
     // grow together, as Windows' display scaling would for BrimDeck alone. Sizes stay saved before the scale.
     public int PanelScale { get; set; } = PanelScales.Default;
-    // How much of what lies behind shows through the panel's surface, collapsed and expanded, in percent: 0 is opaque. Only the
-    // surface and its theme layers are see-through; text, icons and the rim are drawn as before.
-    public int SurfaceTransparency { get; set; }
-    public const int MaxSurfaceTransparency = 90;
+    // How see-through the panel is, in percent (0 is opaque), the collapsed panel (notch, capsule, indicator) and the expanded one
+    // each on its own: the surface (the base color and the theme's layers), the rim (the outline) and the content (the text, icons
+    // and pictures on the panel). A file saved before they were apart had one SurfaceTransparency for both surfaces
+    // (SettingsMigrations.SurfaceTransparencyApart); its rims and content were drawn opaque.
+    public int CompactSurfaceTransparency { get; set; }
+    public int ExpandedSurfaceTransparency { get; set; }
+    public int CompactRimTransparency { get; set; }
+    public int ExpandedRimTransparency { get; set; }
+    public int CompactContentTransparency { get; set; }
+    public int ExpandedContentTransparency { get; set; }
+    public const int MaxSurfaceTransparency = 100;
+    // Fainter content cannot be read.
+    public const int MaxContentTransparency = 70;
+    // Menus, tooltips and pop-ups take the expanded surface's transparency up to this much, so they stay seen and can be clicked.
+    public const int MaxGlassTransparency = 90;
+    public int SurfaceTransparencyOf(bool expanded) => expanded ? ExpandedSurfaceTransparency : CompactSurfaceTransparency;
+    public int RimTransparencyOf(bool expanded) => expanded ? ExpandedRimTransparency : CompactRimTransparency;
+    public int ContentTransparencyOf(bool expanded) => expanded ? ExpandedContentTransparency : CompactContentTransparency;
+    // Whether text is drawn over or through anything see-through in either form, which changes how it is smoothed (PanelTheme.Use).
+    [JsonIgnore] public bool SeeThrough => CompactSurfaceTransparency > 0 || ExpandedSurfaceTransparency > 0
+        || CompactContentTransparency > 0 || ExpandedContentTransparency > 0;
     public int OpenDelay { get; set; } = 0;
     // The collapsed panel opens on a click instead of on hover; OpenDelay then does not apply.
     public bool ClickToExpand { get; set; }
@@ -794,9 +841,6 @@ public sealed class DeckSettings
     // The panel window can be captured on its own by recording apps (OBS window capture). Off, the window keeps the no-activate
     // style that recording apps cannot capture, and that keeps it out of Alt+Tab.
     public bool WindowCapture { get; set; }
-    // WPF is kept from loading d3d9.dll and draws in software (Direct3D9Block), so NVIDIA Advanced Optimus can switch the laptop
-    // panel between GPUs while BrimDeck runs. It costs CPU and memory, and it applies from the next start.
-    public bool AvoidDirect3D9 { get; set; }
     public WindowBehavior Maximized { get; set; } = WindowBehavior.Line;
     public WindowBehavior Borderless { get; set; } = WindowBehavior.Hide;
     public WindowBehavior Exclusive { get; set; } = WindowBehavior.Hide;
@@ -867,8 +911,6 @@ public sealed class DeckSettings
     // theme's warning and critical colors. The expanded page does not change color by level.
     public string? CompactWarningColor { get; set; }
     public string? CompactCriticalColor { get; set; }
-    // The collapsed readings' dials and core columns ease to each reading at this many frames a second, or not at all.
-    public CompactSmoothing CompactSmoothing { get; set; } = CompactSmoothing.Ten;
     // How the processor's cores are drawn, collapsed and expanded: columns, a dot matrix, or by the count and the room (Auto).
     public CoreDisplay CoreDisplay { get; set; } = CoreDisplay.Auto;
     public int CoreMatrixColumns { get; set; }
@@ -879,8 +921,6 @@ public sealed class DeckSettings
     public List<ExpandedGridTile>? ExpandedGridTiles { get; set; }
     public bool ExpandedCustomCards { get; set; }
     public List<ExpandedCard> ExpandedCardOrder { get; set; } = [];
-    // Seconds between readings: 1 or 2.
-    public int MonitorInterval { get; set; } = 1;
     // The span the traffic shown beside the network's rates is summed over, from Windows' own record (TrafficPeriods).
     public TrafficPeriod MonitorTrafficPeriod { get; set; } = TrafficPeriod.Today;
     // Memory and the drives show what is free in place of what is in use, collapsed and expanded alike: the figures, the dials and
@@ -950,7 +990,8 @@ public sealed class DeckSettings
     // as AgendaEvent.Remind counts them, null for none (AgendaReminders). AgendaSnoozeMinutes: how long the island's button puts a
     // reminder off (AgendaReminders.SnoozeChoices). AgendaLeftTodos: what becomes of unfinished to-dos of earlier days.
     // AgendaDoneTodos: where a day's ticked to-dos show. AgendaFromNotices: a notice that names a time offers to add it as an
-    // event; off, the time is not looked for, and the notice can still be added by hand.
+    // event; off, the time is not looked for, and the notice can still be added by hand. AgendaRemindOthers: the events of
+    // calendars another program keeps in the planner's folder (a sync tool) remind too; off, only BrimDeck's own events remind.
     public AgendaWeekStart AgendaWeekStart { get; set; }
     public int AgendaEventMinutes { get; set; } = AgendaCalendar.DefaultEventLength;
     public int? AgendaRemindTimed { get; set; } = AgendaReminders.DefaultTimed;
@@ -959,6 +1000,7 @@ public sealed class DeckSettings
     public AgendaLeftTodos AgendaLeftTodos { get; set; }
     public AgendaDoneTodos AgendaDoneTodos { get; set; }
     public bool AgendaFromNotices { get; set; } = true;
+    public bool AgendaRemindOthers { get; set; }
     // A new event's reminder as the settings have it: for a timed event or for an all-day one.
     public int? AgendaRemind(bool allDay) => allDay ? AgendaRemindAllDay : AgendaRemindTimed;
     // The devices' order, names and where each shows (DeviceLists), by their key (DeviceBattery.Key). Empty until the user changes
@@ -987,6 +1029,8 @@ public sealed class DeckSettings
     public bool CapsuleNotices { get; set; }
     // The coding agents found on this PC the last time the settings looked (AgentHarnesses ids), listed again without looking.
     public List<string> AgentHarnessesFound { get; set; } = [];
+    // The coding agents found inside WSL distributions the last time the settings looked.
+    public List<BrimDeck.Core.Agents.WslAgentEntry> AgentWslFound { get; set; } = [];
     // The coding agents (AgentHarnesses ids) whose approvals, and whose questions, are answered on the island although the tool
     // then shows no prompt of its own while the island waits (AgentHarness.HoldsApprovals, HoldsQuestions). A tool not listed
     // asks in its own window as it always does, and the island only tells that it waits.
@@ -1063,14 +1107,32 @@ public sealed class DeckSettings
     public bool QuotaAlerts { get; set; } = true;
     // Also reads the Claude Code and Codex CLI session records inside WSL distributions. Off by default: it starts stopped distributions.
     public bool IncludeWsl { get; set; }
-    // Dynamic notices (see Notices/). Each profile has two switches of its own, both on by default: arriving notices show on its
-    // collapsed island (NoticeIsland, "提示新通知" under 收起外观), and the expanded panel has the notices page (NoticesPage, under
-    // 展开外观). Each screen's panel follows the switches of the profile it shows. Notices are received while
-    // any switch of any profile is on (NoticesEnabled); each source has its own switch besides.
-    public bool NoticeIsland { get; set; } = true;
-    [JsonIgnore] public bool NoticesEnabled => NoticeIsland || NoticesPage || (Profiles ?? []).Any(profile => profile.Id != CurrentProfile && profile.Values is { } values
-        && (Switched(values, nameof(NoticeIsland)) || Switched(values, nameof(NoticesPage))));
+    // Dynamic notices (see Notices/). A profile shows notices (NoticesOn) while either of its two switches is on: its notices page
+    // (NoticesPage, "显示通知" under 展开外观) or the notices' part of its collapsed form ("通知" under 收起外观 › 显示内容). A screen
+    // whose profile shows notices shows arriving notices on its island; the page lists them only while the page itself is on, and
+    // the part shows what the notices settings' 收起外观 choose. Notices are received while any profile shows them (NoticesEnabled);
+    // each source has its own switch besides. Quiet times hold them back.
+    [JsonIgnore] public bool NoticesOn => NoticesPage || ShowsNoticePart(NoticeForm(Style, LineOpens));
+    [JsonIgnore] public bool NoticesEnabled => NoticesOn || (Profiles ?? []).Any(profile => profile.Id != CurrentProfile && profile.Values is { } values
+        && ValuesShowNotices(values));
+    // The collapsed form whose notices' part counts for NoticesOn: the notch or the capsule chosen, or the one the indicator opens
+    // into; null for an indicator that opens the panel, which has no parts.
+    private static CompactStyle? NoticeForm(CompactStyle style, IndicatorOpens opens) => style != CompactStyle.Line ? style
+        : opens switch { IndicatorOpens.Capsule => CompactStyle.Capsule, IndicatorOpens.Notch => CompactStyle.Notch, _ => null };
+    private bool ShowsNoticePart(CompactStyle? style) => style switch { CompactStyle.Notch => NotchNotices, CompactStyle.Capsule => CapsuleNotices, _ => false };
+    // NoticesOn of another profile, read from its saved values (written as settings.json writes them, the styles as numbers).
+    private static bool ValuesShowNotices(JsonObject values)
+    {
+        if (Switched(values, nameof(NoticesPage))) return true;
+        return NoticeForm((CompactStyle)Number(values, nameof(Style)), (IndicatorOpens)Number(values, nameof(LineOpens))) switch
+        {
+            CompactStyle.Notch => Switched(values, nameof(NotchNotices)),
+            CompactStyle.Capsule => Switched(values, nameof(CapsuleNotices)),
+            _ => false
+        };
+    }
     private static bool Switched(JsonObject values, string name) => values[name] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue(out bool on) && on;
+    private static int Number(JsonObject values, string name) => values[name] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue(out int number) ? number : 0;
     // The WSL distributions whose notices are received (by name). None by default: not every PC has WSL, and the agent is
     // copied into a distribution only once the user chooses it.
     public List<string> NoticeWslDistros { get; set; } = [];
@@ -1091,6 +1153,8 @@ public sealed class DeckSettings
     // The collapsed count of unread notices shows the newest unread notice after its icons, its sender and its words on one line
     // (MainWindow.NoticeStrip.cs); off, only the icons and the number.
     public bool NoticeStripSummary { get; set; }
+    // The indicator shows a dot past its end while a notice is unread (MainWindow.LineDot.cs). On by default.
+    public bool NoticeLineDot { get; set; } = true;
     // The notices' part shows the coding agents' sessions too, before the unread notices. On by default.
     public bool NoticeStripAgents { get; set; } = true;
     // The sessions' icons and the applications' icons stack in one group, the one that most needs the user in front, with one
@@ -1156,10 +1220,11 @@ public sealed class DeckSettings
     public bool ShowsMonitor(CompactStyle style) => style switch { CompactStyle.Notch => NotchMonitor, CompactStyle.Capsule => CapsuleMonitor, _ => false };
     public bool ShowsWeather(CompactStyle style) => style switch { CompactStyle.Notch => NotchWeather, CompactStyle.Capsule => CapsuleWeather, _ => false };
     public bool ShowsDevices(CompactStyle style) => style switch { CompactStyle.Notch => NotchDevices, CompactStyle.Capsule => CapsuleDevices, _ => false };
-    // The coding agents show within the notices' part (NoticeStripAgents). The notices' count needs the notices page, which a
-    // click on it opens.
-    public bool ShowsAgents(CompactStyle style) => NoticeStripAgents && style switch { CompactStyle.Notch => NotchNotices, CompactStyle.Capsule => CapsuleNotices, _ => false };
-    public bool ShowsNotices(CompactStyle style) => DeckPages.Shown(this, DeckPage.Notices) && style switch { CompactStyle.Notch => NotchNotices, CompactStyle.Capsule => CapsuleNotices, _ => false };
+    // The coding agents show within the notices' part (NoticeStripAgents). The notices' count shows with the notices page off
+    // too: the part's switch alone turns notices on (NoticesOn); opened from it, the panel then shows its first page. A form other
+    // than the profile's own (one a window rule's indicator opens into) shows the count only while the profile shows notices.
+    public bool ShowsAgents(CompactStyle style) => NoticeStripAgents && ShowsNoticePart(style);
+    public bool ShowsNotices(CompactStyle style) => NoticesOn && ShowsNoticePart(style);
     // The planner's part needs the planner page, which a click on it opens, and a kind to show.
     public bool ShowsAgenda(CompactStyle style) => DeckPages.Shown(this, DeckPage.Agenda) && (AgendaStripEvents || AgendaStripTodos || AgendaStripNote)
         && style switch { CompactStyle.Notch => NotchAgenda, CompactStyle.Capsule => CapsuleAgenda, _ => false };
@@ -1253,6 +1318,7 @@ public sealed class DeckSettings
         copy.ClockGradient = [.. ClockGradient ?? [.. ClockColors.Sunset]];
         copy.DisplayMonitors = [.. DisplayMonitors ?? []];
         copy.AgentHarnessesFound = [.. AgentHarnessesFound ?? []];
+        copy.AgentWslFound = [.. (AgentWslFound ?? []).Select(entry => entry with { })];
         copy.AgentApprovalsHeld = [.. AgentApprovalsHeld ?? []];
         copy.AgentQuestionsHeld = [.. AgentQuestionsHeld ?? []];
         copy.AgentHarnessesSeen = [.. AgentHarnessesSeen ?? []];
@@ -1275,6 +1341,9 @@ public sealed class DeckSettings
     public void Normalize()
     {
         AgentHarnessesFound = [.. (AgentHarnessesFound ?? []).Where(id => id is { Length: > 0 }).Distinct(StringComparer.Ordinal)];
+        AgentWslFound = [.. (AgentWslFound ?? [])
+            .Where(e => e is { HarnessId.Length: > 0, Distro.Length: > 0, Home.Length: > 0 } && e.Home.StartsWith('/'))
+            .DistinctBy(e => e.Key, StringComparer.Ordinal)];
         AgentApprovalsHeld = [.. (AgentApprovalsHeld ?? []).Where(id => id is { Length: > 0 }).Distinct(StringComparer.Ordinal)];
         AgentQuestionsHeld = [.. (AgentQuestionsHeld ?? []).Where(id => id is { Length: > 0 }).Distinct(StringComparer.Ordinal)];
         AgentHarnessesSeen = [.. (AgentHarnessesSeen ?? []).Where(id => id is { Length: > 0 }).Distinct(StringComparer.Ordinal)];
@@ -1357,20 +1426,23 @@ public sealed class DeckSettings
         if (!Enum.IsDefined(ClipboardKeepFor)) ClipboardKeepFor = HistoryLength.Month;
         ClipboardExcluded = ClipboardExclusions.Normalize(ClipboardExcluded);
         PanelScale = PanelScales.Fit(PanelScale);
-        SurfaceTransparency = Math.Clamp(SurfaceTransparency, 0, MaxSurfaceTransparency);
+        CompactSurfaceTransparency = Math.Clamp(CompactSurfaceTransparency, 0, MaxSurfaceTransparency);
+        ExpandedSurfaceTransparency = Math.Clamp(ExpandedSurfaceTransparency, 0, MaxSurfaceTransparency);
+        CompactRimTransparency = Math.Clamp(CompactRimTransparency, 0, 100);
+        ExpandedRimTransparency = Math.Clamp(ExpandedRimTransparency, 0, 100);
+        CompactContentTransparency = Math.Clamp(CompactContentTransparency, 0, MaxContentTransparency);
+        ExpandedContentTransparency = Math.Clamp(ExpandedContentTransparency, 0, MaxContentTransparency);
         if (!Enum.IsDefined(MonitorPalette)) MonitorPalette = MonitorPalette.Theme;
         MonitorCustomColors ??= new();
         MonitorCustomColors.Normalize();
         CompactWarningColor = AppPresets.NormalizeColor(CompactWarningColor) is { Length: > 0 } warning ? warning : null;
         CompactCriticalColor = AppPresets.NormalizeColor(CompactCriticalColor) is { Length: > 0 } critical ? critical : null;
-        MonitorInterval = Math.Clamp(MonitorInterval, 1, 2);
         if (!Enum.IsDefined(MonitorTrafficPeriod)) MonitorTrafficPeriod = TrafficPeriod.Today;
         if (!Enum.IsDefined(MonitorSort)) MonitorSort = ProcessSort.Cpu;
         if (!Enum.IsDefined(MonitorMain)) MonitorMain = MonitorMain.Cpu;
         if (!Enum.IsDefined(MonitorGpuUsage)) MonitorGpuUsage = GpuUsageSource.Driver;
         MonitorGpu = string.IsNullOrWhiteSpace(MonitorGpu) ? null : MonitorGpu.Trim();
         MonitorGpuName = MonitorGpu is null || string.IsNullOrWhiteSpace(MonitorGpuName) ? null : MonitorGpuName.Trim();
-        if (!Enum.IsDefined(CompactSmoothing)) CompactSmoothing = CompactSmoothing.Ten;
         if (!Enum.IsDefined(CoreDisplay)) CoreDisplay = CoreDisplay.Auto;
         CoreMatrixColumns = CoreMatrix.NormalizeColumns(CoreMatrixColumns);
         if (ExpandedGridTiles is not null) ExpandedGridTiles = ExpandedGrid.Normalize(ExpandedGridTiles);
@@ -1508,10 +1580,10 @@ public sealed class DeckSettings
             rule.AccentColor = AppPresets.NormalizeColor(rule.AccentColor);
             // The levels are fixed: a level chosen before only says whether the notices show on the island.
             rule.Level = rule.Level == NoticeLevel.Silent ? NoticeLevel.Silent : NoticeLevel.Auto;
-            rule.Styles?.Normalize();
+            rule.Styles?.Normalize(own: true);
             // Looks put aside are only kept while the general ones are followed.
             if (rule.Styles is not null) rule.SavedStyles = null;
-            rule.SavedStyles?.Normalize();
+            rule.SavedStyles?.Normalize(own: true);
         }
         if (!NoticeClockUnlisted)
         {
@@ -1535,6 +1607,14 @@ public sealed class DeckSettings
         new() { Key = "flash:dingtalk", Name = Loc.T("钉钉", "DingTalk") },
         new() { Key = "flash:feishu", Name = Loc.T("飞书", "Feishu") }
     ];
+}
+
+// The saved settings could not be read and could not be copied aside either (SettingsStore.KeepUnreadable). Starting with defaults
+// would replace the only copy at the first save, so BrimDeck asks to try again or exits with the file unchanged.
+public sealed class SettingsKeepException(string path, Exception reason, Exception inner) : IOException(inner.Message, inner)
+{
+    public string FilePath { get; } = path;
+    public Exception Reason { get; } = reason;
 }
 
 // appVersion is the running application's version; it defaults to the entry assembly's version.
@@ -1620,28 +1700,46 @@ public sealed class SettingsStore(string directory, string? appVersion = null)
             return settings;
         }
         // Any exception, since a faulty migration step can throw anything. Defaults replace the file at the next save,
-        // so the file is copied aside first and can still be restored by hand.
-        catch (Exception)
+        // so the file is copied aside first and can still be restored by hand. Without that copy BrimDeck does not start
+        // (SettingsKeepException), so the file is never replaced while it is the only copy of the settings.
+        catch (Exception ex)
         {
-            var kept = KeepUnreadable();
-            _loadWarning = kept is null
-                ? () => Loc.T("无法读取已保存的设置，本次使用默认值。", "The saved settings could not be read. Default settings are used this time.")
-                : () => Loc.T($"无法读取已保存的设置，本次使用默认值。原文件已另存为 {kept}。", $"The saved settings could not be read. Default settings are used this time. The original file is kept as {kept}.");
-            return FirstStart();
+            var kept = KeepUnreadable(ex);
+            _loadWarning = () => Loc.T($"无法读取已保存的设置，本次使用默认值。原文件已另存为 {kept}。剪贴板历史和通知历史的保留设置沿用原文件中能找到的值。",
+                $"The saved settings could not be read. Default settings are used this time. The original file is kept as {kept}. How long the clipboard and notice histories are kept follows the original file where it could be found.");
+            return Recovered(text);
         }
     }
 
-    // Copies an unreadable settings file next to it and returns the copy's name, or null when there is nothing to copy.
-    private string? KeepUnreadable()
+    // The defaults after the saved settings could not be read, with the settings that decide what history is kept taken from the
+    // file's text. With the ordinary defaults a clipboard history kept past an exit would be deleted at start and notices older than a
+    // day dropped; turning keeping on instead would save what the user chose not to keep. A value the text does not hold (a file
+    // made unreadable before it) keeps its default.
+    private DeckSettings Recovered(string text)
     {
-        try
-        {
-            if (!File.Exists(FilePath)) return null;
-            var name = $"settings.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}.json";
-            File.Copy(FilePath, Path.Combine(DirectoryPath, name), true);
-            return name;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        var settings = FirstStart();
+        if (Saved(text, nameof(DeckSettings.ClipboardKeepHistory), "true|false") is { } keep) settings.ClipboardKeepHistory = keep == "true";
+        if (Saved(text, nameof(DeckSettings.ClipboardKeepFor), @"\d+") is { } length && int.TryParse(length, out var days) && Enum.IsDefined((HistoryLength)days))
+            settings.ClipboardKeepFor = (HistoryLength)days;
+        if (Saved(text, nameof(DeckSettings.NoticeHistory), "true|false") is { } notices) settings.NoticeHistory = notices == "true";
+        if (Saved(text, nameof(DeckSettings.NoticeHistoryHours), @"\d+") is { } hours && int.TryParse(hours, out var number)) settings.NoticeHistoryHours = number;
+        settings.Normalize();
+        return settings;
+    }
+
+    // The first value of a member written as settings.json writes it. The current settings come before the profiles' copies and the
+    // earlier versions' snapshots, so the first is the one in use. A name inside a text value has its quotes escaped and is not found.
+    private static string? Saved(string text, string name, string value)
+        => System.Text.RegularExpressions.Regex.Match(text, $"(?<!\\\\)\"{name}\"\\s*:\\s*({value})(?![\\w.])") is { Success: true } match ? match.Groups[1].Value : null;
+
+    // Copies an unreadable settings file next to it and returns the copy's name. A copy that cannot be made throws
+    // SettingsKeepException, which stops the start with the file unchanged.
+    private string KeepUnreadable(Exception reason)
+    {
+        var name = $"settings.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+        try { File.Copy(FilePath, Path.Combine(DirectoryPath, name), true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new SettingsKeepException(FilePath, reason, ex); }
+        return name;
     }
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 

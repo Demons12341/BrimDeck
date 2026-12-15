@@ -11,24 +11,13 @@
     <Grid x:Name="HoverZone" HorizontalAlignment="Left" VerticalAlignment="Top" Background="{x:Null}"
           MouseEnter="Island_MouseEnter" MouseLeave="Island_MouseLeave"
           MouseLeftButtonDown="Island_MouseLeftButtonDown" MouseLeftButtonUp="Island_MouseLeftButtonUp">
-      <!-- The shadow is drawn from a cached picture: WPF blurs an effect again whenever anything drawn over it changes (the
-           scrolling title, the equalizer, a carousel), and the cache keeps the blurred result (dropped while the island changes
-           size or its color, MainWindow.Shadow.cs). The effect must stay on the child for the cache to hold it; the shadow fades on
-           ShadowHost, outside the cache, so a fade reuses the picture. ShadowBounds reaches past
-           the blur by whole device pixels, so the picture lies on the pixel grid and looks exactly as the shadow drawn
-           directly (FitShadowCache). -->
-      <Grid x:Name="ShadowHost" HorizontalAlignment="Left" VerticalAlignment="Top" Opacity="0" IsHitTestVisible="False">
-        <Grid.CacheMode><BitmapCache EnableClearType="False" SnapsToDevicePixels="True"/></Grid.CacheMode>
-        <Rectangle x:Name="ShadowBounds" Fill="Transparent" Margin="-20"/>
-        <Grid x:Name="IslandShadow" HorizontalAlignment="Left" VerticalAlignment="Top"
+      <!-- Pure-CPU 3-slice blurred shadow: zero DropShadowEffect / D3DCompiler_47_cor3 / BitmapCache overhead,
+           and zero Gaussian re-blurring during horizontal lyric width resizes. -->
+      <Grid x:Name="ShadowHost" HorizontalAlignment="Left" VerticalAlignment="Top" Opacity="0" IsHitTestVisible="False"
+            RenderOptions.BitmapScalingMode="NearestNeighbor">
+        <local:CompactShadowView x:Name="IslandShadow" HorizontalAlignment="Left" VerticalAlignment="Top"
               Width="{Binding ActualWidth, ElementName=Island}" Height="{Binding ActualHeight, ElementName=Island}"
-              Margin="{Binding Margin, ElementName=Island}" IsHitTestVisible="False">
-          <Grid.Effect>
-            <DropShadowEffect Color="Black" BlurRadius="14" ShadowDepth="4" Direction="270" Opacity="0.28"/>
-          </Grid.Effect>
-          <local:IslandBorder Background="{Binding Background, ElementName=Island}" CornerRadius="{Binding CornerRadius, ElementName=Island}"
-                              ShoulderRadius="{Binding ShoulderRadius, ElementName=Island}" Inset="1"/>
-        </Grid>
+              Margin="{Binding Margin, ElementName=Island}" IsHitTestVisible="False"/>
       </Grid>
       <!-- In compact form this strip covers the whole bounding box from the screen edge down, including the notch shoulders,
            the rounded corners and the gap above the capsule. It sits below the island so compact content keeps its own hit testing.
@@ -40,6 +29,10 @@
              grayscale; TextClarity gives every element the ClearType hint (a see-through surface turns it back to grayscale). -->
         <!-- Turned back upright when the panel hangs from another edge than the top (MainWindow.Edge.cs). -->
         <Grid x:Name="IslandContent" local:TextClarity.ClearType="True">
+          <!-- What the panel shows, as see-through as its content is set (DeckSettings.CompactContentTransparency,
+               ExpandedContentTransparency; MainWindow.ApplySurface). The music backdrop lies under it, on IslandContent, as part
+               of the surface. -->
+          <Grid x:Name="ContentLayer">
           <Border x:Name="MusicIndicator" Height="4" HorizontalAlignment="Left" VerticalAlignment="Center" Background="#FF55555A" CornerRadius="2" Visibility="Collapsed" IsHitTestVisible="False"/>
           <!-- Compact music, quotas and the clock share the fixed content area. -->
           <Grid x:Name="Compact" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
@@ -212,6 +205,7 @@
                   <Button x:Name="SettingsButton" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource PanelSettingsButton}" Content="&#xE713;" FontFamily="{StaticResource FontIconMdl2}" FontSize="16" Click="Settings_Click"/>
                 </Grid>
               </Grid>
+          </Grid>
           </Grid>
         </Grid>
       </local:IslandBorder>

@@ -11,14 +11,24 @@ using BrimDeck.Core;
 
 namespace BrimDeck;
 
+// Dot-matrix weather page layout (inspired by jiuyang5354/bilibili-margin and 21st "Weather Widget" by vijayksingh, MIT; see ThirdPartyNotices.txt).
 internal sealed partial class WeatherView
 {
+    private enum DotRightMode { Forecast, Details, Warning }
+    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
     private WeatherDotSkyCanvas? _dotSkyCanvas;
+    private Border? _dotSkyCard;
     private TextBlock? _dotClockText;
     private TextBlock? _dotLiveLabel;
     private DispatcherTimer? _dotClockTimer;
     private WeatherDotPalette? _dotPalette;
-    private bool _dotDetails;
+    private DotRightMode _dotMode = DotRightMode.Forecast;
+    private CancellationTokenSource? _dotTerrainCts;
+    private string _dotTerrainInFlightKey = "";
+    private long _dotTerrainRequestId;
+    private string _dotTerrainBackoffKey = "";
+    private int _dotTerrainFailures;
+    private DateTimeOffset _dotTerrainRetryAfterUtc = DateTimeOffset.MinValue;
 
     private bool IsDotMatrixStyle => Prefs.Style == WeatherViewStyle.DotMatrix;
 
@@ -40,6 +50,18 @@ internal sealed partial class WeatherView
     {
         _dotSkyCanvas?.Stop();
         _dotSkyCanvas = null;
+        _dotSkyCard = null;
+        if (_dotTerrainCts is not null)
+        {
+            _dotTerrainCts.Cancel();
+            _dotTerrainCts.Dispose();
+            _dotTerrainCts = null;
+        }
+        _dotTerrainInFlightKey = "";
+        _dotTerrainRequestId++;
+        _dotTerrainBackoffKey = "";
+        _dotTerrainFailures = 0;
+        _dotTerrainRetryAfterUtc = DateTimeOffset.MinValue;
         if (_dotClockTimer is not null)
         {
             _dotClockTimer.Stop();
@@ -51,6 +73,8 @@ internal sealed partial class WeatherView
         _dotPalette = null;
     }
 
+    private WeatherDotPalette CurrentDotPalette() => WeatherDotPalette.For(Look, _deck.ExpandedSurfaceOpacity);
+
     private void RefreshDotClock()
     {
         if (!IsDotMatrixStyle || _dotClockText is null || _snapshot is not { } snap) return;
@@ -59,15 +83,115 @@ internal sealed partial class WeatherView
         _dotClockText.Visibility = showClock ? Visibility.Visible : Visibility.Collapsed;
         if (_dotLiveLabel is not null) _dotLiveLabel.Margin = new Thickness(0, 0, showClock ? 5 : 0, 0);
         if (showClock) _dotClockText.Text = now.ToString("HH:mm", CultureInfo.InvariantCulture);
-        if (_dotSkyCanvas is not null) SetDotSky(snap, now, _dotPalette ??= new WeatherDotPalette(Look));
+        if (_dotSkyCanvas is not null) SetDotSky(snap, now, _dotPalette ??= CurrentDotPalette());
     }
 
-    // The sky for the city's hour now: the sun along the arc from today's sunrise to its sunset, the moon after.
-    private void SetDotSky(WeatherSnapshot s, DateTimeOffset now, WeatherDotPalette palette)
+    private (double? Lat, double? Lon) ResolveDotCoords(WeatherSnapshot s)
+    {
+        if (WeatherTerrainAnalyzer.TryParseCoordsFromCityKey(s.CityKey, out double lat, out double lon))
+            return (lat, lon);
+        var city = ChosenCity ?? state.LocatedCity;
+        if (city is not null && double.IsFinite(city.Latitude) && double.IsFinite(city.Longitude)
+            && !(city.Latitude == 0 && city.Longitude == 0))
+            return (city.Latitude, city.Longitude);
+        return (null, null);
+    }
+
+    private WeatherTerrainProfile ResolveDotTerrain(WeatherSnapshot s, bool triggerDemFetch)
+    {
+        var (lat, lon) = ResolveDotCoords(s);
+        WeatherTerrainDem? dem = null;
+        if (lat is { } la && lon is { } lo)
+        {
+            dem = WeatherTerrainService.CachedDem(la, lo, out bool fresh);
+            if (!fresh && triggerDemFetch && !Frozen && !WeatherData.Offline && Prefs.DotBackdrop != WeatherDotBackdropMode.Classic)
+            {
+                string gridKey = WeatherTerrainService.GridKey(la, lo);
+                bool inFlight = string.Equals(_dotTerrainInFlightKey, gridKey, StringComparison.Ordinal);
+                bool coolingDown = string.Equals(_dotTerrainBackoffKey, gridKey, StringComparison.Ordinal)
+                    && DateTimeOffset.UtcNow < _dotTerrainRetryAfterUtc;
+                if (!inFlight && !coolingDown)
+                {
+                    if (!string.Equals(_dotTerrainBackoffKey, gridKey, StringComparison.Ordinal))
+                    {
+                        _dotTerrainBackoffKey = "";
+                        _dotTerrainFailures = 0;
+                        _dotTerrainRetryAfterUtc = DateTimeOffset.MinValue;
+                    }
+                    _dotTerrainInFlightKey = gridKey;
+                    long reqId = ++_dotTerrainRequestId;
+                    _dotTerrainCts?.Cancel();
+                    _dotTerrainCts?.Dispose();
+                    _dotTerrainCts = new CancellationTokenSource();
+                    var token = _dotTerrainCts.Token;
+                    _ = FetchDotTerrainDemAsync(s, gridKey, reqId, la, lo, token);
+                }
+            }
+        }
+        return WeatherTerrainAnalyzer.Resolve(Prefs.DotBackdrop, s.Name, lat, lon, dem, s.Temperature, s.HumidityPercent);
+    }
+
+    private async Task FetchDotTerrainDemAsync(WeatherSnapshot snapshot, string gridKey, long reqId, double lat, double lon, CancellationToken token)
+    {
+        WeatherTerrainDem? dem = null;
+        try
+        {
+            dem = await WeatherTerrainService.FetchDemAsync(lat, lon, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (_dotTerrainRequestId == reqId && string.Equals(_dotTerrainInFlightKey, gridKey, StringComparison.Ordinal))
+                {
+                    _dotTerrainInFlightKey = "";
+                    // A stale fallback can be displayed, but still needs a retry after the backoff.
+                    WeatherTerrainService.CachedDem(lat, lon, out bool fresh);
+                    if (fresh)
+                    {
+                        _dotTerrainBackoffKey = "";
+                        _dotTerrainFailures = 0;
+                        _dotTerrainRetryAfterUtc = DateTimeOffset.MinValue;
+                    }
+                    else if (!token.IsCancellationRequested)
+                    {
+                        _dotTerrainBackoffKey = gridKey;
+                        _dotTerrainFailures = Math.Min(_dotTerrainFailures + 1, 4);
+                        int delaySeconds = _dotTerrainFailures switch { 1 => 60, 2 => 180, 3 => 600, _ => 900 };
+                        _dotTerrainRetryAfterUtc = DateTimeOffset.UtcNow.AddSeconds(delaySeconds);
+                    }
+                }
+                if (dem is null || token.IsCancellationRequested || !IsDotMatrixStyle || _dotSkyCanvas is null || _snapshot is not { } current)
+                    return;
+                if (!ReferenceEquals(current, snapshot))
+                {
+                    var (curLat, curLon) = ResolveDotCoords(current);
+                    if (curLat is not { } cla || curLon is not { } clo
+                        || !string.Equals(WeatherTerrainService.GridKey(cla, clo), gridKey, StringComparison.Ordinal))
+                        return;
+                }
+                SetDotSky(current, Now(current), _dotPalette ??= CurrentDotPalette(), triggerDemFetch: false);
+            });
+        }
+    }
+
+    private static string DotSkyTooltip(in WeatherTerrainProfile terrain)
+        => Loc.T("点击切换预报与详情", "Click to toggle forecast and details") + " · " + terrain.Label(Loc.IsEnglish);
+
+    // The sky for the city's hour now: the sun along the arc from today's sunrise to its sunset, the moon after, plus local terrain.
+    private WeatherTerrainProfile SetDotSky(WeatherSnapshot s, DateTimeOffset now, WeatherDotPalette palette, bool triggerDemFetch = true)
     {
         var (rise, set, day) = DotSun(s, now);
-        _dotSkyCanvas!.SetState(WeatherDotSky.FromWmo(s.WeatherCode, s.WindKmh, s.Temperature), now.Hour + now.Minute / 60.0, rise, set, day,
-            WeatherDotSky.MoonAge(DateTimeOffset.UtcNow), palette);
+        var phenomenon = WeatherPhenomenon.Resolve(s);
+        var terrain = ResolveDotTerrain(s, triggerDemFetch);
+        var scene = new WeatherSceneParams(phenomenon, now.Hour + now.Minute / 60.0, rise, set, day, WeatherDotSky.MoonAge(DateTimeOffset.UtcNow))
+        {
+            Terrain = terrain
+        };
+        _dotSkyCanvas!.SetState(scene, palette);
+        if (_dotSkyCard is not null)
+            _dotSkyCard.ToolTip = DotSkyTooltip(terrain);
+        return terrain;
     }
 
     // Today's sunrise and sunset in hours of the city's day, and whether the sun is up now: between the two when the source gave
@@ -86,7 +210,7 @@ internal sealed partial class WeatherView
 
     private void BuildDotMatrix(WeatherSnapshot s)
     {
-        var palette = _dotPalette = new WeatherDotPalette(Look);
+        var palette = _dotPalette = CurrentDotPalette();
         var now = Now(s);
 
         var dotRoot = new Grid { Margin = new Thickness(0, 2, 0, 2) };
@@ -106,38 +230,95 @@ internal sealed partial class WeatherView
 
         _dotSkyCanvas ??= new WeatherDotSkyCanvas(palette);
         if (_dotSkyCanvas.Parent is Panel oldParent) oldParent.Children.Remove(_dotSkyCanvas);
-        SetDotSky(s, now, palette);
+        var resolvedTerrain = SetDotSky(s, now, palette);
         _dotSkyCanvas.SetPaused(!IsVisible || Frozen);
         skyLayer.Children.Add(_dotSkyCanvas);
 
-        // Active weather warning pill at top-left of the sky card.
-        var activeWarnings = WeatherText.Active(s.Warnings, now);
+        // Interactive weather warning chip at top-left of the sky card (opens unified WarningPane on click/Enter/Space).
+        var activeWarnings = WeatherText.Active(s.Warnings, now, s.FetchedAt);
+        if (activeWarnings.Length == 0 && _dotMode == DotRightMode.Warning)
+        {
+            _dotMode = DotRightMode.Forecast;
+            _warning = null;
+        }
         if (activeWarnings.Length > 0)
         {
             var topWarn = activeWarnings[0];
+            var topTone = WeatherText.Tone(topWarn);
+            var chipBg = palette.WarnBg(topTone);
+            var chipBorder = palette.WarnBorder(topTone);
+            var chipInk = palette.WarnInk(topTone);
+            var chipRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            string inkHex = chipInk is SolidColorBrush scb ? scb.Color.ToString(CultureInfo.InvariantCulture) : ToneColor(topTone);
+            var warnGlyph = Line(WeatherIcons.WarningGlyph(WeatherText.WarningIcon(topWarn)), 11.5, inkHex, stroke: 1.85);
+            warnGlyph.Margin = new Thickness(0, 0, 5, 0);
+            chipRow.Children.Add(warnGlyph);
+
+            string chipName = WeatherText.WarningName(topWarn);
+            string chipCount = WeatherText.WarningCount(activeWarnings.Length);
+            chipRow.Children.Add(new TextBlock
+            {
+                Text = chipName.Length > 0 ? chipName : Loc.T("气象预警", "Weather alert"),
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = chipInk,
+                MaxWidth = activeWarnings.Length > 1 ? 140 : 176,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            if (activeWarnings.Length > 1)
+            {
+                chipRow.Children.Add(new TextBlock
+                {
+                    Text = chipCount,
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = chipInk,
+                    Opacity = 0.88,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(1, 0, 4, 0)
+                });
+                int extraDots = Math.Min(activeWarnings.Length - 1, 3);
+                for (int i = 1; i <= extraDots; i++)
+                {
+                    chipRow.Children.Add(new Ellipse
+                    {
+                        Width = 4.5,
+                        Height = 4.5,
+                        Fill = palette.WarnBorder(WeatherText.Tone(activeWarnings[i])),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(1.5, 0, 0, 0)
+                    });
+                }
+            }
+
+            bool warnOpen = _dotMode == DotRightMode.Warning;
             var warnPill = new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(10, 8, 10, 0),
-                Padding = new Thickness(8, 3, 8, 3),
+                Padding = new Thickness(7, 3, 8, 3),
                 CornerRadius = new CornerRadius(Look.Corner(6)),
-                Background = UI.Brush(Look.FillSelected),
-                BorderBrush = UI.Brush(Look.Hex("caution")),
-                BorderThickness = new Thickness(1),
-                Child = new TextBlock
-                {
-                    Text = topWarn.Title.Length > 0 ? topWarn.Title : Loc.T("气象预警", "Weather alert"),
-                    FontSize = 10.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = UI.Brush(Look.Primary),
-                    MaxWidth = 180,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                },
+                Background = chipBg,
+                BorderBrush = chipBorder,
+                BorderThickness = new Thickness(warnOpen ? 1.5 : 1),
+                Cursor = Cursors.Hand,
+                Focusable = true,
+                Child = chipRow,
                 ToolTip = activeWarnings.Length > 1
-                    ? string.Join("\n", activeWarnings.Select(w => w.Title))
-                    : (topWarn.Text.Length > 0 ? topWarn.Text : topWarn.Title)
+                    ? string.Join("\n", activeWarnings.Select(WeatherText.WarningName))
+                    : (topWarn.Text.Length > 0 ? topWarn.Text : chipName)
             };
+            System.Windows.Automation.AutomationProperties.SetName(warnPill, chipName + chipCount + " · " + Loc.T("查看预警详情", "View warning details"));
+            void ToggleWarnChip(bool fromKeyboard)
+            {
+                if (_dotMode == DotRightMode.Warning) { _dotMode = DotRightMode.Forecast; _warning = null; _pendingWarningFocus = null; }
+                else { _dotMode = DotRightMode.Warning; _warning = 0; _pendingWarningFocus = fromKeyboard ? "back" : null; }
+                Show(force: true);
+            }
+            warnPill.MouseLeftButtonUp += (_, e) => { ToggleWarnChip(fromKeyboard: false); e.Handled = true; };
+            warnPill.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space) { ToggleWarnChip(fromKeyboard: true); e.Handled = true; } };
             skyLayer.Children.Add(warnPill);
         }
 
@@ -158,7 +339,7 @@ internal sealed partial class WeatherView
         DockPanel.SetDock(tempElement, Dock.Left);
         bottomOverlay.Children.Add(tempElement);
 
-        string cond = s.WeatherCode is { } code ? WeatherText.Condition(code, s.IsDay) : "--";
+        string cond = WeatherText.Condition(s);
         var condText = new TextBlock
         {
             Text = cond,
@@ -182,19 +363,30 @@ internal sealed partial class WeatherView
             BorderThickness = new Thickness(borderThick),
             ClipToBounds = true,
             Cursor = Cursors.Hand,
-            ToolTip = Loc.T("点击切换预报与详情", "Click to toggle forecast and details")
+            ToolTip = DotSkyTooltip(resolvedTerrain)
         };
+        _dotSkyCard = skyCard;
         skyCard.Focusable = true;
         System.Windows.Automation.AutomationProperties.SetName(skyCard, Loc.T("点阵天空天气视图", "Dot-matrix weather sky"));
-        skyCard.MouseLeftButtonUp += (_, e) => { _dotDetails = !_dotDetails; Show(force: true); e.Handled = true; };
-        skyCard.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space) { _dotDetails = !_dotDetails; Show(force: true); e.Handled = true; } };
+        void ToggleSkyCard()
+        {
+            if (_dotMode == DotRightMode.Warning) { _dotMode = DotRightMode.Forecast; _warning = null; }
+            else _dotMode = _dotMode == DotRightMode.Details ? DotRightMode.Forecast : DotRightMode.Details;
+            Show(force: true);
+        }
+        skyCard.MouseLeftButtonUp += (_, e) => { ToggleSkyCard(); e.Handled = true; };
+        skyCard.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space) { ToggleSkyCard(); e.Handled = true; } };
         Grid.SetColumn(skyCard, 0);
         dotRoot.Children.Add(skyCard);
 
-        // Right column: forecast (or native WeatherView.Details when toggled).
+        // Right column: unified WarningPane, Details, or parametric Forecast.
         double rightWidth = Math.Max(200, (_width - 16) * 0.54);
         FrameworkElement rightContent;
-        if (_dotDetails)
+        if (_dotMode == DotRightMode.Warning && activeWarnings.Length > 0)
+        {
+            rightContent = BuildWarningPane(activeWarnings, now, () => { _dotMode = DotRightMode.Forecast; _warning = null; Show(force: true); });
+        }
+        else if (_dotMode == DotRightMode.Details)
         {
             var detailsHost = new Grid();
             detailsHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -209,20 +401,23 @@ internal sealed partial class WeatherView
         }
         else
         {
+            // Hourly strip (5-8 slots) fits down to compact panel heights (~170+ DIP, inner _height >= 112) via compact metrics;
+            // below 112 DIP Row 1 collapses cleanly so no empty middle gap ever appears.
+            int hourCount = _width < 480 ? 5 : _width >= 820 ? 8 : 6;
+            var slots = WeatherDotSky.SelectHourlySlots(s, now, hourCount, stepHours: 3, nowLabel: Loc.T("现在", "Now"));
+            bool showHours = _height >= 112 && slots.Length > 0;
+            bool compactHeight = _height < 155;
+
             var forecastPanel = new Grid();
             forecastPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            forecastPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            forecastPanel.RowDefinitions.Add(new RowDefinition { Height = showHours ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
             forecastPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            forecastPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            forecastPanel.RowDefinitions.Add(new RowDefinition { Height = showHours ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
 
             var header = BuildDotHeader(s, now, palette, rightWidth);
             Grid.SetRow(header, 0);
             forecastPanel.Children.Add(header);
 
-            // Hourly strip (5-8 slots).
-            int hourCount = _width < 480 ? 5 : _width >= 820 ? 8 : 6;
-            var slots = WeatherDotSky.SelectHourlySlots(s, now, hourCount, stepHours: 3, nowLabel: Loc.T("现在", "Now"));
-            bool showHours = _height >= 150 && slots.Length > 0;
             if (showHours)
             {
                 var hoursGrid = new UniformGrid
@@ -230,10 +425,13 @@ internal sealed partial class WeatherView
                     Rows = 1,
                     Columns = Math.Max(1, slots.Length),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 4, 0, 4)
+                    Margin = compactHeight ? new Thickness(0, 2, 0, 2) : new Thickness(0, 4, 0, 4)
                 };
-                var mono = new FontFamily("Cascadia Mono, Consolas, Courier New");
-                double hourTempBlock = _width < 500 ? 1.6 : 1.85;
+                double hourLabelSize = compactHeight ? 9.5 : 10.5;
+                double hourLabelBottom = compactHeight ? 2 : 5;
+                double hourGlyphSize = compactHeight ? 13 : 16;
+                double hourGlyphBottom = compactHeight ? 3 : 6;
+                double hourTempBlock = compactHeight ? 1.45 : (_width < 500 ? 1.6 : 1.85);
                 foreach (var slot in slots)
                 {
                     var col = new StackPanel
@@ -244,19 +442,20 @@ internal sealed partial class WeatherView
                     col.Children.Add(new TextBlock
                     {
                         Text = slot.Label,
-                        FontFamily = mono,
-                        FontSize = 10.5,
-                        Foreground = palette.Tertiary,
+                        FontFamily = MonoFont,
+                        FontSize = hourLabelSize,
+                        Foreground = palette.TimeInk,
                         HorizontalAlignment = HorizontalAlignment.Center,
-                        Margin = new Thickness(0, 0, 0, 5)
+                        Margin = new Thickness(0, 0, 0, hourLabelBottom)
                     });
                     bool slotDay = DotSlotDay(s, now, slot);
-                    col.Children.Add(new WeatherDotGlyph(slot.Kind, slotDay, palette)
+                    var slotPhen = slot.Phenomenon;
+                    col.Children.Add(new WeatherDotGlyph(slotPhen, slotDay, palette)
                     {
-                        Width = 16,
-                        Height = 16,
+                        Width = hourGlyphSize,
+                        Height = hourGlyphSize,
                         HorizontalAlignment = HorizontalAlignment.Center,
-                        Margin = new Thickness(0, 0, 0, 6)
+                        Margin = new Thickness(0, 0, 0, hourGlyphBottom)
                     });
                     string slotDeg = WeatherText.Degree(slot.Temp, Unit) ?? "--";
                     col.Children.Add(new PixelTempElement(slotDeg, hourTempBlock, palette.Primary)
@@ -290,7 +489,7 @@ internal sealed partial class WeatherView
                 {
                     Height = 1,
                     Background = palette.Divider,
-                    Margin = new Thickness(0, 2, 0, 5)
+                    Margin = compactHeight ? new Thickness(0, 1, 0, 3) : new Thickness(0, 2, 0, 5)
                 };
                 Grid.SetRow(divider, 2);
                 forecastPanel.Children.Add(divider);
@@ -298,10 +497,12 @@ internal sealed partial class WeatherView
 
             if (dailyPlan.Rows.Length > 0)
             {
-                var daysStack = new StackPanel();
+                var daysStack = new StackPanel { VerticalAlignment = showHours ? VerticalAlignment.Bottom : VerticalAlignment.Center };
+                double dayMarginY = compactHeight ? 1 : (_height < 195 ? 1.5 : 2.5);
+                double barHeight = compactHeight ? 10 : 12;
                 foreach (var day in dailyPlan.Rows)
                 {
-                    var row = new Grid { Margin = new Thickness(0, _height < 195 ? 1.5 : 2.5, 0, _height < 195 ? 1.5 : 2.5) };
+                    var row = new Grid { Margin = new Thickness(0, dayMarginY, 0, dayMarginY) };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Loc.IsEnglish ? 42 : 34) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
@@ -319,7 +520,8 @@ internal sealed partial class WeatherView
                     Grid.SetColumn(nameText, 0);
                     row.Children.Add(nameText);
 
-                    var glyph = new WeatherDotGlyph(day.Kind, day: true, palette)
+                    var dayPhen = day.Phenomenon;
+                    var glyph = new WeatherDotGlyph(dayPhen, day: true, palette)
                     {
                         Width = 14,
                         Height = 14,
@@ -347,10 +549,10 @@ internal sealed partial class WeatherView
                         day.Low,
                         day.High,
                         day.IsToday ? s.Temperature : null,
-                        day.Kind,
+                        dayPhen,
                         palette)
                     {
-                        Height = 12,
+                        Height = barHeight,
                         Margin = new Thickness(10, 0, 10, 0),
                         VerticalAlignment = VerticalAlignment.Center
                     };
@@ -417,11 +619,10 @@ internal sealed partial class WeatherView
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 5, 0)
         };
-        var mono = new FontFamily("Cascadia Mono, Consolas, Courier New");
         _dotLiveLabel = new TextBlock
         {
             Text = stale ? Loc.T("缓存", "Cached") : "Live",
-            FontFamily = mono,
+            FontFamily = MonoFont,
             FontSize = 10.5,
             Foreground = palette.Secondary,
             VerticalAlignment = VerticalAlignment.Center,
@@ -431,7 +632,7 @@ internal sealed partial class WeatherView
         {
             Text = showClock ? now.ToString("HH:mm", CultureInfo.InvariantCulture) : "",
             Visibility = showClock ? Visibility.Visible : Visibility.Collapsed,
-            FontFamily = mono,
+            FontFamily = MonoFont,
             FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = palette.Primary,

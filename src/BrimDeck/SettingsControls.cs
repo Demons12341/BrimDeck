@@ -18,7 +18,7 @@ public sealed partial class SettingsWindow
         var label = TextLine(title, 13, TextPrimary, FontWeights.SemiBold);
         label.VerticalAlignment = VerticalAlignment.Center;
         if (help is null) return label;
-        return new HelpHeading(label, HelpIcon(title, help, 14)) { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+        return new HelpHeading(label, HelpIcon(title, help, 14)) { InkCentred = true, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
     }
 
     // The info icon that shows a setting's or a section's description on hover or focus.
@@ -133,6 +133,10 @@ public sealed partial class SettingsWindow
     // A slider and its framed number. With steps, the slider moves through those values (not evenly apart) and a typed number
     // takes the nearest of them; without, through whole numbers from min to max by tick.
     private (Slider Slider, Border Number) NumericControls(string title, double value, double min, double max, double tick, string unit, Action<double> changed, double[]? steps = null)
+        => NumericControls(title, value, min, max, tick, unit, changed, steps, out _);
+
+    // input: the number's text box, for a row that shows a word in place of the number (TransparencyRow).
+    private (Slider Slider, Border Number) NumericControls(string title, double value, double min, double max, double tick, string unit, Action<double> changed, double[]? steps, out TextBox input)
     {
         // The slider's position of a number, and the number of a position.
         double Position(double number) => steps is null ? Math.Clamp(Math.Round(number),min,max) : Array.IndexOf(steps,steps.MinBy(step=>Math.Abs(step-number)));
@@ -141,36 +145,48 @@ public sealed partial class SettingsWindow
         if(steps is not null){min=0;max=steps.Length-1;tick=1;}
         var slider = new Slider { Style=(Style)FindResource("SettingsSlider"),Minimum=min,Maximum=max,Value=Position(value),
             SmallChange=tick,LargeChange=tick*2,TickFrequency=tick,IsSnapToTickEnabled=true,IsMoveToPointEnabled=true,VerticalAlignment=VerticalAlignment.Center };
-        var input = new TextBox { Style=(Style)FindResource("SettingsNumber"),Width=40,Text=Shown(slider.Value),VerticalAlignment=VerticalAlignment.Center };
-        AutomationProperties.SetName(slider,title); AutomationProperties.SetName(input,Loc.T(title+"数值", title+" value"));
+        var box = new TextBox { Style=(Style)FindResource("SettingsNumber"),Width=40,Text=Shown(slider.Value),VerticalAlignment=VerticalAlignment.Center };
+        input = box;
+        AutomationProperties.SetName(slider,title); AutomationProperties.SetName(box,Loc.T(title+"数值", title+" value"));
         var units=TextLine(unit,10,TextTertiary);units.Margin=new Thickness(4,0,6,0);units.VerticalAlignment=VerticalAlignment.Center;
         var minus=new RepeatButton { Style=(Style)FindResource("SettingsStepper"),Content="−" };
         var plus=new RepeatButton { Style=(Style)FindResource("SettingsStepper"),Content="+" };
         AutomationProperties.SetName(minus,Loc.T("减少"+title, "Decrease "+title));AutomationProperties.SetName(plus,Loc.T("增加"+title, "Increase "+title));
         // The framed box: the number, its unit, a divider and the steppers (NumberBox).
-        var chip=NumberBox.Create(input,units,minus,plus,UI.Brush(Divider),UI.Brush(_palette.Input),UI.Brush(_palette.InputBorder));
-        FieldFocus(chip, input, () => UI.Brush(_palette.InputBorder));
+        var chip=NumberBox.Create(box,units,minus,plus,UI.Brush(Divider),UI.Brush(_palette.Input),UI.Brush(_palette.InputBorder));
+        FieldFocus(chip, box, () => UI.Brush(_palette.InputBorder));
         void Move(double position)
         {
             var next=Math.Clamp(Math.Round(position),min,max);
-            if(Math.Abs(slider.Value-next)<.01) { input.Text=Shown(next);return; }
+            if(Math.Abs(slider.Value-next)<.01) { box.Text=Shown(next);return; }
             slider.Value=next;
         }
-        slider.ValueChanged+=(_,_)=>{input.Text=Shown(slider.Value);changed(Number(slider.Value));};
+        slider.ValueChanged+=(_,_)=>{box.Text=Shown(slider.Value);changed(Number(slider.Value));};
         void Commit()
         {
-            if(double.TryParse(input.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out var number)&&double.IsFinite(number))Move(Position(number));
-            input.Text=Shown(slider.Value);
+            if(double.TryParse(box.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out var number)&&double.IsFinite(number))Move(Position(number));
+            box.Text=Shown(slider.Value);
         }
         minus.Click+=(_,_)=>Move(slider.Value-tick);plus.Click+=(_,_)=>Move(slider.Value+tick);
-        input.LostKeyboardFocus+=(_,_)=>Commit();
-        input.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){Commit();e.Handled=true;}if(e.Key==Key.Escape){input.Text=Shown(slider.Value);e.Handled=true;}};
+        box.LostKeyboardFocus+=(_,_)=>Commit();
+        box.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){Commit();e.Handled=true;}if(e.Key==Key.Escape){box.Text=Shown(slider.Value);e.Handled=true;}};
         return(slider,chip);
     }
     private FrameworkElement Dimension(string title, double value, double min, double max, Action<double> changed)
+        => Dimension(title, value, min, max, changed, out _);
+
+    // Presets write both dimensions together. Reflect them without saving or starting the preview twice more.
+    private FrameworkElement Dimension(string title, double value, double min, double max, Action<double> changed, out Action<double> display)
     {
         var panel=new StackPanel();
-        var controls=NumericControls(title,value,min,max,10,"DIP",changed);
+        bool updating = false;
+        var controls = NumericControls(title, value, min, max, 10, "DIP", v => { if (!updating) changed(v); });
+        display = v =>
+        {
+            updating = true;
+            try { controls.Slider.Value = v; }
+            finally { updating = false; }
+        };
         KeepPreview(controls.Slider); KeepPreview(controls.Number);
         var head=new DockPanel();DockPanel.SetDock(controls.Number,Dock.Right);head.Children.Add(controls.Number);
         var label=TextLine(title,13,TextPrimary);label.VerticalAlignment=VerticalAlignment.Center;head.Children.Add(label);panel.Children.Add(head);

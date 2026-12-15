@@ -10,9 +10,10 @@ public enum NotifyCommandKind { Send, Run, Status, Stdio, Help, Version, Error, 
 public sealed record NotifyCommand(NotifyCommandKind Kind, NoticeMessage? Message = null, IReadOnlyList<string>? Program = null, string? Error = null,
     string? JsonInput = null, bool JsonOutput = false, AgentHookCommand? Hook = null);
 
-// "brim hook FORMAT [--name NAME] [--id ID]": the hook input on standard input is read in FORMAT (AgentHookFormats); its sessions show
-// as NAME and are told apart by ID (the tool's id in BrimDeck's settings), both the format's own when not given.
-public sealed record AgentHookCommand(string Format, string Name, string Id);
+// "brim hook FORMAT [--name NAME] [--id ID] [--icon PATH]": the hook input on standard input is read in FORMAT (AgentHookFormats); its
+// sessions show as NAME and are told apart by ID (the tool's id in BrimDeck's settings), both the format's own when not given.
+// Icon: a local picture file every message of the hook carries, as brim agent report --icon gives it.
+public sealed record AgentHookCommand(string Format, string Name, string Id, string? Icon = null);
 
 // The command line shared by the Windows sender (BrimDeck.Notify.exe) and the WSL agent's brim-notify.
 public static class NotifyCommandLine

@@ -28,11 +28,11 @@ public partial class MainWindow
         EventManager.RegisterClassHandler(typeof(FrameworkElement), ToolTipService.ToolTipOpeningEvent, new ToolTipEventHandler(Suppress), true);
         EventManager.RegisterClassHandler(typeof(FrameworkContentElement), ToolTipService.ToolTipOpeningEvent, new ToolTipEventHandler(Suppress), true);
     }
-    private DeckPage _page;
     private double _pageWidth = 760, _widestPage = 760;
     private MediaSessions? _media => _app.Media;
     private MediaTrack? _mediaTrack;
     private IReadOnlyList<MediaTrack> _mediaTracks = [];
+    private IEnumerable<MediaTrack> SourcesInMenuOrder => _mediaTracks.OrderBy(track => track.Source == "Cloudy");
     private string? _pinnedMedia;
     private BitmapSource? _mediaCover;
     private Brush _musicAccent = MusicVisuals.Accent(null);
@@ -56,12 +56,25 @@ public partial class MainWindow
     private MediaSessions? _audioEventMedia;
     private int _lastElapsedSec = -1, _lastDurationSec = -1;
     private double _compactTextSlot, _karaokeFrameAt;
+    private (bool Ready, double Scale, bool Media, int SteadyRings, double FixedFace, double StripWidth, double Dpi, bool Equalizer, int Bars, bool ShowCover, double RingDiameter, double RingsWidth, double SteadyWanted, bool HasQuotaStrip) _compactFollowSpec;
     private MediaTrack? _seekTrack;
     private readonly MediaSeekPreview _seekPreview = new();
+    // The time under the pointer while it rests on the progress bar: the lyrics show the line that time falls in, as a look
+    // at the song, and go back to the line playing when it leaves. The seconds are the bar's own (inside a QQ preview's clip),
+    // and Lyrics shifts them into the song, so the look and the line playing read the same frame. The index is the line the
+    // time last fell in, so a move within one line does not lay the lyrics out again.
+    private double? _seekPreviewAt;
+    private int _seekPreviewIndex = -1;
+    // A seek that was just let go while the pointer still rests on the bar: the song plays from there and the lyrics follow it,
+    // until the pointer moves along the bar again, which is a deliberate look at other lines.
+    private bool _seekPreviewMuted;
+    private double _seekPreviewMutedX;
     // The collapsed lyric and the page's lines share one hold, so they never show different lines (LyricHold).
     private readonly LyricHold _lyricHold = new();
     // Whether the collapsed row is showing a word-timed lyric, so the frame loop knows whose sweep to drive.
     private bool _karaokeCompact;
+    // Whether the sweep's frames run at the open page's rate rather than the collapsed row's (KaraokeFrame).
+    private bool _karaokePage;
     // The words of the line the lyric areas show, as the last position update gave them: a frame that finds other words knows
     // the next line has started (KaraokeFrame).
     private IReadOnlyList<LyricWord>? _karaokeWords;
@@ -77,10 +90,52 @@ public partial class MainWindow
     private Canvas? _musicControls;
     private Button? _musicFullControl;
     private TextBlock? _musicSmtcHint;
+    // The players installed on this PC, listed while nothing plays (MusicLauncher); null until the first detection ends.
+    private IReadOnlyList<MusicPlayerTarget>? _musicLaunchers;
+    private bool _musicLaunchersLoading;
+    private TextBlock? _musicLauncherNote;
     private readonly Dictionary<MediaCommand, (MusicControlButton Button, string Icon)> _musicControlButtons = new();
     // The transport button the pointer last clicked, and when (Environment.TickCount64): only its own new glyph grows into place
     // (motion-review F10, GlyphGrowth).
     private (MediaCommand Id, long At)? _musicPointerClick;
+    // The player's own volume: the speaker at the right end of the transport row, the wheel over it, and the lever resting on
+    // it opens.
+    private MusicControlButton? _musicVolume;
+    private float? _volumeLevel;
+    private string _volumeIconKey = "";
+    private double _volumeSize;
+    private PanelLook _volumeLook = PanelTheme.Main;
+    private Popup? _volumePopup;
+    // The look, accent and theme the open lever was built with: one built for another is built again rather than kept.
+    private (PanelLook Look, Brush Accent, long Generation) _volumeLeverBuilt;
+    private Canvas? _volumeLever;
+    private Border? _volumeFill;
+    private System.Windows.Shapes.Ellipse? _volumeKnob;
+    private BrowserLabel? _volumeText;
+    // The lever's own hold on the player's sessions while it is dragged, so a move does not enumerate them again.
+    private IVolumeLevel? _volumeHandle;
+    // Hears the player's sessions change their volume, and whether they are muted.
+    private PlayerVolume? _volumeWatch;
+    // Waits for the first session of a player that has none yet (PlayerVolume.HasSessions), in place of _volumeWatch.
+    private PlayerVolume? _volumeWait;
+    // The player _volumeWatch or _volumeWait is for: another player (or none) replacing it lets the watch go (MediaChanged).
+    private MediaAppOwner? _volumeOwner;
+    private bool _volumeMuted;
+    // When a session was last looked for, apart from when the level was last read: a notice updates the latter, and would
+    // otherwise hold off looking again.
+    private long _volumeOpenAt;
+    // The lever's own pieces, so its arrow can turn around when the button sits too near the screen's top.
+    private bool _volumeLeverBelow;
+    private System.Windows.Shapes.Path? _volumeArrow;
+    private Border? _volumeBubble;
+    private StackPanel? _volumeStack;
+    // While the lever is under the pointer, the session's own notices must not read the level back over what the pointer writes.
+    private bool _volumeDragging;
+    private long _volumeIgnoreUntil;
+    // A write is confirmed by reading the player back after the suppression window: setters swallow failures, and a notice
+    // lost to that window would leave the speaker showing a level that never took. One timer merges a burst of writes.
+    private DispatcherTimer? _volumeReadBack;
+    private const double VolumeTrackHeight = 96, VolumeKnobSize = 12;
     private MusicEqualizer? _musicEqualizer, _compactEqualizer;
     private readonly double[] _flowLevels = new double[CompactMusicLayout.MaximumBars];
     private MusicMarquee? _compactMarquee;
@@ -88,24 +143,18 @@ public partial class MainWindow
     // text changes or the pointer comes over the island.
     private string? _compactTitleRested;
     private ClockFace? _compactClock;
-    private QuotaCarousel? _quotaCarousel;
+    private GlideCarousel? _quotaCarousel;
     private TimeSpan _quotaElapsed;
     // The readings' carousel while they are wider than their region, and its place in the cycle across rebuilds.
     private ReadingsCarousel? _stripCarousel;
     private TimeSpan _stripElapsed;
-    // The page on screen: the chosen one while it is shown, otherwise the one DeckPages falls back to.
-    internal DeckPage CurrentPage => DeckPages.Resolve(Settings, _page);
-    internal bool IsMusicPage => CurrentPage == DeckPage.Music;
-    internal bool IsMonitorPage => CurrentPage == DeckPage.Monitor;
-    internal bool IsUsagePage => CurrentPage == DeckPage.Usage;
-    internal bool IsShelfPage => CurrentPage == DeckPage.Clipboard;
-    internal bool IsWeatherPage => CurrentPage == DeckPage.Weather;
 
     private void InitializeMusic()
     {
         _page = Settings.LastPage;
         _sourceMenuWatch = new(Dispatcher, TickSourceMenu) { Interval = TimeSpan.FromMilliseconds(40) };
-        _musicTick = new(Dispatcher, TickMusic) { Interval = TimeSpan.FromMilliseconds(33) };
+        // Four times a second for the position; the bars move on the row clock instead (MusicFrame).
+        _musicTick = new(Dispatcher, TickMusic) { Interval = TimeSpan.FromMilliseconds(250) };
         HoverZone.IsVisibleChanged += (_, _) => { UpdateMusicTimer(); UpdateVisibleClocks(); };
         _app.MediaChanged += MediaChanged;
         _app.Lyrics.AppleLyricsWritten += LocalLyricsWritten; _app.Lyrics.KugouLyricsWritten += LocalLyricsWritten;
@@ -146,196 +195,19 @@ public partial class MainWindow
         _coverFadeUnder = null; _coverFadeAt = 0; _musicCoverShown = null; _musicSong = null;
         _lastElapsedSec = _lastDurationSec = -1;
         _musicStale = true;
-    }
-    private void ApplyDefaultMusicPage()
-    {
-        // Opening on the part under the pointer (DefaultDeckPage.Hover), the part taken by OpenAtPointer chose the page; that
-        // choice is spent here. A page hotkey still wins; the clock, a page the settings leave out and an opening without the
-        // pointer (a hotkey) keep the last page. The file transfer's count opens its page with the file transfer in front.
-        var part = _hoverPart; _hoverPart = null;
-        // Opened by files dragged in, the panel stays on the clipboard page it was turned to (ShelfDragEnter, OpenForDrag).
-        if (_dropping) return;
-        // Opened for a page of its own (the recent notices from a notice), the panel keeps that page.
-        if (_keepPageOnOpen) return;
-        DeckPage? hover = part is { Page: { } chosen } && DeckPages.Shown(Settings, chosen) ? chosen : null;
-        if (hover is not null && part!.Files && _hotkeyPage is null) _shelfFront = ShelfSide.Files;
-        // A page hotkey opens on its page and remembers it, as choosing it on the page switch does (MainWindow.Hotkeys.cs).
-        // Opened from the file transfer's count on the island, the panel opens on the clipboard and file transfer page; from the
-        // unread notices' count, on the notices page; from the planner's part, on the planner page, on today and switched to the
-        // kind under the pointer (event, to-dos or note).
-        var agendaView = _hotkeyPage is null && DeckPages.Shown(Settings, DeckPage.Agenda) ? PointerAgendaView() : null;
-        var wanted = _hotkeyPage ?? hover ?? (DeckPages.Shown(Settings, DeckPage.Clipboard) && OpensOnTransfer() ? DeckPage.Clipboard : (DeckPage?)null)
-            ?? (DeckPages.Shown(Settings, DeckPage.Notices) && (PointerOnNotices() || PointerOnAgents()) ? DeckPage.Notices : (DeckPage?)null)
-            ?? (agendaView is not null ? DeckPage.Agenda : (DeckPage?)null) ?? DeckPages.Opening(Settings.DefaultPage) ?? _page;
-        if (wanted == DeckPage.Agenda && agendaView is { } view) OpenAgendaFromStrip(view);
-        if (wanted != _page && DeckPages.Shown(Settings, wanted)) SelectPage(wanted, remember: _hotkeyPage is not null);
-        // The clipboard page builds nothing while the panel is closed (RenderShelf), the page switch just above included: it is
-        // built now, as the panel opens on it.
-        // A file changed while it was closed builds it again too (ShelfRowsCurrent).
-        if (IsShelfPage && (_shelfStale || ShelfContent.Children.Count > 0 && _shelfDetail is null && !ShelfRowsCurrent(files: true))) RenderShelf();
-    }
-    // The page switch moves as one: the page left behind leaves as a picture toward the side it is left for, while the next
-    // page is built at once and comes in from the other side and the panel takes its size (PageHandover).
-    internal void SelectPage(DeckPage page, bool remember = true)
-    {
-        if (!DeckPages.Shown(Settings, page)) return;
-        var before = CurrentPage;
-        bool changed = before != page;
-        if (changed) { CloseSourceMenu(); PageToolTips.CloseWithin(PageContent(before)); if (before == DeckPage.Agenda) LeaveAgenda(); if (before == DeckPage.Notices) { CloseNoticeForm(); ResetNoticeSearch(); } }
-        if (changed && _expanded && !_preview)
-        {
-            // Start before resizing: the shrinking surface can immediately fire MouseLeave.
-            _hover.Stop(); _leave.Stop(); _pageSwitchHold.Stop(); _pageSwitchHold.Start();
-        }
-        if (remember) { Settings.LastPage = page; _app.PanelSettingsEdited(this); _app.PageChosen(this, page); }
-        bool animate = changed && _expanded && !_preview && Animates;
-        var from = PageContent(before);
-        var picture = animate ? PageHandover.Capture(from) : null;
-        var place = picture is null ? default : PageHandover.Place(from);
-        // The notice the page puts in front counts as read before the page is built (ShowPage builds it): marked after, the new
-        // fresh set and the viewed marks changed what the page shows, and the whole page was built a second time at background
-        // priority in the middle of the switch, which stalled it. Marked now, the change arrives while another page still shows.
-        if (page == DeckPage.Notices && changed && _expanded) NoticesPageShown();
-        ShowPage(page, animatePage: changed && _expanded && !_preview);
-        if (picture is not null)
-        {
-            bool back = Settings.PageOrder.IndexOf(page) < Settings.PageOrder.IndexOf(before);
-            _handover.Send(picture, place, PageContent(page), back ? Handover.Back : Handover.Forward);
-        }
-        // Chosen again while it shows (the notices hotkey on an open panel): the page starts again from what is unread now.
-        if (page == DeckPage.Notices && !changed && _expanded) NoticesPageShown();
-    }
-    // The page chosen on another display's panel (App.PageChosen).
-    internal void FollowPage(DeckPage page) { if (CurrentPage != page) SelectPage(page, remember: false); }
-    private void ShowPageContent(DeckPage selected)
-    {
-        var next = PageContent(selected);
-        if (next.Visibility == Visibility.Visible) return;
-        foreach (var page in DeckPages.Order)
-        {
-            var previous = PageContent(page);
-            if (previous.Visibility != Visibility.Visible) continue;
-            previous.Visibility = Visibility.Collapsed;
-            break;
-        }
-        next.Visibility = Visibility.Visible;
-    }
-
-    private FrameworkElement PageContent(DeckPage page) => page switch { DeckPage.Music => MusicContent, DeckPage.Monitor => MonitorContent, DeckPage.Clipboard => ShelfContent, DeckPage.Weather => WeatherContent, DeckPage.Devices => DevicesContent, DeckPage.Notices => NoticesContent, DeckPage.Agenda => AgendaContent, _ => UsageContent };
-    private void ShowPage(DeckPage page, bool animatePage)
-    {
-        // The music page keeps what it built while another page shows (RenderMusic's key), so switching back does not build it again.
-        _detailPopup?.Close(); _details = false; _page = page; _handover.Drop();
-        if (page != DeckPage.Music) SyncMusicWash();
-        ApplySettings(animatePage, pageOnly: true);
-    }
-    // The wheel walks the shown pages (down moves along the switch, up moves back) or steps the system volume. A wheel that
-    // a scrolling part of a page uses (the lyrics, the model details) never arrives, as those mark it handled on the way up;
-    // an open menu or the detail popup keeps the wheel to itself as well.
-    private void PanelWheel(object sender, MouseWheelEventArgs e)
-    {
-        if (Settings.MouseWheel == MouseWheelAction.None || !_expanded || _preview || _detailPopup is not null || ToolbarMenuOpen) return;
-        if (Settings.MouseWheel == MouseWheelAction.Volume) { WheelVolume(e.Delta); e.Handled = true; return; }
-        var shown = DeckPages.Visible(Settings);
-        if (shown.Count < 2) return;
-        int at = shown.ToList().IndexOf(CurrentPage);
-        if (at < 0) return;
-        int next = e.Delta > 0 ? at - 1 : at + 1;
-        if (next < 0 || next >= shown.Count) return;
-        SelectPage(shown[next]);
-        e.Handled = true;
-    }
-    // A precision touchpad sends parts of a notch; they add up until a whole notch (120) presses the volume key once.
-    private int _wheelVolumeRest;
-    private void WheelVolume(int delta)
-    {
-        if (Math.Sign(delta) != Math.Sign(_wheelVolumeRest)) _wheelVolumeRest = 0;
-        _wheelVolumeRest += delta;
-        int notches = _wheelVolumeRest / Mouse.MouseWheelDeltaForOneLine;
-        if (notches == 0) return;
-        _wheelVolumeRest -= notches * Mouse.MouseWheelDeltaForOneLine;
-        Native.VolumeKeys.Press(notches > 0, Math.Abs(notches));
-    }
-
-    private void MusicPage_Click(object sender, RoutedEventArgs e) => SelectPage(DeckPage.Music);
-    private void MonitorPage_Click(object sender, RoutedEventArgs e) => SelectPage(DeckPage.Monitor);
-    private void ShelfPage_Click(object sender, RoutedEventArgs e)
-    {
-        if (IsShelfPage && Settings.ShelfStacked() && _shelfDetail is null && _shelfEdit is null && !_dropping)
-        {
-            BringForward(ShelfFront == ShelfSide.Clipboard ? ShelfSide.Files : ShelfSide.Clipboard);
-            return;
-        }
-        SelectPage(DeckPage.Clipboard);
-    }
-    private void DevicesPage_Click(object sender, RoutedEventArgs e) => SelectPage(DeckPage.Devices);
-    private void AgendaPage_Click(object sender, RoutedEventArgs e) => SelectPage(DeckPage.Agenda);
-    private PanelHeader _header = PanelHeader.For(36, 20);
-    // The toolbar every page shares: sized from the first visible tab, even on a shorter or taller page.
-    private PanelHeader SharedHeader()
-    {
-        var settings = Settings;
-        double wanted = DeckPages.Size(settings, DeckPages.FirstVisible(settings)).Height;
-        return PanelHeader.ForPanel(PageHeight(wanted, PanelFor(wanted)));
-    }
-
-    private void ApplyPageHeader(PanelHeader page)
-    {
-        var header = page.WithControlsOf(SharedHeader());
-        bool gripBoundaryChanged = _header.Height != header.Height;
-        _header = header;
-        ToolbarRow.Height = new GridLength(header.Row);
-        Toolbar.Height = header.Height;
-        PageSwitch.Margin = new Thickness(header.Side, 0, 0, 0);
-        FitPageButtons(header);
-        foreach (var button in new[] { AIUsageButton, MonitorPageButton, MusicPageButton, ShelfPageButton, WeatherPageButton, DevicesPageButton, NoticesPageButton, AgendaPageButton })
-        {
-            // A local corner for these two buttons only; PanelIconButton keeps its 5 DIP corner elsewhere.
-            button.ApplyTemplate();
-            if (button.Template?.FindName("Chrome", button) is Border chrome) chrome.CornerRadius = new CornerRadius(Look.Corner(PanelHeader.ButtonRadius));
-        }
-        PageCapsule.CornerRadius = new CornerRadius(Look.Corner(PanelHeader.ButtonRadius));
-        SettingsButton.Height = header.SettingsHeight;
-        ToolbarActions.Margin = new Thickness(0, 0, header.RightMargin, 0);
-        PlaceClock();
-        // Refresh the grip boundary when the shared toolbar changes without resizing the island.
-        if (gripBoundaryChanged) UpdateGrips();
-    }
-    private void RenderPageSwitch()
-    {
-        if ((bool)GetValue(SuppressToolTipsProperty) != IsMusicPage)
-        {
-            SetValue(SuppressToolTipsProperty, IsMusicPage);
-            foreach (var control in new FrameworkElement[] { AIUsageButton, MonitorPageButton, MusicPageButton, ShelfPageButton, WeatherPageButton, DevicesPageButton, NoticesPageButton, AgendaPageButton, MediaSourceButton, ClockLabel })
-                ToolTipService.SetIsEnabled(control, !IsMusicPage);
-        }
-        PageSwitch.Visibility = _details && IsUsagePage || IsShelfPage && ShelfHidesSwitch ? Visibility.Collapsed : Visibility.Visible;
-        OrderPageButtons();
-        if (!IsShelfPage) { ShelfToolbar.Visibility = Visibility.Collapsed; ShelfSearchButton.Visibility = Visibility.Collapsed; }
-        if (CurrentPage != DeckPage.Notices) { NoticeToolbar.Visibility = Visibility.Collapsed; NoticeSearchButton.Visibility = Visibility.Collapsed; }
-        foreach (var (button, page) in new[] { (AIUsageButton, DeckPage.Usage), (MusicPageButton, DeckPage.Music), (MonitorPageButton, DeckPage.Monitor), (ShelfPageButton, DeckPage.Clipboard), (WeatherPageButton, DeckPage.Weather), (DevicesPageButton, DeckPage.Devices), (NoticesPageButton, DeckPage.Notices), (AgendaPageButton, DeckPage.Agenda) })
-            button.Foreground = UI.Brush(CurrentPage == page ? Look.Primary : Look.Secondary);
-        UpdateShelfPageButton();
-        UpdateNoticeBadge();
-        // Which pages stand in the switch follows the room left of the clock (FitPageSwitch); the capsule goes under the chosen one.
-        PlaceClock();
-        PlacePageCapsule();
-        // With the entry switched on the source menu has one more row. Without a source that row stands alone in the button.
-        bool entry = FullControlEntryShown, alone = entry && _mediaTrack is null;
-        MediaSourceButton.Visibility = IsMusicPage && (_mediaTrack is not null || entry) ? Visibility.Visible : Visibility.Collapsed;
-        MediaSourceButton.IsEnabled = !alone || _media?.RestartingNetease != true;
-        // An open menu keeps its rows; only the entry's availability follows the restart.
-        if (MediaSourceButton.ContextMenu is { IsOpen: true } open)
-            foreach (var item in open.Items.OfType<MenuItem>().Where(item => Equals(item.Tag, "action"))) item.IsEnabled = _media?.RestartingNetease != true;
-        AutomationProperties.SetName(MediaSourceButton, alone ? FullControlButtonLabel : Loc.T("切换播放来源", "Switch playback source"));
-        MediaSourceLabel.Text = _mediaTrack is { } playing ? Loc.Label(playing.Source) : alone ? FullControlButtonLabel : "";
-        MediaSourcePin.Visibility = _pinnedMedia is not null && _pinnedMedia == _mediaTrack?.Id ? Visibility.Visible : Visibility.Collapsed;
-        MediaSourceChevron.Visibility = _mediaTrack is not null && (_mediaTracks.Count > 1 || entry) ? Visibility.Visible : Visibility.Collapsed;
+        ReleaseVolume();
     }
     private void MediaChanged()
     {
         if (_media is null) return;
         _pinnedMedia = _media.Pinned;
+        // Another player took the place of the one being followed, or none is left: the watch holds that player's sessions, so
+        // it is let go here and looked up again for the current one when the page renders. Another song in the same player
+        // keeps the watch, as its sessions are the same.
+        // The speaker and its lever hold sessions of the player that was followed when they opened. A different player now
+        // playing makes those sessions stale: let go of the whole volume hold, including a drag in progress, so the next
+        // render binds the new one. A new song in the same player keeps them.
+        if (_volumeOwner != _media.CurrentOwner) ReleaseVolume();
         ApplyMediaUpdate(_media.Current, _media.Tracks, _media.Cover);
     }
     private void ApplyMediaUpdate(MediaTrack? track, IReadOnlyList<MediaTrack> tracks, BitmapSource? cover, bool notice = true)
@@ -365,7 +237,7 @@ public partial class MainWindow
         }
         // The coordinator lets the title show on the island only when nothing more important does (NoticeCenter.TryTrack). A song
         // whose title has not come yet keeps the gate armed until it does.
-        if (_mediaTrack is { Title.Length: > 0 } && _trackNotice.Observe(_mediaTrack, now)) _app.Notices.TryTrack(this, TrackNoticeTime);
+        if (_mediaTrack is { Title.Length: > 0 } && _trackNotice.Observe(_mediaTrack, now)) _app.Notices.TryTrack(this);
         if (lyricsChanged) UpdateLyrics();
         if (changedSong || lyricsChanged || coverChanged || old?.State != _mediaTrack?.State || old?.HasTimeline != _mediaTrack?.HasTimeline) RenderCompact();
         if (IsMusicPage) RenderMusic();
@@ -499,7 +371,8 @@ public partial class MainWindow
         _lyrics = lyrics; _lyricsTrack = track; _lyricsState = state;
         if (sameForm && sameState) { UpdateMusicPosition(); return; }
         _musicRenderKey = "";
-        if (IsMusicPage) RenderMusic(); RenderCompact();
+        if (IsMusicPage) RenderMusic();
+        if (CompactLyrics) RenderCompact();
     }
     private static Task OfflineRetry(CancellationToken token) => Task.Delay(TimeSpan.FromSeconds(10), token);
     private void SetLyricsState(MusicLyricsState state)
@@ -508,7 +381,7 @@ public partial class MainWindow
         _lyricsState = state;
         _musicRenderKey = "";
         if (IsMusicPage) RenderMusic();
-        RenderCompact();
+        if (CompactLyrics) RenderCompact();
     }
     // Shown in the lyric area while lyrics are enabled and there is nothing to sing along to yet.
     private string LyricsStatusLabel => _lyricsState switch
@@ -537,31 +410,13 @@ public partial class MainWindow
     }
     // The heart of a liked song, in the theme's color for it (NetEase Cloud Music's red in the dark theme).
     private string LikedColor => Look.Hex("liked");
-    internal static string FullControlEntryLabel => Loc.T("网易云音乐 · 完整控制", "NetEase Cloud Music · Full control");
-    // Alone in the toolbar the entry has at most 150 DIP; the full English name would lose "Full control" to the ellipsis.
-    internal static string FullControlButtonLabel => Loc.T("网易云音乐 · 完整控制", "NetEase full control");
-    private bool FullControlEntryShown => Settings.NeteaseFullControlEntry && _media?.NeteaseInstalled == true;
-    // Started from the source menu or the lone button. Only the disabled entry shows that it is under way;
-    // neither progress nor a failure is reported, and a later click is ignored until it ends.
-    private async Task StartNeteaseFullControl()
-    {
-        if (_media is not { RestartingNetease: false } media) return;
-        var action = !media.NeteaseRunning ? NeteaseControlAction.Start : media.NeteaseFullControl ? NeteaseControlAction.Reconnect : NeteaseControlAction.Restart;
-        var dialog = new NeteaseControlWindow(Settings.Theme, action) { Owner = this };
-        if (dialog.ShowModal() != true || _media != media || media.RestartingNetease) return;
-        var pending = media.EnableFullControlAsync(quiet: true);
-        _musicRenderKey = ""; RenderPageSwitch(); if (IsMusicPage) RenderMusic();
-        await pending;
-        if (_media != media) return;
-        _musicRenderKey = ""; RenderPageSwitch(); if (IsMusicPage) RenderMusic();
-    }
     private void MediaSource_Click(object sender, RoutedEventArgs e)
     {
         if (MediaSourceButton.ContextMenu?.IsOpen == true) { CloseSourceMenu(); return; }
-        if (_mediaTrack is null) { if (FullControlEntryShown) _ = StartNeteaseFullControl(); return; }
+        if (_mediaTrack is null) return;
         var menu = new ContextMenu { Style = (Style)FindResource("MediaSourceMenu") };
         menu.SetValue(SuppressToolTipsProperty, true);
-        foreach (var track in _mediaTracks)
+        foreach (var track in SourcesInMenuOrder)
         {
             var state = track.State switch { MediaState.Playing => Loc.T("播放中", "Playing"), MediaState.Paused => Loc.T("已暂停", "Paused"),
                 MediaState.Stopped => Loc.T("已停止", "Stopped"), _ => Loc.T("状态未知", "Unknown state") };
@@ -583,15 +438,6 @@ public partial class MainWindow
             // The pin button marks its click handled, so MenuItem neither selects the row nor closes the menu.
             item.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) => { e.Handled = true; ToggleSourcePin(menu, item, track.Id); }));
             item.Click += (_, _) => _media?.Select(track.Id); menu.Items.Add(item);
-        }
-        if (FullControlEntryShown)
-        {
-            menu.Items.Add(new Separator { Style = (Style)FindResource("MediaSourceMenuSeparator") });
-            var label = new BrowserLabel { Text = FullControlEntryLabel, FontSize = 12.5, Foreground = UI.Brush(Look.Primary), TextWrapping = TextWrapping.NoWrap,
-                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            var entry = new MenuItem { Style = (Style)FindResource("MediaSourceMenuItem"), Header = label, Tag = "action", IsEnabled = _media?.RestartingNetease != true };
-            AutomationProperties.SetName(entry, FullControlEntryLabel);
-            entry.Click += (_, _) => { CloseSourceMenu(); _ = StartNeteaseFullControl(); }; menu.Items.Add(entry);
         }
         ShowToolbarMenu(MediaSourceButton, menu);
     }
@@ -646,10 +492,99 @@ public partial class MainWindow
         shift.BeginAnimation(TranslateTransform.YProperty, rise);
         titles.BeginAnimation(OpacityProperty, fade);
     }
+    // The players found on this PC, in the order the launcher detects them, take the empty page's top spot; a detection that is
+    // running leaves the page as it is until it ends, when the page is built again with the players (RefreshMusicLaunchersAsync
+    // clears the render key then, so the key itself need not carry the list). Returns whether the tiles were added.
+    private bool AddMusicLaunchers(StackPanel empty)
+    {
+        // MusicLauncher owns the five-minute cache: ask on every empty-page render so a newly installed player is picked up
+        // once it expires. Cached replies are immediate; only a real change rebuilds the tiles.
+        _ = RefreshMusicLaunchersAsync();
+        if (_musicLaunchers is null) return false;
+        if (_musicLaunchers.Count == 0) return false;
+        var tiles = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        foreach (var player in _musicLaunchers) tiles.Children.Add(MusicLauncherTile(player));
+        empty.Children.Add(tiles);
+        // A failed open reports it here; there is no idle caption below the tiles.
+        _musicLauncherNote = UI.Text("", 10.5, Look.Tertiary);
+        _musicLauncherNote.TextAlignment = TextAlignment.Center;
+        _musicLauncherNote.HorizontalAlignment = HorizontalAlignment.Center;
+        _musicLauncherNote.Margin = new Thickness(0, 8, 0, 0);
+        _musicLauncherNote.Visibility = Visibility.Collapsed;
+        empty.Children.Add(_musicLauncherNote);
+        return true;
+    }
+
+    private async Task RefreshMusicLaunchersAsync()
+    {
+        if (_musicLaunchersLoading) return;
+        _musicLaunchersLoading = true;
+        IReadOnlyList<MusicPlayerTarget> players;
+        try { players = await MusicLauncher.DetectAsync(); }
+        catch { players = []; }
+        _musicLaunchersLoading = false;
+        if (_app.Exiting) return;
+        // The set of kinds alone is not enough: an upgraded player can move its exe or change its store id without changing
+        // which players are listed, and the old tile would then launch a path that no longer exists.
+        if (SameLaunchers(_musicLaunchers, players)) return;
+        _musicLaunchers = players;
+        _musicRenderKey = "";
+        if (IsMusicPage) _ = Dispatcher.BeginInvoke(new Action(RenderMusic));
+    }
+
+    private static bool SameLaunchers(IReadOnlyList<MusicPlayerTarget>? a, IReadOnlyList<MusicPlayerTarget> b)
+    {
+        if (a is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+            if (a[i].Kind != b[i].Kind || a[i].Executable != b[i].Executable || a[i].AppUserModelId != b[i].AppUserModelId) return false;
+        return true;
+    }
+
+    private Button MusicLauncherTile(MusicPlayerTarget player)
+    {
+        Image? icon = MusicLauncher.Art(player.Kind) is { } art
+            ? new Image { Source = art, Width = 34, Height = 34, Stretch = Stretch.Uniform }
+            : null;
+        // An icon of up to 88 pixels (MusicLauncher.Art) drawn at 34 DIP: without WPF's best downscale filter it looks soft and steps along its edges.
+        if (icon is not null) RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
+        string opens = Loc.T("打开", "Open ") + MusicLauncher.FullName(player.Kind);
+        // The icon says which player it opens: no tooltip, as on the rest of the music page; screen readers still hear the name.
+        var tile = new Button { Style = (Style)FindResource("MusicLauncherTile"), Content = icon };
+        AutomationProperties.SetName(tile, opens);
+        tile.Click += async (_, _) => await OpenMusicPlayer(player, tile);
+        return tile;
+    }
+
+    // Opening only starts the player. Whether it resumes its last song is the player's own setting; nothing here tells it to play.
+    private async Task OpenMusicPlayer(MusicPlayerTarget player, Button tile)
+    {
+        if (!tile.IsEnabled) return;
+        tile.IsEnabled = false;
+        if (_musicLauncherNote is not null) _musicLauncherNote.Visibility = Visibility.Collapsed;
+        var result = await MusicLauncher.LaunchAsync(player);
+        if (!tile.IsLoaded) return;
+        tile.IsEnabled = true;
+        if (!result.Ok) ShowMusicLauncherError(result.Error);
+    }
+
+    private void ShowMusicLauncherError(string? error)
+    {
+        if (_musicLauncherNote is null) return;
+        _musicLauncherNote.Text = Loc.T("无法打开播放器：", "Could not open the player: ") + (error ?? Loc.T("未知错误", "unknown error"));
+        _musicLauncherNote.Foreground = UI.Brush(Look.Hex("danger"));
+        _musicLauncherNote.Visibility = Visibility.Visible;
+    }
+
     private void RenderMusic()
     {
         // Defer building the expanded Music page while the panel is collapsed; SyncMusicWash flushes _musicStale on expand.
-        if (!_expanded && !_preview) { _musicStale = true; SyncMusicWash(); return; }
+        if (!_expanded && !_preview)
+        {
+            _musicStale = true;
+            // The bar goes off screen with the page: a look at another line ends here, and the page comes back to the line playing.
+            _seekPreviewAt = null; _seekPreviewIndex = -1; _seekPreviewMuted = false; _lyricShown = "";
+            ReleaseVolume(); SyncMusicWash(); return;
+        }
         _musicStale = false;
         // Only a page that was on screen hands over; one that arrives by the page switch or with the panel opening comes in whole.
         bool shown = MusicContent.IsVisible && _expanded && !_preview;
@@ -669,6 +604,7 @@ public partial class MainWindow
         bool lyricsArea = hasLyrics || lyricsStatus.Length > 0;
         bool logMode = track?.IsNeteaseLog == true;
         bool appleEntry = track is { IsAppleMusic: true } && _media?.AppleMusicFullControl == false;
+        bool cloudyEntry = track?.Source == "Cloudy" && _media?.CloudyFullControl == false;
         bool kugouEntry = track is { IsKugou: true } && (_media?.CanEnableKugouFullControl == true || _media?.RestartingKugou == true);
         bool showSmtcHint = logMode && track is { CanToggle: false, CanPrevious: false, CanNext: false }
             && _media?.RestartingNetease != true && _media?.Error is null;
@@ -678,7 +614,7 @@ public partial class MainWindow
         var modes = track is null ? [] : MusicPlaybackModes.Supported(track);
         // While the timeline is held (MusicTimelineHold) the bar stays in its place, empty and without times.
         bool timeline = track?.HasTimeline == true || track is not null && _timelineHold.Holds(DateTimeOffset.UtcNow);
-        var layout = MusicLayout.Calculate(w, h, lyricsArea, timeline, message.Length > 0, logMode || appleEntry || kugouEntry, transport: !showSmtcHint,
+        var layout = MusicLayout.Calculate(w, h, lyricsArea, timeline, message.Length > 0, logMode || appleEntry || cloudyEntry || kugouEntry, transport: !showSmtcHint,
             lyricsExpected: Settings.LyricsEnabled);
         var c = layout.Metrics;
         ApplyPageHeader(PanelHeader.Music(c));
@@ -691,8 +627,20 @@ public partial class MainWindow
         bool splitLyrics = Settings.MusicLyricsLayout == MusicLyricsLayout.Columns && !bare;
         bool lyricColumn = splitLyrics && (lyricsArea || message.Length > 0);
         bool albumPending = (splitLyrics || bare) && track is not null && AlbumPending(track);
-string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry}|{kugouEntry}|{_media?.RestartingNetease}|{_media?.RestartingKugou}|{track?.State}|{track?.CanToggle}|{track?.CanPrevious}|{track?.CanNext}|{track?.CanSeek}|{track?.CanRepeat}|{track?.CanShuffle}|{track?.Shuffle}|{track?.Repeat}|{track?.CanLike}|{track?.Liked}|{track?.HasTimeline}|{timeline}|{playerLyrics}|{hasPlayerLyric}|{_lyricsState}|{w}|{h}|{LyricsForm(_lyrics).GetHashCode()}|{(track is null ? false : LyricsAwaitTimeline(track))}|{_mediaCover?.GetHashCode()}|{_media?.Error}|{_media?.KugouError}|{Settings.LyricsEnabled}|{Settings.MusicPageCover}|{Settings.MusicLyricsLayout}|{Settings.MusicLyricsAlign}|{Settings.MusicCaptionOrder}|{Settings.EqualizerColor}|{Settings.EqualizerCustomColor}|{Settings.MusicLyricColor}|{Settings.MusicLyricCustomColor}|{Settings.MusicEqualizerBars}|{Settings.UiFont}|{Loc.Language}|{animate}";
-        if (_musicRenderKey == key) { UpdateMusicPosition(); return; }
+        string key = $"{track?.Id}|{albumPending}|{track?.SongCacheKey}|{logMode}|{appleEntry}|{cloudyEntry}|{kugouEntry}|{_media?.RestartingNetease}|{_media?.RestartingKugou}|{track?.State}|{track?.CanToggle}|{track?.CanPrevious}|{track?.CanNext}|{track?.CanSeek}|{track?.CanRepeat}|{track?.CanShuffle}|{track?.Shuffle}|{track?.Repeat}|{track?.CanLike}|{track?.Liked}|{track?.HasTimeline}|{timeline}|{playerLyrics}|{hasPlayerLyric}|{_lyricsState}|{w}|{h}|{LyricsForm(_lyrics).GetHashCode()}|{(track is null ? false : LyricsAwaitTimeline(track))}|{_mediaCover?.GetHashCode()}|{_media?.Error}|{_media?.KugouError}|{Settings.LyricsEnabled}|{Settings.MusicPageCover}|{Settings.MusicLyricsLayout}|{Settings.MusicLyricsAlign}|{Settings.MusicCaptionOrder}|{Settings.EqualizerColor}|{Settings.EqualizerCustomColor}|{Settings.MusicLyricColor}|{Settings.MusicLyricCustomColor}|{Settings.MusicEqualizerBars}|{Settings.UiFont}|{Loc.Language}|{animate}";
+        // The page is otherwise the same, but the player's volume moves while the page is folded, where its notices only keep
+        // the state: the speaker and its lever are brought up to it here, as this is where the page comes back into view.
+        if (_musicRenderKey == key)
+        {
+            StartVolumeWatch();
+            if (_musicVolume is not null && _volumeSize > 0)
+            {
+                PaintVolumeIcon(_volumeMuted ? 0 : _volumeLevel ?? 0);
+                _musicVolume.IsEnabled = _volumeLevel is not null;
+                UpdateVolumeLever();
+            }
+            UpdateMusicPosition(); return;
+        }
         _musicRenderKey = key;
         // Lyrics that arrive after the song, or come and go with the player's line, only fade in their own lines (lyricsArrive):
         // the form counts the lyric lines the room holds, not whether lyrics are there.
@@ -732,12 +680,17 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         if (track is null)
         {
             MusicContent.Children.Clear(); _musicControls = null; _musicFullControl = null; _musicSmtcHint = null; _musicControlButtons.Clear();
+            _musicVolume = null; CloseVolumeLever(); _volumeLeverBuilt = default;
             var empty = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = Math.Max(200, w - 60) };
-            var icon = MusicVisuals.Icon("music", 26, look: Look); icon.Margin = new Thickness(0, 0, 0, 8); empty.Children.Add(icon);
-            empty.Children.Add(UI.Fixed(Loc.T("没有正在播放的媒体", "Nothing is playing"), 14, 22, Look.Secondary));
+            // The installed players take the top spot that the music icon used to hold; without any, the icon stays in its place.
+            if (!AddMusicLaunchers(empty))
+            {
+                var icon = MusicVisuals.Icon("music", 26, look: Look); icon.HorizontalAlignment = HorizontalAlignment.Center; empty.Children.Add(icon);
+            }
+            var idle = UI.Fixed(Loc.T("没有正在播放的媒体", "Nothing is playing"), 14, 22, Look.Secondary); idle.HorizontalAlignment = HorizontalAlignment.Center; idle.Margin = new Thickness(0, 10, 0, 0); empty.Children.Add(idle);
             if (_media?.Error is { } error)
             {
-                var hint = UI.Line(error, 11.5, Look.Tertiary); hint.TextWrapping = TextWrapping.Wrap; hint.TextAlignment = TextAlignment.Center; empty.Children.Add(hint);
+                var hint = UI.Line(error, 11.5, Look.Tertiary); hint.TextWrapping = TextWrapping.Wrap; hint.TextAlignment = TextAlignment.Center; hint.HorizontalAlignment = HorizontalAlignment.Center; empty.Children.Add(hint);
             }
             MusicContent.Children.Add(empty); _handover.Release(empty, motion); return;
         }
@@ -863,7 +816,22 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
             }), true);
             _musicSeek.AddHandler(MouseLeftButtonUpEvent, new MouseButtonEventHandler(async (_, _) => await CommitSeek()), true);
             _musicSeek.LostMouseCapture += async (_, _) => { if (_seeking && _musicSeek?.IsMouseCaptureWithin == false) await CommitSeek(); };
-            _musicSeek.ValueChanged += (_, _) => { if (!_updatingSeek && _seeking) UpdateSeekLabels(_musicSeek.Value); };
+            _musicSeek.ValueChanged += (_, _) => { if (!_updatingSeek && _seeking) { UpdateSeekLabels(_musicSeek.Value); PreviewSeekLyric(_musicSeek); } };
+            _musicSeek.MouseMove += (_, _) => PreviewSeekLyric(_musicSeek);
+            _musicSeek.MouseLeave += (_, _) => { _seekPreviewMuted = false; if (!_seeking) ClearSeekPreview(); };
+            // The wheel over the bar: the song moves five seconds a step and plays on from there, as a click on the bar does.
+            _musicSeek.MouseWheel += async (_, e) =>
+            {
+                e.Handled = true;
+                var seek = _musicSeek;
+                if (seek is null || _mediaTrack is not { CanSeek: true, HasTimeline: true } track) return;
+                double step = (e.Delta > 0 ? 5 : -5) / Math.Max(1, track.Duration.TotalSeconds);
+                _seekTrack = track; _seeking = true;
+                if (seek is MusicSeekSlider slider) slider.Seeking = true;
+                seek.Value = Math.Clamp(seek.Value + step, 0, 1);
+                UpdateSeekLabels(seek.Value);
+                await CommitSeek();
+            };
             _musicSeek.PreviewKeyUp += async (_, e) => { if (e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.PageDown or Key.PageUp) { _seekTrack = _mediaTrack; _seeking = true; await CommitSeek(); } };
             body.Children.Add(_musicSeek);
         }
@@ -911,10 +879,15 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
                     var scale = new ScaleTransform(GlyphGrowth.From, GlyphGrowth.From);
                     grown.RenderTransformOrigin = new Point(.5, .5); grown.RenderTransform = scale;
                     var grow = Soft.Fade(GlyphGrowth.From, 1, GlyphGrowth.Milliseconds); grow.FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop;
-                    var fade = Soft.Fade(0, 1, GlyphGrowth.Milliseconds); fade.FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop;
                     scale.ScaleX = scale.ScaleY = 1;
                     scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow); scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
-                    grown.BeginAnimation(OpacityProperty, fade);
+                    // Keep Cloudy's heart visible as the socket reply replaces its outline with a fill or vice versa.
+                    if (id != MediaCommand.Like || track?.Source != "Cloudy")
+                    {
+                        var fade = Soft.Fade(0, 1, GlyphGrowth.Milliseconds);
+                        fade.FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop;
+                        grown.BeginAnimation(OpacityProperty, fade);
+                    }
                 }
                 button.Content = icon;
             }
@@ -926,17 +899,58 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
             PageHandover.Glide(button, Canvas.TopProperty, (c.Play - size) / 2 - 8, moves);
             AutomationProperties.SetName(button, name);
         }
+        // The player's own volume ends the transport row: a speaker carrying one more wave for each level of three. The wheel
+        // over it turns the player's sessions down or up, and resting on it opens a lever.
+        double likeX = layout.TripletX + layout.TripletWidth + (layout.TripletX - layout.ModeX - c.Mode);
+        // The like button needs full control; the entry asks for it, so the two never show together. When there is no like,
+        // the speaker takes that slot rather than being pushed to the right edge, where it would cover the entry and leave a
+        // wide gap after the transport. The clamp still keeps it inside the body on the narrowest panel.
+        // The slot on that side carries the heart, or the repeat switch where the player keeps two switches (SeparateModes):
+        // the speaker goes after whichever of them shows, so neither is covered.
+        bool likeShown = !showSmtcHint && track is { CanLike: true };
+        bool rightSlot = likeShown || !showSmtcHint && track is { SeparateModes: true };
+        // After the heart or the repeat switch, the speaker is a little smaller than that glyph and stands in the room left between
+        // it and the body's right edge, three fifths of the spare room after it: a full transport gap after it put the speaker
+        // against the edge. Alone in the slot, next to the larger transport glyphs, it is drawn a quarter larger than the mode
+        // glyphs and keeps the slot's centre.
+        double volumeSize = rightSlot ? Math.Round(c.Mode * .88) : Math.Round(c.Mode * 1.25);
+        double volumeX = rightSlot
+            ? likeX + c.Mode + Math.Round((layout.BodyWidth - likeX - c.Mode - volumeSize) * .6)
+            : likeX + Math.Round((c.Mode - volumeSize) / 2);
+        volumeX = Math.Min(volumeX, layout.BodyWidth - volumeSize / 2 - 8);
+        if (_musicVolume is null)
+        {
+            var created = new MusicControlButton { Style = (Style)FindResource("MusicControl") };
+            created.MouseWheel += (_, e) => { e.Handled = true; TurnVolume(e.Delta > 0 ? .03 : -.03); };
+            created.Click += (_, _) => ToggleVolumeMute();
+            created.MouseEnter += (_, _) => ShowVolumeLever(true);
+            created.MouseLeave += (_, _) => ShowVolumeLever(false);
+            AutomationProperties.SetName(created, Loc.T("音量", "Volume"));
+            _musicVolume = created; controls.Children.Add(created);
+        }
+        bool showVolume = !showSmtcHint && volumeX >= 0;
+        if (showVolume) StartVolumeWatch(); else StopVolumeWatch();
+        _volumeSize = volumeSize; _volumeLook = Look;
+        PaintVolumeIcon(_volumeMuted ? 0 : _volumeLevel ?? 0, force: _musicVolume.Content is null);
+        _musicVolume.Width = _musicVolume.Height = volumeSize + 16;
+        _musicVolume.Visibility = showVolume ? Visibility.Visible : Visibility.Collapsed;
+        _musicVolume.IsEnabled = _volumeLevel is not null;
+        PageHandover.Glide(_musicVolume, Canvas.LeftProperty, volumeX - 8, glide);
+        PageHandover.Glide(_musicVolume, Canvas.TopProperty, (c.Play - volumeSize) / 2 - 8, glide);
         if (track is { SeparateModes: true })
         {
             // Two switches instead of the mode button: shuffle in its place left of previous, repeat in the heart's place
-            // right of next. A switch that is on is drawn in the primary color, one that is off in the tertiary.
+            // right of next. A switch that is on is drawn in the primary color, one that is off in the tertiary. A player that
+            // names neither state offers no switch: it is not shown as merely off.
             string On(bool on) => on ? Look.Primary : Look.Tertiary;
-            Add(MediaCommand.Shuffle, Loc.T("随机播放 · ", "Shuffle · ") + (track.Shuffle ? Loc.T("开", "on") : Loc.T("关", "off")), "shuffle",
-                c.Mode, layout.ModeX, track.CanShuffle, () => RunMediaCommand(track, MediaCommand.Shuffle), true, color: On(track.Shuffle));
-            Add(MediaCommand.Repeat, Loc.T("重复 · ", "Repeat · ") + (track.Repeat switch
-                { MediaRepeat.List => Loc.T("全部", "all"), MediaRepeat.Track => Loc.T("单曲", "one"), _ => Loc.T("关", "off") }), "repeat",
-                c.Mode, layout.TripletX + layout.TripletWidth + (layout.TripletX - layout.ModeX - c.Mode), track.CanRepeat,
-                () => RunMediaCommand(track, MediaCommand.Repeat), true, track.Repeat == MediaRepeat.Track, On(track.Repeat != MediaRepeat.None));
+            if (track.CanShuffle)
+                Add(MediaCommand.Shuffle, Loc.T("随机播放 · ", "Shuffle · ") + (track.Shuffle ? Loc.T("开", "on") : Loc.T("关", "off")), "shuffle",
+                    c.Mode, layout.ModeX, true, () => RunMediaCommand(track, MediaCommand.Shuffle), true, color: On(track.Shuffle));
+            if (track.CanRepeat)
+                Add(MediaCommand.Repeat, Loc.T("重复 · ", "Repeat · ") + (track.Repeat switch
+                    { MediaRepeat.List => Loc.T("全部", "all"), MediaRepeat.Track => Loc.T("单曲", "one"), _ => Loc.T("关", "off") }), "repeat",
+                    c.Mode, layout.TripletX + layout.TripletWidth + (layout.TripletX - layout.ModeX - c.Mode), true,
+                    () => RunMediaCommand(track, MediaCommand.Repeat), true, track.Repeat == MediaRepeat.Track, On(track.Repeat != MediaRepeat.None));
         }
         else if (modes.Count > 0)
         {
@@ -995,8 +1009,13 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
                 Add(MediaCommand.Like, track.Liked ? Loc.T("取消喜欢", "Unlike") : Loc.T("喜欢", "Like"), track.Liked ? "liked" : "like", c.Mode,
                     layout.TripletX + layout.TripletWidth + (layout.TripletX - layout.ModeX - c.Mode), true, () => RunMediaCommand(track, MediaCommand.Like), mode: true, color: track.Liked ? LikedColor : null);
             if (layout.ShowFullControl)
+            {
+                // The entry shares this edge with the speaker. Budget from the speaker's real right edge, not the trio's:
+                // otherwise the label is measured into space the speaker already covers and the two overlap on narrow panels.
+                double entryRoom = Math.Max(0, layout.BodyWidth - (showVolume ? volumeX + volumeSize + 8 : 0) - MusicLayout.FullControlGap);
                 foreach (var label in MusicLayout.FullControlLabels)
-                    if ((entryWidth = EntryWidth(label)) <= layout.FullControlRoom) { entryLabel = label; break; }
+                    if ((entryWidth = EntryWidth(label)) <= entryRoom) { entryLabel = label; break; }
+            }
         }
         foreach (var (id, slot) in _musicControlButtons)
             slot.Button.Visibility = visibleControls.Contains(id) ? Visibility.Visible : Visibility.Collapsed;
@@ -1010,6 +1029,11 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
                 _musicFullControl.Click += async (_, _) =>
                 {
                     if (_mediaTrack?.IsAppleMusic == true) EnableAppleMusicControl();
+                    else if (_mediaTrack?.Source == "Cloudy")
+                    {
+                        var settings = Settings.Copy(); settings.CloudyFullControl = true;
+                        _app.UpdateSettingsFor(Profile, settings);
+                    }
                     else if (_mediaTrack?.IsKugou == true) await EnableKugouControl();
                     else await EnableNeteaseControl();
                 };
@@ -1024,6 +1048,389 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         if (_musicFullControl is not null) _musicFullControl.Visibility = entryLabel is not null ? Visibility.Visible : Visibility.Collapsed;
         MusicContent.Children.Insert(0, body); _handover.Release(body, motion); UpdateMusicPosition();
     }
+    // ----- The player's own volume -----
+
+    // The level also moves without the wheel or the lever: the player's own slider, the music gesture's drag, the system mixer.
+    // The sessions tell of every such change themselves (PlayerVolume.Changed), and of the player's new sessions and the devices'
+    // changes (PlayerVolume.Stale), so nothing is polled: a page rendered again with the watch in place reads nothing. A player
+    // that has not opened a session yet is waited for the same way (_volumeWait) rather than looked for at each render: opening
+    // the sessions costs about 5 ms of CPU (measured 2026-12-12), and the page renders at each update the player sends.
+    private void StartVolumeWatch()
+    {
+        // A watch whose sessions have all expired tells of nothing more (its notices may have been missed), so it is let go and
+        // the sessions looked for again.
+        if (_volumeWatch is not null)
+        {
+            if (_volumeWatch.Alive) return;
+            StopVolumeWatch();
+        }
+        if (_media?.CurrentOwner is not { } owner) { StopVolumeWatch(); _volumeLevel = null; _volumeMuted = false; return; }
+        if (_volumeWait is not null)
+        {
+            if (_volumeOwner == owner) return;
+            StopVolumeWatch();
+        }
+        long now = Environment.TickCount64;
+        // Opening failed outright (the devices could not be read): tried again when the page renders, once a second at most.
+        if (now - _volumeOpenAt < 1000) { _volumeLevel = null; _volumeMuted = false; return; }
+        _volumeOpenAt = now;
+        _volumeLevel = null; _volumeMuted = false;
+        if (PlayerVolume.Open(owner, watch: true) is not { } opened) return;
+        _volumeOwner = owner;
+        opened.Stale += VolumeSessionsChanged;
+        if (opened.HasSessions)
+        {
+            _volumeWatch = opened;
+            opened.Changed += VolumeChanged;
+            ReadVolume();
+        }
+        else _volumeWait = opened;
+        // A change that came while the sessions were read, before the handler was in place.
+        if (opened.IsStale) VolumeSessionsChanged();
+    }
+
+    private void StopVolumeWatch()
+    {
+        _volumeReadBack?.Stop();
+        if (_volumeWait is { } wait)
+        {
+            wait.Stale -= VolumeSessionsChanged;
+            wait.Dispose(); _volumeWait = null;
+        }
+        if (_volumeWatch is { } watch)
+        {
+            watch.Changed -= VolumeChanged;
+            watch.Stale -= VolumeSessionsChanged;
+            watch.Dispose(); _volumeWatch = null;
+        }
+        _volumeOwner = null;
+        // Let go with the page: expanding looks for the sessions at once rather than waiting for the next second.
+        _volumeOpenAt = 0;
+    }
+
+    // The player's volume for a gesture or the lever: through the watch when it holds the current player's sessions, as it is
+    // kept up to date (Stale), otherwise opened for the occasion.
+    private IVolumeLevel? PlayerVolumeNow() =>
+        _volumeWatch is { } watch && _volumeOwner is { } owner && owner == _media?.CurrentOwner ? new BorrowedVolume(watch) : OpenVolume();
+
+    // Read the level and mute back once a drag settles: a change arriving inside the suppression window is dropped, so the
+    // mixer may end on a different level than the one read at the drop. Writes read their own value back and need no wait.
+    private void ScheduleVolumeReadBack()
+    {
+        if (_volumeReadBack is null)
+        {
+            _volumeReadBack = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher) { Interval = TimeSpan.FromMilliseconds(260) };
+            _volumeReadBack.Tick += (_, _) =>
+            {
+                _volumeReadBack.Stop();
+                if (_volumeWatch is null) return;
+                // A click inside this wait is not read back: the session would report the mute it had before it.
+                if (Environment.TickCount64 < _volumeIgnoreUntil) return;
+                ReadVolume();
+                if (MusicContent.IsVisible) { PaintVolumeIcon(_volumeMuted ? 0 : _volumeLevel ?? 0); UpdateVolumeLever(); }
+            };
+        }
+        _volumeReadBack.Stop();
+        _volumeReadBack.Start();
+    }
+
+    // The speaker's hold on the player's sessions, and its lever, let go: the page is folded, the player changed, or the window
+    // is taken down. Both are found again when it comes back (StartVolumeWatch at the render, the lever on the next hover).
+    private void ReleaseVolume()
+    {
+        // The drag, if one is on, lets go with the capture this release takes: its handle is let go in the lever's Drop.
+        if (_volumeLever is { IsMouseCaptured: true }) _volumeLever.ReleaseMouseCapture();
+        else { _volumeHandle?.Dispose(); _volumeHandle = null; _volumeDragging = false; }
+        CloseVolumeLever();
+        StopVolumeWatch();
+    }
+
+    // A session changed its volume or its mute, or started or stopped playing. What the speaker shows is read from the session
+    // heard rather than taken from the notice: the player may hold sessions on other devices, whose levels are set apart in the
+    // mixer. A drag writes many levels, each told once for every session written: they come as one read, not one each.
+    private int _volumeChangePosted;
+    private void VolumeChanged()
+    {
+        if (Interlocked.Exchange(ref _volumeChangePosted, 1) != 0) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            Volatile.Write(ref _volumeChangePosted, 0);
+            if (_volumeWatch is null) return;
+            // The pointer is writing the level itself, or has just let go of it: the notices it caused are not read back.
+            if (_volumeDragging || _volumeHandle is not null || Environment.TickCount64 < _volumeIgnoreUntil) return;
+            // Kept whether or not the page shows, so unfolding it shows the level as it is now.
+            ReadVolume();
+            if (!MusicContent.IsVisible) return;
+            PaintVolumeIcon(_volumeMuted ? 0 : _volumeLevel ?? 0); UpdateVolumeLever();
+        });
+    }
+
+    // The player opened a session the watch does not hold (its first one, it moved to another device, or it plays from another
+    // process), or the playback devices changed: the watch is opened again, so the wheel, the mute and the level shown follow
+    // the device the player is heard on now. A drag under way keeps its own handle until it lets go.
+    private void VolumeSessionsChanged() => Dispatcher.BeginInvoke(() =>
+    {
+        if (_volumeWatch is null && _volumeWait is null) return;
+        StopVolumeWatch();
+        StartVolumeWatch();
+        if (_musicVolume is null || !MusicContent.IsVisible) return;
+        PaintVolumeIcon(_volumeMuted ? 0 : _volumeLevel ?? 0);
+        _musicVolume.IsEnabled = _volumeLevel is not null;
+        UpdateVolumeLever();
+    });
+
+    // A click on the speaker mutes the player, the next one lifts it: the level itself is never changed, so it comes back as it
+    // was, and the system's volume mixer shows the same mute.
+    private void ToggleVolumeMute()
+    {
+        if (_volumeLevel is null) return;
+        if (SetMuted(!_volumeMuted) is not { } muted) return;
+        _volumeMuted = muted;
+        PaintVolumeIcon(muted ? 0 : (_volumeLevel ?? 0)); UpdateVolumeLever();
+    }
+
+    // The mute the session holds afterwards, or null when it could not be written. A mute the held session no longer takes (its
+    // device has gone) is written once more through a session looked up anew, with the same value asked for.
+    private bool? SetMuted(bool muted)
+    {
+        var held = _volumeHandle ?? _volumeWatch;
+        if (held?.TrySetMuted(muted) is { } written) return written;
+        // The watch takes no write, so it is let go: the render binds the player's current sessions.
+        if (ReferenceEquals(held, _volumeWatch)) StopVolumeWatch();
+        using var fresh = OpenVolume();
+        return fresh?.TrySetMuted(muted);
+    }
+
+    // The level and mute of the session that is playing: the player's own, not the system's. Read when the page comes into
+    // view and when a session notifies of a change.
+    private void ReadVolume()
+    {
+        if (_volumeWatch is not null)
+        {
+            try { _volumeLevel = _volumeWatch.Level; _volumeMuted = _volumeWatch.Muted; return; }
+            catch { StopVolumeWatch(); }
+        }
+        // Waiting for the player's first session: it has no level yet, and is told when it has one.
+        if (_volumeWait is not null || _media?.CurrentOwner is not { } owner) { _volumeLevel = null; _volumeMuted = false; return; }
+        using var volume = PlayerVolume.Open(owner);
+        _volumeLevel = volume?.Level; _volumeMuted = volume?.Muted ?? false;
+    }
+
+    // The wheel over the speaker: a step of 3%, written to the session that is playing.
+    private void TurnVolume(double delta)
+    {
+        if (_volumeLevel is not { } current) return;
+        WriteVolume(Math.Clamp((float)(current + delta), 0f, 1f));
+    }
+
+    // The speaker, redrawn when its third of the level, its size or the look changes.
+    private void PaintVolumeIcon(float level, bool force = false)
+    {
+        int bars = level <= .001 ? 0 : level < .30 ? 1 : level < .70 ? 2 : 3;
+        string key = $"{bars}|{_volumeSize}|{_volumeLook.Generation}";
+        if (!force && key == _volumeIconKey && _musicVolume?.Content is not null) return;
+        _volumeIconKey = key;
+        if (_musicVolume is not null && _volumeSize > 0)
+            _musicVolume.Content = MusicVisuals.VolumeIcon(level, _volumeSize, UI.Brush(_volumeLook.Secondary), _volumeLook);
+    }
+
+    // Resting on the speaker opens a lever above it; leaving both gives the pointer a moment to reach the lever.
+    private void ShowVolumeLever(bool open)
+    {
+        if (_musicVolume is null) return;
+        if (open)
+        {
+            // The lever takes the theme and the accent the page has now: one left from another theme or song is put away and
+            // built again.
+            bool stale = _volumePopup is not null && (_volumeLeverBuilt.Generation != Look.Generation || !ReferenceEquals(_volumeLeverBuilt.Accent, _musicAccent));
+            if (stale) CloseVolumeLever();
+            BuildVolumeLever();
+            if (_volumePopup is null) return;
+            PlaceVolumeLever();
+            _volumePopup.PlacementTarget = _musicVolume;
+            _volumePopup.IsOpen = true;
+            UpdateVolumeLever();
+            return;
+        }
+        var popup = _volumePopup; var target = _musicVolume;
+        if (popup is null || !popup.IsOpen) return;
+        _ = Task.Delay(180).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+        {
+            if (popup.IsOpen && !target.IsMouseOver && !popup.IsMouseOver) popup.IsOpen = false;
+        }));
+    }
+
+    // The lever put away and its pieces let go, so the next resting on the speaker builds it for the look and the accent the page
+    // has then.
+    private void CloseVolumeLever()
+    {
+        if (_volumePopup is { IsOpen: true } popup) popup.IsOpen = false;
+        _volumePopup = null; _volumeLever = null; _volumeFill = null; _volumeKnob = null; _volumeText = null;
+        _volumeArrow = null; _volumeBubble = null; _volumeStack = null;
+    }
+
+    // Above the button, or below it when the button is too near the top of its own screen: the arrow turns to point at it either
+    // way. The work area of the screen the panel is on, not the main screen's, as a panel on a second monitor is above or below
+    // that screen's top.
+    private void PlaceVolumeLever()
+    {
+        if (_musicVolume is null || _volumeStack is null || _volumeArrow is null || _volumeBubble is null) return;
+        _volumeStack.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double workTop = _monitorOriginPx.Y + _screenWork.Y * _pixelsPerDip;
+        bool below = _musicVolume.PointToScreen(new Point(0, 0)).Y - _volumeStack.DesiredSize.Height - 28 < workTop;
+        if (below == _volumeLeverBelow) return;
+        _volumeLeverBelow = below;
+        _volumeStack.Children.Clear();
+        if (below)
+        {
+            _volumeArrow.Data = Geometry.Parse("M 0,7 L 10,0 L 20,7 Z");
+            _volumeArrow.Margin = new Thickness(0, 0, 0, -1);
+            _volumeStack.Children.Add(_volumeArrow); _volumeStack.Children.Add(_volumeBubble);
+        }
+        else
+        {
+            _volumeArrow.Data = Geometry.Parse("M 0,0 L 10,7 L 20,0 Z");
+            _volumeArrow.Margin = new Thickness(0, -1, 0, 0);
+            _volumeStack.Children.Add(_volumeBubble); _volumeStack.Children.Add(_volumeArrow);
+        }
+    }
+
+    private void BuildVolumeLever()
+    {
+        if (_volumePopup is not null) return;
+        // Built for the look and the accent the page has now, both recorded so a lever left from another is built again rather
+        // than keeping the first theme's colors.
+        var look = Look;
+        _volumeLeverBuilt = (look, _musicAccent, look.Generation);
+        // The knob's own radius is left free above and below the rail, so it is never cut by the bubble.
+        double top = VolumeKnobSize / 2;
+        var lever = new Canvas
+        {
+            Width = 24, Height = VolumeTrackHeight + VolumeKnobSize, HorizontalAlignment = HorizontalAlignment.Center,
+            Cursor = Cursors.Hand, Background = Brushes.Transparent
+        };
+        var rail = new Border { Width = 5, Height = VolumeTrackHeight, CornerRadius = new CornerRadius(2.5), Background = (Brush)FindResource("PanelSeekRail") };
+        Canvas.SetLeft(rail, 9.5); Canvas.SetTop(rail, top); lever.Children.Add(rail);
+        _volumeFill = new Border { Width = 5, CornerRadius = new CornerRadius(2.5), Background = _musicAccent };
+        Canvas.SetLeft(_volumeFill, 9.5); lever.Children.Add(_volumeFill);
+        // Added last, so the knob rides over the fill rather than under it.
+        _volumeKnob = new System.Windows.Shapes.Ellipse { Width = VolumeKnobSize, Height = VolumeKnobSize, Fill = (Brush)FindResource("PanelPrimary") };
+        Canvas.SetLeft(_volumeKnob, (24 - VolumeKnobSize) / 2); Canvas.SetTop(_volumeKnob, 0); lever.Children.Add(_volumeKnob);
+        lever.MouseLeftButtonDown += (_, e) =>
+        {
+            _volumeHandle = PlayerVolumeNow();
+            _volumeDragging = true;
+            lever.CaptureMouse(); DragVolume(e);
+        };
+        lever.MouseMove += (_, e) => { if (lever.IsMouseCaptured) DragVolume(e); };
+        // Let go: the notices the writes caused are ignored for a moment, then the level is read once from the sessions, so the
+        // speaker shows what they actually hold rather than flickering through the levels the writes passed.
+        void Drop()
+        {
+            lever.ReleaseMouseCapture();
+            _volumeHandle?.Dispose(); _volumeHandle = null;
+            if (!_volumeDragging) return;
+            _volumeDragging = false; _volumeIgnoreUntil = Environment.TickCount64 + 250;
+            ReadVolume();
+            if (_volumeLevel is { } level) { PaintVolumeIcon(_volumeMuted ? 0 : level); UpdateVolumeLever(); }
+            // A change arriving inside the suppression window is dropped: read once more after it ends, in case the mixer
+            // settled on a different level than the one just read.
+            ScheduleVolumeReadBack();
+        }
+        lever.MouseLeftButtonUp += (_, _) => Drop();
+        lever.LostMouseCapture += (_, _) => Drop();
+        _volumeLever = lever;
+        _volumeText = new BrowserLabel { FontFamily = UI.TextFont, FontSize = 11, Foreground = UI.Brush(look.Primary), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
+        var stack = new StackPanel { Width = 44, VerticalAlignment = VerticalAlignment.Bottom };
+        stack.Children.Add(lever); stack.Children.Add(_volumeText);
+        var bubble = new Border { Background = (Brush)FindResource("PanelBubble"), CornerRadius = new CornerRadius(10), Padding = new Thickness(0, 10, 0, 8), Child = stack };
+        // The bubble's own little arrow, pointing down at the speaker: the same fill, no line of its own, overlapping the bubble's
+        // bottom edge so the two read as one shape.
+        var arrow = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M 0,0 L 10,7 L 20,0 Z"), Fill = (Brush)FindResource("PanelBubble"), Width = 20, Height = 7,
+            Stretch = Stretch.Fill, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, -1, 0, 0)
+        };
+        var content = new StackPanel { Width = 44, Background = Brushes.Transparent };
+        content.Children.Add(bubble); content.Children.Add(arrow);
+        content.MouseLeave += (_, _) => ShowVolumeLever(false);
+        _volumeBubble = bubble; _volumeStack = content; _volumeArrow = arrow;
+        _volumePopup = new Popup
+        {
+            Placement = PlacementMode.Custom, PlacementTarget = _musicVolume, StaysOpen = true, AllowsTransparency = true, Child = content
+        };
+        _volumePopup.CustomPopupPlacementCallback = (popupSize, targetSize, _) =>
+        {
+            // Centred on the button: above it, or below it when the screen's top leaves no room.
+            double x = (targetSize.Width - popupSize.Width) / 2;
+            return _volumeLeverBelow
+                ? [new CustomPopupPlacement(new Point(x, targetSize.Height + 4), PopupPrimaryAxis.None)]
+                : [new CustomPopupPlacement(new Point(x, -popupSize.Height - 4), PopupPrimaryAxis.None)];
+        };
+        _volumePopup.Opened += (_, _) => UpdateVolumeLever();
+    }
+
+    private void DragVolume(MouseEventArgs e)
+    {
+        if (_volumeLever is null) return;
+        double y = Math.Clamp(e.GetPosition(_volumeLever).Y - VolumeKnobSize / 2, 0, VolumeTrackHeight);
+        WriteVolume((float)(1 - y / VolumeTrackHeight));
+    }
+
+    // The lever's drag: the player's level is written and the level it holds afterwards comes back, so the bar follows the
+    // pointer and still shows what the player took rather than what was asked for.
+    private void WriteVolume(float level)
+    {
+        // The sessions the level goes through: the drag's own handle, the watch's, or one opened for this write alone.
+        PlayerVolume? opened = null;
+        IVolumeLevel? device = _volumeHandle ?? _volumeWatch;
+        if (device is null) { opened = OpenVolume(); device = opened; }
+        if (device is null) return;
+        try
+        {
+            // Turning the level up or down also lifts a mute, as the system's own mixer does; one that is already off is not
+            // written again, so a turn costs one write rather than two.
+            bool muted = _volumeMuted;
+            if (muted && device.TrySetMuted(false) is { } stillMuted) muted = stillMuted;
+            float? written = device.TrySetLevel(level);
+            if (written is null)
+            {
+                // The session no longer answers: its device has gone, and the watch would hold it until the next render lets it
+                // go. A session looked up anew writes through the one playing now; a drag keeps it, so its later moves are
+                // written without another lookup.
+                StopVolumeWatch();
+                opened?.Dispose(); opened = null;
+                var fresh = OpenVolume();
+                if (fresh is null) return;
+                // The mute lifted above was lifted on that same dead session: this one is lifted too, and its own answer is what
+                // the speaker shows, so a turn that lands here comes out audible and is not reported as muted.
+                if (fresh.TrySetMuted(false) is { } freshMuted) muted = freshMuted;
+                written = fresh.TrySetLevel(level);
+                if (_volumeDragging) { _volumeHandle?.Dispose(); _volumeHandle = fresh; }
+                else fresh.Dispose();
+                if (written is null) return;
+            }
+            if (written is not { } held) return;
+            _volumeMuted = muted; _volumeLevel = held;
+            PaintVolumeIcon(muted ? 0 : held); UpdateVolumeLever();
+        }
+        finally { opened?.Dispose(); }
+    }
+
+    // The player's sessions as they are now, on whichever device it plays to; null when it has none to adjust.
+    private PlayerVolume? OpenVolume() => _media?.CurrentOwner is { } owner ? PlayerVolume.Open(owner) : null;
+
+    private void UpdateVolumeLever()
+    {
+        if (_volumeFill is null || _volumeKnob is null || _volumeText is null) return;
+        float level = Math.Clamp(_volumeLevel ?? 0, 0f, 1f);
+        double top = VolumeKnobSize / 2, filled = Math.Round(level * VolumeTrackHeight), height = Math.Max(1, filled);
+        _volumeFill.Height = height;
+        Canvas.SetTop(_volumeFill, top + VolumeTrackHeight - height);
+        Canvas.SetTop(_volumeKnob, Math.Clamp(top + VolumeTrackHeight - filled - VolumeKnobSize / 2, 0, VolumeTrackHeight));
+        _volumeText.Text = $"{Math.Round(level * 100)}%";
+    }
+
     private double MusicEqualizerWidth(MusicMetrics c) => MusicTitleFit.EqualizerWidth(c.Equalizer, Settings.MusicEqualizerBars);
     // The open page's title: one MusicMarquee, the collapsed row's, so a title that does not fit its room scrolls the same way. Its
     // name for screen readers is the whole title; a tooltip shows it whole while it overhangs.
@@ -1242,13 +1649,15 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
     {
         if (_commandBusy || _mediaTrack?.Id != track.Id) return;
         _commandBusy = true;
-        try { if (_media is not null && !await _media.CommandAsync(track.Id, command)) ShowMusicError(Loc.T("播放器未接受此操作，请在原应用中重试。", "The player did not accept this action. Try again in the player.")); }
+        try { if (_media is not null && !await _media.CommandAsync(track, command)) ShowMusicError(Loc.T("播放器未接受此操作，请在原应用中重试。", "The player did not accept this action. Try again in the player.")); }
         finally { _commandBusy = false; }
     }
     private void BeginSeek(Slider seek)
     {
         if (seek != _musicSeek || _mediaTrack is not { CanSeek: true, HasTimeline: true }) return;
         if (!_seeking) { _seeking = true; _seekTrack = _mediaTrack; }
+        // A new drag looks at lines again, even when it starts right after the previous seek was let go over the bar.
+        _seekPreviewMuted = false;
         if (seek is MusicSeekSlider musicSeek) musicSeek.Seeking = true;
         UpdateSeekLabels(seek.Value);
     }
@@ -1257,13 +1666,20 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         if (!_seeking || _musicSeek is null) return;
         var track = _seekTrack; double value = _musicSeek.Value; _seeking = false; _seekTrack = null;
         if (_musicSeek is MusicSeekSlider musicSeek) musicSeek.Seeking = false;
+        var media = _media;
+        bool same = track is not null && track.Id == _mediaTrack?.Id && SameMediaSong(track, _mediaTrack);
+        // The target leads before the look ends: the lyrics stay on the line they were looking at and play on from there, rather
+        // than dropping back to where the player still reports for a frame.
+        var request = same && media is not null ? _seekPreview.Begin(track!, value, DateTimeOffset.UtcNow) : null;
+        ClearSeekPreview(instant: false);
+        // The pointer is still over the bar: the lyrics follow the song from here rather than looking at lines under it, until
+        // the pointer moves along the bar again.
+        _seekPreviewMuted = true; _seekPreviewMutedX = Mouse.GetPosition(_musicSeek).X;
         if (_musicSeek.IsMouseCaptured) _musicSeek.ReleaseMouseCapture();
-        if (track is null || track.Id != _mediaTrack?.Id || !SameMediaSong(track, _mediaTrack)) return;
-        if (_media is not null)
+        if (request is not null && track is not null && media is not null)
         {
-            var request = _seekPreview.Begin(track, value, DateTimeOffset.UtcNow);
             UpdateMusicPosition();
-            if (!await _media.SeekAsync(track, value) && _seekPreview.Cancel(request))
+            if (!await media.SeekAsync(track, value) && _seekPreview.Cancel(request))
             {
                 UpdateMusicPosition();
                 ShowMusicError(Loc.T("播放器未接受进度调整。", "The player did not accept the new position."));
@@ -1280,6 +1696,44 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         if (_musicInfo is not null) foreach (UIElement child in _musicInfo.Children) child.Visibility = ReferenceEquals(child, _musicMessage) ? Visibility.Visible : Visibility.Collapsed;
     }
     private static string MusicTime(TimeSpan time) => MusicSeekSlider.FormatTime(time);
+    // The pointer over the progress bar: the lyric line its time falls in is shown in the lyrics, lit in the accent so it reads
+    // as a look rather than the song having moved there. Only a new line lays the lyrics out again; a move within one changes
+    // nothing.
+    private void PreviewSeekLyric(Slider seek)
+    {
+        // The seek just let go holds the song: a pointer that stays put does not look at lines, but one that moves along the bar
+        // is looking again.
+        if (_seekPreviewMuted && Math.Abs(Mouse.GetPosition(seek).X - _seekPreviewMutedX) < 4) return;
+        _seekPreviewMuted = false;
+        if (seek is not MusicSeekSlider slider || _mediaTrack is not { HasTimeline: true } track || !_lyrics.Synced || _lyrics.Lines.Count == 0)
+        { ClearSeekPreview(); return; }
+        double fraction = slider.Seeking ? slider.Value : Math.Clamp(Mouse.GetPosition(slider).X / Math.Max(1, slider.ActualWidth), 0, 1);
+        // The bar counts inside the clip, which is the frame the lyrics are read in too: the line and the shift come from one place.
+        double seconds = track.Duration.TotalSeconds * fraction;
+        int index = _lyrics.IndexAt(track, seconds);
+        if (index < 0) { ClearSeekPreview(); return; }
+        if (index != _seekPreviewIndex)
+        {
+            _seekPreviewIndex = index; _seekPreviewAt = seconds;
+            UpdateMusicPosition();
+            return;
+        }
+        // The same line still follows the pointer, so each moment of it reads a little further; a step this small is not worth
+        // laying it out again.
+        if (_seekPreviewAt is { } last && Math.Abs(seconds - last) < .05) return;
+        _seekPreviewAt = seconds;
+        UpdateMusicPosition();
+    }
+
+    // The pointer left the bar: the lyrics go back to the line playing, at once, so the look does not read as a move of the song.
+    // A seek that was let go is a real move instead: its line slides in as any new line does.
+    private void ClearSeekPreview(bool instant = true)
+    {
+        if (_seekPreviewAt is null) return;
+        _seekPreviewAt = null; _seekPreviewIndex = -1;
+        if (instant) _lyricShown = "";
+        UpdateMusicPosition();
+    }
     private void UpdateSeekLabels(double fraction)
     {
         if (_mediaTrack is not { HasTimeline: true } track || _musicElapsed is null || _musicDuration is null) return;
@@ -1299,6 +1753,38 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
             AutomationProperties.SetName(_musicDuration, Loc.T("总时长 ", "Duration ") + _musicDuration.Text);
         }
     }
+    // The seek bar takes the position, four times a second. While the bars or the lyric's sweep move on every frame, it takes it
+    // in a frame of its own, right after the one under way: WPF hands a layered window one changed rectangle per frame, and when
+    // the changes of a frame lie far apart (the bar along the page's bottom, the lyric and the bars at its top right; more than
+    // 50000 pixels between them, which they are at any scale above 100 percent) that rectangle is the whole window, as wide as
+    // the monitor. Four such frames a second cost the render thread more than the other fifty-six together (2026-12-11).
+    private bool _seekMovePending;
+    // When a frame last moved the page's bars or its lyric's sweep, and when the seek bar last took the position (Environment.TickCount64).
+    private long _pageFrameTick, _seekSetTick;
+    private double _seekMoveTo;
+    private void MoveSeek(double value)
+    {
+        // Only while the page's own frames run and the bar was brought up to date a moment ago: a panel that has just opened shows
+        // the position in its first frame.
+        long tick = Environment.TickCount64;
+        if (tick - _pageFrameTick > 100 || tick - _seekSetTick > 1000) { SetSeek(value); return; }
+        _seekMoveTo = value;
+        if (_seekMovePending) return;
+        _seekMovePending = true;
+        // Below Render: the frame the bars and the sweep have just changed is sent first.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            _seekMovePending = false;
+            if (_expanded && IsMusicPage && !_seeking && _musicSeek is not null) SetSeek(_seekMoveTo);
+        });
+    }
+    private void SetSeek(double value)
+    {
+        if (_musicSeek is null) return;
+        _seekSetTick = Environment.TickCount64;
+        _updatingSeek = true; _musicSeek.Value = value; _updatingSeek = false;
+        UpdateSeekLabels(_musicSeek.Value);
+    }
     private void UpdateMusicPosition()
     {
         if (_mediaTrack is not { } track || track.State == MediaState.Stopped) { MusicIndicator.Visibility = Visibility.Collapsed; return; }
@@ -1306,33 +1792,84 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         var position = _seekPreview.Position(track, now);
         // The expanded page's controls stay in the tree while collapsed; they are brought up to date when the panel opens.
         bool page = _expanded && IsMusicPage;
-        if (page && !_seeking && _musicSeek is not null) { _updatingSeek = true; _musicSeek.Value = track.Duration > TimeSpan.Zero ? position.TotalSeconds / track.Duration.TotalSeconds : 0; _updatingSeek = false; UpdateSeekLabels(_musicSeek.Value); }
+#if MEM_BENCH
+        if ((MemBench.Hold & 8) == 0)
+#endif
+        if (page && !_seeking && _musicSeek is not null) MoveSeek(track.Duration > TimeSpan.Zero ? position.TotalSeconds / track.Duration.TotalSeconds : 0);
         // How far the current line is sung (Karaoke): the lyric area lights each character up as it is sung, sweeping through
         // them, in the open page's line and in the collapsed row's middle text.
-        var (words, sweep) = _lyrics.Karaoke(track, now, _lyricHold, Settings.MusicSimulatedKaraoke);
+        // While the pointer rests on the progress bar, the lyrics show the line at its time rather than the one playing: a look
+        // at the song, with no sweep and no move, as no line has changed.
+        var preview = _seekPreviewAt;
+        var (words, sweep) = preview is { } at
+            ? _lyrics.Karaoke(track, TimeSpan.FromSeconds(at), null, Settings.MusicSimulatedKaraoke)
+            : _lyrics.Karaoke(track, position, _lyricHold, Settings.MusicSimulatedKaraoke);
         _karaokeWords = words;
         string currentLine;
         if (page && _lyricCurrent is not null)
         {
             // The current line and as many lines before and after it as the window has; before the timeline comes they stand at
-            // the song's start (LyricsAwaitTimeline, in CurrentLyricWindow).
-            var window = CurrentLyricWindow(track, _lyricBefore.Count, _lyricAfter.Count);
+            // the song's start (LyricsAwaitTimeline, in CurrentLyricWindow). A seek's target leads, as the bar's position does,
+            // until the player reports where it is.
+            var window = preview is { } seen
+                ? _lyrics.Around(track, TimeSpan.FromSeconds(seen), _lyricBefore.Count, _lyricAfter.Count)
+                : CurrentLyricWindow(track, position, _lyricBefore.Count, _lyricAfter.Count);
             currentLine = window.Current;
-            UpdateTimedLyrics(window.Current, window.Before, window.After, words, Animated(sweep));
+            // A look under the pointer rests at its own time: the sweep does not run on from there as a playing line's does.
+#if MEM_BENCH
+            if ((MemBench.Hold & 16) == 0)
+#endif
+            UpdateTimedLyrics(window.Current, window.Before, window.After, words, preview is null ? Animated(sweep) : sweep with { Rate = 0 });
         }
         else currentLine = CurrentLyrics(track).Current;
         // While a track change's title shows in the lyric's place (_trackInPart), the line waits; the row is built again when it ends.
+#if MEM_BENCH
+        if ((MemBench.Hold & 32) != 0 && _expanded) return;
+#endif
         if (CompactLyrics && !_trackInPart && !PausedHides(PausedMusicHide.Text) && _compactLyric != currentLine)
         {
             _compactLyric = currentLine;
             // A new line scrolls again, also a line that comes back later in the song.
             _compactTitleRested = null;
             string compactText = CompactLyricText(track, currentLine);
-            // A lyric that follows its line only rebuilds the collapsed row when its width slot actually changes; otherwise
-            // updating _compactMarquee.Text in place avoids recreating ClockFace, MonitorStrip, QuotaCarousel, etc. every 3-5 s.
-            bool inPlace = _compactMarquee is not null && (!TextFollowsLength ||
-                Math.Abs(CompactMusicLayout.FollowSlot(CompactTextWidth(compactText, _compactMarquee.FontSize), CompactMusicLayout.SafeScale(Collapsed.Scale)) - _compactTextSlot) <= .5);
-            if (inPlace) _compactMarquee!.Text = compactText;
+            // A lyric that follows its line computes its exact wanted width first: if the width slot didn't change we
+            // update _compactMarquee.Text in place; if it changed we resize directly via FitCompactToContent so the row
+            // is rebuilt once at the new width instead of twice (once at the old width, then again at the new width).
+            if (_compactMarquee is not null && !CompactColumnMode)
+            {
+                if (!TextFollowsLength)
+                {
+                    _compactMarquee.Text = compactText;
+                }
+                else if (_compactFollowSpec.Ready)
+                {
+                    var f = _compactFollowSpec;
+                    double textWidth = LyricRoomWidth(compactText, _compactMarquee.FontSize);
+                    double newSlot = f.HasQuotaStrip && textWidth > 0
+                        ? CompactMusicLayout.MeasuredTextSlot(textWidth)
+                        : CompactMusicLayout.FollowSlot(textWidth, f.Scale);
+                    double natural = CompactMusicLayout.NaturalWidth(f.Scale, f.Media, f.SteadyRings, true, f.FixedFace, f.StripWidth, f.Dpi, f.Equalizer, f.Bars, f.ShowCover, f.RingDiameter, newSlot, f.RingsWidth);
+                    double newWanted = CompactMusicLayout.FollowWidth(natural, f.SteadyWanted, FollowContentLimit(Collapsed));
+                    if (Math.Abs(newWanted - _compactWanted) <= .5 && (!f.HasQuotaStrip || Math.Abs(newSlot - _compactTextSlot) <= .5))
+                    {
+                        _compactTextSlot = newSlot;
+                        _compactMarquee.Text = compactText;
+                    }
+                    else
+                    {
+                        _compactWanted = newWanted;
+                        var before = Collapsed.Surface;
+                        FitCompactToContent();
+                        // If FitCompactToContent did not change the surface (e.g. NoticeHoldsWidth or clamped), keep the row and update text in place.
+                        if (Equals(Collapsed.Surface, before) && _compactMarquee is not null)
+                        {
+                            _compactTextSlot = newSlot;
+                            _compactMarquee.Text = compactText;
+                        }
+                    }
+                }
+                else { RenderCompact(); FitCompactToContent(); }
+            }
             else { RenderCompact(); if (TextFollowsLength) FitCompactToContent(); }
         }
         // The collapsed row's lyric lights each character up as it is sung (Karaoke), like the page's line; a row
@@ -1348,7 +1885,7 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         var targetMarquee = page ? _lyricCurrent : (_karaokeCompact ? _compactMarquee : null);
         if (Animates && track.State == MediaState.Playing && targetMarquee is not null && words is not null && MusicPresentationVisible
             && (sweep.Rate > 0 || !targetMarquee.SweepSettled))
-            Motion.Start(this, KaraokeFrame);
+        { _karaokePage = page; RowFrames.Start(this, KaraokeFrame, page ? PageKaraokeRate : RowKaraokeRate); }
         MusicIndicator.Visibility = !_expanded && EffectiveStyle == CompactStyle.Line && Settings.MusicIndicatorProgress && track.State != MediaState.Stopped && track.HasTimeline ? Visibility.Visible : Visibility.Collapsed;
         // Hidden, the bar keeps its last length: setting it four times a second laid the island out again for nothing.
         if (MusicIndicator.Visibility != Visibility.Visible) return;
@@ -1360,27 +1897,42 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
     // The sweep as the lyric area draws it: without the app's animations it steps on the player's reports alone, with no
     // frames of its own carrying it between them.
     private LyricSweep Animated(LyricSweep sweep) => Animates ? sweep : sweep with { Rate = 0 };
-    // One display frame of the karaoke sweep. The player reports only four times a second, but MediaTrack.Position keeps
-    // extrapolating from the reported anchor, so sampling it per frame gives a continuous target. Paced to ~60-70 Hz on
-    // high-refresh displays and stops on its own once the line finishes sweeping (or during interludes); the 250 ms tick
-    // restarts it when the next word or line starts.
+    // One frame of the karaoke sweep, on the row clock (RowFrames). The player reports only four times a second, but
+    // MediaTrack.Position keeps extrapolating from the reported anchor, so sampling it per frame gives a continuous target.
+    // It stops on its own once the line finishes sweeping (or during interludes); the 250 ms tick restarts it when the next
+    // word or line starts.
+    // The sweep moves as often as the memory mode sets, on the open page (MemoryPlan.PageKaraokeFrames: 30, 60, 60) and in the
+    // collapsed row (RowKaraokeFrames: 15, 30, 60). The collapsed lyric repaints only the band the edge crossed since its last
+    // frame (MusicMarquee.PaintKaraokeBand), and none when the edge moved less than a quarter pixel; the page's line only moves its
+    // sweep's brush. 15 a second at first, then 10 (2026-12-08); the user chose 30 collapsed and 60 open (2026-12-10), which the
+    // balanced mode keeps.
+    private static readonly Func<MemoryPlan, int> PageKaraokeRate = static plan => plan.PageKaraokeFrames, RowKaraokeRate = static plan => plan.RowKaraokeFrames;
     private bool KaraokeFrame(double now)
     {
         if (_mediaTrack is not { } track || track.State != MediaState.Playing || !Animates || !MusicPresentationVisible) return false;
+        // Under the pointer the lines are a still look at another time: nothing in them is sung, so no frames are spent on them.
+        if (_seekPreviewAt is not null) return false;
         bool page = _expanded && IsMusicPage;
         var target = page ? _lyricCurrent : (_karaokeCompact ? _compactMarquee : null);
         // Nothing on screen would take this sample: stop the frame loop instead of burning frames on a hidden
         // or non-lyric row. The 250 ms position tick starts it again when a target becomes visible.
         if (target is null) return false;
-        if (now - _karaokeFrameAt < .014) return true;
+        // The panel opened or closed while the sweep moved: carry on at the rate of the lyric now on show.
+        if (page != _karaokePage) { _karaokePage = page; RowFrames.Start(this, KaraokeFrame, page ? PageKaraokeRate : RowKaraokeRate); }
+        // A tick that comes right after the last one (a late tick and the one on time) moves nothing anyone would see.
+        if (now - _karaokeFrameAt < .008) return true;
         _karaokeFrameAt = now;
-        var (words, sweep) = _lyrics.Karaoke(track, DateTimeOffset.UtcNow, _lyricHold, Settings.MusicSimulatedKaraoke);
+        var (words, sweep) = _lyrics.Karaoke(track, _seekPreview.Position(track, DateTimeOffset.UtcNow), _lyricHold, Settings.MusicSimulatedKaraoke);
         // The next line started between position updates (TickMusic, at most four a second): move the lines on now. Its words
         // handed to the line still on show lit that line again from its first character until the update came.
         if (!ReferenceEquals(words, _karaokeWords)) { UpdateMusicPosition(); return words is not null; }
         if (words is null) return false;
+#if MEM_BENCH
+        if (page && (MemBench.Hold & 2) != 0) return true;
+#endif
+        if (page) _pageFrameTick = Environment.TickCount64;
         target.Karaoke(words, sweep);
-        // Stop CompositionTarget.Rendering once the sweep rests at the end of a word/line (Rate == 0 and eased target reached).
+        // Stop once the sweep rests at the end of a word/line (Rate == 0 and eased target reached).
         return sweep.Rate > 0 || !target.SweepSettled;
     }
     private (string Previous, string Current, string Next) CurrentLyrics(MediaTrack track)
@@ -1400,8 +1952,28 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
     } && Settings.CompactAutoWidth(EffectiveStyle) && !CompactColumnMode;
     // The drawn width of a collapsed line, in the face and size MusicMarquee draws it with.
     private double CompactTextWidth(string text, double size) => text.Length == 0 ? 0
-        : new FormattedText(text, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Fonts.Face(UiFontRole.Panel, FontWeights.Normal), size,
-            Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip).Width;
+        : CompactText.Width(text, Fonts.Face(UiFontRole.Panel, FontWeights.Normal), size, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+    // The width the lyric's room is made for: the line's own, or, for a line that a longer one replaces within BriefLine
+    // seconds, the room the surface already has, up to what that next line needs. The surface followed every line, so a short
+    // line between two longer ones (or the note shown for a pause) drew it in and, a moment later, out again; now it stays
+    // for that moment and goes straight to the width of the line after. Decided once, when the line comes on show.
+    private const double BriefLine = 3;
+    private (string Text, double Size) _lyricRoomFor;
+    private double _lyricRoom;
+    private double LyricRoomWidth(string text, double size)
+    {
+        double own = CompactTextWidth(text, size);
+        if (_lyricRoomFor == (text, size)) return Math.Max(own, _lyricRoom);
+        double room = own;
+        if (own < _lyricRoom && _lyricRoomFor.Size == size && CompactLyrics && !_trackInPart && text.Length > 0 && text == _compactLyric
+            && _mediaTrack is { State: MediaState.Playing } track && _lyrics.Following(track, DateTimeOffset.UtcNow, _lyricHold) is { } next && next.In <= BriefLine)
+        {
+            double coming = CompactTextWidth(next.Text, size);
+            if (coming > own) room = Math.Min(_lyricRoom, coming);
+        }
+        _lyricRoomFor = (text, size); _lyricRoom = room;
+        return room;
+    }
     // The most content the middle text may widen the surface to: the widest the style may be on this monitor (the screen, or the
     // work area for the capsule, as when its width is set by hand), less the surface's insets.
     private double FollowContentLimit(CollapsedShape shape)
@@ -1432,11 +2004,13 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         return CompactLyricText(track, _compactLyric);
     }
     // The collapsed lyric: the line, or the title / status without one, and for an instrumental when chosen (DeckSettings.MusicInstrumentalTitle).
+    // A song no lyrics were found for shows its title, not "No lyrics": the row then still says what is playing. The
+    // instrumental's choice comes first, as an instrumental's line is "♪" (Lyrics.At), never empty.
     private string CompactLyricText(MediaTrack track, string line)
     {
-        if (line.Length > 0) return line;
         if (Settings.MusicInstrumentalTitle && _lyrics.Instrumental) return TrackCaption(track);
-        if (LyricsStatusLabel is { Length: > 0 } status) return status;
+        if (line.Length > 0) return line;
+        if (_lyricsState != MusicLyricsState.None && LyricsStatusLabel is { Length: > 0 } status) return status;
         return TrackCaption(track);
     }
     // Right after a song change the player has not said yet where the new song is: it says so (TimelinePending), or its timeline
@@ -1452,17 +2026,16 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         return !track.HasTimeline && (track.TimelinePending || _timelineHold.Holds(now)) && now - _songChangedAt < LyricsWait
             && _lyrics.Synced && _lyrics.Lines.Count > 0;
     }
-    private LyricWindow CurrentLyricWindow(MediaTrack track, int before, int after)
+    private LyricWindow CurrentLyricWindow(MediaTrack track, TimeSpan position, int before, int after)
     {
         if (!NeedsLyrics || track.State == MediaState.Stopped) return LyricWindow.Empty;
         if (track.IsQqMusic && _lyrics.Lines.Count == 0 && !_lyrics.Instrumental) return LyricWindow.Only(track.CurrentLyric ?? "");
         if (LyricsAwaitTimeline(track)) return _lyrics.Around(0, before, after);
-        return _lyrics.Around(track, DateTimeOffset.UtcNow, before, after, _lyricHold);
+        return _lyrics.Around(track, position, before, after, _lyricHold);
     }
     // The color taken from the playing song's cover; null without one, or when the cover gave no color.
     internal Color? CoverColor => _mediaCover is not null && _mediaTrack is { State: not MediaState.Stopped } ? _coverAccent : null;
-    // The collapsed title: it scrolls its laps once per text (MarqueeCycle.Laps) and, while it glides, lends the equalizer its
-    // frames (MusicGliding).
+    // The collapsed title: it scrolls its laps once per text (MemoryPlan.ScrollLaps).
     private MusicMarquee CompactTitle(string text, double width, CompactMusicLayout layout)
     {
         var title = new MusicMarquee { Text = text, Width = width, Height = layout.TextHeight, FontSize = layout.TextFont, EdgeWidth = layout.TextEdge,
@@ -1471,7 +2044,6 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
             Middle = CompactLine.Middle(layout.TextHeight, VisualTreeHelper.GetDpi(this).DpiScaleX),
             Laps = true, Rested = text.Length > 0 && text == _compactTitleRested };
         title.Finished += () => { if (ReferenceEquals(_compactMarquee, title)) _compactTitleRested = title.Text; };
-        title.Gliding += gliding => { if (ReferenceEquals(_compactMarquee, title)) MusicGliding(gliding); };
         return title;
     }
     // The panel closed: the collapsed title scrolls its laps again, as the row comes back into view. (Reaching the island
@@ -1559,27 +2131,39 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
             }
         }
         var layout = CompactMusicLayout.Calculate(contentWidth, scale, media, apps.Count, text.Length > 0, fixedFace, strip?.PreferredWidth ?? 0, equalizer, Settings.EqualizerBars, showCover, ringDiameter);
+        double detailGap = Settings.ShowsQuotaDetails ? Math.Round(12 * layout.Scale) : layout.RingGap;
+        var quotaStrip = Settings.ShowsQuotaDetails && apps.Count > 0
+            ? new QuotaStrip(QuotaDetailItems(apps), layout, detailGap, dpi, Look) : null;
+        var steadyQuotaStrip = quotaStrip;
         // An auto-width surface takes the width of what the row shows; the new shape builds the row again. The lyric's changing
         // length is left out, so the width changes only when the content itself does, unless the middle text follows its length
         // (below).
         int steadyRings = apps.Count;
         bool steadyText = media && !hideText && Settings.MusicText != CompactMusicText.None;
-        double wanted = CompactMusicLayout.NaturalWidth(scale, media, steadyRings, steadyText, fixedFace, strip?.PreferredWidth ?? 0, dpi, equalizer, Settings.EqualizerBars, showCover, ringDiameter);
+        double wanted = CompactMusicLayout.NaturalWidth(scale, media, steadyRings, steadyText, fixedFace, strip?.PreferredWidth ?? 0, dpi, equalizer, Settings.EqualizerBars, showCover, ringDiameter, ringsWidth: steadyQuotaStrip?.PreferredWidth ?? 0);
         // Middle text that follows its length (TextFollowsLength) asks for the room of what it shows instead of the fixed slot:
         // the lyric line, or the title where the lyric shows it (no line yet, an instrumental with MusicInstrumentalTitle). Text
         // hidden while paused asks for no room at all.
         double textSlot = 0;
+        double steadyWanted = wanted;
+        _compactFollowSpec = default;
         if (steadyText && TextFollowsLength)
         {
-            textSlot = CompactMusicLayout.FollowSlot(CompactTextWidth(text, layout.TextFont), scale);
-            double natural = CompactMusicLayout.NaturalWidth(scale, media, steadyRings, steadyText, fixedFace, strip?.PreferredWidth ?? 0, dpi, equalizer, Settings.EqualizerBars, showCover, ringDiameter, textSlot);
-            wanted = CompactMusicLayout.FollowWidth(natural, wanted, FollowContentLimit(shape));
+            double textWidth = LyricRoomWidth(text, layout.TextFont);
+            textSlot = steadyQuotaStrip is not null && textWidth > 0
+                ? CompactMusicLayout.MeasuredTextSlot(textWidth)
+                : CompactMusicLayout.FollowSlot(textWidth, scale);
+            double natural = CompactMusicLayout.NaturalWidth(scale, media, steadyRings, steadyText, fixedFace, strip?.PreferredWidth ?? 0, dpi, equalizer, Settings.EqualizerBars, showCover, ringDiameter, textSlot, steadyQuotaStrip?.PreferredWidth ?? 0);
+            wanted = CompactMusicLayout.FollowWidth(natural, steadyWanted, FollowContentLimit(shape));
+            _compactFollowSpec = (true, scale, media, steadyRings, fixedFace, strip?.PreferredWidth ?? 0, dpi, equalizer, Settings.EqualizerBars, showCover, ringDiameter, steadyQuotaStrip?.PreferredWidth ?? 0, steadyWanted, steadyQuotaStrip is not null);
         }
         _compactTextSlot = textSlot;
         // The surface is never narrower than what the row must show (CompactMusicLayout.RequiredWidth).
         var readingWidths = strip?.ItemWidths() ?? [];
+        double requiredRing = steadyQuotaStrip is not null ? layout.RingSize
+            : steadyRings > 0 ? CompactMusicLayout.RingSizeFor(ringDiameter, scale) : 0;
         double required = CompactMusicLayout.RequiredWidth(scale, media, steadyText, leastFace,
-            steadyRings > 0 ? CompactMusicLayout.RingSizeFor(ringDiameter, scale) : 0, CompactSpacing.Minimum(readingWidths, strip?.Gap ?? 0), equalizer, Settings.EqualizerBars, showCover);
+            requiredRing, CompactSpacing.Minimum(readingWidths, strip?.Gap ?? 0), equalizer, Settings.EqualizerBars, showCover);
         if (double.IsNaN(_compactWanted) || Math.Abs(wanted - _compactWanted) > .5 || Math.Abs(required - _compactRequired) > .5)
         { _compactWanted = wanted; _compactRequired = required; Dispatcher.BeginInvoke(DispatcherPriority.Background, FitCompactToContent); }
         double row = layout.RowHeight, unit = CompactMusicLayout.Gap(scale);
@@ -1594,21 +2178,28 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         bool hasFixed = fixedFace > 0 && layout.ClockWidth >= fixedFace - .001;
         bool hasClock = clock is not null && hasFixed, hasTransfer = transfer is not null && hasFixed, hasDevices = devices is not null && hasFixed, hasNotices = notices is not null && hasFixed, hasAgenda = agenda is not null && hasFixed, hasText = layout.TextWidth > 0 && text.Length > 0;
         double titleWanted = hasText ? layout.TextWidth : 0;
+        if (hasText && quotaStrip is not null && textSlot > 0) titleWanted = textSlot;
         double shortest = CompactMusicLayout.Whole(CompactMusicLayout.MinimumText * scale);
         // The title's first room: the room its text asked for when it follows its length, else TitleMax.
         double titleFirst = textSlot > 0 ? textSlot : CompactMusicLayout.Whole(CompactSpacing.TitleMax * scale);
         double titleShare = hasText ? Math.Min(titleWanted, Math.Max(shortest, titleFirst)) : 0;
         double titleFloor = hasText ? Math.Min(shortest, titleWanted) : 0;
-        var ringWidths = apps.Select(_ => layout.RingSize).ToList();
+        IReadOnlyList<double> ringWidths = quotaStrip is not null ? quotaStrip.ItemWidths : apps.Select(_ => layout.RingSize).ToList();
         bool hasRings = ringWidths.Count > 0, hasReadings = readingWidths.Count > 0;
         bool hasWeather = hasFixed && weather is not null;
         int parts = (hasWeather ? 1 : 0) + (hasCover ? 1 : 0) + (hasEqualizer ? 1 : 0) + (hasClock ? 1 : 0) + (hasTransfer ? 1 : 0) + (hasDevices ? 1 : 0) + (hasNotices ? 1 : 0) + (hasAgenda ? 1 : 0) + (hasText ? 1 : 0) + (hasRings ? 1 : 0) + (hasReadings ? 1 : 0);
         double others = (hasWeather ? weatherWidth : 0) + (hasCover ? layout.CoverSize : 0) + (hasEqualizer ? layout.EqualizerSize : 0) + (hasClock ? clock!.ReservedWidth : 0) + (hasTransfer ? transferWidth : 0) + (hasDevices ? devicesWidth : 0) + (hasNotices ? noticesWidth : 0) + (hasAgenda ? agendaWidth : 0) + Math.Max(0, parts - 1) * unit;
         double pool = SnapDown(contentWidth, dpi) - others - titleShare;
         // Too short for both narrowest windows, the title gives way down to its shortest.
-        double needed = CompactSpacing.Minimum(ringWidths, layout.RingGap) + CompactSpacing.Minimum(readingWidths, strip?.Gap ?? 0);
+        double ringGap = quotaStrip is not null ? detailGap : layout.RingGap;
+        double needed = CompactSpacing.Minimum(ringWidths, ringGap) + CompactSpacing.Minimum(readingWidths, strip?.Gap ?? 0);
         if (pool < needed) pool += Math.Min(needed - pool, Math.Max(0, titleShare - titleFloor));
-        var (rings, readings) = CompactSpacing.Share(ringWidths, layout.RingGap, readingWidths, strip?.Gap ?? 0, pool);
+        double readingMinimum = CompactSpacing.Minimum(readingWidths, strip?.Gap ?? 0);
+        IReadOnlyList<double> ringSlots = quotaStrip is null ? ringWidths
+            : CompactSpacing.DetailSlots(ringWidths, ringGap, layout.RingSize, pool, readingMinimum);
+        var (rings, readings) = CompactSpacing.Share(ringSlots, ringGap, readingWidths, strip?.Gap ?? 0, pool);
+        if (quotaStrip is not null && ringSlots != ringWidths && rings.Window > 0)
+            rings.Travel = Math.Max(0, quotaStrip.PreferredWidth - rings.Window);
         // While the surface is dragged the windows take the room as it comes, an item cut at the edge, and ease back to whole items
         // when it settles (MainWindow.CompactFlow.cs): the row follows the pointer as 1.2.1's did, with no jump per item.
         double flow = CompactFlow();
@@ -1616,7 +2207,7 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         if (flow <= 0) { _restRings = rings.Window; _restReadings = readings.Window; _restHeld = true; }
         else
         {
-            var live = CompactSpacing.ShareFlowing(ringWidths, layout.RingGap, readingWidths, strip?.Gap ?? 0, pool);
+            var live = CompactSpacing.ShareFlowing(ringSlots, ringGap, readingWidths, strip?.Gap ?? 0, pool);
             // While the flow rises the windows start from those of the rest; while it falls, from the whole items of the width it stopped at.
             bool rising = FlowRising;
             if (!rising) _restHeld = false;
@@ -1624,7 +2215,7 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
             (int Count, double Window, int Gaps, double Travel) Blend((int Count, double Window, int Gaps, double Travel) whole, (int Count, double Window, int Gaps, double Travel) now, double rest)
                 => (now.Count, RowFlow.Window(rising && rest >= 0 ? rest : whole.Window, now.Window, flow), 0, 0);
             rings = Blend(rings, live.First, _restRings); readings = Blend(readings, live.Second, _restReadings);
-            ringCut = CompactSpacing.CutFade(ringWidths, layout.RingGap, rings.Window, Math.Min(layout.RingEdge, unit));
+            ringCut = CompactSpacing.CutFade(ringWidths, ringGap, rings.Window, Math.Min(layout.RingEdge, unit));
             readingCut = CompactSpacing.CutFade(readingWidths, strip?.Gap ?? 0, readings.Window, Math.Min(Snap(layout.TextEdge, dpi), unit));
         }
         var shown = new List<(object Part, CompactSpacing.Part Size)>();
@@ -1685,6 +2276,24 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
                     element = CompactRegion(notices!, room, noticesWidth, notices!.Height, row, RegionAnchor.Left, dpi); break;
                 case CompactPart.Agenda:
                     element = CompactRegion(agenda!, room, agendaWidth, agenda!.Height, row, RegionAnchor.Left, dpi); break;
+                case CompactPart.Rings when quotaStrip is not null:
+                    if (rings.Travel > 0 || ringCut > 0 || flow > 0 && quotaStrip.PreferredWidth > rings.Window + .5)
+                    {
+                        if (quotaStrip.Items.Count == 1)
+                        {
+                            element = QuotaStrip.CreatePinnedRow(quotaStrip.Items[0], layout, dpi, rings.Window, Math.Min(layout.RingEdge, place.Gap), _quotaElapsed, animate, ringCut, Look, out var pinned);
+                            _quotaCarousel = pinned;
+                        }
+                        else
+                        {
+                            var carousel = new ReadingsCarousel(quotaStrip, rings.Window, rings.Travel, Math.Min(layout.RingEdge, place.Gap), _quotaElapsed, animate, ringCut);
+                            _quotaCarousel = carousel;
+                            element = carousel;
+                        }
+                    }
+                    else
+                        element = CompactRegion(quotaStrip, room, quotaStrip.PreferredWidth, quotaStrip.RowHeight, row, RegionAnchor.Left, dpi);
+                    break;
                 case CompactPart.Rings:
                     element = _quotaCarousel = new QuotaCarousel(steadyItems, layout.RingSize, layout.RingThickness, layout.RingScale, layout.RingGap, rings.Count, Math.Min(layout.RingEdge, place.Gap), _quotaElapsed, animate,
                         flow > 0 ? rings.Window : null, ringCut, rowHeight: row); break;
@@ -1738,13 +2347,16 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
             var shift = new TranslateTransform(i < at ? half : -half, 0);
             var own = part.RenderTransform;
             part.RenderTransform = own is null || own.Value.IsIdentity ? shift : new TransformGroup { Children = { own, shift } };
-            shift.BeginAnimation(TranslateTransform.XProperty, Timed(new DoubleAnimation { To = 0, EasingFunction = easing }, duration, track));
+            var slideAnim = Timed(new DoubleAnimation { To = 0, EasingFunction = easing }, duration, track);
+            Timeline.SetDesiredFrameRate(slideAnim, 30);
+            shift.BeginAnimation(TranslateTransform.XProperty, slideAnim);
         }
         if (delta <= 0 || !double.IsFinite(title.Width) || !double.IsFinite(title.Height)) return;
         double held = Math.Max(0, title.Width - delta);
         var room = new RectangleGeometry(new Rect((title.Width - held) / 2, 0, held, title.Height));
         title.Clip = room;
         var open = Timed(new RectAnimation { To = new Rect(0, 0, title.Width, title.Height), EasingFunction = easing }, duration, track);
+        Timeline.SetDesiredFrameRate(open, 30);
         open.Completed += (_, _) => { if (ReferenceEquals(title.Clip, room)) title.Clip = null; };
         room.BeginAnimation(RectangleGeometry.RectProperty, open);
     }
@@ -1759,6 +2371,53 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         bool stale = snapshot.LastSeenAt is not null;
         return (ring.Shares, Look.QuotaTheme(entry), entry.Name + " · " + ring.Detail + (snapshot.LastSeenAt is { } seen ? " · " + UsageLastSeen.Label(seen, DateTimeOffset.Now) : ""), CompactMusicLayout.RingLetterFor(Settings.QuotaRingLetters, entry.Name), stale);
     }).ToArray();
+
+    private string _compactResetState = "";
+    private string CompactResetSignature(IReadOnlyList<AppEntry> apps, DateTimeOffset now)
+        => string.Join('\n', apps.SelectMany(entry => QuotaRing.DetailMetrics(DashboardUsage.Quota(entry, Snapshots), entry, Settings.QuotaRingStyle))
+            .Select(metric => QuotaRing.CompactReset(metric.ResetAt, now)));
+
+    private bool CompactResetsChanged()
+    {
+        if (!Settings.ShowsSummary(EffectiveStyle) || !Settings.ShowsQuotaDetails || !Settings.QuotaRingResets || EffectiveStyle == CompactStyle.Line)
+            return false;
+        string state = CompactResetSignature(Settings.EnabledApps, DateTimeOffset.Now);
+        if (state == _compactResetState) return false;
+        _compactResetState = state;
+        return true;
+    }
+
+    private IReadOnlyList<QuotaStripItem> QuotaDetailItems(IReadOnlyList<AppEntry> apps)
+    {
+        var now = DateTimeOffset.Now;
+        bool showLabel = Settings.QuotaRingLabels, showFigure = Settings.WritesQuotaFigure, showReset = Settings.QuotaRingResets, ringless = !Settings.ShowsQuotaRings;
+        if (showReset) _compactResetState = CompactResetSignature(apps, now);
+        return apps.Select(entry =>
+        {
+            var snapshot = DashboardUsage.Quota(entry, Snapshots);
+            var ring = QuotaRing.For(snapshot, entry, Settings.QuotaRingStyle, Settings.QuotaRingRemaining);
+            bool stale = snapshot.LastSeenAt is not null;
+            string tip = entry.Name + " · " + ring.Detail + (snapshot.LastSeenAt is { } seen ? " · " + UsageLastSeen.Label(seen, now) : "");
+            string name = Settings.WritesQuotaName ? entry.Name : "";
+            string? lastGroup = null;
+            var details = new List<QuotaDetailEntry>();
+            foreach (var metric in QuotaRing.DetailMetrics(snapshot, entry, Settings.QuotaRingStyle))
+            {
+                string group = QuotaRing.GroupName(metric.Label);
+                bool sameGroup = group.Length > 0 && string.Equals(group, lastGroup, StringComparison.Ordinal);
+                lastGroup = group;
+                var detail = new QuotaDetailEntry(
+                    showLabel ? QuotaRing.CompactMetricLabel(metric, omitGroup: sameGroup) : "",
+                    showFigure ? QuotaRing.MetricFigure(metric, entry, Settings.QuotaRingRemaining) : "",
+                    showReset ? QuotaRing.CompactReset(metric.ResetAt, now) : "");
+                if (detail.Any) details.Add(detail);
+            }
+            // Without a ring, an application with nothing of what is chosen to write (no reset time, say) is written by its name,
+            // so it does not drop out of the row.
+            if (ringless && name.Length == 0 && details.Count == 0) name = entry.Name;
+            return new QuotaStripItem(ring.Shares, Look.QuotaTheme(entry), tip, CompactMusicLayout.RingLetterFor(Settings.QuotaRingLetters, entry.Name), stale, name, details, ringless);
+        }).ToArray();
+    }
     // The collapsed equalizer and the music page's share one color.
     private Brush EqualizerColor => MusicColor(Settings.EqualizerColor, Settings.EqualizerCustomColor, "equalizer");
     private Brush LyricInk => MusicColor(Settings.MusicLyricColor, Settings.MusicLyricCustomColor, "textPrimary", text: true);
@@ -1781,26 +2440,29 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
     }
     // The collapsed bars: while a song is playing, or at all times when chosen (EqualizerAlways — then system sound while idle).
     private bool CompactEqualizerShown => Settings.ShowsEqualizer(EffectiveStyle) && (Settings.EqualizerAlways || MusicAudioActive);
-    private bool TitleGliding => !_expanded && _compactEqualizer is not null && _compactMarquee?.IsGliding == true;
-    private void MusicGliding(bool gliding) => UpdateMusicTimer();
-    // A display frame while the collapsed title glides (Motion): the bars move once at least a timer's interval has passed,
-    // and the timer takes over again once the glide has let go.
-    private double _musicFrameAt;
+    // While bars move, the music ticks on the row clock (RowFrames), in the frames the scrolling text and the agents' spinners
+    // take: the bars' own 33 ms timer added compositions of the layered window between theirs. They move as often as the memory
+    // mode sets, collapsed (MemoryPlan.RowBarsFrames: 15, 15, 30) and on the open page (PageBarsFrames: 15, 30, 60).
+    private bool _musicFrames;
+    // Whether the bars' frames run at the open page's rate rather than the collapsed row's.
+    private bool _musicFramesPage;
+    private static readonly Func<MemoryPlan, int> PageBarsRate = static plan => plan.PageBarsFrames, RowBarsRate = static plan => plan.RowBarsFrames;
     private bool MusicFrame(double now)
     {
-        if (!SurfaceOnScreen || !TitleGliding || !_musicTick.Interval.Equals(TimeSpan.FromMilliseconds(33)))
-        {
-            UpdateMusicTimer();
-            return false;
-        }
-        if (now - _musicFrameAt >= .033 - .004) { _musicFrameAt = now; TickMusic(); }
-        return true;
+        if (_musicFrames) TickMusic();
+        return _musicFrames;
+    }
+    private void StopMusicTicks()
+    {
+        _musicTick.Stop();
+        if (_musicFrames) { _musicFrames = false; RowFrames.Stop(_musicTick); }
     }
     private void UpdateMusicTimer()
     {
         SyncAudioEventSubscription();
         bool musicVisible = MusicPresentationVisible, systemVisible = SystemLevelsVisible;
         _app.PresentMedia(this, PlayerLevelsVisible, systemVisible);
+        _app.PresentMusicPage(this, MusicPageShown);
         bool progressVisible = !_expanded && EffectiveStyle == CompactStyle.Line && Settings.MusicIndicatorProgress && _mediaTrack is { HasTimeline: true, State: not MediaState.Stopped };
         bool animations = Animates;
         // A paused song rests at the start of its line; an endless scroll would keep the window composing for hours. So does a
@@ -1808,25 +2470,30 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         _compactMarquee?.SetScrolling(TextScrolls && MusicAudioActive && SurfaceOnScreen && !_expanded && EffectiveStyle != CompactStyle.Line);
         UpdateLyricScrolling();
         UpdateQuotaCarousel();
-        // When always-on system bars are silent and settled at rest, pause the 30 Hz timer; AudioLevelMeter.SoundResumed wakes it.
+        // When always-on system bars are silent and settled at rest, pause their frames; AudioLevelMeter.SoundResumed wakes them.
         bool systemActive = systemVisible && (_media?.AudioIdle != true || _compactEqualizer?.IsAtRest != true);
         bool needed = SurfaceOnScreen && (MusicAudioActive && (musicVisible || progressVisible) || animations && systemActive);
         // Frame-rate ticks only drive visible equalizer bars; the line indicator's progress moves a pixel every few seconds.
         bool bars = animations && (MusicAudioActive && PlayerLevelsVisible || systemActive);
-        _musicTick.Interval = TimeSpan.FromMilliseconds(bars ? 33 : 250);
-        // While the collapsed title glides, WPF draws a frame every refresh for it; the bars move on those frames (MusicFrame),
-        // so the timer's own frames, which fell between them, are not drawn as well.
-        bool frames = needed && bars && TitleGliding;
-        if (frames) { _musicTick.Stop(); Motion.Start(_compactEqualizer!, MusicFrame); }
-        else if (needed) { if (!_musicTick.IsEnabled) { _lastMusicTick = DateTimeOffset.UtcNow; _musicTick.Start(); } }
-        else _musicTick.Stop();
+        if (needed && bars)
+        {
+            _musicTick.Stop();
+            bool page = _expanded;
+            if (!_musicFrames || _musicFramesPage != page) { _musicFrames = true; _musicFramesPage = page; _lastMusicTick = DateTimeOffset.UtcNow; RowFrames.Start(_musicTick, MusicFrame, page ? PageBarsRate : RowBarsRate); }
+        }
+        else if (needed)
+        {
+            if (_musicFrames) { _musicFrames = false; RowFrames.Stop(_musicTick); }
+            if (!_musicTick.IsEnabled) { _lastMusicTick = DateTimeOffset.UtcNow; _musicTick.Start(); }
+        }
+        else StopMusicTicks();
         if (_expanded || EffectiveStyle != CompactStyle.Line || !Settings.MusicIndicatorProgress || _mediaTrack is not { HasTimeline: true, State: not MediaState.Stopped }) MusicIndicator.Visibility = Visibility.Collapsed;
     }
     // The open page's title scrolls when it does not fit; the current lyric wraps instead of marqueuing.
     private void UpdateLyricScrolling()
     {
         bool open = TextScrolls
-            && IsVisible && !IsSuppressed && !DisplayPower.Off && _expanded && IsMusicPage;
+            && IsVisible && !IsSuppressed && !DisplayPower.Unseen && _expanded && IsMusicPage;
         _lyricCurrent?.SetScrolling(false); _musicTitle?.SetScrolling(open);
     }
     // The carousel runs its own timer and WPF animation; it only needs to know when it may move.
@@ -1837,16 +2504,20 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         _stripCarousel?.SetRunning(running, _pointerInside);
         _columnCarousel?.SetRunning(running, _pointerInside);
         foreach (var reading in _columnReadings) reading.SetRunning(running, _pointerInside);
+        foreach (var carousel in _columnQuotaCarousels.Values) carousel.SetRunning(running, _pointerInside);
     }
-    // With the display off (and the session unlocked), nothing of the music is seen: the bars stop and the audio levels are not read.
+    // With the display off or the session locked, nothing of the music is seen: the bars stop and the audio levels are not read.
     private bool MusicPresentationVisible => SurfaceOnScreen && _mediaTrack is { State: not MediaState.Stopped }
         && (_expanded ? IsMusicPage : (Settings.ShowsMusic(EffectiveStyle) || _compactEqualizer is not null));
     // The bars seen with a song: the music page's, or the collapsed row's.
     private bool PlayerLevelsVisible => MusicPresentationVisible && (_expanded || _compactEqualizer is not null);
+    // The open music page, where a player's heart and playback mode show.
+    private bool MusicPageShown => _expanded && IsMusicPage && SurfaceOnScreen;
     // The collapsed bars shown at all times read the whole system's sound while no song plays.
     private bool SystemLevelsVisible => !_expanded && SurfaceOnScreen
         && Settings.EqualizerAlways && _compactEqualizer is not null && !MusicAudioActive;
-    // The display went off or came back on (DisplayPower): what runs only to be seen stops or starts again.
+    // The display went off or came back on, or the session locked or unlocked (DisplayPower.Unseen): what runs only to be seen
+    // stops or starts again.
     private void UpdateVisibleClocks() { ApplySecondClock(); ResumeAgentClock(); }
     private void DisplayPowerChanged() { UpdateMusicTimer(); UpdateMonitorDemand(); UpdateVisibleClocks(); }
     private bool MusicAudioActive => _mediaTrack is { State: MediaState.Playing };
@@ -1863,17 +2534,23 @@ string key = $"{track?.Id}|{albumPending}|{track?.SongKey}|{logMode}|{appleEntry
         var shown = _expanded ? IsMusicPage ? _musicEqualizer : null : _compactEqualizer;
         var bandLevels = shown is null ? default : _flowLevels.AsSpan(0, Math.Clamp(shown.Bars, 1, _flowLevels.Length));
         bool flowing = levels && shown is not null && _media?.FlowLevels(bandLevels, Settings.EqualizerMode) == true;
-        if (_expanded && IsMusicPage) { if (flowing) _musicEqualizer?.Show(bandLevels, playing); else _musicEqualizer?.Tick(peak, playing, seconds); }
+#if MEM_BENCH
+        if ((MemBench.Hold & 1) == 0)
+#endif
+        if (_expanded && IsMusicPage) { if (_musicFrames && playing) _pageFrameTick = Environment.TickCount64; if (flowing) _musicEqualizer?.Show(bandLevels, playing); else _musicEqualizer?.Tick(peak, playing, seconds); }
         if (!_expanded) { if (flowing) _compactEqualizer?.Show(bandLevels, compactPlaying); else _compactEqualizer?.Tick(peak, compactPlaying, seconds); }
-        if (systemVisible && !MusicAudioActive && _media?.AudioIdle == true && _compactEqualizer is { IsAtRest: true }) { _musicTick.Stop(); return; }
+        if (systemVisible && !MusicAudioActive && _media?.AudioIdle == true && _compactEqualizer is { IsAtRest: true }) { StopMusicTicks(); return; }
+#if MEM_BENCH
+        if (_expanded && (MemBench.Hold & 4) != 0) return;
+#endif
         if ((now - _positionTick).TotalMilliseconds >= 250) { _positionTick = now; UpdateMusicPosition(); }
     }
     private void DisposeMusic()
     {
-        CloseSourceMenu(); _musicTick.Stop(); _albumWaitTimer?.Stop(); _lyricsWaitTimer?.Stop(); _timelineHoldEnd?.Stop();
+        CloseSourceMenu(); StopMusicTicks(); RowFrames.Stop(this); _albumWaitTimer?.Stop(); _lyricsWaitTimer?.Stop(); _timelineHoldEnd?.Stop();
         _lyricsRequest?.Cancel(); _app.MediaChanged -= MediaChanged;
         if (_audioEventMedia is not null) { _audioEventMedia.AudioResumed -= OnAudioResumed; _audioEventMedia = null; }
         _app.Lyrics.AppleLyricsWritten -= LocalLyricsWritten; _app.Lyrics.KugouLyricsWritten -= LocalLyricsWritten;
-        DisplayPower.Changed -= DisplayPowerChanged; _app.PresentMedia(this, false, false);
+        DisplayPower.Changed -= DisplayPowerChanged; ReleaseVolume(); _app.PresentMedia(this, false, false); _app.PresentMusicPage(this, false);
     }
 }

@@ -93,7 +93,7 @@ internal static class NoticeSoundTests
         foreach (var sound in NoticeSounds.BuiltIn)
         {
             var clip = NoticeSoundSynth.Render(sound.Id);
-            var samples = clip.Samples;
+            var samples = clip.ToArray();
             bool sane = samples.Length > 0 && samples.Length % 2 == 0 && samples.All(float.IsFinite) && Peak(samples) is > .3f and <= .8f;
             if (sound.Kind == NoticeSoundKind.Short)
             {
@@ -105,13 +105,14 @@ internal static class NoticeSoundTests
             {
                 bool seamless = Math.Abs(samples[0] - samples[^2]) <= Step(samples, 0) && Math.Abs(samples[1] - samples[^1]) <= Step(samples, 1);
                 var once = NoticeSoundSynth.Render(sound.Id, once: true);
-                if (!(sane && clip.Loop && clip.Seconds is >= 1 and <= 8.01 && seamless && !once.Loop && Math.Abs(once.Samples[^1]) < 1e-4f && Peak(once.Samples) <= .8f))
+                var played = once.ToArray();
+                if (!(sane && clip.Loop && clip.Seconds is >= 1 and <= 8.01 && seamless && !once.Loop && Math.Abs(played[^1]) < 1e-4f && Peak(played) <= .8f))
                     bad.Add(sound.Id);
             }
         }
         check("Built-in sounds: every short/loop clip synthesizes cleanly, loops seamlessly, and unknown id falls back"
             + (bad.Count > 0 ? " (" + string.Join(", ", bad) + ")" : ""),
             bad.Count == 0
-            && NoticeSoundSynth.Render("gone").Samples.AsSpan().SequenceEqual(NoticeSoundSynth.Render(NoticeSounds.BuiltIn[0].Id).Samples));
+            && NoticeSoundSynth.Render("gone").ToArray().AsSpan().SequenceEqual(NoticeSoundSynth.Render(NoticeSounds.BuiltIn[0].Id).ToArray()));
     }
 }

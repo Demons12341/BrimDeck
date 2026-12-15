@@ -89,7 +89,7 @@ public sealed partial class LyricsService
             info = new { module = "music.pf_song_detail_svr", method = "get_song_detail_yqq", param = detailParameter }
         });
         var response = await Get("https://u.y.qq.com/cgi-bin/musicu.fcg?data=" + Uri.EscapeDataString(payload), token);
-        bool preview = IsQqPreview(response, track, mid, id);
+        var (preview, previewStart) = IsQqPreview(response, track, mid, id);
         if (requiresPreview && !preview) return Lyrics.Empty;
         if (response is { } result && QqSucceeded(result) && result.TryGetProperty("lyric", out var lyric) && QqSucceeded(lyric) &&
             lyric.TryGetProperty("data", out var content) && content.ValueKind == JsonValueKind.Object)
@@ -98,17 +98,19 @@ public sealed partial class LyricsService
             {
                 string text = Encoding.UTF8.GetString(Convert.FromBase64String(Str(content, "lyric")));
                 var parsed = ParseQq(text, track);
-                if (parsed.Lines.Count > 0 || parsed.Instrumental) return parsed with { QqPreview = preview };
+                if (parsed.Lines.Count > 0 || parsed.Instrumental) return parsed with { QqPreview = preview, QqPreviewStart = previewStart };
             }
             catch (FormatException) { }
         }
         // The legacy endpoint uses the same QQ song identity and catalog, never another provider.
         if (mid is null) return Lyrics.Empty;
         var legacy = await Get($"https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid={mid}&format=json&nobase64=1", token);
-        return legacy is { } old && QqSucceeded(old) ? ParseQq(Str(old, "lyric"), track) with { QqPreview = preview } : Lyrics.Empty;
+        return legacy is { } old && QqSucceeded(old) ? ParseQq(Str(old, "lyric"), track) with { QqPreview = preview, QqPreviewStart = previewStart } : Lyrics.Empty;
     }
 
-    private static bool IsQqPreview(JsonElement? response, MediaTrack track, string? mid, long? id)
+    // QQ reports the clips it can play; the one as long as the player's reported duration is the one on air. Its start is what
+    // turns a zero-based position inside the clip into a position in the full song.
+    private static (bool Preview, double? StartSeconds) IsQqPreview(JsonElement? response, MediaTrack track, string? mid, long? id)
     {
         if (track.Duration <= TimeSpan.Zero || response is not { } root || !QqSucceeded(root) ||
             !root.TryGetProperty("info", out var info) || !QqSucceeded(info) ||
@@ -116,15 +118,16 @@ public sealed partial class LyricsService
             !data.TryGetProperty("track_info", out var song) || song.ValueKind != JsonValueKind.Object ||
             (mid is not null ? Str(song, "mid") != mid : Num(song, "id") != id) ||
             Num(song, "interval") <= track.Duration.TotalSeconds + 2 ||
-            !song.TryGetProperty("file", out var file) || file.ValueKind != JsonValueKind.Object) return false;
-        bool MatchesClip(string begin, string end)
+            !song.TryGetProperty("file", out var file) || file.ValueKind != JsonValueKind.Object) return (false, null);
+        double ClipStart(string begin, string end)
         {
             double start = Num(file, begin), finish = Num(file, end);
             return start >= 0 && finish > start && finish <= Num(song, "interval") * 1000 + 2000 &&
-                Math.Abs((finish - start) / 1000 - track.Duration.TotalSeconds) <= 2;
+                Math.Abs((finish - start) / 1000 - track.Duration.TotalSeconds) <= 2 ? start / 1000 : -1;
         }
-        // These describe available clips, not necessarily the desktop player's active offset.
-        return MatchesClip("b_30s", "e_30s") || MatchesClip("try_begin", "try_end");
+        double start = ClipStart("b_30s", "e_30s");
+        if (start < 0) start = ClipStart("try_begin", "try_end");
+        return start < 0 ? (false, null) : (true, start);
     }
 
     private static Lyrics ParseQq(string text, MediaTrack track)

@@ -14,7 +14,7 @@ internal sealed partial class Renderer
 {
     private async Task NoticeFilterScene()
     {
-        _settings.Animations = false; _settings.NoticeIsland = true; _settings.NoticesPage = true;
+        _settings.Animations = false; _settings.NoticesPage = true;
         var presence = Type.GetType("BrimDeck.AgentHookPresence, BrimDeck")!;
         void Hooks(bool present) => presence.GetField("s_present", Program.Any)!.SetValue(null, present);
         Hooks(false);

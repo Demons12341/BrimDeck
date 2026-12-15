@@ -36,7 +36,8 @@ internal sealed class NoticeIcons(System.Windows.Threading.Dispatcher dispatcher
     public BitmapSource? Get(string? iconRef, out Color? accent)
     {
         accent = null;
-        if (string.IsNullOrEmpty(iconRef)) return null;
+        // BrimDeck's own glyphs are drawn, not loaded (NoticeLetter.GlyphOf).
+        if (string.IsNullOrEmpty(iconRef) || NoticeGlyphs.IsGlyphRef(iconRef)) return null;
         if (_cache.TryGetValue(iconRef, out var entry))
         {
             _order.Remove(entry.Node); _order.AddFirst(entry.Node);
@@ -140,6 +141,8 @@ internal sealed class NoticeIcons(System.Windows.Threading.Dispatcher dispatcher
                 ? AppBrandIcons.Read(brand[6..]) : null;
         }
         if (iconRef.StartsWith("brand:", StringComparison.Ordinal)) return AppBrandIcons.Read(iconRef[6..]);
+        // A coding agent's session icon, the copy BrimDeck made of the file its report named (AgentIconCopies).
+        if (iconRef.StartsWith(AgentIconCopies.Prefix, StringComparison.Ordinal)) return AgentIconCopies.Read(iconRef);
         if (iconRef.StartsWith("file:", StringComparison.Ordinal)) return ReadLocal(iconRef[5..]);
         if (iconRef.StartsWith("exe:", StringComparison.Ordinal)) return await ReadProgram(iconRef[4..]);
         if (WslDistribution(iconRef) is { } distro)
@@ -306,7 +309,7 @@ internal sealed class NoticeIcons(System.Windows.Threading.Dispatcher dispatcher
     internal static bool FewFrames(ReadOnlySpan<byte> bytes)
         => bytes is not [0x00, 0x00, 0x01, 0x00, ..] || bytes.Length >= 6 && System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(bytes[4..]) <= MaxFrames;
 
-    private static BitmapSource? Decode(byte[] bytes)
+    internal static BitmapSource? Decode(byte[] bytes)
     {
         if (!FewFrames(bytes)) return null;
         using var stream = new MemoryStream(bytes);

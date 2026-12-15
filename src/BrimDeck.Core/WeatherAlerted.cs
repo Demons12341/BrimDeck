@@ -60,4 +60,84 @@ public static class WeatherAlerted
         record[key] = until;
         return WarningSeen.New;
     }
+
+    // Lifecycle-aware check that handles QWeather supersedes chains (transferring known status on same-level updates,
+    // re-alerting on severity escalation) and NWS severity escalations without changing the stable base Key format.
+    public static WarningSeen See(
+        IDictionary<string, DateTimeOffset> record,
+        IDictionary<string, WarningTone>? tones,
+        string site,
+        WarningItem warning,
+        DateTimeOffset now)
+        => See(record, tones, site, warning, now, out _);
+
+    public static WarningSeen See(
+        IDictionary<string, DateTimeOffset> record,
+        IDictionary<string, WarningTone>? tones,
+        string site,
+        WarningItem warning,
+        DateTimeOffset now,
+        out bool mutated)
+    {
+        mutated = false;
+        string key = Key(site, warning);
+        var currentTone = WeatherText.Tone(warning);
+        DateTimeOffset? known = record.TryGetValue(key, out var existing) && existing >= now ? existing : null;
+
+        // QWeather update chain: transfer active record from superseded IDs unless severity escalated.
+        if (known is null && warning.SupersedesIds is { Length: > 0 } supIds)
+        {
+            bool matchedAny = false;
+            DateTimeOffset maxOldUntil = DateTimeOffset.MinValue;
+            bool hasOldTone = false;
+            WarningTone maxOldTone = WarningTone.Blue;
+            foreach (var rawId in supIds)
+            {
+                if (string.IsNullOrWhiteSpace(rawId)) continue;
+                string oldKey = site + "|" + rawId.Trim();
+                if (record.TryGetValue(oldKey, out var oldUntil) && oldUntil >= now)
+                {
+                    matchedAny = true;
+                    if (oldUntil > maxOldUntil) maxOldUntil = oldUntil;
+                    if (tones is not null && tones.TryGetValue(oldKey, out var oldTone))
+                    {
+                        if (!hasOldTone || oldTone > maxOldTone) { maxOldTone = oldTone; hasOldTone = true; }
+                    }
+                    record.Remove(oldKey);
+                    tones?.Remove(oldKey);
+                }
+            }
+            if (matchedAny)
+            {
+                bool escalated = hasOldTone && currentTone > maxOldTone;
+                DateTimeOffset nextUntil = Until(warning, maxOldUntil, now);
+                record[key] = nextUntil;
+                if (tones is not null) tones[key] = currentTone;
+                mutated = true;
+                if (escalated) return WarningSeen.New;
+                return nextUntil > maxOldUntil ? WarningSeen.Extended : WarningSeen.Known;
+            }
+        }
+
+        // NWS severity escalation on the same event/sender key re-alerts immediately.
+        if (known is not null && FromNws(warning) && tones is not null
+            && tones.TryGetValue(key, out var prevTone) && currentTone > prevTone)
+        {
+            DateTimeOffset nextUntil = Until(warning, known, now);
+            record[key] = nextUntil;
+            tones[key] = currentTone;
+            mutated = true;
+            return WarningSeen.New;
+        }
+
+        DateTimeOffset until = Until(warning, known, now);
+        var seen = See(record, key, until, now);
+        if (seen != WarningSeen.Known) mutated = true;
+        if (tones is not null && (!tones.TryGetValue(key, out var storedTone) || storedTone != currentTone))
+        {
+            tones[key] = currentTone;
+            mutated = true;
+        }
+        return seen;
+    }
 }

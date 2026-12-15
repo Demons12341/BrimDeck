@@ -54,7 +54,7 @@ public sealed class NwsSource : IWeatherSource
         string point = FormattableString.Invariant($"{city.Latitude:0.####},{city.Longitude:0.####}");
         string url = "https://api.weather.gov/alerts/active?point=" + point;
         if (InUnitedStates(city) is null && await PlaceAsync(city, url, token).ConfigureAwait(false) != Inside) return null;
-        var warnings = await WeatherCache.GetAsync<List<WarningItem>>(Id, "v2|alerts|" + Site(city), AlertLife, async ct =>
+        var warnings = await WeatherCache.GetAsync<List<WarningItem>>(Id, "v3|alerts|" + Site(city), AlertLife, async ct =>
         {
             var result = await Get(url, ct).ConfigureAwait(false);
             return result.Body is not null ? Parse(result.Body) : null;
@@ -92,6 +92,7 @@ public sealed class NwsSource : IWeatherSource
                 if (Json.Get(feature, "properties") is not { ValueKind: JsonValueKind.Object } item) continue;
                 if (Json.Text(item, "status") is { } status && !status.Equals("Actual", StringComparison.OrdinalIgnoreCase)) continue;
                 if (Json.Text(item, "messageType") is { } kind && kind.Equals("Cancel", StringComparison.OrdinalIgnoreCase)) continue;
+                if (Json.Text(item, "urgency") is { Length: > 0 } urgency && urgency.Equals("Past", StringComparison.OrdinalIgnoreCase)) continue;
                 string severity = (Json.Text(item, "severity") ?? "").ToLowerInvariant();
                 string evt = Json.Text(item, "event") ?? "";
                 result.Add(new WarningItem
@@ -104,6 +105,7 @@ public sealed class NwsSource : IWeatherSource
                     Instruction = Json.Text(item, "instruction") ?? "",
                     Sender = Json.Text(item, "senderName") ?? "",
                     IssuedAt = Time(item, "sent"),
+                    EffectiveAt = Time(item, "onset") ?? Time(item, "effective"),
                     ExpireTime = Time(item, "ends") ?? Time(item, "expires")
                 });
             }

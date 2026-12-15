@@ -15,7 +15,7 @@ public enum CompactMonitorMode { Full, Brief, Custom }
 // The page's boxes always trace the busy share, beside a bar of the space.
 public enum DriveGauge { Space, Activity }
 // CompactSmoothing: how many frames a second the collapsed readings' dials and core columns are drawn while they ease to a new
-// reading; Off shows each reading at once. The values are the frames a second.
+// reading; Off shows each reading at once. The values are the frames a second. The memory mode chooses it (MemoryPlan.Smoothing).
 public enum CompactSmoothing { Off = 0, Ten = 10, Thirty = 30 }
 
 [Flags]

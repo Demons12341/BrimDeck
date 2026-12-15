@@ -10,7 +10,7 @@ internal sealed partial class Renderer
 {
     private async Task AgentIconsScene()
     {
-        _settings.Animations = false; _settings.NoticeIsland = true; _settings.NoticesPage = true;
+        _settings.Animations = false; _settings.NoticesPage = true;
         var center = Activator.CreateInstance(Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!, Program.Any, null, [app], null)!;
         Program.SetProperty(app, "Notices", center);
         var hub = (NoticeHub)center.GetType().GetProperty("Hub", Program.Any)!.GetValue(center)!;
@@ -46,7 +46,7 @@ internal sealed partial class Renderer
         _deck.SetExpanded(false, true);
         // The icons built in for the tools that may be installed as a command line alone, read directly (brand:agent-<id>).
         hub.Clear();
-        foreach (var tool in new[] { "claude", "codex", "cursor", "antigravity", "kimi", "opencode", "commandcode" })
+        foreach (var tool in new[] { "claude", "codex", "cursor", "antigravity", "kimi", "opencode", "commandcode", "dsh" })
         {
             int minutes = ++serial;
             hub.Receive(new NoticeInput

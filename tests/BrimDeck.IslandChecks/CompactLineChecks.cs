@@ -20,10 +20,11 @@ using BrimDeck.Core.Agenda;
 //   - Every piece drawn as text, drawn again alone in its font, size and kind at the very place it was drawn, has the middle of its
 //     ink within 0.52 of a device pixel of its line, as the screen draws it at that fraction of a pixel. A piece filled as its
 //     outline lies where its outline is put, which the first check sees; its pixels are not measured, as a thin stroke's faint edge
-//     row cannot say how much of the row the stroke covers to subpixel precision.
+//     row cannot say how much of the row the stroke covers to subpixel precision. Half a pixel off either way, as ink an odd number
+//     of rows tall is on a line on a pixel's edge, it stands above the line, not below (CompactRaster.Higher), the clock's too.
 //   - A mark set in CompactMark has the middle of its box on the row's midline.
 //   - The pixel clock, whose blocks keep to whole device pixels, may stand half a pixel off: an odd number of rows cannot be
-//     centred on a line on a pixel's edge (Excepted).
+//     centred on a line on a pixel's edge (Excepted). Then it stands above the line, as the text does.
 // Nothing is shown and no settings are read. With a folder given, each row is also saved enlarged with the midline drawn in.
 //   dotnet run -c Release --project tests/BrimDeck.IslandChecks -- line [folder]
 internal static class CompactLineChecks
@@ -41,7 +42,7 @@ internal static class CompactLineChecks
         if (folder is not null) Directory.CreateDirectory(folder);
         var failures = new List<string>();
         int pieces = 0, parts = 0;
-        int inkPieces = 0, aboveTenth = 0, aboveFifth = 0, aboveQuarter = 0, pixelBlocks = 0;
+        int inkPieces = 0, aboveTenth = 0, aboveFifth = 0, aboveQuarter = 0, pixelBlocks = 0, halfAbove = 0, halfBelow = 0;
         double worst = 0, exceptedWorst = 0;
         string worstAt = "", exceptedAt = "";
         var drawn = new List<CompactText.Piece>();
@@ -67,6 +68,19 @@ internal static class CompactLineChecks
                         var (host, pixels, width, height) = Render(part, row, dpi);
                         if (folder is not null && scale == 1 && language == Loc.Chinese) pictures.Add((pixels, width, height));
                         void Fail(string what) => failures.Add($"{at} {name}: {what}");
+                        if (part is MonitorStrip strip && scale == 1 && language == Loc.Chinese)
+                        {
+                            strip.CacheScrollingFaces(true);
+                            if (VisualTreeHelper.GetChild(strip, 0) is not ContainerVisual faces ||
+                                faces.CacheMode is not BitmapCache cache || Math.Abs(cache.RenderAtScale * MainWindow.SystemScale - dpi) > 1e-6)
+                                Fail("scrolling readings should cache their steady layer at monitor resolution");
+                            for (int i = 1; i < VisualTreeHelper.GetChildrenCount(strip); i++)
+                                if (VisualTreeHelper.GetChild(strip, i) is ContainerVisual { CacheMode: not null })
+                                    Fail("the animated dials and columns must stay outside the scrolling cache");
+                            strip.CacheScrollingFaces(false);
+                            if (VisualTreeHelper.GetChild(strip, 0) is ContainerVisual { CacheMode: not null })
+                                Fail("a resting strip should release its scrolling cache");
+                        }
                         // Text drawn past CompactText.
                         foreach (var element in Tree(part))
                             if (element is TextBlock or TextBoxBase or AccessText or Glyphs or Label)
@@ -106,6 +120,8 @@ internal static class CompactLineChecks
                                 if (Math.Abs(off) > exceptedWorst) { exceptedWorst = Math.Abs(off); exceptedAt = $"{at} {name} \"{piece.Text}\": {off:+0.00;-0.00} px"; }
                                 // Whole blocks of whole pixels: an odd number of rows stands half a pixel off a line on a pixel's edge, no more.
                                 if (Math.Abs(off) > .5 + Placed) Fail($"\"{piece.Text}\" (pixel blocks) has its ink's middle {off:+0.00;-0.00} px off its line, more than half a pixel");
+                                // Half a pixel off, the blocks stand above the line, as the text does.
+                                if (off > .495) Fail($"\"{piece.Text}\" (pixel blocks) stands {off:+0.00} px below its line, where the pixel above was allowed");
                                 continue;
                             }
                             inkPieces++;
@@ -115,6 +131,10 @@ internal static class CompactLineChecks
                             if (Math.Abs(off) > worst) { worst = Math.Abs(off); worstAt = $"{at} {name} \"{piece.Text}\": {off:+0.000000;-0.000000} px"; }
                             // Device coordinates round-trip through DIPs. Discard only binary floating-point noise.
                             if (Math.Round(Math.Abs(off), 10) > Allowed) Fail($"\"{piece.Text}\" ({piece.Kind}) has its ink's middle {off:+0.00;-0.00} px off its line");
+                            // Half a pixel either way, the piece takes the pixel above (CompactRaster.Higher): Chinese half a pixel
+                            // low reached two rows below the digits beside it.
+                            if (off > .495) { halfBelow++; Fail($"\"{piece.Text}\" ({piece.Kind}) stands {off:+0.00} px below its line, where the pixel above was allowed"); }
+                            if (off < -.45) halfAbove++;
                         }
                     }
                     if (folder is not null && scale == 1 && language == Loc.Chinese) Save(pictures, (int)Math.Round(midline * dpi), Path.Combine(folder, $"line-{dpi * 100:0}.png"));
@@ -123,7 +143,7 @@ internal static class CompactLineChecks
         finally { CompactText.Drawn = null; Loc.Use(Loc.Chinese); main.Close(); }
         foreach (var failure in failures.Take(Environment.GetEnvironmentVariable("BRIMDECK_LINE_ALL") is null ? 60 : int.MaxValue)) Console.WriteLine("FAIL " + failure);
         if (failures.Count > 60) Console.WriteLine($"... and {failures.Count - 60} more");
-        Console.WriteLine($"{inkPieces} text ink measurements: >0.1 px {aboveTenth}, >0.2 px {aboveFifth}, >0.25 px {aboveQuarter}; {pixelBlocks} pixel-clock measurements counted separately");
+        Console.WriteLine($"{inkPieces} text ink measurements: >0.1 px {aboveTenth}, >0.2 px {aboveFifth}, >0.25 px {aboveQuarter}; about half a pixel above {halfAbove}, below {halfBelow}; {pixelBlocks} pixel-clock measurements counted separately");
         Console.WriteLine($"{parts} parts, {pieces} pieces of text recorded; worst ink drawn as text: {worstAt}");
         Console.WriteLine($"the pixel clock (half a pixel allowed): its blocks up to {exceptedWorst:0.00} px off the line, {exceptedAt}");
         Console.WriteLine(failures.Count == 0
@@ -155,8 +175,9 @@ internal static class CompactLineChecks
     // device pixel), less its line, in device pixels.
     private static double Reference(CompactText.Piece piece, Typeface face, Visual host, double middle, double dpi)
     {
-        var (text, kind, size) = (piece.Text, piece.Kind, piece.Size);
-        string sample = kind switch { InkKind.Wide => text.Trim(), InkKind.Digits => "0123456789", _ => "HEXZ" };
+        var (kind, size) = (piece.Kind, piece.Size);
+        // Every piece is centred by its kind's sample (CompactText.Sample).
+        string sample = CompactText.Sample(kind);
         var keep = CompactText.Drawn;
         CompactText.Drawn = null;
         try
@@ -172,7 +193,7 @@ internal static class CompactLineChecks
                 {
                     var formatted = new FormattedText(sample, System.Globalization.CultureInfo.CurrentUICulture,
                         FlowDirection.LeftToRight, face, size, Brushes.White, dpi);
-                    double baseline = CompactText.PlaceClockText(face, size, kind, middle, dpi, sample);
+                    double baseline = CompactText.PlaceClockText(face, size, kind, middle, dpi);
                     advance = formatted.WidthIncludingTrailingWhitespace;
                     GlyphPaint.Draw(dc, formatted, new Point(4, baseline - formatted.Baseline));
                 }
@@ -240,7 +261,7 @@ internal static class CompactLineChecks
         MonitorStrip Strip(CompactReading reading)
         {
             var strip = new MonitorStrip([reading], colors, scale, false, new StripPresence(), dpi);
-            strip.Update(snapshot, false, 30);
+            strip.Update(snapshot, false);
             strip.Width = strip.PreferredWidth;
             return strip;
         }
@@ -260,6 +281,17 @@ internal static class CompactLineChecks
         devices.Width = devices.PreferredWidth;
         yield return ("device", devices);
         yield return ("quota", new QuotaCarousel([(new double?[] { 60 }, "#E08A4A", "check", "", false)], layout.RingSize, layout.RingThickness, layout.RingScale, layout.RingGap, 1, 0, animate: false, rowHeight: layout.RowHeight));
+        // The words beside the rings (DeckSettings.QuotaRingNames and the rest): a name, two quotas with label, figure and reset,
+        // and a stale one; laid in the row, and pinned beside its ring as when it scrolls.
+        QuotaStripItem Detailed(bool stale) => new([60], "#E08A4A", "check", "", stale, "Claude 代码",
+            [new("5h", "42%", "2h 15m"), new(Loc.T("周", "1w"), "27%", "4d 3h")]);
+        yield return ("quota details", new QuotaStrip([Detailed(false), Detailed(true)], layout, Math.Round(12 * layout.Scale), dpi, look));
+        yield return ("quota details pinned", QuotaStrip.CreatePinnedRow(Detailed(false), layout, dpi, 400 * layout.Scale, 0, TimeSpan.Zero, false, 0, look, out _));
+        // Without rings (QuotaRingStyle.None): the words alone, with a balance's amount as the figure.
+        QuotaStripItem Ringless(bool stale) => new([60], "#E08A4A", "check", "", stale, "DeepSeek",
+            [new(Loc.T("账户余额", "Account balance"), "¥12.50", "")], Ringless: true);
+        yield return ("quota words without rings", new QuotaStrip([Ringless(false), Ringless(true)], layout, Math.Round(12 * layout.Scale), dpi, look));
+        yield return ("quota words without rings pinned", QuotaStrip.CreatePinnedRow(Ringless(false), layout, dpi, 400 * layout.Scale, 0, TimeSpan.Zero, false, 0, look, out _));
         // The notices' icon and their number; an agent's words in Chinese; the file count.
         double s = CompactMusicLayout.SafeScale(scale);
         FrameworkElement Stack() => CompactStacks.Stack([(CompactStacks.Icon(null, CompactStacks.Diameter(s), s, look, "Q", Colors.Orange), 0.0)], s);
@@ -299,15 +331,20 @@ internal static class CompactLineChecks
                     agenda.Width = Math.Ceiling(agenda.DesiredSize.Width);
                     yield return ($"agenda {eventForm} {todoForm} level {level}", agenda);
                 }
-        // The weather: the temperature; with the place and the condition.
-        FrameworkElement Weather(WeatherSettings weather)
+        // The weather: the temperature; with the place and the condition; with an active warning dot (must not widen the row).
+        FrameworkElement Weather(WeatherSettings weather, WeatherLive.WarningDigest? warning = null)
         {
-            var badge = CompactWeatherBadge.Build("Southampton", 13, 12, 61, true, weather, scale, look.Primary, look.Secondary, new WeatherInks(look));
+            var badge = CompactWeatherBadge.Build("Southampton", 13, 12, 61, true, weather, scale, look.Primary, look.Secondary, new WeatherInks(look), dpi, look, warning);
             badge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             badge.Width = Math.Ceiling(badge.DesiredSize.Width); badge.Height = badge.DesiredSize.Height;
             return badge;
         }
-        yield return ("weather", Weather(new WeatherSettings()));
+        var plainWeather = Weather(new WeatherSettings());
+        var warnedWeather = Weather(new WeatherSettings(), new WeatherLive.WarningDigest(WarningTone.Red, 2, "暴雨红色预警 +1", null));
+        if (Math.Abs(warnedWeather.Width - plainWeather.Width) > 0.01)
+            throw new InvalidOperationException($"Compact weather warning dot widened badge from {plainWeather.Width:0.###} to {warnedWeather.Width:0.###}");
+        yield return ("weather", plainWeather);
+        yield return ("weather with warning dot", warnedWeather);
         yield return ("weather with place and condition", Weather(new WeatherSettings { CompactCity = true, CompactCondition = true }));
         // Every clock style, 24 and 12 hours, with and without seconds; then each place of the date, in digits and in words.
         var time = new DateTime(2026, 12, 2, 21, 44, 38);

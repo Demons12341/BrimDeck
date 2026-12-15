@@ -32,7 +32,7 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
     private readonly List<DispatcherTimer> _followUps = [];
     private DispatcherTimer? _poll;
     private DeviceDemand _demand;
-    private bool _nodesListed, _readingAll, _pendingForceAll;
+    private bool _nodesListed, _readingAll, _pendingForceAll, _pendingAtOnce;
     private long _disconnectedReadAt;
     private int _generation;
 
@@ -73,13 +73,13 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
         foreach (var timer in _followUps) timer.Stop();
         _followUps.Clear();
         foreach (var gatt in _gatt.Values) gatt.Dispose();
-        _gatt.Clear(); _endpoints.Clear(); _nodes.Clear(); _nodesListed = false; _listed = 0; _readingAll = false; _pendingForceAll = false; _disconnectedReadAt = 0;
+        _gatt.Clear(); _endpoints.Clear(); _nodes.Clear(); _nodesListed = false; _listed = 0; _readingAll = false; _pendingForceAll = _pendingAtOnce = false; _disconnectedReadAt = 0;
         report(DeviceSource.Bluetooth, []); report(DeviceSource.Gatt, []);
     }
 
     // The page opened: Windows' levels at once, the GATT ones that send no notices as their minute allows.
     public void Refresh() => ReadAll(force: false);
-    public void ReadNow() => ReadAll(force: true);
+    public void ReadNow(bool woke) => ReadAll(force: true, atOnce: woke);
 
     // Windows' own levels for the connected devices (a property read from its cache, about half a millisecond each), and the
     // GATT values whose devices send no notices, once a minute or (force) now. Connected endpoints are read every tick, while
@@ -88,13 +88,15 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
     private static bool ShouldRereadNode(KeyValuePair<string, (string Address, int? Level)> node)
         => node.Value.Level is not null || !node.Key.Contains("BTHLEDevice", StringComparison.OrdinalIgnoreCase);
 
-    private void ReadAll(bool force = false)
+    // atOnce: the computer woke, so a keyboard or mouse is read too when it has not been used (DeviceUse).
+    private void ReadAll(bool force = false, bool atOnce = false)
     {
         if (_demand != DeviceDemand.Watch) return;
-        foreach (var gatt in _gatt.Values) gatt.Poll(force);
+        foreach (var gatt in _gatt.Values) gatt.Poll(force, atOnce);
         if (_readingAll)
         {
             if (force) _pendingForceAll = true;
+            if (atOnce) _pendingAtOnce = true;
             return;
         }
         int generation = _generation;
@@ -156,7 +158,7 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
                 if (changed) Publish();
                 if (reconnected is not null)
                     foreach (var address in reconnected) { RereadAddressNodes(address, generation); ScheduleNodeFollowUp(address, generation); }
-                if (_pendingForceAll) { _pendingForceAll = false; ReadAll(force: true); }
+                if (_pendingForceAll) { _pendingForceAll = false; bool atOnce = _pendingAtOnce; _pendingAtOnce = false; ReadAll(force: true, atOnce); }
             });
         });
     }
@@ -195,7 +197,7 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
             _followUps.Remove(timer);
             if (generation != _generation || _demand != DeviceDemand.Watch) return;
             RereadAddressNodes(address, generation);
-            if (_gatt.TryGetValue(address, out var reader)) reader.Poll(force: true);
+            if (_gatt.TryGetValue(address, out var reader)) reader.Poll(force: true, atOnce: true);
         };
         timer.Start();
     }
@@ -304,6 +306,7 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
                     reader = new GattBattery(endpoint.Id, ulong.Parse(address, System.Globalization.NumberStyles.HexNumber), dispatcher, () => Publish());
                     _gatt[address] = reader; reader.Open();
                 }
+                reader.Kind = kind;
                 charging = reader.Charging == true;
                 if (level is null)
                 {
@@ -348,6 +351,9 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
         public int? Level { get; private set; }
         public bool? Charging { get; private set; }
         public bool Done { get; private set; }
+        // The device's kind, for DeviceUse: a device unused since its last read is not read on the timer.
+        public DeviceKind Kind { get; set; } = DeviceKind.Other;
+        private string Physical => DeviceUse.Bluetooth(address.ToString("X12"));
 
         public async void Open()
         {
@@ -455,13 +461,16 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
             dispatcher.BeginInvoke(DispatcherPriority.Background, () => Take(level, value));
         }
 
-        // The values whose devices send no notices, once a minute or (force) now.
-        public void Poll(bool force) => PollAsync(force, retry: false);
-        private async void PollAsync(bool force, bool retry)
+        // The values whose devices send no notices, once a minute or (force) now; a keyboard or mouse only when it has been used
+        // since its last read, or (atOnce) whatever its use.
+        public void Poll(bool force, bool atOnce = false) => PollAsync(force, retry: false, atOnce);
+        private async void PollAsync(bool force, bool retry, bool atOnce = false)
         {
             if (!Done || _busy || _disposed) return;
             if (_level is null)
             {
+                // Opened again only for a device used since (DeviceUse), unless the computer woke.
+                if (!retry && !atOnce && force && DeviceUses.Of(Kind) is not null && !DeviceUse.Due(Physical, InputFrom.Any, "gatt")) return;
                 if (retry || force && Environment.TickCount64 - _readAt >= 5000)
                 {
                     Close();
@@ -474,6 +483,11 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
             bool needStatus = _status is not null && !_statusNotifies;
             if (!(needLevel || needStatus)) return;
             if (!force && !retry && !DevicePolling.Gatt.Due(_readAt)) return;
+            if (DeviceUses.Of(Kind) is not null)
+            {
+                if (atOnce || retry) DeviceUse.Asked(Physical, InputFrom.Any, "gatt");
+                else if (!DeviceUse.Due(Physical, InputFrom.Any, "gatt")) return;
+            }
             _busy = true;
             try { await Read(all: false); } catch { }
             _busy = false;

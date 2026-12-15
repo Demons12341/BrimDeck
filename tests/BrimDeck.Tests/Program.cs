@@ -9,6 +9,7 @@ Directory.CreateDirectory(root);
 try
 {
     ClipboardSyncTests.Run(Check);
+    LocalCopiesTests.Run(Check);
     await WeatherCacheTests.Run(Check);
     WeatherPageTests.Run(Check);
     WeatherDotSkyTests.Run(Check);
@@ -23,6 +24,7 @@ try
     await QianwenUsageTests.Run(root, Check);
     await QwenWorkUsageTests.Run(root, Check);
     await TraeUsageTests.Run(root, Check);
+    await ProfileDirectoryTests.Run(root, Check);
     await DoubaoQuotaUsageTests.Run(root, Check);
     await VolcengineArkUsageTests.Run(root, Check);
     await NoticeProtocolTests.Run(Check);
@@ -31,10 +33,14 @@ try
     await NoticeWslOpsTests.Run(Check);
     NoticeCoreTests.Run(root, Check);
     NoticeLevelTests.Run(root, Check);
+    NoticeReboundTests.Run(Check);
     AgentShowTests.Run(Check);
     NoticeSoundTests.Run(Check);
     BrimCliTests.Run(Check);
+    await WslAgentRelayTests.Run(Check);
+    WslTranscriptWatchTests.Run(Check);
     AgentHookTests.Run(Check);
+    WslAgentHarnessesTests.Run(Check);
     AgentConnectTests.Run(Check);
     await MailTests.Run(Check);
     BrimCliTests.Input(Check);
@@ -63,7 +69,9 @@ try
     EqualizerModeTests.Run(root, Check);
     ColorMathTests.Run(Check);
     ShelfTests.Run(Check);
+    PickerTests.Run(Check);
     ClipboardNoticeTests.Run(Check);
+    MemoryNoticeTests.Run(Check);
     CompactSpacingTests.Run(Check);
     QuotaRingTests.Run(root, Check);
     PanelThemeTests.Run(root, Check);
@@ -95,6 +103,7 @@ try
     DeviceProtocolTests.Run(Check);
     DeviceSafetyTests.Run(Check);
     DevicePollingTests.Run(Check);
+    DeviceUseTests.Run(Check);
     CompactTextRuleTests.Run(Check);
     OwnerModalTests.Run(Check);
     DeviceReadTests.Run(Check);
@@ -131,6 +140,7 @@ try
     SettingsUnavailableTests.Run(root, Check);
     ConfigBackupTests.Run(root, Check);
     MemoryModeTests.Run(Check);
+    RenderPathTests.Run(Check);
     OffPeakTests.Run(root, Check);
     UsageTrendTests.Run(Check);
     FullscreenRuleTests.Run(Check);
@@ -149,6 +159,9 @@ try
     await CursorUsageTests.Run(root, Check);
     AgendaTests.Run(root, Check);
     AgendaReminderTests.Run(root, Check);
+    AgendaFolderTests.Run(root, Check);
+    DataMoveTests.Run(root, Check);
+    AgendaRuleTests.Run(Check);
     AgendaStripTests.Run(Check);
     SettingsStoreTests.Run(root, Check);
     await ClaudeQuotaTests.Run(root, Check);

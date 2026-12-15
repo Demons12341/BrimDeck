@@ -12,7 +12,7 @@ namespace BrimDeck;
 // row's own line says how the reading goes (WeChatShort).
 public sealed partial class SettingsWindow
 {
-    private FrameworkElement WeChatModes(NoticeCenter center, NoticeAppRule? rule, string name)
+    private FrameworkElement WeChatModes(NoticeCenter center, NoticeAppRule? rule, string name, Action changed)
     {
         bool reading = rule?.ReadContent == true;
         var panel = new StackPanel { Margin = new Thickness(0, 12, 0, 8) };
@@ -23,13 +23,13 @@ public sealed partial class SettingsWindow
             Loc.T("显示会话名和消息，同一会话合并，可以在通知页直接回复。微信窗口可以最小化，但不能关到托盘；聊天列表要停在顶部。",
                 "Shows the chat's name and the message, keeps a chat's messages together, and lets you reply on the notices page. WeChat's window may be minimized but not closed to the tray, and its chat list must stay scrolled to the top."), null);
         flash.IsChecked = !reading; read.IsChecked = reading;
-        flash.Checked += (_, _) => { EditRule(WeChatRows.AppKey, name, r => r.ReadContent = false); ShowPage(_page); };
+        flash.Checked += (_, _) => { EditRule(WeChatRows.AppKey, name, r => r.ReadContent = false); changed(); };
         read.Checked += (_, _) =>
         {
             var ask = ChatReadWindow.WeChat(S.Theme); ask.Owner = this;
-            if (ask.ShowModal() != true) { ShowPage(_page); return; }
+            if (ask.ShowModal() != true) { changed(); return; }
             EditRule(WeChatRows.AppKey, name, r => r.ReadContent = true);
-            ShowPage(_page);
+            changed();
         };
         panel.Children.Add(flash); panel.Children.Add(read);
         return new Border { Child = panel, BorderBrush = UI.Brush(_palette.RowDivider), BorderThickness = new Thickness(0, 1, 0, 0) };

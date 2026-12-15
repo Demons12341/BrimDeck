@@ -119,7 +119,9 @@ public static class ConfigBackup
             var secrets = zip.GetEntry(ProtectedEntry) is { } protectedEntry ? Bytes(protectedEntry, MaximumEntryBytes) : null;
             return new BackupPackage(manifest, settings, themes, prices, keys, secrets) { Sounds = sounds };
         }
-        catch (Exception ex) when (ex is InvalidDataException or JsonException or IOException or NotSupportedException or ArgumentException or FormatException)
+        // Any other failure too, since a faulty migration step can throw anything: the import then says that the file cannot be used,
+        // and nothing has been written yet.
+        catch (Exception ex) when (ex is not BackupException and not OutOfMemoryException)
         { throw Damaged(); }
     }
 
@@ -326,6 +328,7 @@ public static class ConfigBackup
         // What belongs to this PC stays as it is here: the coding agents found and heard from (their hooks are in each tool's own
         // files), the rows whose message reading is turned on only after its confirmation here, and a pause of the notices.
         settings.AgentHarnessesFound = [.. current.AgentHarnessesFound];
+        settings.AgentWslFound = [.. current.AgentWslFound];
         settings.AgentHarnessesSeen = [.. current.AgentHarnessesSeen];
         foreach (var key in ReadContentKeptHere)
             if (settings.NoticeRule(key) is { } rule) rule.ReadContent = current.NoticeRule(key)?.ReadContent ?? false;

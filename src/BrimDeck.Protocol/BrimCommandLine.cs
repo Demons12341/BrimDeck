@@ -25,11 +25,13 @@ public static class BrimCommandLine
         brim event add TITLE --at TIME            An event; reminds before it starts
         brim event remove KEY                     Cancel an event
         brim status [--json]                      Check that BrimDeck is running and receives notices
-        brim hook FORMAT [--name N] [--id ID]     What a coding agent's hook runs (claude, codex, cursor, ...); reads its input
+        brim hook FORMAT [--name N] [--id ID] [--icon PATH]
+                                                  What a coding agent's hook runs (claude, codex, cursor, ...); reads its input
                                                   on standard input, and prints an approval or an answer chosen in BrimDeck
-        brim agent report --tool NAME --session ID --state STATE [--project P] [--title T] [--message M]
+        brim agent report --tool NAME --session ID --state STATE [--project P] [--title T] [--message M] [--icon PATH]
                                                   Report a coding agent's state: started, working, approval, question,
-                                                  done, idle or ended
+                                                  done, idle or ended. --icon: a local PNG, ICO, JPEG or BMP file the
+                                                  session shows; "none" takes it away
 
         Options of notify send:
           -b, --body TEXT        Body text
@@ -124,26 +126,34 @@ public static class BrimCommandLine
         }
     }
 
-    // brim hook FORMAT [--name NAME] [--id ID]: what a coding agent's hook runs; its input comes on standard input.
+    // brim hook FORMAT [--name NAME] [--id ID] [--icon PATH]: what a coding agent's hook runs; its input comes on standard input.
+    // The icon goes with every message the hook sends (AgentHookCommand.Icon).
     private static NotifyCommand Hook(IReadOnlyList<string> args)
     {
-        if (args.Count < 2 || args[1] is "-h" or "--help") return Fail("hook takes a format: brim hook " + string.Join('|', AgentHookFormats.All.Order()) + " [--name NAME] [--id ID]");
+        if (args.Count < 2 || args[1] is "-h" or "--help") return Fail("hook takes a format: brim hook " + string.Join('|', AgentHookFormats.All.Order()) + " [--name NAME] [--id ID] [--icon PATH]");
         string format = args[1].Trim().ToLowerInvariant();
         if (!AgentHookFormats.All.Contains(format)) return Fail("unknown hook format: " + args[1] + " (" + string.Join(", ", AgentHookFormats.All.Order()) + ")");
-        string? name = null, id = null;
+        string? name = null, id = null, icon = null;
         for (int i = 2; i < args.Count; i++)
         {
-            if (args[i] is not ("--name" or "--id")) return Fail("hook takes only --name and --id: unexpected " + args[i]);
+            if (args[i] is not ("--name" or "--id" or "--icon")) return Fail("hook takes only --name, --id and --icon: unexpected " + args[i]);
             if (i + 1 >= args.Count || string.IsNullOrWhiteSpace(args[i + 1])) return Fail(args[i] + " needs a value");
-            if (args[i] == "--name") name = args[++i].Trim(); else id = args[++i].Trim();
+            string value = args[++i].Trim();
+            switch (args[i - 1])
+            {
+                case "--name": name = value; break;
+                case "--id": id = value; break;
+                default: icon = value; break;
+            }
         }
         // Without a name the sessions are the format's own tool, told apart by the format; a named tool by its name.
         id ??= name is null ? format : ToolId(name);
-        return new(NotifyCommandKind.Hook, Hook: new AgentHookCommand(format, name ?? AgentHookFormats.DefaultName(format), id));
+        return new(NotifyCommandKind.Hook, Hook: new AgentHookCommand(format, name ?? AgentHookFormats.DefaultName(format), id, icon));
     }
 
-    // brim agent report --tool NAME --session ID --state STATE [--project P] [--title T] [--message M]: a session's state for a
-    // tool without hooks BrimDeck knows, from the user's own script.
+    // brim agent report --tool NAME --session ID --state STATE [--project P] [--title T] [--message M] [--icon PATH]: a session's
+    // state for a tool without hooks BrimDeck knows, from the user's own script. The icon is the session's from this report on
+    // (AgentIconCopies); a report without one keeps the session's, and "none" takes it away.
     private static NotifyCommand AgentReport(IReadOnlyList<string> args)
     {
         var message = new NoticeMessage { Type = NoticeTypes.Agent };
@@ -151,7 +161,8 @@ public static class BrimCommandLine
         {
             string arg = args[i];
             if (arg is "-h" or "--help") return new(NotifyCommandKind.Help);
-            if (arg is not ("--tool" or "--session" or "--state" or "--project" or "--title" or "--message")) return Fail("agent report takes --tool, --session, --state, --project, --title and --message: unexpected " + arg);
+            if (arg is not ("--tool" or "--session" or "--state" or "--project" or "--title" or "--message" or "--icon"))
+                return Fail("agent report takes --tool, --session, --state, --project, --title, --message and --icon: unexpected " + arg);
             if (i + 1 >= args.Count) return Fail(arg + " needs a value");
             string value = args[++i];
             switch (arg)
@@ -161,6 +172,11 @@ public static class BrimCommandLine
                 case "--state": message.State = value.Trim().ToLowerInvariant(); break;
                 case "--project": message.Context = value; break;
                 case "--title": message.Title = value; break;
+                case "--icon":
+                    if (string.IsNullOrWhiteSpace(value)) return Fail("--icon needs a value");
+                    if (value.Trim().Equals("none", StringComparison.OrdinalIgnoreCase)) { message.HideIcon = true; message.Icon = null; }
+                    else { message.Icon = value.Trim(); message.HideIcon = null; }
+                    break;
                 default: message.Body = value; break;
             }
         }

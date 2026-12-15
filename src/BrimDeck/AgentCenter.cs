@@ -29,13 +29,14 @@ internal sealed class AgentCenter
     public AgentCenter(NoticeCenter notices)
     {
         _notices = notices;
-        notices.AgentReport = Report;
+        notices.AgentReport = ReportAsync;
+        notices.AgentSessionIcon = SessionIcon;
         // Answered on the island: the session works again at once, before its next hook says so. "Handle in <tool>" hands the
         // ask back to the tool, which then asks in its own window: the session still waits.
         notices.Answered += (notice, key) => { if (key != AgentHook.Terminal) Moved(notice); };
         // The hook went away before an answer here: the tool ended it, having been answered in its own window.
         notices.Abandoned += Moved;
-        _age.Tick += (_, _) => { if (_sessions.Age(DateTimeOffset.UtcNow, Keep)) Changed?.Invoke(); UpdateTimers(); };
+        _age.Tick += (_, _) => { if (_sessions.Age(DateTimeOffset.UtcNow, Keep)) { DropNotices(); Changed?.Invoke(); } UpdateTimers(); CleanIcons(); };
         _watch.Tick += async (_, _) => await ReadTranscriptsAsync();
         // The sessions and their turns are kept with the recent notices (NoticeHistory): every change is saved with them, and the
         // ones kept from before BrimDeck restarted come back once the notices are read.
@@ -45,12 +46,14 @@ internal sealed class AgentCenter
         Changed += notices.AgentsChanged;
     }
 
-    // How long a silent session is kept: as long as the recent notices are (DeckSettings.NoticeHistoryHours).
+    // How long a silent session is kept: as long as the recent notices are (DeckSettings.NoticeHistoryHours). Before that, a
+    // session idle for a day is history (AgentSessions.RecordAfter).
     private TimeSpan Keep => TimeSpan.FromHours(Math.Max(1, _notices.Settings.NoticeHistoryHours));
 
     private void Restore(List<AgentSession> kept)
     {
         if (!_sessions.Restore(kept, DateTimeOffset.UtcNow, Keep)) return;
+        DropNotices();
         Changed?.Invoke();
         UpdateTimers();
     }
@@ -67,13 +70,92 @@ internal sealed class AgentCenter
         if (AgentKeys.Ask(notice.ReplaceKey) is var (harness, session) && _sessions.Answered(harness, session, DateTimeOffset.UtcNow)) Changed?.Invoke();
     }
 
+    // ----- The sessions' icons (AgentIconCopies) -----
+
+    // How long a report's reply waits for the copy of its icon at most; a copy made later still reaches the session.
+    private static readonly TimeSpan IconWait = TimeSpan.FromSeconds(1);
+    // The icon files being copied now, by path: a report that names one of them again waits for the same copy.
+    private readonly Dictionary<string, Task<string?>> _copying = new(StringComparer.OrdinalIgnoreCase);
+    // Each session's last report still being taken, by the session's key: a session's reports are taken in the order they
+    // came, also while one waits for its icon (a tool may run its hooks side by side).
+    private readonly Dictionary<string, Task> _taking = new(StringComparer.Ordinal);
+    // The copies the last cleaning kept: cleaning runs again only when what the sessions refer to changed.
+    private string _cleaned = "\0";
+
+    // The icon a session shows: the one its reports gave it, else its tool's own; null for none (its letter shows).
+    public string? SessionIcon(string harness, string id) => _sessions.Find(harness, id)?.Icon ?? AgentIcons.Ref(harness);
+
+    // The icon a tool shows apart from any session (the settings): its own, else the one its sessions were given last.
+    public string? ToolIcon(string harness) => AgentIcons.Ref(harness) ?? _sessions.LastIcon(harness);
+
+    // A report and its icon. The file the report names is copied first (AgentIconCopies), and the report is taken with the copy
+    // in its place, so that what it posts (a session's start) shows the icon; a copy not made within IconWait reaches the session
+    // once it is. Runs on the UI thread; a session's reports are taken in the order they came.
+    private async Task<NoticeMessage> ReportAsync(NoticeMessage message)
+    {
+        string harness = (message.AppId ?? "").Trim(), id = (message.Session ?? "").Trim(), key = harness + "\u0001" + id;
+        string? path = message.Icon is { Length: > 0 } named && message.HideIcon != true && AgentSessions.Parse(message.State) != AgentState.Ended ? named.Trim() : null;
+        // Only BrimDeck's copy goes into the session, never a file the report named.
+        message.Icon = null;
+        if (path is null && !_taking.ContainsKey(key)) return Report(message);
+        var earlier = _taking.GetValueOrDefault(key) ?? Task.CompletedTask;
+        var taken = new TaskCompletionSource();
+        _taking[key] = taken.Task;
+        try
+        {
+            Task<string?>? late = null;
+            var copying = path is null ? null : Copy(path);
+            await earlier;
+            if (copying is not null)
+            {
+                if (await Task.WhenAny(copying, Task.Delay(IconWait)) == copying) message.Icon = await copying;
+                else late = copying;
+            }
+            var reply = Report(message);
+            if (late is not null) _ = late.ContinueWith(done => Icon(harness, id, done.Result), TaskScheduler.FromCurrentSynchronizationContext());
+            return reply;
+        }
+        finally
+        {
+            taken.SetResult();
+            if (_taking.GetValueOrDefault(key) == taken.Task) _taking.Remove(key);
+        }
+    }
+
+    // The copy of an icon file, made off the UI thread; one being made already is shared.
+    private Task<string?> Copy(string path)
+    {
+        if (_copying.TryGetValue(path, out var copying)) return copying;
+        _copying[path] = copying = Task.Run(() => AgentIconCopies.Make(path));
+        _ = copying.ContinueWith(_ => _copying.Remove(path), TaskScheduler.FromCurrentSynchronizationContext());
+        return copying;
+    }
+
+    // The copy is the session's icon; a file that could not be copied leaves the icon the session has.
+    private void Icon(string harness, string id, string? copy)
+    {
+        if (copy is not null && _sessions.Iconed(harness, id, copy)) Changed?.Invoke();
+    }
+
+    // Deletes the copies no session refers to (AgentIconCopies.Clean), off the UI thread: only once the sessions kept with the
+    // notices are back, or none are kept, and only when what the sessions refer to changed.
+    private void CleanIcons()
+    {
+        if (_notices.Settings.NoticeHistory && !_notices.HistoryLoaded) return;
+        var keep = _sessions.All.Select(s => s.Icon).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        string mark = string.Join('|', keep.Order(StringComparer.Ordinal));
+        if (mark == _cleaned && _copying.Count == 0) return;
+        _cleaned = mark;
+        _ = Task.Run(() => AgentIconCopies.Clean(keep));
+    }
+
     private NoticeMessage Report(NoticeMessage message)
     {
         string harness = (message.AppId ?? "").Trim(), id = (message.Session ?? "").Trim();
         var before = _sessions.Find(harness, id);
-        if (_sessions.Apply(message, DateTimeOffset.UtcNow)) Changed?.Invoke();
+        if (_sessions.Apply(message, DateTimeOffset.UtcNow)) { DropNotices(); Changed?.Invoke(); }
         var session = _sessions.Find(harness, id);
-        if (id.Length > 0 && AgentSessions.Parse(message.State) is not null) _notices.MarkAgentSeen(harness);
+        if (id.Length > 0 && AgentSessions.Parse(message.State) is not null) Seen(harness, message.Distro);
         // Every new prompt shows, with its words, when the tool's style shows it (NoticeCenter.PostAgentPrompt). A tool that tells
         // the same prompt again within its turn (Antigravity, with each call of the model) shows it once. A session not known
         // before says it started, with no prompt, and a terminal may open one long before the user types: its start shows with its
@@ -109,9 +191,10 @@ internal sealed class AgentCenter
     private async void ReadTitle(AgentSession session)
     {
         if (!_titling.Add(session.Key)) return;
+        string? localTranscript = IsLocalDrivePath(session.Transcript) ? session.Transcript : null;
         try
         {
-            var title = await Task.Run(() => AgentTitles.Read(session.Harness, session.Id, session.Transcript));
+            var title = await Task.Run(() => AgentTitles.Read(session.Harness, session.Id, localTranscript));
             if (_sessions.Titled(session.Harness, session.Id, title)) Changed?.Invoke();
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
@@ -123,6 +206,7 @@ internal sealed class AgentCenter
 
     private async void ReadPrompt(AgentSession session)
     {
+        if (!IsLocalDrivePath(session.Transcript)) return;
         string key = session.Key;
         var turn = session.Turns[^1].StartedAt;
         if (_promptRead.TryGetValue(key, out var read) && read == turn) return;
@@ -135,6 +219,25 @@ internal sealed class AgentCenter
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
     }
 
+    // A session's notices (its start, approvals, questions, finished turns) are listed as its one row: a session that left the
+    // list (silent for longer than the notices are kept) takes them along, and none is left as a row of its own.
+    private void DropNotices()
+    {
+        var gone = _sessions.TakeDropped().Select(s => s.Key).ToHashSet(StringComparer.Ordinal);
+        if (gone.Count == 0) return;
+        var notices = _notices.Hub.Notices.Where(n => (AgentKeys.Done(n.ReplaceKey) ?? AgentKeys.Started(n.ReplaceKey) ?? AgentKeys.Ask(n.ReplaceKey)) is var (harness, session)
+            && gone.Contains(harness + "\u0001" + session)).ToList();
+        if (notices.Count > 0) _notices.Delete(notices);
+    }
+
+    // The notice history was cleared (Settings › Notices): the sessions go with it, all but those working or waiting for the user.
+    public void ClearRecords()
+    {
+        if (!_sessions.ClearRecords()) return;
+        UpdateTimers();
+        Changed?.Invoke();
+    }
+
     // Takes a session off the notices page's list; its next report brings it back.
     public void Forget(AgentSession session)
     {
@@ -144,14 +247,26 @@ internal sealed class AgentCenter
         Changed?.Invoke();
     }
 
+    // A tool of the catalog that reports a session is connected: the settings remember it (DeckSettings.AgentHarnessesSeen) until
+    // its hooks are installed again, updated or removed. Saved once per tool (and per WSL distribution), not with every report.
+    private void Seen(string harness, string? distro)
+    {
+        if (AgentHarnesses.Find(harness) is null) return;
+        string key = string.IsNullOrWhiteSpace(distro) ? harness : WslAgentHarnesses.SeenKey(distro.Trim(), harness);
+        _notices.MarkAgentSeen(key);
+    }
+
+    private static bool IsLocalDrivePath(string? file)
+        => file is { Length: > 3 } && char.IsAsciiLetter(file[0]) && file[1] == ':' && file[2] is ('\\' or '/');
+
     // Starts reading the session's transcript from its end. Only a file on a local drive is read: a path inside a WSL
     // distribution is none of Windows', and a network path is never opened on a sender's word.
     private void Follow(AgentSession session)
     {
         _tails.Remove(session.Key);
-        if (session.Transcript is not { Length: > 3 } file || !char.IsAsciiLetter(file[0]) || file[1] != ':' || file[2] is not ('\\' or '/')) return;
-        long length = AgentTranscripts.Length(file);
-        if (length >= 0) _tails[session.Key] = new TranscriptTail(file, length);
+        if (!IsLocalDrivePath(session.Transcript)) return;
+        long length = AgentTranscripts.Length(session.Transcript!);
+        if (length >= 0) _tails[session.Key] = new TranscriptTail(session.Transcript!, length);
     }
 
     private async Task ReadTranscriptsAsync()

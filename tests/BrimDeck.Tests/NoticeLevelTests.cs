@@ -113,16 +113,44 @@ internal static class NoticeLevelTests
     private static void Look(Action<string, bool> check)
     {
         IslandForm[] forms = [IslandForm.Capsule, IslandForm.Notch, IslandForm.Line];
-        var unlit = new DeckSettings { NoticeStyles = new() { Flash = new() { Liquid = false, Light = false }, Stay = new() { Liquid = true, Light = false } } };
+        IslandForm[] shapeForms = [IslandForm.Capsule, IslandForm.Notch];
+        var unlit = new DeckSettings
+        {
+            NoticeStyles = new()
+            {
+                Text = new() { Motion = NoticeShapeMotion.Rebound, Liquid = true, Light = true },
+                Flash = new() { Motion = NoticeShapeMotion.None, Liquid = false, Light = false },
+                Stay = new() { Motion = NoticeShapeMotion.Rebound, Liquid = false, Light = false }
+            }
+        };
         unlit.Normalize();
-        check("Effect: resolves Still/Brighten/Glow/Liquid/LiquidOnly across levels, forms, subdued state, and normalizes unlit styles",
+        var ownRule = new NoticeAppRule { Styles = new() { Text = new() { Motion = NoticeShapeMotion.Rebound, Seconds = 9 }, Flash = new() { Seconds = 7 } } };
+        check("Effect: resolves Still/Brighten/Glow/Liquid/LiquidOnly/Rebound/ReboundGlow and enforces level rules",
             NoticeLevels.Effect(NoticeLevel.Plain, false, IslandForm.Capsule) == NoticeEffect.Still
             && NoticeLevels.Effect(NoticeLevel.Plain, false, IslandForm.Line) == NoticeEffect.Brighten
+            && shapeForms.All(f => NoticeLevels.Effect(NoticeLevel.Plain, false, f, motion: NoticeShapeMotion.Rebound) == NoticeEffect.Rebound)
+            && NoticeLevels.Effect(NoticeLevel.Plain, false, IslandForm.Line, motion: NoticeShapeMotion.Rebound) == NoticeEffect.Brighten
+            && NoticeLevels.Effect(NoticeLevel.Plain, true, IslandForm.Capsule, motion: NoticeShapeMotion.Rebound) == NoticeEffect.Rebound
+            && NoticeLevels.Effect(NoticeLevel.Glow, true, IslandForm.Notch, light: true, motion: NoticeShapeMotion.Rebound) == NoticeEffect.Rebound
+            && NoticeLevels.Effect(NoticeLevel.Plain, true, IslandForm.Capsule) == NoticeEffect.Still
+            && NoticeLevels.Effect(NoticeLevel.Plain, true, IslandForm.Line, motion: NoticeShapeMotion.Rebound) == NoticeEffect.Brighten
             && forms.All(f => NoticeLevels.Effect(NoticeLevel.Glow, false, f) == NoticeEffect.Glow && NoticeLevels.Effect(NoticeLevel.Persistent, false, f) == NoticeEffect.Liquid)
             && forms.All(f => NoticeLevels.Effect(NoticeLevel.Glow, false, f, liquid: true, light: false) == NoticeEffect.LiquidOnly)
+            && shapeForms.All(f => NoticeLevels.Effect(NoticeLevel.Glow, false, f, light: true, motion: NoticeShapeMotion.Rebound) == NoticeEffect.ReboundGlow)
+            && shapeForms.All(f => NoticeLevels.Effect(NoticeLevel.Glow, false, f, light: false, motion: NoticeShapeMotion.Rebound) == NoticeEffect.Rebound)
+            && NoticeLevels.Effect(NoticeLevel.Glow, false, IslandForm.Line, light: true, motion: NoticeShapeMotion.Rebound) == NoticeEffect.Glow
+            && NoticeLevels.Effect(NoticeLevel.Glow, false, IslandForm.Line, light: false, motion: NoticeShapeMotion.Rebound) == NoticeEffect.Brighten
+            && shapeForms.All(f => NoticeLevels.Effect(NoticeLevel.Glow, false, f, light: false, motion: NoticeShapeMotion.None) == NoticeEffect.Still)
+            && NoticeLevels.Effect(NoticeLevel.Glow, false, IslandForm.Line, light: false, motion: NoticeShapeMotion.None) == NoticeEffect.Brighten
+            && shapeForms.All(f => NoticeLevels.Effect(NoticeLevel.Persistent, false, f, light: true, motion: NoticeShapeMotion.Rebound) == NoticeEffect.ReboundGlow)
+            && NoticeLevels.Effect(NoticeLevel.Persistent, false, IslandForm.Line, light: true, motion: NoticeShapeMotion.Rebound) == NoticeEffect.Glow
             && NoticeLevels.Effect(NoticeLevel.Lively, true, IslandForm.Capsule) == NoticeEffect.Still
             && NoticeLevels.Effect(NoticeLevel.Glow, true, IslandForm.Line) == NoticeEffect.Brighten
-            && unlit.NoticeStyles.Flash.Light && !unlit.NoticeStyles.Flash.Liquid && unlit.NoticeStyles.Stay is { Liquid: true, Light: false });
+            && unlit.NoticeStyles.Text is { EffectiveMotion: NoticeShapeMotion.Rebound, Liquid: false, Light: false }
+            && unlit.NoticeStyles.Flash is { EffectiveMotion: NoticeShapeMotion.None, Liquid: false, Light: false }
+            && unlit.NoticeStyles.Stay is { EffectiveMotion: NoticeShapeMotion.Rebound, Liquid: false, Light: false }
+            && NoticeLevels.Effect(NoticeLevel.Persistent, false, IslandForm.Capsule, light: false, motion: NoticeShapeMotion.Rebound) == NoticeEffect.Rebound
+            && ReferenceEquals(NoticeLevelStyles.Of(NoticeLevel.Plain, ownRule, unlit.NoticeStyles), unlit.NoticeStyles.Text));
     }
 
     private static void SettingsValues(string root, Action<string, bool> check)
@@ -139,11 +167,31 @@ internal static class NoticeLevelTests
         var back = store.Load();
         File.WriteAllText(store.FilePath, "{\"NoticesEnabled\":true,\"NoticeScreen\":1,\"NoticeDefaultLevel\":5,\"NoticeApps\":[{\"Key\":\"windows:X\",\"Muted\":true}]}");
         var old = store.Load();
-        check("Settings: normalizes app levels/stay bounds, round-trips globally, and reads legacy Muted/NoticeDefaultLevel files",
+        var savedText = new DeckSettings
+        {
+            NoticeStyles = new() { Text = new() { Motion = NoticeShapeMotion.Rebound, Seconds = 4 } },
+            NoticeApps = [new() { Key = "windows:Own", Name = "Own", Styles = new() { Text = new() { Seconds = 9 } } }]
+        };
+        var textStore = new SettingsStore(Path.Combine(root, "notice-text-style"), "1.4.1");
+        textStore.Save(savedText);
+        var loadedText = textStore.Load();
+        // An application's own looks keep no look for level 1 (NoticeLevelStyles.Text): none is saved for it.
+        string savedJson = File.ReadAllText(textStore.FilePath);
+        var ownJson = System.Text.Json.JsonDocument.Parse(savedJson).RootElement.GetProperty("NoticeApps")[0].GetProperty("Styles");
+        var forApp = loadedText.NoticeStyles.CopyForApp();
+        File.WriteAllText(store.FilePath, "{\"NoticeStyles\":{\"Flash\":{\"Liquid\":true,\"Light\":false},\"Stay\":{\"Liquid\":false,\"Light\":true}}}");
+        var legacyMotion = store.Load();
+        check("Settings: normalizes app levels/stay bounds, round-trips globally, preserves Text style, and migrates legacy Liquid JSON",
             odd.NoticeApps.Select(r => r.Level).SequenceEqual([NoticeLevel.Auto, NoticeLevel.Silent, NoticeLevel.Auto])
             && odd.NoticeStaySeconds == 10 && longer.NoticeStaySeconds == 180
             && back.NoticeStaySeconds == 120 && back.NoticeRule("windows:X")?.Level == NoticeLevel.Silent
             && old.NoticeStaySeconds == 60 && old.NoticeRule("windows:X") is { Level: NoticeLevel.Auto } && old.NoticeRule("windows:QQ") is not null
+            && loadedText.NoticeStyles.Text is { EffectiveMotion: NoticeShapeMotion.Rebound, Seconds: 4, Light: false, Liquid: false }
+            && !ownJson.TryGetProperty("Text", out _) && loadedText.NoticeRule("windows:Own")?.Styles is { Text: null }
+            && forApp.Text is null && loadedText.NoticeStyles.Text is not null
+            && ReferenceEquals(NoticeLevelStyles.Of(NoticeLevel.Plain, loadedText.NoticeRule("windows:Own"), loadedText.NoticeStyles), loadedText.NoticeStyles.Text)
+            && legacyMotion.NoticeStyles.Flash is { EffectiveMotion: NoticeShapeMotion.Liquid, Liquid: true, Light: false }
+            && legacyMotion.NoticeStyles.Stay is { EffectiveMotion: NoticeShapeMotion.None, Liquid: false, Light: true }
             && !Profiles.IsProfileKey(nameof(DeckSettings.NoticeStaySeconds)) && !Profiles.IsProfileKey(nameof(DeckSettings.NoticeStyles)));
     }
 

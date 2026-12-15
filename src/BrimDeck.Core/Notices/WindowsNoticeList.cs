@@ -1,5 +1,7 @@
 namespace BrimDeck.Core.Notices;
 
+public readonly record struct WindowsNoticeVersion(long ArrivalTicks, long DataVersion);
+
 // How the next reading of Windows' list is taken. Start: the list as it is, nothing in it handed over (after starting or
 // being granted access). Resume: after waking; what arrived since the last reading is handed over as missed, recorded but
 // not shown as it arrives. A Start asked for earlier is not weakened by a later Resume.
@@ -13,7 +15,7 @@ public sealed class WindowsNoticeList(TimeSpan longestUnknownWait)
     // that found nothing new, up to longestUnknownWait (perf-6: a quiet machine may see no notice for hours).
     public static readonly TimeSpan FirstUnknownWait = TimeSpan.FromSeconds(3);
     // Each listed notification's instance key (empty when it was not read), application key and title.
-    private readonly Dictionary<uint, (string Key, string AppKey, string Title)> _known = [];
+    private readonly Dictionary<uint, (string Key, string AppKey, string Title, WindowsNoticeVersion Version)> _known = [];
     // Direct observations survive older snapshots until a replacement is found or a full read started after them finishes.
     private readonly Dictionary<uint, (NoticeInput? Input, bool Missed, bool Delivered, long Generation)> _observed = [];
     // A reading has been compared since the list was last cleared, so a Resume baseline has something to compare with.
@@ -24,6 +26,7 @@ public sealed class WindowsNoticeList(TimeSpan longestUnknownWait)
 
     public long ObservationGeneration => _observationGeneration;
     public HashSet<uint> KnownIds => _known.Keys.ToHashSet();
+    internal Dictionary<uint, WindowsNoticeVersion> KnownVersions => _known.ToDictionary(p => p.Key, p => p.Value.Version);
     public uint Newest { get; private set; }
     // A reading has seen a notice arrive, so Newest is the newest id Windows has given out and the probe can rely on it.
     public bool Confirmed { get; private set; }
@@ -74,7 +77,7 @@ public sealed class WindowsNoticeList(TimeSpan longestUnknownWait)
         if (id > Newest) Newest = id;
         if (_known.ContainsKey(id)) return Empty;
         bool missed = Baseline == WindowsNoticeBaseline.Resume && _read && !_baselineReadStarted;
-        _known[id] = (input?.InstanceKey ?? "", input?.AppKey ?? "", input?.Title ?? "");
+        _known[id] = (input?.InstanceKey ?? "", input?.AppKey ?? "", input?.Title ?? "", input?.WindowsVersion ?? default);
         _observed[id] = (input, missed, input is not null, ++_observationGeneration);
         if (Confirmed && id > before + 1 && Baseline == WindowsNoticeBaseline.None) SkippedProbe = true;
         // A logged toast has just been given its id, so Newest is the newest id Windows has handed out.
@@ -95,10 +98,13 @@ public sealed class WindowsNoticeList(TimeSpan longestUnknownWait)
 
     // A full read started at readGeneration. Direct observations made after that point are merged into its id set: the
     // snapshot may have been captured before those notices arrived, so it must not remove them or consume their pairing chance.
-    public Changes Compare(IEnumerable<uint> ids, Func<uint, NoticeInput?> read, long readGeneration)
+    public Changes Compare(IEnumerable<uint> ids, Func<uint, NoticeInput?> read, long readGeneration,
+        IReadOnlyDictionary<uint, NoticeInput?>? updates = null)
     {
         var baseline = Baseline == WindowsNoticeBaseline.Resume && !_read ? WindowsNoticeBaseline.Start : Baseline;
         var added = new List<(NoticeInput Input, bool Missed, bool Direct)>();
+        var refreshed = new List<NoticeInput>();
+        var removed = new List<NoticeReplacements.Gone>();
         var present = new HashSet<uint>();
         bool arrived = false;
         uint before = Newest, firstNew = uint.MaxValue;
@@ -107,10 +113,28 @@ public sealed class WindowsNoticeList(TimeSpan longestUnknownWait)
             if (!present.Add(id)) continue;
             if (id > Newest) Newest = id;
             if (id > before && id < firstNew) firstNew = id;
-            if (_known.ContainsKey(id)) continue;
+            if (_known.TryGetValue(id, out var previous))
+            {
+                // Ignore a stale snapshot taken before a log delivery. A data update must not resurrect
+                // a toast the user has cleared, or present it as a new arrival.
+                if (updates is not null && updates.TryGetValue(id, out var update) && update is not null
+                    && previous.Key.Length > 0 && update.WindowsVersion != previous.Version
+                    && (!_observed.TryGetValue(id, out var direct) || direct.Generation <= readGeneration))
+                {
+                    _known[id] = (update.InstanceKey, update.AppKey, update.Title, update.WindowsVersion);
+                    if (update.InstanceKey != previous.Key)
+                    {
+                        // Windows can reuse a numeric id after the previous toast has gone.
+                        removed.Add(new(previous.Key, previous.AppKey, previous.Title));
+                        if (baseline != WindowsNoticeBaseline.Start) added.Add((update, baseline == WindowsNoticeBaseline.Resume, false));
+                    }
+                    else if (baseline != WindowsNoticeBaseline.Start) refreshed.Add(update with { Redelivery = true, Missed = true });
+                }
+                continue;
+            }
             // One unreadable notification is skipped without affecting the others.
             var input = read(id);
-            _known[id] = (input?.InstanceKey ?? "", input?.AppKey ?? "", input?.Title ?? "");
+            _known[id] = (input?.InstanceKey ?? "", input?.AppKey ?? "", input?.Title ?? "", input?.WindowsVersion ?? default);
             arrived = true;
             if (input is not null && baseline != WindowsNoticeBaseline.Start) added.Add((input, baseline == WindowsNoticeBaseline.Resume, false));
         }
@@ -128,7 +152,6 @@ public sealed class WindowsNoticeList(TimeSpan longestUnknownWait)
         SkippedProbe = Confirmed && baseline == WindowsNoticeBaseline.None && firstNew != uint.MaxValue && firstNew > before + 1;
         if (arrived && baseline != WindowsNoticeBaseline.Start) Confirmed = true;
         else if (baseline == WindowsNoticeBaseline.None && !Confirmed) UnknownWait = TimeSpan.FromTicks(Math.Min(UnknownWait.Ticks * 2, longestUnknownWait.Ticks));
-        var removed = new List<NoticeReplacements.Gone>();
         foreach (var gone in _known.Keys.Where(id => !present.Contains(id)).ToList())
         {
             if (_known[gone] is { Key.Length: > 0 } known) removed.Add(new(known.Key, known.AppKey, known.Title));
@@ -150,6 +173,7 @@ public sealed class WindowsNoticeList(TimeSpan longestUnknownWait)
         }
         foreach (var id in _observed.Where(pair => pair.Value.Generation <= readGeneration || pair.Value.Input?.InstanceKey is { } key && pairedDirectKeys.Contains(key)).Select(pair => pair.Key).ToList())
             _observed.Remove(id);
+        missedInputs.AddRange(refreshed);
         return new(arrivedInputs, missedInputs, left);
     }
 

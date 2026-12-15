@@ -20,6 +20,7 @@ internal static class Program
             if (args is ["--only", "power"]) { PowerChecks.Run(Check); return Finish(); }
             if (args is ["--only", "usb-batteries"]) { DeviceChecks.UsbBatteryReports(Check); return Finish(); }
             if (args is ["--only", "cpu"]) { CpuProviderChecks.Run(Check); return Finish(); }
+            if (args is ["--only", "heaps"]) { HeapPageChecks.Run(Check); return Finish(); }
             if (args is ["--only", "gpu"]) { CheckGpus(); return Finish(); }
             if (args is ["--only", "capture"]) { CaptureChecks.Run(Check); return Finish(); }
             if (args is ["--only", "frames"]) { FrameRateChecks.Run(Check); return Finish(); }
@@ -47,7 +48,10 @@ internal static class Program
             // says something about the machine, not the code. Without the flag every check runs.
             if (args is ["--only", "rightdrag"]) { RightDragChecks.Run(Check); return Finish(); }
             if (args is ["--only", "droprelay"]) { DropRelayChecks.Run(Check); return Finish(); }
+            if (args is ["--only", "mirror"]) { TaskbarMirrorChecks.Run(Check); return Finish(); }
             if (args is ["--only", "secrets"]) { ProviderSecretsChecks.Run(Check); return Finish(); }
+            if (args is ["--only", "pipes"]) { PipeOwnerChecks.Run(Check); return Finish(); }
+            if (args is ["--only", "pixels"]) { PicturePixelsChecks.Run(Check); return Finish(); }
             if (args is ["--only", "handover"]) { HandoverScaleChecks.Run(Check); return Finish(); }
             if (args is ["--only", "capsule"])
             {
@@ -60,8 +64,11 @@ internal static class Program
             if (args is ["--only", "letterbox"]) { LetterBoxChecks.Run(Check); return Finish(); }
             // Starts cmd.exe through the shell (hidden) to write a file in the given folder; not part of the full run.
             if (args is ["--only", "shelllaunch", var folder]) { ShellLaunchChecks.Run(Check, folder); return Finish(); }
+            if (args is ["--only", "profiles"]) { CheckProfiles(); return Finish(); }
             bool hosted = args is ["--hosted"];
             Console.WriteLine($"Windows native smoke tests{(hosted ? " (hosted subset)" : "")}: {Environment.OSVersion.Version}");
+            CheckProfiles();
+            HeapPageChecks.Run(Check);
             CheckWindowChrome();
             if (hosted) Console.WriteLine("EXCLUDED on a hosted runner: window capture (not yet known to work on a virtual display).");
             else CaptureChecks.Run(Check);
@@ -70,6 +77,7 @@ internal static class Program
             CheckDockedTopRim();
             CheckPageToolTips();
             NoticeProtectionTests.Run(Check);
+            PipeOwnerChecks.Run(Check);
             AppIconChecks.Run(Check);
             NoticeFlashWatchTests.Run(Check);
             NoticeChatRestoreWindowsTests.Run(Check);
@@ -84,6 +92,7 @@ internal static class Program
             if (hosted) Console.WriteLine("EXCLUDED on a hosted runner: playing a notice sound (it has no audio output device).");
             NoticeSoundChecks.Run(Check, device: !hosted);
             DropRelayChecks.Run(Check);
+            if (!hosted) TaskbarMirrorChecks.Run(Check);
             AudioMeterChecks.Run(Check);
             DrawnAutomationTests.Run(Check);
             RingLetterChecks.Run(Check);
@@ -102,6 +111,7 @@ internal static class Program
             DeviceChecks.PushedNames(Check);
             DeviceChecks.UsbBatteryReports(Check);
             ProviderSecretsChecks.Run(Check);
+            PicturePixelsChecks.Run(Check);
             if (hosted) Console.WriteLine("EXCLUDED on a hosted runner: GPU, display, maximized settings window, frame rate, temperature, device battery and power readings, and the application identity the shell resolves (they read this machine or its shell).");
             else
             {
@@ -137,6 +147,20 @@ internal static class Program
         finally { if (System.IO.Directory.Exists(bannerRoot)) System.IO.Directory.Delete(bannerRoot, true); }
         NoticePanelTests.Run(Check);
         NoticeFocusChecks.Run(Check);
+    }
+
+    private static void CheckProfiles()
+    {
+        static string? Find(params string[] lines) => DesktopDataDirectories.SelectFolder(lines);
+        const string main = "\"D:\\Program Files\\Trae CN.exe\" --user-data-dir \"D:\\custom profile\"";
+        const string renderer = "app.exe --type=renderer --user-data-dir=\"E:\\实际 目录\"";
+        Check("Desktop profiles parse both flag forms, prefer resolved renderers and collapse duplicates",
+            Find(main) == @"D:\custom profile" && Find(main, renderer, renderer.ToLowerInvariant()) == @"E:\实际 目录");
+        Check("Desktop profiles ignore other helpers, relative paths, devices, network shares and positional arguments",
+            Find(@"app.exe --type=utility --user-data-dir=C:\other", @"app.exe --user-data-dir=..\elsewhere",
+                @"app.exe --user-data-dir=\\?\C:\device", @"app.exe --user-data-dir=\\server\share", @"app.exe -- --user-data-dir=C:\other") is null);
+        Check("Desktop profiles do not select a random profile from conflicting renderers",
+            Find(main, renderer, @"app.exe --user-data-dir=C:\other --type=renderer") is null);
     }
 
     private static void CheckWindowChrome()

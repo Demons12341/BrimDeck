@@ -11,11 +11,12 @@ namespace BrimDeck.Core;
 // 任何一次写入都先写临时文件再覆盖移动，崩溃或断电最多丢掉最新一份，不会留下半个 JSON 让下次启动解析失败。
 public static class WeatherFiles
 {
-    public static string Root { get; private set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck");
+    private static string? s_root;
+    public static string Root => s_root ?? DataHome.Root;
     public static string CacheRoot => Path.Combine(Root, "weather-cache");
     public static string Snapshots => Path.Combine(Root, "weather", "snapshot");
     // 仅供自动化测试：把落盘目录改到独立临时目录，测试结束再改回来。
-    public static void UseRoot(string root) => Root = root;
+    public static void UseRoot(string root) => s_root = root;
 
     public static void Ensure(string folder) { try { Directory.CreateDirectory(folder); } catch { } }
 
@@ -212,6 +213,19 @@ public static class WeatherCache
             lock (Pending)
                 if (--pending.Users == 0) { Pending.Remove(id); pending.Gate.Dispose(); }
         }
+    }
+
+    // The view can keep drawing stale data during a refresh without doing disk I/O on each clock tick.
+    internal static T? PeekMemory<T>(string ns, string key, TimeSpan ttl, out bool fresh) where T : class
+    {
+        if (Memory.TryGetValue(ns + "/" + key, out var entry) && entry.Value is T hit)
+        {
+            TouchIfDue(entry, ns, key);
+            fresh = InDate(entry.At, ttl);
+            return hit;
+        }
+        fresh = false;
+        return null;
     }
 
     private static bool TryLookup<T>(string id, string ns, string key, out T value, out DateTimeOffset at) where T : class

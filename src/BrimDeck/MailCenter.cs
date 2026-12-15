@@ -76,10 +76,12 @@ internal sealed class MailCenter : IDisposable
     // Tries a mailbox the server refused once more, at the user's request.
     public void Retry(Guid id) { if (_entries.TryGetValue(id, out var entry)) entry.Watch.Nudge(); }
 
-    // The key saved with the preview also identifies messages in notice history from earlier versions.
+    // Reads a message's whole text from the inbox for a notice that holds only part of it (MailNotices.WholeMark); null for a notice
+    // that holds all of it, and for any other notice. The key also identifies messages in notice history from earlier versions.
     public Func<CancellationToken, Task<string?>>? BodyReader(Notice notice)
     {
-        if (notice.Origin != NoticeOrigin.Internal || !notice.InstanceKey.StartsWith("mail:", StringComparison.Ordinal)) return null;
+        if (notice.Origin != NoticeOrigin.Internal || !notice.InstanceKey.StartsWith("mail:", StringComparison.Ordinal)
+            || notice.InstanceKey.EndsWith(MailNotices.WholeMark, StringComparison.Ordinal)) return null;
         var fields = notice.InstanceKey.Split(':');
         if (fields.Length != 4 || !Guid.TryParseExact(fields[1], "N", out var account)
             || notice.AppKey != NoticeKeys.Internal("mail:" + fields[1])

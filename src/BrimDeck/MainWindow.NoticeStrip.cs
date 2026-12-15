@@ -132,7 +132,7 @@ public partial class MainWindow
         if (count == 0) return null;
         double s = CompactMusicLayout.SafeScale(scale), dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         var marks = new List<FrameworkElement>();
-        if (apps.Count == 0) marks.Add(CompactStacks.Plate(CompactStacks.Diameter(s), s, Look, NoticeBadges.Glyph(NoticeGlyph.Bell, Math.Round(CompactStacks.Diameter(s) * .5), Look.ColorOf("textPrimary"))));
+        if (apps.Count == 0) marks.Add(CompactStacks.Bell(CompactStacks.Diameter(s), s, Look));
         // Oldest of those shown at the left, the newest at the right, on top.
         else foreach (var notice in (single ? apps.Take(1) : apps).Reverse()) marks.Add(NoticeStripIcon(notice, s));
         var stack = CompactStacks.Stack([.. marks.Select(mark => (mark, 0.0))], s);
@@ -146,14 +146,14 @@ public partial class MainWindow
         return badge;
     }
 
-    // The application's icon, round; without one yet, its first letter on a round plate in its color. A call shows a phone: green
-    // while it rings, in the danger color once it has stopped unanswered here.
+    // The application's icon, round; without one yet, its first letter on a round plate in its color. A call shows a phone in a
+    // ring (CompactStacks.Call): green while it rings, in the danger color once it has stopped unanswered here.
     private FrameworkElement NoticeStripIcon(Notice notice, double s)
     {
         double size = CompactStacks.Diameter(s);
         if (notice.Call)
         {
-            return CompactStacks.Plate(size, s, Look, NoticeBadges.Glyph(NoticeGlyph.Call, Math.Round(size * .5), Look.ColorOf(notice.SourcePresent ? "success" : "danger")));
+            return CompactStacks.Call(size, s, Look, notice.SourcePresent, animate: false);
         }
         if (QuotaNotices.IslandMark(notice, Settings, Look, size) is { } quota) return quota;
         if (notice.IconRef is { } iconRef) _noticeStripIcons.Add(iconRef);

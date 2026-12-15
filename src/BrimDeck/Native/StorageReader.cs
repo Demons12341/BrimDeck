@@ -62,12 +62,14 @@ internal sealed class StorageReader
     // from the next tick.
     public IReadOnlyList<StorageDrive> Sample(double now, bool temperatures)
     {
-        // Temperatures asked for after the drives were read without them are read at once rather than at the next reading.
-        if (now - _readAt >= Every || temperatures && _temperatures == SensorState.Unknown && _drives != SensorState.Unknown)
+        // Temperatures asked for after the drives were read without them (never yet, or not for longer than they are shown) are read at
+        // once rather than at the next reading, up to ten seconds later: the page opened while the collapsed row kept the drives read.
+        bool fresh = now - BitConverter.Int64BitsToDouble(Interlocked.Read(ref _heatedAt)) <= 2 * TemperatureEvery;
+        if (now - _readAt >= Every || temperatures && _drives != SensorState.Unknown && (_temperatures == SensorState.Unknown || !fresh && Volatile.Read(ref _running) == 0))
         {
             _readAt = now; Start(temperatures);
         }
-        return temperatures && now - BitConverter.Int64BitsToDouble(Interlocked.Read(ref _heatedAt)) <= 2 * TemperatureEvery ? _heated : _plain;
+        return temperatures && fresh ? _heated : _plain;
     }
 
     // A reading stuck on a drive's temperature: the next may start.

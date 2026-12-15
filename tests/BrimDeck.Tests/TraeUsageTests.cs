@@ -152,6 +152,80 @@ internal static class TraeUsageTests
             && liveCn.LiveQuota && cnReq is { Url: "https://api.trae.cn/trae/api/v2/pay/ide_user_ent_usage", Auth: "Cloud-IDE-JWT jwt-cn-1" } && cnReq.Body.Contains("\"req_source\":1")
             && refused.StatusLabel == Loc.T("登录已失效", "Sign-in expired") && refused.IsStale && refused.Metrics.Count == 4
             && enterprise.StatusLabel == Loc.T("暂不支持", "Not supported") && requests.Count == 0);
+
+        var moved = Path.Combine(root, "TRAE moved profile");
+        var movedDb = Path.Combine(moved, "ModularData", "ai-agent", "database.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(movedDb)!);
+        File.WriteAllBytes(movedDb, []);
+        WriteStorage(moved, CnAuthJson);
+        File.SetLastWriteTimeUtc(TraeUsage.StorageFile(Path.Combine(roaming, "Trae CN")), DateTime.UtcNow.AddHours(1));
+        tokenDesktop.Active = moved;
+        var switched = (await service.RefreshAsync(cnSettings)).Single(s => s.Id == ProviderId.TraeCn);
+        check("TRAE CN uses the running profile for both quota and tokens even over a newer inactive profile",
+            switched.LiveQuota && requests.Single().Auth == "Cloud-IDE-JWT jwt-cn-1" && tokenDesktop.LastDatabase == movedDb);
+        requests.Clear();
+        tokenDesktop.Active = Path.Combine(root, "second profile");
+        WriteStorage(tokenDesktop.Active, CnAuthJson);
+        rejected = true;
+        var denied = (await service.RefreshAsync(cnSettings)).Single(s => s.Id == ProviderId.TraeCn);
+        check("TRAE CN does not show the other profile's cached quota on 401", !denied.LiveQuota && requests.Count == 1);
+        tokenDesktop.Active = moved;
+        rejected = false;
+        requests.Clear();
+        File.WriteAllText(TraeUsage.StorageFile(moved), "{}");
+        var empty = (await service.RefreshAsync(cnSettings)).Single(s => s.Id == ProviderId.TraeCn);
+        File.WriteAllText(TraeUsage.StorageFile(moved), "{");
+        var invalid = (await service.RefreshAsync(cnSettings)).Single(s => s.Id == ProviderId.TraeCn);
+        tokenDesktop.Active = null;
+        var restored = (await service.RefreshAsync(cnSettings)).Single(s => s.Id == ProviderId.TraeCn);
+        check("TRAE CN reports missing and invalid sign-ins without borrowing another profile, then redetects on exit",
+            !empty.LiveQuota && !invalid.LiveQuota && empty.Status != invalid.Status && requests.Count == 0
+            && restored.StatusLabel == Loc.T("暂不支持", "Not supported") && tokenDesktop.LastDatabase == traeCnDb);
+        tokenDesktop.Active = Path.Combine(roaming, "Trae CN");
+        File.WriteAllText(TraeUsage.StorageFile(tokenDesktop.Active), "{}");
+        WriteStorage("TRAE SOLO CN", CnAuthJson);
+        var solo = (await service.RefreshAsync(cnSettings)).Single(s => s.Id == ProviderId.TraeCn);
+        check("A standard running TRAE CN installation still sees its SOLO CN sign-in", solo.LiveQuota && requests.Count == 1);
+
+        // #538: the sign-in may sit under another provider's key; usertag and device keys are not sign-ins.
+        var keys = Path.Combine(root, "TRAE sign-in keys");
+        var keysFile = TraeUsage.StorageFile(keys); Directory.CreateDirectory(Path.GetDirectoryName(keysFile)!);
+        File.WriteAllText(keysFile, JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["iCubeAuthInfo://usertag"] = TraeUsage.EncryptAuth(GlobalAuthJson), ["iCubeAuthInfo://icube-dc:device-1"] = TraeUsage.EncryptAuth(GlobalAuthJson)
+        }));
+        var onlyOthers = TraeUsage.ReadSignIn([keys], TraeUsage.China, out var othersIssue);
+        File.WriteAllText(keysFile, JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["iCubeAuthInfo://usertag"] = TraeUsage.EncryptAuth(GlobalAuthJson), ["iCubeAuthInfo://another.provider"] = TraeUsage.EncryptAuth(CnAuthJson)
+        }));
+        var otherProvider = TraeUsage.ReadSignIn([keys], TraeUsage.China, out _);
+        File.WriteAllText(keysFile, JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["iCubeAuthInfo://another.provider"] = TraeUsage.EncryptAuth(SaasAuthJson), [TraeUsage.AuthKey] = TraeUsage.EncryptAuth(CnAuthJson)
+        }));
+        var preferred = TraeUsage.ReadSignIn([keys], TraeUsage.China, out _);
+        check("TRAE reads a sign-in under another provider's key, prefers icube.cloudide, and ignores usertag and device keys",
+            onlyOthers is null && othersIssue == TraeUsage.SignInIssue.MissingAccount
+            && otherProvider is { Token: "jwt-cn-1" } && preferred is { Token: "jwt-cn-1", Enterprise: false });
+
+        // #538: a profile that cannot be opened does not hide that the readable one has no sign-in.
+        var locked = Path.Combine(root, "TRAE locked profile");
+        var lockedFile = TraeUsage.StorageFile(locked); Directory.CreateDirectory(Path.GetDirectoryName(lockedFile)!);
+        File.WriteAllText(lockedFile, "{}");
+        File.WriteAllText(keysFile, "{}");
+        File.SetLastWriteTimeUtc(keysFile, DateTime.UtcNow.AddHours(1));
+        TraeUsage.SignInIssue lockedIssue, lockedFirstIssue, aloneIssue;
+        using (new FileStream(lockedFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            TraeUsage.ReadSignIn([keys, locked], TraeUsage.China, out lockedIssue);
+            File.SetLastWriteTimeUtc(keysFile, DateTime.UtcNow.AddHours(-1));
+            TraeUsage.ReadSignIn([keys, locked], TraeUsage.China, out lockedFirstIssue);
+            TraeUsage.ReadSignIn([locked], TraeUsage.China, out aloneIssue);
+        }
+        check("TRAE reports a missing sign-in over an unreadable profile in either order, and unreadable only when nothing was read",
+            lockedIssue == TraeUsage.SignInIssue.MissingAccount && lockedFirstIssue == TraeUsage.SignInIssue.MissingAccount
+            && aloneIssue == TraeUsage.SignInIssue.Unreadable);
     }
 
     private static byte[] TraeWal((int Page, byte[] Data, int Commit)[] frames)
@@ -181,6 +255,8 @@ internal static class TraeUsageTests
         public IReadOnlyList<string?[]>? Rows { get; init; } = [];
         public string? ReadCursorToken(string database) => throw new InvalidOperationException("Unexpected credential read");
         public Task<IReadOnlyList<LocalEndpoint>> FindAntigravityAsync(CancellationToken cancellation) => throw new InvalidOperationException("Unexpected service discovery");
-        public IReadOnlyList<string?[]>? QueryTraeDatabase(string database, string sql) => Rows;
+        public string? Active, LastDatabase;
+        public string? UserDataDirectory(string app) => app == "Trae CN" ? Active : null;
+        public IReadOnlyList<string?[]>? QueryTraeDatabase(string database, string sql) { LastDatabase = database; return Rows; }
     }
 }

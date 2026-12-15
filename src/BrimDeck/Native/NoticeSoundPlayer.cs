@@ -177,7 +177,7 @@ internal sealed class NoticeSoundPlayer : IDisposable
     internal sealed class Source : IWaveProvider, IDisposable
     {
         internal const double FadeSeconds = .12;
-        private readonly float[]? _clip;
+        private readonly NoticeSoundClip? _clip;
         private int _clipAt;
         private readonly WaveStream? _stream;
         private readonly ISampleProvider? _samples;
@@ -193,7 +193,7 @@ internal sealed class NoticeSoundPlayer : IDisposable
 
         public WaveFormat WaveFormat { get; }
 
-        private Source(float[]? clip, WaveStream? stream, int rate, bool loop, float gain)
+        private Source(NoticeSoundClip? clip, WaveStream? stream, int rate, bool loop, float gain)
         {
             _clip = clip; _stream = stream; _loop = loop; _gain = gain;
             if (stream is not null) { _samples = stream.ToSampleProvider(); _channels = _samples.WaveFormat.Channels; }
@@ -202,7 +202,7 @@ internal sealed class NoticeSoundPlayer : IDisposable
             _left = loop ? long.MaxValue : (long)((NoticeSounds.OnceLimit.TotalSeconds - FadeSeconds) * rate);
         }
 
-        public static Source FromClip(NoticeSoundClip clip, float gain) => new(clip.Samples, null, NoticeSoundSynth.Rate, clip.Loop, gain);
+        public static Source FromClip(NoticeSoundClip clip, float gain) => new(clip, null, NoticeSoundSynth.Rate, clip.Loop, gain);
 
         // A .wav of plain samples is read directly, so that it loops to the sample; everything else goes through Windows' decoders.
         public static Source FromFile(string path, bool loop, float gain)
@@ -256,11 +256,11 @@ internal sealed class NoticeSoundPlayer : IDisposable
             {
                 while (filled < frames)
                 {
-                    int take = Math.Min(frames - filled, clip.Length / 2 - _clipAt);
-                    clip.AsSpan(2 * _clipAt, 2 * take).CopyTo(output[(2 * filled)..]);
+                    int take = Math.Min(frames - filled, clip.Frames - _clipAt);
+                    clip.CopySamples(2 * _clipAt, output.Slice(2 * filled, 2 * take));
                     filled += take; _clipAt += take;
-                    if (_clipAt < clip.Length / 2) continue;
-                    if (!_loop || clip.Length == 0) break;
+                    if (_clipAt < clip.Frames) continue;
+                    if (!_loop || clip.Frames == 0) break;
                     _clipAt = 0;
                 }
                 return filled;

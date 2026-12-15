@@ -18,7 +18,7 @@ internal sealed partial class Renderer
 {
     private async Task NoticeGeneralCheckScene()
     {
-        _settings.Animations = false; _settings.NoticeIsland = true; _settings.NoticesPage = true;
+        _settings.Animations = false; _settings.NoticesPage = true;
         foreach (var listed in DeckSettings.DefaultNoticeApps()) if (_settings.NoticeRule(listed.Key) is null) _settings.NoticeApps.Add(listed);
         _settings.NoticeAppsListed = true;
         if (_settings.NoticeRule("windows:Outlook") is null) _settings.NoticeApps.Add(new NoticeAppRule { Key = "windows:Outlook", Name = "Outlook" });
@@ -28,10 +28,10 @@ internal sealed partial class Renderer
         foreach (var theme in new[] { SettingsTheme.Light, SettingsTheme.Dark })
             await CheckPage("general" + tail + (theme == SettingsTheme.Dark ? "-dark" : ""), 19, 2100, theme);
         // The states: the profile shows no notices, the sessions are off (so "合并为一组" is too).
-        _settings.NoticeIsland = false; _settings.NoticeStripAgents = false;
-        _settings.NoticeStyles.Flash.Color = NoticeStyle.AppColor;
+        _settings.NoticesPage = false; _settings.NoticeStripAgents = false;
+        _settings.NoticeStyles.Flash.Color = NoticeStyle.AppColor; _settings.NoticeStyles.Stay.Color = "#E68AC8";
         await CheckPage("general-off" + tail, 19, 2100, SettingsTheme.Light);
-        _settings.NoticeIsland = true; _settings.NoticeStripAgents = true; _settings.NoticeStyles.Flash.Color = "";
+        _settings.NoticeStripAgents = true; _settings.NoticeStyles.Flash.Color = ""; _settings.NoticeStyles.Stay.Color = "";
 
         _settings.NoticeRule("windows:QQ")!.Styles = new() { Flash = new() { Color = "#6FA0F2", Seconds = 8 }, Call = new() { Color = "#6CC892", Liquid = true } };
         _settings.NoticeRule("windows:Outlook")!.Styles = new() { Flash = new() { Color = NoticeStyle.AppColor } };

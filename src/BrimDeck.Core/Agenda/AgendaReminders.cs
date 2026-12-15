@@ -119,12 +119,26 @@ public static class AgendaReminders
     {
         // The first start can be in year 1 with a lead time before year 1; later occurrences still have valid reminders.
         long at = item.Start.Ticks - (long)minutes * TimeSpan.TicksPerMinute;
-        if (at > upTo.Ticks) yield break;
-        if (item.Repeat == AgendaRepeat.None)
+        if (!item.Repeats)
         {
-            if (at > after.Ticks) yield return new(item, new DateTime(at, item.Start.Kind));
+            if (at > after.Ticks && at <= upTo.Ticks) yield return new(item, new DateTime(at, item.Start.Kind));
             yield break;
         }
+        if (item.Changes.Count > 0)
+        {
+            // Times changed alone remind by their own times; merged with the others in order.
+            var changed = item.Changes.Where(change => item.Occurs(change.Day)).Select(change => item.Occurrence(change.Day))
+                .Where(time => time.RemindAt is { } due && due > after && due <= upTo).Select(time => new AgendaReminder(time, time.RemindAt!.Value)).OrderBy(each => each.At).ToList();
+            int next = 0;
+            foreach (var due in InRange(item with { Changes = [] , Skipped = [.. item.Skipped, .. item.Changes.Select(change => change.Day)] }, minutes, after, upTo))
+            {
+                while (next < changed.Count && changed[next].At <= due.At) yield return changed[next++];
+                yield return due with { Event = due.Event with { Skipped = item.Skipped, Changes = item.Changes } };
+            }
+            while (next < changed.Count) yield return changed[next++];
+            yield break;
+        }
+        if (at > upTo.Ticks) yield break;
 
         int first = at > after.Ticks ? 0 : (int)((after.Ticks - at) / TimeSpan.TicksPerDay) + 1;
         var firstDay = item.FirstDay;
@@ -164,9 +178,8 @@ public static class AgendaReminders
     {
         if (item is null) return null;
         var day = DateOnly.FromDateTime(start);
-        if (!item.Occurs(day)) return null;
-        var time = item.Occurrence(day);
-        return time.Start == start ? time : null;
+        foreach (var time in item.Occurrences(day, day)) if (time.Start == start) return time;
+        return null;
     }
 
     // The notice of a reminder. A timed event's carries its times, so the notice says "15 分钟后开始" and counts down as an event's

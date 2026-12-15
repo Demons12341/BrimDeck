@@ -5,9 +5,11 @@ using System.Windows.Media.Imaging;
 
 namespace BrimDeck;
 
-// What a piece of the collapsed row's text is centred by: Chinese, Japanese and Korean characters by their own ink, figures by the
-// ink of all ten digits (so a figure that changes, a time or a reading, does not move up or down with its digits), and other words
-// by their capitals' (a descender, as in "p", is left out).
+// What a piece of the collapsed row's text is centred by (CompactText.Sample): Chinese, Japanese and Korean characters by the ink
+// of a few full characters (so the words in one line stand on one baseline: centred each by its own ink, "套餐积分" stood a pixel
+// below "奖励积分" beside it), figures by the ink of all ten digits (so a figure that changes, a time or a reading, does not move up
+// or down with its digits), and other words by their capitals' (a descender, as in "p", is left out). The clock centres its
+// characters the same way (CompactText.PlaceClockText).
 internal enum InkKind { Wide, Digits, Letters }
 
 // The one way the collapsed row draws text (with CompactWords, the element that draws through it). Every part of the row, the
@@ -30,20 +32,23 @@ internal static class CompactText
     // A part that draws its text itself (the clock) says what it drew, as Draw does.
     internal static void Record(Piece piece) => Drawn?.Invoke(piece);
 
-    // The baseline that puts a piece's ink's middle on middle when it is filled as its outline at the exact place, for a part that
-    // fills its glyphs itself (the clock).
-    public static double Exact(Typeface face, double size, InkKind kind, double middle, string text)
+    // How tall the ink of a piece of this kind is, by its sample's outline (Sample), in DIPs.
+    public static double InkHeight(Typeface face, double size, InkKind kind)
     {
         KeepFresh();
-        return middle + Rise(face, size, kind, 1, kind == InkKind.Wide ? text.Trim() : "").Outline;
+        return Rise(face, size, kind, 1).Height;
     }
 
-    // How tall the ink of a piece of this kind is, by its sample's outline (its own for wide characters), in DIPs.
-    public static double InkHeight(Typeface face, double size, InkKind kind, string text)
+    // How far the middle of the ink of a piece of this kind lies above its baseline as the screen draws it at this scale (dpi:
+    // device pixels per DIP), in DIPs. Also for a mark set beside a line of text outside the collapsed row (MarkedLine).
+    public static double InkRise(Typeface face, double size, InkKind kind, double dpi)
     {
         KeepFresh();
-        return Rise(face, size, kind, 1, kind == InkKind.Wide ? text.Trim() : "").Height;
+        return Rise(face, size, kind, Scale(dpi)).Drawn;
     }
+
+    // The text the row's words of a kind are centred by (InkKind).
+    public static string Sample(InkKind kind) => kind switch { InkKind.Wide => "国中永", InkKind.Digits => "0123456789", _ => "HEXZ" };
 
     // The words cut where the script changes: a run of wide characters, then a run of the others. A space belongs to the run before
     // it (to the run after it at the start).
@@ -112,6 +117,122 @@ internal static class CompactText
         return width;
     }
 
+    // Per-character left edges (plus total end at index text.Length) using DirectWrite HitTestTextPosition directly,
+    // avoiding WPF FormattedText + BuildHighlightGeometry PathGeometry allocations per character on every lyric line.
+    public static double[] CharEdges(string text, Typeface face, double size, double dpi)
+    {
+        KeepFresh();
+        int total = text.Length;
+        var edges = new double[total + 1];
+        if (total == 0) return edges;
+        if (TrySinglePiece(text, out _))
+        {
+            var layout = DirectTextRenderer.Current.Layout(CompactRaster.Request(text, face, size));
+            FillPieceEdges(layout, text, 0, 0, edges);
+            edges[total] = layout.Metrics.WidthIncludingTrailingWhitespace;
+            return edges;
+        }
+        double x = 0;
+        int offset = 0;
+        foreach (var (piece, _) in Split(text))
+        {
+            var layout = DirectTextRenderer.Current.Layout(CompactRaster.Request(piece, face, size));
+            FillPieceEdges(layout, piece, offset, x, edges);
+            x += layout.Metrics.WidthIncludingTrailingWhitespace;
+            offset += piece.Length;
+        }
+        edges[total] = x;
+        return edges;
+
+        static void FillPieceEdges(DirectLayout layout, string piece, int offset, double baseX, double[] dest)
+        {
+            for (int i = 0; i < piece.Length;)
+            {
+                int len = i + 1 < piece.Length && char.IsHighSurrogate(piece[i]) && char.IsLowSurrogate(piece[i + 1]) ? 2 : 1;
+                layout.Native.HitTestTextPosition((uint)i, false, out var pos);
+                double left = baseX + pos.X;
+                dest[offset + i] = left;
+                if (len == 2)
+                {
+                    layout.Native.HitTestTextPosition((uint)i, true, out var end);
+                    dest[offset + i + 1] = baseX + (pos.X + end.X) * 0.5;
+                }
+                i += len;
+            }
+        }
+    }
+
+    // Rasterizes a compact single-line text into one unified grayscale coverage buffer (0..255 per pixel) positioned at the exact
+    // CompactText vertical midline, so karaoke sweeps can paint incrementally into a single WriteableBitmap with zero OpacityMask.
+    internal readonly record struct KaraokeMask(byte[] Coverage, int Width, int Height, Rect Destination, double ScaleX, double ScaleY, double OriginLeftPx, double TextWidth);
+
+    internal static KaraokeMask? BuildKaraokeMask(Visual owner, string text, Typeface face, double size, double x, double middle, double dpi, byte lum)
+    {
+        KeepFresh();
+        if (string.IsNullOrEmpty(text) || string.IsNullOrWhiteSpace(text)) return null;
+        var grid = CompactRaster.Grid(owner, Scale(dpi));
+        bool aliased = TextOptions.GetTextRenderingMode(owner) == TextRenderingMode.Aliased;
+        if (TrySinglePiece(text, out var singleKind))
+        {
+            var request = CompactRaster.Request(text, face, size);
+            double baseline = Place(request, singleKind, grid, x, middle, aliased);
+            var layout = DirectTextRenderer.Current.Layout(request);
+            var img = TextImage.At(layout, request, grid, x, baseline - layout.Baseline, Colors.White, aliased, compact: true);
+            var cov = BrowserRaster.RenderGrayCoverage(img.Key, layout, lum);
+            if (Drawn is { } record) record(new Piece(owner, text, face, size, singleKind, middle, x, layout.Metrics.WidthIncludingTrailingWhitespace, false, InkHeight(face, size, singleKind)));
+            return new KaraokeMask(cov, img.Key.Width, img.Key.Height, img.Destination, grid.X, grid.Y, img.Destination.Left * grid.X, layout.Metrics.WidthIncludingTrailingWhitespace);
+        }
+        var parts = Split(text);
+        var rendered = new List<(TextImage Img, byte[] Cov, double Width)>(parts.Count);
+        double curX = x;
+        int minL = int.MaxValue, minT = int.MaxValue, maxR = int.MinValue, maxB = int.MinValue;
+        foreach (var (piece, kind) in parts)
+        {
+            var request = CompactRaster.Request(piece, face, size);
+            var layout = DirectTextRenderer.Current.Layout(request);
+            double w = layout.Metrics.WidthIncludingTrailingWhitespace;
+            if (!string.IsNullOrWhiteSpace(piece))
+            {
+                double baseline = Place(request, kind, grid, curX, middle, aliased);
+                var img = TextImage.At(layout, request, grid, curX, baseline - layout.Baseline, Colors.White, aliased, compact: true);
+                var cov = BrowserRaster.RenderGrayCoverage(img.Key, layout, lum);
+                int pl = (int)Math.Round(img.Destination.Left * grid.X + grid.PhaseX);
+                int pt = (int)Math.Round(img.Destination.Top * grid.Y + grid.PhaseY);
+                minL = Math.Min(minL, pl); minT = Math.Min(minT, pt);
+                maxR = Math.Max(maxR, pl + img.Key.Width); maxB = Math.Max(maxB, pt + img.Key.Height);
+                rendered.Add((img, cov, w));
+                if (Drawn is { } record) record(new Piece(owner, piece, face, size, kind, middle, curX, w, false, InkHeight(face, size, kind)));
+            }
+            curX += w;
+        }
+        if (rendered.Count == 0 || maxR <= minL || maxB <= minT) return null;
+        int totalW = maxR - minL, totalH = maxB - minT;
+        var merged = new byte[checked(totalW * totalH)];
+        foreach (var (img, cov, _) in rendered)
+        {
+            int ox = (int)Math.Round(img.Destination.Left * grid.X + grid.PhaseX) - minL;
+            int oy = (int)Math.Round(img.Destination.Top * grid.Y + grid.PhaseY) - minT;
+            int pw = img.Key.Width, ph = img.Key.Height;
+            for (int row = 0; row < ph; row++)
+            {
+                int dy = oy + row;
+                if ((uint)dy >= (uint)totalH) continue;
+                int sOff = row * pw, dOff = dy * totalW + ox;
+                for (int col = 0; col < pw; col++)
+                {
+                    int dx = ox + col;
+                    if ((uint)dx >= (uint)totalW) continue;
+                    byte s = cov[sOff + col];
+                    if (s == 0) continue;
+                    byte d = merged[dOff + col];
+                    merged[dOff + col] = d == 0 ? s : (byte)(d + s - (d * s + 127) / 255);
+                }
+            }
+        }
+        var dest = new Rect((minL - grid.PhaseX) / grid.X, (minT - grid.PhaseY) / grid.Y, totalW / grid.X, totalH / grid.Y);
+        return new KaraokeMask(merged, totalW, totalH, dest, grid.X, grid.Y, dest.Left * grid.X, curX - x);
+    }
+
     // Draws the words from x, each piece's middle on the line at middle (both in the coordinates of the visual drawn into, whose
     // top left corner lies on a whole device pixel), and returns their width. runs: brushes of their own for ranges of the words
     // (by index in text; the rest takes brush), as a lyric's sweep colors the characters sung and still to come (MusicMarquee).
@@ -127,7 +248,7 @@ internal static class CompactText
             if (string.IsNullOrWhiteSpace(text)) return DirectTextRenderer.Current.Layout(request).Metrics.WidthIncludingTrailingWhitespace;
             double w = CompactRaster.Draw(drawing, owner, request, singleKind, brush, x, middle, grid,
                 runs is null ? null : Ranges(text.Length, 0, brush, runs));
-            if (Drawn is { } record) record(new Piece(owner, text, face, size, singleKind, middle, x, w, false, InkHeight(face, size, singleKind, text)));
+            if (Drawn is { } record) record(new Piece(owner, text, face, size, singleKind, middle, x, w, false, InkHeight(face, size, singleKind)));
             return w;
         }
         double start = x;
@@ -141,7 +262,7 @@ internal static class CompactText
             {
                 width = CompactRaster.Draw(drawing, owner, request, kind, brush, x, middle, grid,
                     runs is null ? null : Ranges(piece.Length, offset, brush, runs));
-                if (Drawn is { } record) record(new Piece(owner, piece, face, size, kind, middle, x, width, false, InkHeight(face, size, kind, piece)));
+                if (Drawn is { } record) record(new Piece(owner, piece, face, size, kind, middle, x, width, false, InkHeight(face, size, kind)));
             }
             x += width;
             offset += piece.Length;
@@ -172,13 +293,14 @@ internal static class CompactText
     internal static double Place(LayoutRequest request, InkKind kind, PixelGrid grid, double x, double middle, bool aliased)
         => middle + CompactRaster.Rise(request, kind, grid, x, middle, aliased);
 
-    // The closest whole-pixel baseline for the clock face or date, using its measured reference ink.
-    public static double PlaceClockText(Typeface face, double size, InkKind kind, double middle, double dpi, string text)
+    // The whole-pixel baseline for the clock face or date, by its kind's measured reference ink: the closest, or the upper of two
+    // half a pixel away, as for the row's words (CompactRaster.Higher).
+    public static double PlaceClockText(Typeface face, double size, InkKind kind, double middle, double dpi)
     {
         KeepFresh();
         dpi = Scale(dpi);
-        var (_, drawnRise, _) = Rise(face, size, kind, dpi, kind == InkKind.Wide ? text.Trim() : "");
-        return Snap(middle + drawnRise, dpi);
+        var (_, drawnRise, _) = Rise(face, size, kind, dpi);
+        return CompactRaster.Higher((middle + drawnRise) * dpi) / dpi;
     }
 
     // The kind a piece of text is centred by (Split cuts mixed text into pieces of one kind).
@@ -195,10 +317,9 @@ internal static class CompactText
     }
 
     private static double Scale(double dpi) => double.IsFinite(dpi) && dpi > 0 ? dpi : 1;
-    private static double Snap(double value, double dpi) => Math.Round(value * dpi, MidpointRounding.AwayFromZero) / dpi;
 
     // Texts, drawings and measures kept across redraws: the row draws the same figures every second.
-    private static readonly Dictionary<(Typeface, double, InkKind, double, string), (double Outline, double Drawn, double Height)> Rises = [];
+    private static readonly Dictionary<(Typeface, double, InkKind, double), (double Outline, double Drawn, double Height)> Rises = [];
     private static int _fontSeen = -1;
     private static void KeepFresh()
     {
@@ -218,12 +339,12 @@ internal static class CompactText
     // How far the middle of the ink of a piece of this kind lies above its baseline, in DIPs: by its outline, and as the screen
     // draws it on a whole-pixel baseline at this scale. Figures and words are measured on a sample of their kind (all ten digits, or
     // capitals), so that a figure keeps its place as its digits change and a word with a descender stands as the others do; wide
-    // characters on themselves (own), as their ink differs from one to the next.
-    private static (double Outline, double Drawn, double Height) Rise(Typeface face, double size, InkKind kind, double dpi, string own)
+    // characters on a few full ones, so that the words of a line stand on one baseline.
+    private static (double Outline, double Drawn, double Height) Rise(Typeface face, double size, InkKind kind, double dpi)
     {
-        var key = (face, size, kind, dpi, own);
+        var key = (face, size, kind, dpi);
         if (Rises.TryGetValue(key, out var known)) return known;
-        string sample = kind switch { InkKind.Wide => own.Length > 0 ? own : "国中永", InkKind.Digits => "0123456789", _ => "HEXZ" };
+        string sample = Sample(kind);
         // White, as the island's text mostly is: the screen weighs a text's edges by its brightness.
         var text = new FormattedText(sample, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, size, Brushes.White, dpi);
         var bounds = text.BuildGeometry(new Point()).Bounds;
@@ -296,6 +417,14 @@ internal sealed class CompactWords : RasterTextElement
     {
         get => string.Concat(_runs.Select(run => run.Text));
         set { if (_runs.Count == 0 || _runs[0].Text == value) return; _runs[0] = _runs[0] with { Text = value }; InvalidateMeasure(); InvalidateVisual(); }
+    }
+
+    // Updates the first run's text inside a pre-reserved box without triggering a full-window layout pass (Measure/LayoutUpdated).
+    public void SetTextInPlace(string value)
+    {
+        if (_runs.Count == 0 || _runs[0].Text == value) return;
+        _runs[0] = _runs[0] with { Text = value };
+        InvalidateVisual();
     }
     public double FontSize => _runs.Count > 0 ? _runs.Max(run => run.Size) : 0;
 

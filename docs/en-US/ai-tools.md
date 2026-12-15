@@ -61,15 +61,17 @@ Two ByteDance Seed models that the OpenRouter catalog does not list take built-i
 Expand an app's row under Settings › Quotas and usage › Apps to set:
 
 - **Targets**: for sources billed per API call (such as DeepSeek, New API and Sub2API), each balance or amount spent can have its own target, which counts as 100%: a balance is shown by what is left (with 100 as the target and 20 left, 80% is shown as used), spending by what is spent. The account balance's target starts at 100 on new rows; the others start unset. The quota rings, the panel's bars, warning colors and notices all follow the targets; left empty, only the amount is shown.
-- **Ring quotas**: choose which quotas this app's collapsed quota ring shows. With nested rings, choose the outer, middle and inner ring's quota; any ring can be set to None, and the others keep their places. A quota is never shown twice. By default the quotas fill the outer, middle and inner rings from the shortest period to the longest, with quotas without a period (such as tool calls) last: for GLM, 5 hours, the week and the tool calls. When one is missing, the ones after it move out. Each ring keeps its own quota, whichever is used more; Restore defaults goes back to this. Sources billed per API call can also show a gift balance, a key balance, today's spending and the like; the account balance comes first by default, and shares follow the targets above. With a single ring, a source with an account balance shows it by default, and other sources show their most used quota. While a quota has no data, its ring shows only its track. The ring style, whether to show what is used or what is left, and the letters are set in the Quota display section above the app list on the Quotas and usage page; with what is left chosen, the panel's bars and percentages and the quota notices show what is left too, while amounts such as balances and spending stay as they are.
+- **Ring quotas**: choose which quotas this app's collapsed quota ring shows. With nested rings, choose the outer, middle and inner ring's quota; any ring can be set to None, and the others keep their places. A quota is never shown twice. By default the quotas fill the outer, middle and inner rings from the shortest period to the longest, with quotas without a period (such as tool calls) last: for GLM, 5 hours, the week and the tool calls. When one is missing, the ones after it move out. Each ring keeps its own quota, whichever is used more; Restore defaults goes back to this. Sources billed per API call can also show a gift balance, a key balance, today's spending and the like; the account balance comes first by default, and shares follow the targets above. With a single ring, a source with an account balance shows it by default, and other sources show their most used quota. While a quota has no data, its ring shows only its track. The ring style, whether to show what is used or what is left, and the letters are set in the Quota display section above the app list on the Quotas and usage page; with what is left chosen, the panel's bars and percentages and the quota notices show what is left too, while amounts such as balances and spending stay as they are. The same section chooses what is written beside the rings: the name, the quota label, the figure and the reset time. The figure is a percentage for a quota measured in shares, and the amount for a balance or a spend. With the ring style set to None, the collapsed row shows only these words.
 - **Off-peak time**: add up to 6 off-peak periods, with colors of their own. During an off-peak period, the column's quota ring and progress bar use the off-peak colors.
 
 ## Usage in WSL
 
-When "Include usage from WSL" is turned on in Settings › Quotas and usage, BrimDeck reads the Claude Code and Codex CLI session records inside installed WSL distributions and counts them in the tokens and cost of Claude and Codex. Only Claude and Codex support WSL at present.
+When "Include usage from WSL" is turned on in Settings › Quotas and usage, BrimDeck reads the Claude Code and Codex CLI session records inside installed WSL distributions and counts them in the tokens and cost of Claude and Codex. Only Claude and Codex session records are read at present.
 
 - The records of the root user and of every user under `/home` in each distribution are read. The distributions that Docker Desktop and Rancher Desktop add are not read.
 - Reading starts a distribution that is not running, so this option is off by default.
+
+When the Antigravity app connects to WSL, its local service runs inside the WSL distribution. BrimDeck reads Antigravity's quota from that service. This does not depend on the option above, reads only distributions that are already running, and never starts one. With WSL's default NAT networking, `localhostForwarding` must stay on (it is on by default).
 
 ## Fetch quota online for Claude and Grok Bot
 
@@ -150,7 +152,7 @@ Supports the WorkBuddy China edition (www.workbuddy.cn). The WorkBuddy desktop a
 
 ## Xiaomi MiMo Desktop subscription
 
-MiMo Code CLI and the Xiaomi MiMo desktop app share one database (`%USERPROFILE%\.local\share\mimocode\mimocode.db`), so the conversations of both are counted together.
+MiMo Code CLI and Xiaomi MiMo Desktop share `%USERPROFILE%\.local\share\mimocode\mimocode.db` by default. An absolute `MIMOCODE_HOME` selects its `data` subfolder, followed by `XDG_DATA_HOME\mimocode` if configured. `MIMOCODE_DB` can specify a different database file. Relative paths start in the data directory.
 
 - **Quota**: shows the share used and the reset time of the weekly allowance of the Xiaomi MiMo desktop membership, with the membership tier (Starter, Plus, Pro or Ultra) beside the name. The desktop membership and Token Plan are separate subscriptions; Token Plan is not shown here.
 - **Sign-in**: the desktop membership has no API key, so BrimDeck signs in to a Xiaomi account of its own. Expand the Xiaomi MiMo Desktop subscription row in settings and click "Sign in": BrimDeck opens Xiaomi's own sign-in page in a separate new window of the default browser (Edge when the default browser is not a Chromium browser such as Chrome or Edge), where a password, a text message, WeChat, Alipay and the other ways Xiaomi offers all work, within 10 minutes. BrimDeck then closes that window and keeps only what reading the quota needs, encrypted on this PC; the browser you normally use and its sign-ins are not touched. An expired sign-in is renewed automatically; when renewing fails, the status shows "Sign-in expired" and signing in again fixes it. "Sign out" deletes what is kept on this PC.
@@ -158,7 +160,7 @@ MiMo Code CLI and the Xiaomi MiMo desktop app share one database (`%USERPROFILE%
 
 ## Xiaomi MiMo
 
-Reads the Open Platform API key or Token Plan linked in the Xiaomi MiMo desktop app and MiMo Code CLI (`auth.json` beside the database); nothing needs to be entered in BrimDeck.
+BrimDeck reads the Open Platform API key or Token Plan linked in Xiaomi MiMo Desktop and MiMo Code CLI. The `auth.json` file stays in the MiMo data directory even when the database moves.
 
 - A linked Token Plan shows the plan name and its Credits quota; a linked pay-as-you-go API key shows the account balance, the topped-up and granted balances and this month's charges. With both linked, one column shows them together.
 - The file is read again on every refresh. Linking in the desktop app and signing in to the CLI both rewrite it: after signing in to the CLI again, for example, the Token Plan the desktop app linked is gone from the file and is no longer shown here.
@@ -314,6 +316,8 @@ Each item of the returned array is one quota, shown in order:
 | `value`, `suffix` | Optional. The large figure and the small text to its right, such as `"$12.30"` and `"used"` |
 | `note` | Optional. Shown at the right of the name's line |
 | `resetAt` | Optional. Shown at the right of the figure's line, as written, such as `"in 2h 13m"` |
+
+To show a plan tag beside the name, such as Pro, return an object instead: `{ plan: "Pro", items: [ … ] }`. `plan` is an optional string; `items` is the array of quotas described above.
 
 Items that do not meet these rules are skipped, and the result explains why. Errors thrown by the script are shown as they are.
 

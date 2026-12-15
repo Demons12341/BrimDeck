@@ -19,9 +19,18 @@ BrimDeck keeps the text and pictures you copy, newest first.
 
 - **Display**: text shows its first line, with the number of further lines at the end; a link shows its domain and path in two colors, code in a monospaced font, a color value with a swatch, and a picture as a thumbnail with its size.
 - **Click**: pastes the entry into the window you are working in. With "Click copies only" on under Settings › Clipboard, a click only copies the entry, which moves to the top, and you paste it yourself.
+- **Hover**: buttons appear at the right of the entry: Add to favorites, Paste as plain text (not on pictures), Delete, and Details.
 - **Right-click**: Paste, Paste as plain text, Copy only, Details, Edit (text), Add to category, Add to favorites, Delete.
 - **Details**: the whole panel shows the entry in full, with the app it came from, the time, and its length or size; a link can be opened in the browser.
 - **Drag out**: drag the entry into another app.
+
+### Keeping formatting when pasting
+
+If the original copy is still on the Windows clipboard, clicking the entry or choosing “Paste” or “Copy only” leaves it intact. The receiving app can use all the formats the source app provides.
+
+After you copy something else, BrimDeck restores saved formats such as HTML, RTF, Excel BIFF and XML Spreadsheet. Each entry can store up to 16 MiB of additional formats. Formats that exceed the remaining space are skipped. Objects that depend on the source app may no longer work. The receiving app decides how to display the content.
+
+Copying the same text again updates its formatting. Editing the text removes the formatting. “Paste as plain text” leaves the saved formats in history for later use.
 
 ### How long entries are kept
 
@@ -43,6 +52,18 @@ BrimDeck keeps the text and pictures you copy, newest first.
 Favorites is the fixed first category, and what is in it is always kept. Right-click any entry and choose "Add to favorites" to put it there.
 
 A phrase is text you write directly, without copying it first: choose "New phrase" under Settings › Clipboard › Favorites, type it and save.
+
+### Emoji and symbols
+
+Favorites opens on Saved, which lists your saved clips and phrases. Choose Emoji or Symbols to show group icons on the right. If they do not all fit, roll the mouse wheel over the icons to browse them horizontally. Click an icon to jump to that group.
+
+- **Click**: types the emoji or symbol straight into the window you are typing in; the panel stays open, so you can type several in a row. Typing does not go through the clipboard: what you copied stays there, and nothing is added to the history. With no window to type into, it is copied instead, and "Copied" shows at the right of the column's title. A window run as administrator works as pasting does: the first time, you approve the system's permission prompt.
+- **Recently used**: the top row of each page holds what you used last, up to 30, kept apart for the two pages.
+- **Groups**: the emoji page has Smileys & Emotion, People & Body, Animals & Nature, Food & Drink, Travel & Places, Activities, Objects, Symbols and flags, and Kaomoji; the symbols page has Punctuation, Numbering, Math, Superscripts and subscripts, Arrows, Units and currency, Shapes, Greek letters, Pinyin and Other. Click a group's icon above the list to go to it.
+- **Search**: use the toolbar's search box to find them by their Chinese or English names and keywords, such as "heart" or "degree".
+- **Right-click**: Copy; in the recent row, Remove from recently used as well.
+
+The emoji page lists only the emoji this PC's emoji font draws as one picture; most flags and family groups show on Windows as letters or as several people, and are left out. The emoji's names and keywords come from Unicode CLDR.
 
 ## File transfer
 

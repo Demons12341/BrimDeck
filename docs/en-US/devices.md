@@ -19,6 +19,8 @@ HID devices that carry the standard battery report are shown too.
 
 AJAZZ mice with battery reads over a 2.4 GHz receiver or USB cable include the AJ139P V3 MC, V3 MC Lite, V3 MAX, AJ179P V3 MC, AJ039 V2, AJ139 AI SE, AJ159 V2 SE, T1 and AJ039 V3. Keyboards include the AK108 V2 and the tri-mode MK87, AK980 and AK820 variants listed by the corresponding drivers. BrimDeck checks the firmware model on the tri-mode AF82. The AHM10 MAX headset requires a receiver that reports its model name and exposes the battery interface. These reads are based on the official drivers and await hardware verification.
 
+AJAZZ mice that use the AHUB web driver (vendor ID `363C`) report their battery level and charging state over a 2.4 GHz receiver or USB cable. A mouse on its magnetic charging dock shows as charging, and a sleeping mouse shows as asleep. Models include the AJ200P NL AI MC, the AJ200 and AJ200P series, T520, AJ139 V4, AJ139P, AJ159 V3 and AJ159S V3, AJ135 V2 Ultra, and the BOW MB163P. The protocol is based on a user's measurements on the AJ200P NL AI MC receiver. The other models' hardware IDs come from the official driver and await hardware verification.
+
 A tri-mode FL·ESPORTS MK870 connected by USB appears in the device list. BrimDeck shows the percentage when available and displays “Charging” whenever the keyboard reports that it is charging, even without a percentage. If neither is available, it displays “No battery reported”. Several keyboards share its USB ID, so the model name comes from the device. MK870 keyboards with USB ID `05AC:024F` also appear under their USB product name. On this variant, battery level has only been confirmed on the keyboard’s own lights.
 
 ## Supported brands

@@ -44,7 +44,7 @@ internal sealed partial class Renderer
             _settings.AgentStyles = [AgentStyle.Default()]; _settings.AgentStyleOf = new(StringComparer.Ordinal);
             await StylesShot("agent-styles-default" + tail, two, AgentStyle.DefaultId, theme, 560);
             var asking = AgentStyle.Default();
-            asking.Question = new() { Show = AgentShow.Stay, Own = true, Look = new() { Liquid = true, Sound = "chimes" }, StaySeconds = 60 };
+            asking.Question = new() { Show = AgentShow.Stay, Own = true, Look = new() { Liquid = true, Color = "#E68AC8", Sound = "chimes" }, StaySeconds = 60 };
             _settings.AgentStyles = [asking];
             await StylesShot("agent-styles-default-own" + tail, two, AgentStyle.DefaultId, theme, 700);
 

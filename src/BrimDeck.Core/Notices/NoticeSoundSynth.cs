@@ -1,11 +1,67 @@
+using System.Buffers;
+
 namespace BrimDeck.Core.Notices;
 
 // A built-in sound as samples: left and right interleaved, at NoticeSoundSynth.Rate. Loop: played end to start again and again
 // it has no seam (its notes and its reverberation run across the end into the start).
-public sealed record NoticeSoundClip(float[] Samples, bool Loop)
+public sealed class NoticeSoundClip
 {
-    public int Frames => Samples.Length / 2;
+    private readonly SoundBuffer _buffer;
+    internal NoticeSoundClip(SoundBuffer buffer, bool loop) { _buffer = buffer; Loop = loop; }
+    public bool Loop { get; }
+    public int Frames => _buffer.Length / 2;
     public double Seconds => (double)Frames / NoticeSoundSynth.Rate;
+
+    // Playback reads only the frames requested by the audio device.
+    public void CopySamples(int offset, Span<float> destination) => _buffer.CopyTo(offset, destination);
+    public float[] ToArray()
+    {
+        var samples = new float[_buffer.Length];
+        CopySamples(0, samples);
+        return samples;
+    }
+}
+
+// Keep even the longest loops off the large object heap. A full GC on a cache
+// miss otherwise brings cold pages of the entire desktop app into the working set.
+internal sealed class SoundBuffer
+{
+    private const int Block = 16384;
+    private readonly float[][] _blocks;
+    public int Length { get; }
+
+    public SoundBuffer(int length, bool scratch = false)
+    {
+        Length = length;
+        _blocks = new float[(length + Block - 1) / Block][];
+        for (int i = 0; i < _blocks.Length; i++)
+        {
+            if (!scratch) _blocks[i] = new float[Math.Min(Block, length - i * Block)];
+            else
+            {
+                _blocks[i] = ArrayPool<float>.Shared.Rent(Block);
+                Array.Clear(_blocks[i]);
+            }
+        }
+    }
+
+    public ref float this[int i] => ref _blocks[i / Block][i % Block];
+    public void CopyTo(int offset, Span<float> destination)
+    {
+        if (offset < 0 || offset > Length - destination.Length) throw new ArgumentOutOfRangeException(nameof(offset));
+        while (!destination.IsEmpty)
+        {
+            int take = Math.Min(Block - offset % Block, destination.Length);
+            _blocks[offset / Block].AsSpan(offset % Block, take).CopyTo(destination);
+            destination = destination[take..];
+            offset += take;
+        }
+    }
+
+    public void ReturnScratch()
+    {
+        foreach (var block in _blocks) ArrayPool<float>.Shared.Return(block);
+    }
 }
 
 // The built-in notice sounds (NoticeSounds.BuiltIn), made from decaying sine partials when one is to play, so that no audio file
@@ -25,7 +81,7 @@ public static class NoticeSoundSynth
         var info = NoticeSounds.BuiltIn.FirstOrDefault(known => known.Id == id) ?? NoticeSounds.BuiltIn[0];
         var score = ScoreOf(info.Id);
         bool ring = info.Kind == NoticeSoundKind.Loop && !once;
-        var track = new Track(ring ? score.Seconds : score.Seconds + Tail, ring);
+        using var track = new Track(ring ? score.Seconds : score.Seconds + Tail, ring);
         score.Write(track);
         Reverberate(track, score.Wet);
         return new NoticeSoundClip(track.Finish(score.Peak), ring);
@@ -34,23 +90,25 @@ public static class NoticeSoundSynth
     // Seconds: a loop's length, or until a short sound's last note starts. Wet: how much reverberation. Peak: the loudest sample.
     private sealed record Score(double Seconds, Action<Track> Write, double Wet, double Peak);
 
-    private sealed class Track(double seconds, bool ring)
+    private sealed class Track(double seconds, bool ring) : IDisposable
     {
-        public readonly float[] Left = new float[(int)Math.Round(seconds * Rate)], Right = new float[(int)Math.Round(seconds * Rate)];
+        public readonly SoundBuffer Left = new((int)Math.Round(seconds * Rate), scratch: true);
+        public readonly SoundBuffer Right = new((int)Math.Round(seconds * Rate), scratch: true);
+        public void Dispose() { Left.ReturnScratch(); Right.ReturnScratch(); }
         public bool Ring => ring;
         public int Length => Left.Length;
 
         public void Add(long index, double left, double right)
         {
             if (ring) index %= Length; else if (index >= Length) return;
-            Left[index] += (float)left; Right[index] += (float)right;
+            Left[(int)index] += (float)left; Right[(int)index] += (float)right;
         }
 
-        public float[] Finish(double peak)
+        public SoundBuffer Finish(double peak)
         {
             float loudest = 0;
             for (int i = 0; i < Length; i++) loudest = Math.Max(loudest, Math.Max(Math.Abs(Left[i]), Math.Abs(Right[i])));
-            if (loudest <= 0) return new float[2 * Length];
+            if (loudest <= 0) return new SoundBuffer(2 * Length);
             int length = Length;
             if (!ring)
             {
@@ -62,7 +120,7 @@ public static class NoticeSoundSynth
                 for (int i = 0; i < fade; i++) { float part = (float)i / fade; Left[length - 1 - i] *= part; Right[length - 1 - i] *= part; }
             }
             float scale = (float)(peak / loudest);
-            var samples = new float[2 * length];
+            var samples = new SoundBuffer(2 * length);
             for (int i = 0; i < length; i++) { samples[2 * i] = Left[i] * scale; samples[2 * i + 1] = Right[i] * scale; }
             return samples;
         }
@@ -211,15 +269,22 @@ public static class NoticeSoundSynth
         if (wet <= 0) return;
         const float feedback = .72f, damp = .35f;
         int length = track.Length, rounds = track.Ring ? 1 + (int)Math.Ceiling(2.0 * Rate / length) : 1;
-        var input = new float[length];
-        for (int i = 0; i < length; i++) input[i] = (track.Left[i] + track.Right[i]) * .015f;
-        for (int ear = 0; ear < 2; ear++)
+        var input = new SoundBuffer(length, scratch: true);
+        try
+        {
+            for (int i = 0; i < length; i++) input[i] = (track.Left[i] + track.Right[i]) * .015f;
+            Mix(track.Left, 0);
+            Mix(track.Right, 1);
+        }
+        finally { input.ReturnScratch(); }
+
+        void Mix(SoundBuffer target, int ear)
         {
             var combs = CombDelays.Select(delay => new float[delay + ear * 23]).ToArray();
             var passes = PassDelays.Select(delay => new float[delay + ear * 23]).ToArray();
             int[] combAt = new int[combs.Length], passAt = new int[passes.Length];
             var kept = new float[combs.Length];
-            var added = new float[length];
+            float amount = (float)(wet * 3);
             for (int round = 0; round < rounds; round++)
                 for (int i = 0; i < length; i++)
                 {
@@ -242,11 +307,8 @@ public static class NoticeSoundSynth
                         if (++passAt[p] == line.Length) passAt[p] = 0;
                         sum = delayed - sum;
                     }
-                    if (round == rounds - 1) added[i] = sum;
+                    if (round == rounds - 1) target[i] += sum * amount;
                 }
-            var target = ear == 0 ? track.Left : track.Right;
-            float amount = (float)(wet * 3);
-            for (int i = 0; i < length; i++) target[i] += added[i] * amount;
         }
     }
 

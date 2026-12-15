@@ -18,7 +18,7 @@ internal sealed partial class Renderer
         const double scale = 3;
         Program.SetProperty(app, "Exiting", true);
         bool animations = _settings.Animations;
-        _settings.Animations = false; _settings.NoticeIsland = true; _settings.NoticesPage = true;
+        _settings.Animations = false; _settings.NoticesPage = true;
         var occupied = _settings.Occupied; _settings.Occupied = WindowBehavior.Normal;
         var center = Activator.CreateInstance(Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!, Program.Any, null, [app], null)!;
         Program.SetProperty(app, "Notices", center);
@@ -124,6 +124,10 @@ internal sealed partial class Renderer
         _settings.LineThickness = 8;
         await Shot("line-dot-8");
         _settings.LineThickness = CollapsedLimits.LineThicknessDefault;
+        // Switched off (DeckSettings.NoticeLineDot), no dot with notices unread.
+        _settings.NoticeLineDot = false;
+        await Shot("line-dot-off");
+        _settings.NoticeLineDot = true;
         Clear();
         await Shot("line-read");
         _settings.Style = CompactStyle.Capsule;

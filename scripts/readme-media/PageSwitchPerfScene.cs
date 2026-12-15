@@ -20,7 +20,7 @@ internal sealed partial class Renderer
 {
     private async Task PageSwitchPerfScene()
     {
-        _settings.Animations = true; _settings.NoticeIsland = true;
+        _settings.Animations = true;
         _settings.UsagePage = _settings.MusicPage = _settings.MonitorPage = _settings.ClipboardPage = _settings.DevicesPage = _settings.NoticesPage = _settings.AgendaPage = true;
         var center = Activator.CreateInstance(Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!, Program.Any, null, [app], null)!;
         Program.SetProperty(app, "Notices", center);
@@ -112,7 +112,7 @@ internal sealed partial class Renderer
         var weatherCity = new City(Loc.T("五常街道 · 余杭区 · 杭州市 · 浙江省 · 中国", "Wuchang · Yuhang · Hangzhou · Zhejiang · China"), 30.29, 120.0);
         _settings.WeatherCities = [weatherCity]; _settings.WeatherSelected = 0; _settings.Weather.UseLocation = false; _settings.Weather.LocationChosen = true;
         var weatherData = Type.GetType("BrimDeck.WeatherData, BrimDeck")!;
-        var cached = Main(); cached.FetchedAt = DateTimeOffset.Now;
+        var cached = SampleWeather(); cached.FetchedAt = DateTimeOffset.Now;
         string weatherKey = (string)weatherData.GetMethod("CacheKey", Program.Any)!.Invoke(null, [weatherCity, _settings.Weather.SourceFor(weatherCity)])!;
         weatherData.GetMethod("SaveSnapshot", Program.Any)!.Invoke(null, [weatherKey, cached, null]);
         foreach (var mode in new[] { MemoryMode.Smooth, MemoryMode.Balanced, MemoryMode.Saver })

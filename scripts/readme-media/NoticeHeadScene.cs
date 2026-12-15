@@ -17,7 +17,7 @@ internal sealed partial class Renderer
 {
     private async Task NoticeHeadScene()
     {
-        _settings.Animations = false; _settings.NoticeIsland = true; _settings.NoticesPage = true;
+        _settings.Animations = false; _settings.NoticesPage = true;
         var centerType = Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!;
         object center = null!;
         NoticeHub hub = null!;

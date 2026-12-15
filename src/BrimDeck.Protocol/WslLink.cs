@@ -30,6 +30,25 @@ public static class WslLink
     // not (the bridge then forgets the idle end, see WslNoticeAgent.MarkNotRunning), or after IdleRestart while it stayed up.
     public static bool StartAfterIdle(bool running, TimeSpan sinceIdle) => running && sinceIdle >= IdleRestart;
 
+    // A hook's message that goes through BrimDeck.Notify.exe --stdio (no agent running) says so in this variable of the
+    // helper's environment, so that the helper waits for BrimDeck's pipe only briefly, as a hook on Windows does (W7).
+    public const string QuickVariable = "BRIMDECK_NOTIFY_QUICK";
+
+    // How long the helper waits for BrimDeck's pipe, by QuickVariable's value: as BrimDeck.Notify.exe's own hooks and other
+    // senders wait (SendQuickAsync, ConnectAsync).
+    public static int HelperPipeWait(string? quick) => quick == "1" ? 400 : 2000;
+
+    // Sets QuickVariable in the environment a helper is started with. WSL hands a Linux process's variables to a Windows
+    // program only when WSLENV names them; a helper of an earlier BrimDeck reads no such variable and waits as before.
+    public static void MarkQuick(IDictionary<string, string?> environment)
+    {
+        environment[QuickVariable] = "1";
+        var names = environment.TryGetValue("WSLENV", out var listed) && !string.IsNullOrEmpty(listed) ? listed.Split(':').ToList() : [];
+        if (names.Any(name => name.Split('/')[0] == QuickVariable)) return;
+        names.Add(QuickVariable);
+        environment["WSLENV"] = string.Join(':', names);
+    }
+
     // Variables that change how wsl.exe writes its own output: WSL_UTF8 makes "wsl --list" write UTF-8 instead of UTF-16,
     // which BrimDeck would read as garbage, and every distribution then as not running (W1).
     public static readonly string[] OutputVariables = ["WSL_UTF8"];

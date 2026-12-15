@@ -14,7 +14,7 @@ internal sealed partial class Renderer
 {
     private async Task NoticeSessionsScene()
     {
-        _settings.Animations = false; _settings.NoticeIsland = true; _settings.NoticesPage = true;
+        _settings.Animations = false; _settings.NoticesPage = true;
         var presence = Type.GetType("BrimDeck.AgentHookPresence, BrimDeck")!;
         presence.GetField("s_present", Program.Any)!.SetValue(null, true);
         object agents = null!;
@@ -120,17 +120,23 @@ internal sealed partial class Renderer
         await Shot("sessions-agents-520", 520, 300);
         // The narrowest page: "未读" off, on, and on with every session read.
         await Shot("sessions-agents-440", 440, 300);
-        Set("_noticeUnread", true);
+        Set("_agentsUnread", true);
         await Shot("sessions-agents-440-unread", 440, 300);
         Program.Call(_deck, "MarkScopeRead", [Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!], Program.GetProperty(app, "Notices"));
         await Shot("sessions-agents-440-unread-none", 440, 300);
-        Set("_noticeUnread", false);
+        Set("_agentsUnread", false);
+        // A state chosen in the head: only its sessions; a state with none left still shows, chosen, with its count 0.
+        Set("_sessionRank", (int?)1);
+        await Shot("sessions-agents-working", 520, 300);
+        Set("_sessionRank", (int?)3);
+        await Shot("sessions-agents-idle", 520, 300);
+        Set("_sessionRank", null);
 
         // Many sessions, one with a long name and a long folder.
         Make();
         string[] tools = ["claude", "codex", "cursor", "opencode", "antigravity"];
         string[] names = ["Claude Code", "Codex", "Cursor", "OpenCode", "Antigravity"];
-        for (int i = 0; i < AgentSessions.Limit; i++)
+        for (int i = 0; i < 32; i++)
         {
             int t = i % tools.Length;
             string state = i < 3 ? "approval" : i < 15 ? "working" : i < 30 ? "done" : "idle";

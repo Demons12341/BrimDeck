@@ -176,6 +176,8 @@ public sealed class NoticeHub
             bool significant = existing.Title != title || existing.Category != input.Category || existing.Call != input.Call || existing.TimeKind != (input.Timing?.Kind ?? NoticeTimeKind.None)
                 || existing.Progress is not null && (input.Progress is null || input.Progress >= 1) || existing.Body != body && input.Progress is null
                 || input.Level == NoticeLevel.Persistent && (existing.Level != NoticeLevel.Persistent || !existing.SourcePresent)
+                // Severity/tone change (e.g. weather warning escalating from moderate to severe with unchanged wording) re-presents.
+                || input.Progress is null && (existing.Glow != input.Glow || existing.Ink != input.Ink)
                 // Sent again to be answered: it shows again, as a new question would.
                 || input.Awaited;
             existing.InstanceKey = input.InstanceKey;

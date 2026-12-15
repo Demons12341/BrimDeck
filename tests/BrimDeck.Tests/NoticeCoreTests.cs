@@ -176,14 +176,32 @@ internal static class NoticeCoreTests
     private static void Switches(Action<string, bool> check)
     {
         var current = Guid.NewGuid();
-        var shared = new DeckSettings { NoticeIsland = false, NoticesPage = false, CurrentProfile = current,
-            Profiles = [new() { Id = current, Name = "A" }, new() { Name = "B", Values = new JsonObject { ["NoticeIsland"] = true, ["NoticesPage"] = false } }] };
-        bool inactiveEnables = shared.NoticesEnabled && !shared.NoticeIsland;
-        shared.Profiles[1].Values = new JsonObject { ["NoticeIsland"] = false, ["NoticesPage"] = false };
-        check("Switches: NoticesEnabled reflects any profile's switches and is not serialized",
-            new DeckSettings().NoticesEnabled && inactiveEnables && !shared.NoticesEnabled
-            && Profiles.IsProfileKey(nameof(DeckSettings.NoticeIsland)) && Profiles.IsProfileKey(nameof(DeckSettings.NoticesPage))
-            && !JsonSerializer.SerializeToNode(new DeckSettings { NoticeIsland = true })!.AsObject().ContainsKey("NoticesEnabled"));
+        var shared = new DeckSettings { NoticesPage = false, CurrentProfile = current,
+            Profiles = [new() { Id = current, Name = "A" }, new() { Name = "B", Values = new JsonObject { ["NoticesPage"] = true } }] };
+        bool inactiveEnables = shared.NoticesEnabled && !shared.NoticesPage;
+        shared.Profiles[1].Values = new JsonObject { ["NoticesPage"] = false };
+        var serialized = JsonSerializer.SerializeToNode(new DeckSettings())!.AsObject();
+        check("Switches: NoticesEnabled reflects any profile's switch and is not serialized",
+            new DeckSettings().NoticesEnabled && inactiveEnables && !shared.NoticesEnabled && Profiles.IsProfileKey(nameof(DeckSettings.NoticesPage))
+            && !serialized.ContainsKey("NoticesEnabled") && !serialized.ContainsKey("NoticeIsland"));
+
+        // Either switch turns a profile's notices on: the notices page or the notices' part of the collapsed form it uses (the
+        // notch, the capsule, or the one the indicator opens into). Only both off turns them off.
+        var part = new DeckSettings { NoticesPage = false, Style = CompactStyle.Notch, NotchNotices = true };
+        bool partTurnsOn = part.NoticesOn && part.NoticesEnabled && part.ShowsNotices(CompactStyle.Notch) && !DeckPages.Shown(part, DeckPage.Notices);
+        part.NotchNotices = false; part.CapsuleNotices = true;
+        bool otherFormOff = !part.NoticesOn && !part.ShowsNotices(CompactStyle.Capsule);
+        part.Style = CompactStyle.Line; part.LineOpens = IndicatorOpens.Capsule;
+        bool indicatorForm = part.NoticesOn;
+        part.LineOpens = IndicatorOpens.Panel;
+        bool panelIndicatorOff = !part.NoticesOn && !part.NoticesEnabled;
+        var settingsJson = JsonSerializer.SerializeToNode(new DeckSettings { NoticesPage = false, Style = CompactStyle.Capsule, CapsuleNotices = true })!.AsObject();
+        var viaProfile = new DeckSettings { NoticesPage = false, CurrentProfile = current,
+            Profiles = [new() { Id = current, Name = "A" }, new() { Name = "B", Values = settingsJson }] };
+        bool profilePart = viaProfile.NoticesEnabled;
+        settingsJson["CapsuleNotices"] = false; settingsJson["NotchNotices"] = true;
+        check("Switches: either the notices page or the collapsed form's notices part turns notices on, in this profile or another",
+            partTurnsOn && otherFormOff && indicatorForm && panelIndicatorOff && profilePart && !viaProfile.NoticesEnabled);
 
         Guid a = Guid.NewGuid(), b = Guid.NewGuid(), c = Guid.NewGuid();
         string Old(bool received, bool island) => $$$"""
@@ -196,11 +214,20 @@ internal static class NoticeCoreTests
         var pageOnly = Read(Old(true, false));
         var never = Read(Old(false, true));
         var later = Read("""{"AppVersion":"1.3.3","NoticeIsland":false,"NoticesPage":true}""");
-        check("Migration: NoticeSwitchesPerProfile migrates NoticesEnabled/NoticeIsland per profile and leaves modern files intact",
-            on.NoticeIsland && on.NoticesPage && Profiles.For(on, b) is { NoticeIsland: true, NoticesPage: false } && Profiles.For(on, c) is { NoticeIsland: true, NoticesPage: true }
-            && !pageOnly.NoticeIsland && pageOnly.NoticesPage && Profiles.For(pageOnly, b) is { NoticeIsland: false, NoticesPage: false }
-            && !never.NoticesEnabled && Profiles.For(never, b) is { NoticeIsland: false, NoticesPage: false }
-            && later.NoticesPage && !later.NoticeIsland && later.NoticesEnabled);
+        check("Migration: NoticesEnabled/NoticeIsland become each profile's NoticesPage and leave modern files intact",
+            on.NoticesPage && Profiles.For(on, b) is { NoticesPage: true } && Profiles.For(on, c) is { NoticesPage: true }
+            && pageOnly.NoticesPage && Profiles.For(pageOnly, b) is { NoticesPage: false }
+            && !never.NoticesEnabled && Profiles.For(never, b) is { NoticesPage: false }
+            && later.NoticesPage && later.NoticesEnabled);
+
+        // 1.4.1 builds wrote NoticeIsland in each profile: a profile that showed notices on its island keeps them.
+        var island = SettingsMigrations.Read($$$"""
+            {"AppVersion":"1.4.1","NoticeIsland":true,"NoticesPage":false,"CurrentProfile":"{{{a}}}","Profiles":[{"Id":"{{{a}}}","Name":"A","Values":{}},
+             {"Id":"{{{b}}}","Name":"B","Values":{"NoticeIsland":false,"NoticesPage":false}},{"Id":"{{{c}}}","Name":"C","Values":{"NoticeIsland":true,"NoticesPage":false}}]}
+            """, new Version(1, 4, 1), out _);
+        check("Migration: NoticesWithoutIslandSwitch turns on NoticesPage where NoticeIsland was on and drops the old member",
+            island.NoticesPage && Profiles.For(island, b) is { NoticesPage: false } && Profiles.For(island, c) is { NoticesPage: true }
+            && island.Profiles.All(profile => profile.Values?.ContainsKey("NoticeIsland") != true));
     }
 
     private static void SwitchesRestart(string root, Action<string, bool> check)
@@ -218,13 +245,13 @@ internal static class NoticeCoreTests
         Write(received: false);
         var store = Store();
         var off = store.Load();
-        off.NoticeIsland = true; off.NoticesPage = true; SetOther(off, b, "NoticeIsland", true); SetOther(off, b, "NoticesPage", true);
+        off.NoticesPage = true; SetOther(off, b, "NoticesPage", true);
         store.Save(off);
         var file = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, "settings.json")))!.AsObject();
         var reopened = Store().Load();
         check("Restart: migrated keys are dropped on save so user re-enabling persists while unknown keys survive",
-            !file.ContainsKey("NoticesEnabled") && !file.ContainsKey("NoticeScreen") && (int?)file["NoticeAlign"] == 1
-            && reopened.NoticeIsland && reopened.NoticesPage && Profiles.For(reopened, b) is { NoticeIsland: true, NoticesPage: true });
+            !file.ContainsKey("NoticesEnabled") && !file.ContainsKey("NoticeScreen") && !file.ToJsonString().Contains("NoticeIsland", StringComparison.Ordinal)
+            && (int?)file["NoticeAlign"] == 1 && reopened.NoticesPage && Profiles.For(reopened, b) is { NoticesPage: true });
 
         File.WriteAllText(Path.Combine(folder, "settings.json"), """
             {"AppVersion":"1.3.3","ClockStyle":1,"NoticeApps":[{"Key":"cli:Codex","Name":"Codex","Enabled":false},{"Key":"cli:deploy","Name":"deploy","Enabled":false}]}
@@ -331,14 +358,14 @@ internal static class NoticeCoreTests
         var store = new SettingsStore(Path.Combine(root, "notice-settings"), "1.2.0");
         store.Save(new DeckSettings
         {
-            NoticeIsland = true, LastPage = DeckPage.Notices, NoticesPausedUntil = T0,
+            LastPage = DeckPage.Notices, NoticesPausedUntil = T0,
             NoticeApps = [new() { Key = "windows:X", Name = "X", Level = NoticeLevel.Silent, Styles = new() { Flash = new() { Seconds = .5 } } }],
             NoticeStyles = new() { Flash = new() { Seconds = 7 } }
         });
         var json = File.ReadAllText(store.FilePath);
         var back = store.Load();
         check("Settings: Notice settings survive SettingsStore round-trip",
-            back.NoticeIsland && back.LastPage == DeckPage.Notices && back.NoticesPausedUntil == T0
+            back.LastPage == DeckPage.Notices && back.NoticesPausedUntil == T0
             && back.NoticeRule("windows:X") is { Level: NoticeLevel.Silent, Styles.Flash.Seconds: .5 } && back.NoticeStyles.Flash.Seconds == 7
             && !json.Contains("\"Text\":{", StringComparison.Ordinal));
     }
