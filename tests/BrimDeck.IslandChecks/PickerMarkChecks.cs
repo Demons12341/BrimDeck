@@ -12,6 +12,7 @@ internal static class PickerMarkChecks
 {
     public static int Run()
     {
+        CheckFavoriteRows();
         int count = 0;
         double worst = 0, clock = 0;
         foreach (double pixels in new[] { 1, 1.25, 1.5, 1.75, 2 })
@@ -20,7 +21,7 @@ internal static class PickerMarkChecks
             IEnumerable<string> ids = page == PickerPage.Emoji
                 ? PickerCatalog.EmojiGroups.Select(g => g.Id).Append(PickerCatalog.KaomojiGroup)
                 : PickerCatalog.SymbolGroups.Select(g => g.Id);
-            foreach (string id in ids.Prepend(PickerSheet.RecentId))
+            foreach (string id in ids.Prepend(PickerSheet.RecentId).Prepend(PickerSheet.FavoritesId))
             foreach (var (width, height) in new[] { (24d, 24d), (196.0 / 7, 26d), (299.0 / 11, 28d) })
             {
                 var mark = MainWindow.PickerNavMark(page, id, PanelTheme.Main.ColorOf("textPrimary"), pixels);
@@ -50,6 +51,33 @@ internal static class PickerMarkChecks
         }
         Console.WriteLine($"PASS: {count} picker marks, maximum centre offset {worst:0.####} px, clock after rasterization {clock:0.####} px");
         return 0;
+    }
+
+    private static void CheckFavoriteRows()
+    {
+        var emoji = PickerCatalog.Find(PickerPage.Emoji, "😂")!;
+        var face = PickerCatalog.Kaomoji[0];
+        var palette = new PickerSheet.Palette(Colors.White, Colors.Gray, Colors.Gray, Colors.Black, Colors.Gray, Colors.Gray, 6, UI.PanelFont);
+        foreach (double head in new[] { 0d, 20d })
+        {
+            var sheet = new PickerSheet(new(32, 22, 16, head, 13), palette, [new("all", "All", [emoji])],
+                [], [emoji, face], null, () => 1);
+            void Measure() => sheet.Measure(new Size(40, double.PositiveInfinity));
+            Measure();
+            if (sheet.Anchors[0].Id != PickerSheet.RecentId) throw new Exception("Empty favorites took a row");
+            sheet.SetFavorites([face, emoji]);
+            Measure();
+            if (!sheet.Anchors.Select(a => a.Id).SequenceEqual([PickerSheet.FavoritesId, PickerSheet.RecentId, "all"])
+                || sheet.Cells[0].Box.IsEmpty || sheet.Cells[1].Box.Top < sheet.Cells[0].Box.Bottom
+                || !sheet.Cells[2].Recent || sheet.Cells[2].Box.Top < sheet.Cells[1].Box.Bottom || !sheet.Cells[3].Box.IsEmpty)
+                throw new Exception("Favorites must wrap and recents must stay on one row");
+            sheet.SetRecent([]);
+            Measure();
+            if (sheet.Cells.Count != 3 || sheet.Cells[0].Item != face) throw new Exception("Clearing recents changed favorites");
+            sheet.SetFavorites([]);
+            Measure();
+            if (sheet.Anchors.Single() != ("all", 0d)) throw new Exception("Removing the last favorite left a gap");
+        }
     }
 
     // The outer edge of the clock is circular. Half coverage separates the ring from the
