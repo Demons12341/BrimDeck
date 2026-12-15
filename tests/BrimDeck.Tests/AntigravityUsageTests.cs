@@ -57,6 +57,7 @@ internal static class AntigravityUsageTests
         CliFallback(root, check);
         RetainedReading(root, check);
         ProbeAndClassify(check);
+        WslLanguageServerDiscovery(root, check);
         PrefixPricing(root, now, check);
     }
 
@@ -174,6 +175,67 @@ internal static class AntigravityUsageTests
             && AntigravityUsage.ClassifyCliOutput(1, "", "Error: not signed in, please login").Status == AntigravityCliStatus.AuthRequired
             && AntigravityUsage.ClassifyCliOutput(1, "", "Post https://accounts.google.com/oauth2: dial tcp 142.250.0.1:443: i/o timeout").Status == AntigravityCliStatus.NetworkUnavailable
             && AntigravityUsage.ClassifyCliOutput(1, "", "unexpected internal error").Status == AntigravityCliStatus.Failed);
+    }
+
+    private static void WslLanguageServerDiscovery(string root, Action<string, bool> check)
+    {
+        const string connectCmd = """C:\Windows\System32\wsl.exe -d Ubuntu-26.04 --exec sh -c 'exec "$HOME/.antigravity-server/bin/2.40.0/language_server" --standalone --override_ide_name antigravity --subclient_type hub'""";
+        const string quotedCmd = """wsl.exe --distribution="Ubuntu 24.04" --exec /home/u/.antigravity-server/bin/2.40.0/language_server --app_data_dir antigravity""";
+        const string defaultCmd = """wsl.exe --exec /home/u/.antigravity-server/bin/2.40.0/language_server --override_ide_name antigravity""";
+        const string unrelatedCmd = """wsl.exe -d Ubuntu-26.04 -- ls -d fake-distro""";
+        const string traversalCmd = """wsl.exe -d ..\evil --exec /home/u/.antigravity-server/bin/2.40.0/language_server --override_ide_name antigravity""";
+        bool cmdlineParseOk = AntigravityUsage.ParseWslAntigravityDistro(connectCmd, "Debian") == "Ubuntu-26.04"
+            && AntigravityUsage.ParseWslAntigravityDistro(quotedCmd, "Debian") == "Ubuntu 24.04"
+            && AntigravityUsage.ParseWslAntigravityDistro(defaultCmd, "Ubuntu-26.04") == "Ubuntu-26.04"
+            && AntigravityUsage.ParseWslAntigravityDistro(unrelatedCmd, "Debian") is null
+            && AntigravityUsage.ParseWslDistroArg(unrelatedCmd, "Debian") == "Ubuntu-26.04"
+            && AntigravityUsage.ParseWslDistroArg("wsl.exe --list --verbose", "Debian") is null
+            && AntigravityUsage.ParseWslDistroArg("wsl.exe -l -q", "Debian") is null
+            && AntigravityUsage.ParseWslDistroArg("wsl.exe --status", "Debian") is null
+            && AntigravityUsage.ParseWslDistroArg("wsl.exe --terminate Ubuntu-26.04", "Debian") is null
+            && AntigravityUsage.ParseWslAntigravityDistro(traversalCmd, "Debian") is null;
+
+        var runningOnlyUbuntu = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Ubuntu-26.04" };
+        var mgmtTargets = AntigravityUsage.ResolveWslTargets(
+            [(100, "wsl.exe --list --verbose"), (101, "wsl.exe -d Debian --exec /home/u/.antigravity-server/bin/2.40.0/language_server --override_ide_name antigravity")],
+            "Debian", runningOnlyUbuntu, hasWslListeners: true);
+        var activeDirectTargets = AntigravityUsage.ResolveWslTargets(
+            [(100, "wsl.exe --list --verbose"), (102, connectCmd)],
+            "Debian", runningOnlyUbuntu, hasWslListeners: true);
+        var activeInferredTargets = AntigravityUsage.ResolveWslTargets(
+            [(103, unrelatedCmd), (104, "wsl.exe --list --verbose")],
+            "Debian", runningOnlyUbuntu, hasWslListeners: true);
+        bool targetFilterOk = mgmtTargets.Count == 0
+            && activeDirectTargets.Count == 1 && activeDirectTargets.TryGetValue("Ubuntu-26.04", out var dt) && dt == (102, true)
+            && activeInferredTargets.Count == 1 && activeInferredTargets.TryGetValue("Ubuntu-26.04", out var it) && it == (103, false)
+            && AntigravityUsage.ResolveWslTargets([(102, connectCmd)], "Ubuntu-26.04", new HashSet<string>(StringComparer.OrdinalIgnoreCase), hasWslListeners: true).Count == 0;
+
+        // Real filesystem simulation of a WSL distro root with live server, stale hub file, and reused PID.
+        string wslRoot = Path.Combine(root, "wsl-antigravity");
+        string daemonDir = Path.Combine(wslRoot, "home", "alice", ".gemini", "antigravity", "daemon");
+        Directory.CreateDirectory(daemonDir);
+        Directory.CreateDirectory(Path.Combine(wslRoot, "proc", "4100"));
+        Directory.CreateDirectory(Path.Combine(wslRoot, "proc", "4200"));
+        Directory.CreateDirectory(Path.Combine(wslRoot, "proc", "4300"));
+        File.WriteAllBytes(Path.Combine(wslRoot, "proc", "4100", "cmdline"),
+            System.Text.Encoding.UTF8.GetBytes("/home/alice/.antigravity-server/bin/2.40.0/language_server\0--override_ide_name\0antigravity\0"));
+        File.WriteAllBytes(Path.Combine(wslRoot, "proc", "4200", "cmdline"),
+            System.Text.Encoding.UTF8.GetBytes("/usr/bin/python3\0-m\0http.server\0"));
+        File.WriteAllBytes(Path.Combine(wslRoot, "proc", "4300", "cmdline"),
+            System.Text.Encoding.UTF8.GetBytes("/home/alice/.local/bin/agy\0--hub\0--csrf_token=x\0"));
+        File.WriteAllText(Path.Combine(daemonDir, "hub_46281.json"), """{"pid":4100,"httpsPort":46280,"httpPort":46281,"lsVersion":"2.40.0","csrfToken":"tok-wsl-1"}""");
+        File.WriteAllText(Path.Combine(daemonDir, "hub_46299.json"), """{"pid":9999,"httpsPort":46298,"httpPort":46299,"lsVersion":"2.40.0","csrfToken":"tok-stale"}""");
+        File.WriteAllText(Path.Combine(daemonDir, "hub_46300.json"), """{"pid":4200,"httpsPort":46301,"httpPort":46300,"lsVersion":"2.40.0","csrfToken":"tok-reused"}""");
+        File.WriteAllText(Path.Combine(daemonDir, "hub_46400.json"), """{"pid":4300,"httpsPort":46401,"httpPort":46400,"lsVersion":"2.40.0","csrfToken":"tok-agy-hub"}""");
+
+        var servers = AntigravityUsage.ReadWslLanguageServers(wslRoot);
+        bool fsOk = servers.Count == 2
+            && servers.Any(s => s is { ProcessId: 4100, HttpsPort: 46280, HttpPort: 46281, Token: "tok-wsl-1" })
+            && servers.Any(s => s is { ProcessId: 4300, HttpsPort: 46401, HttpPort: 46400, Token: "tok-agy-hub" })
+            && !AntigravityUsage.IsWslLanguageServerCmdline(System.Text.Encoding.UTF8.GetBytes("/home/alice/.local/bin/agy\0-p\0/usage\0"));
+
+        check("Antigravity WSL discovery parses wsl.exe distros, blocks path traversal, validates /proc cmdline, filters running distros, and skips stale/reused PIDs",
+            cmdlineParseOk && targetFilterOk && fsOk);
     }
 
     private static void PrefixPricing(string root, DateTimeOffset now, Action<string, bool> check)
