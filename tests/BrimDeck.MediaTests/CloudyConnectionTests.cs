@@ -81,6 +81,7 @@ internal static class CloudyConnectionTests
         bool liked = false, signedIn = true, dropReply = false, nullReply = false, skipDuringRead = false;
         int song = 42, heartPresses = 0, mode = 0, modePresses = 0, stateReads = 0, hellos = 0, connections = 0, controlReads = 0, protocol = 4;
         string[] modes = ["顺序播放", "列表循环", "单曲循环", "随机播放"];
+        SocketPlayer? socketPlayer = null;
         var task = Serve();
         using var connection = new CloudyMediaConnection(path, ReadControls);
         bool sawNoSong = false;
@@ -159,9 +160,21 @@ internal static class CloudyConnectionTests
             check("Signing out prevents a heart press from opening Cloudy's login window",
                 await connection.SetLikedAsync(connection.Snapshot!.SongId!, true) == DesktopCommandResult.Unavailable && heartPresses == 4);
 
+            // Reconnect to the same protocol with the new commands. The lyrics page has hidden both controls.
+            Volatile.Write(ref nullReply, true);
+            await Until(() => connection.Snapshot is null);
+            int legacyReads = Volatile.Read(ref controlReads);
+            var player = new SocketPlayer();
+            Volatile.Write(ref socketPlayer, player);
+            Volatile.Write(ref nullReply, false);
+            connection.ControlsWanted = true;
+            await player.CheckAsync(connection, check);
+            check("Cloudy's socket controls never inspect the window, even after a refusal", Volatile.Read(ref controlReads) == legacyReads);
+
             Volatile.Write(ref protocol, 5);
             Volatile.Write(ref nullReply, true);
             await Until(() => connection.Snapshot is null);
+            Volatile.Write(ref socketPlayer, null);
             Volatile.Write(ref nullReply, false);
             await Until(() => connection.Error?.Contains("BrimDeck") == true);
             check("A newer Cloudy protocol is reported instead of failing silently", connection.Error?.Contains("BrimDeck") == true && connection.Snapshot is null);
@@ -221,6 +234,9 @@ internal static class CloudyConnectionTests
                         object? reply;
                         switch (request.GetProperty("action").GetString())
                         {
+                            case var _ when Volatile.Read(ref socketPlayer) is { } active:
+                                reply = Volatile.Read(ref nullReply) ? null : active.Respond(request);
+                                break;
                             case "hello":
                                 Interlocked.Increment(ref hellos);
                                 reply = Volatile.Read(ref nullReply) ? null : new { protocol = Volatile.Read(ref protocol), app = new { pid = 101, actions = new[] { "resume", "pause", "previous", "next", "seek" }.Select(name => new { name }) }, state = State() };
@@ -237,6 +253,105 @@ internal static class CloudyConnectionTests
                 }
                 catch (IOException) { }
             }
+        }
+    }
+
+    // Cloudy's protocol sends track IDs as strings in snapshots and as int64 in set_liked.
+    private sealed class SocketPlayer
+    {
+        private const long Song = 9_007_199_254_740_993;
+        private long _id = Song;
+        private volatile bool _liked, _skipOnLike, _dropReply;
+        private volatile bool _canLike = true;
+        private volatile string _mode = "order";
+        private int _likes, _modes;
+
+        private object State() => new
+        {
+            track = new { id = Interlocked.Read(ref _id).ToString(), name = "Fixture", local = true, duration_ms = 12000 },
+            signed_in = true, user_id = 7, now_playing = true, now_playing_calm = true,
+            windows = new[] { new { name = "main", title = "Fixture - Cloudy", visible = false } },
+            can_like = _canLike, liked = _liked, play_mode = _mode
+        };
+
+        public object Respond(JsonElement request)
+        {
+            switch (request.GetProperty("action").GetString())
+            {
+                case "hello":
+                    var actions = new[] { new { name = "set_liked" }, new { name = "set_play_mode" } };
+                    return new { protocol = 4, app = new { pid = 101, actions }, state = State() };
+                case "state":
+                    break;
+                case "set_liked":
+                    Interlocked.Increment(ref _likes);
+                    if (_skipOnLike) { _skipOnLike = false; Interlocked.Increment(ref _id); }
+                    if (!_canLike || request.GetProperty("id").GetInt64() != Interlocked.Read(ref _id))
+                        return new { error = "set_liked id does not match the current track" };
+                    _liked = request.GetProperty("enabled").GetBoolean();
+                    if (_dropReply) { _dropReply = false; throw new IOException(); }
+                    break;
+                case "set_play_mode":
+                    Interlocked.Increment(ref _modes);
+                    _mode = request.GetProperty("args").GetProperty("mode").GetString()!;
+                    break;
+                default:
+                    throw new InvalidOperationException("Unexpected Cloudy request.");
+            }
+            return new { state = State() };
+        }
+
+        public async Task CheckAsync(CloudyMediaConnection connection, Action<string, bool> check)
+        {
+            string song = $"cloudy:{Song}";
+            await Until(() => connection.Snapshot?.SongId == song);
+            check("A matched download on Cloudy's quiet lyrics page has a heart and mode without buttons",
+                connection.Snapshot is { CanLike: true, Liked: false, CanRepeat: true, CanShuffle: true, Shuffle: false, Repeat: MediaRepeat.None });
+            bool lostHeart = false;
+            void Observe() { if (connection.Snapshot is not { CanLike: true }) lostHeart = true; }
+            connection.Changed += Observe;
+            check("Cloudy's like reply updates the heart before the command completes",
+                await connection.SetLikedAsync(song, true) == DesktopCommandResult.Sent && connection.Snapshot?.Liked == true && _liked);
+            check("Repeating the same desired heart state never toggles it off",
+                await connection.SetLikedAsync(song, true) == DesktopCommandResult.Sent && _liked && _likes == 1);
+            check("Cloudy receives an explicit false to unlike without losing the heart",
+                await connection.SetLikedAsync(song, false) == DesktopCommandResult.Sent && connection.Snapshot?.Liked == false && !_liked && !lostHeart);
+            connection.Changed -= Observe;
+            _liked = true;
+            _mode = "one";
+            await Until(() => connection.Snapshot is { Liked: true, Repeat: MediaRepeat.Track });
+            check("Polling picks up a refused unlike and a player-side mode change",
+                connection.Snapshot is { Liked: true, Repeat: MediaRepeat.Track });
+
+            foreach (var (mode, name, repeat) in new[]
+            {
+                (MusicPlaybackMode.Shuffle, "shuffle", MediaRepeat.None), (MusicPlaybackMode.Order, "order", MediaRepeat.None),
+                (MusicPlaybackMode.List, "loop", MediaRepeat.List), (MusicPlaybackMode.Track, "one", MediaRepeat.Track)
+            })
+            {
+                int before = _modes;
+                var result = await connection.SetPlaybackModeAsync(mode);
+                check($"Cloudy sets {name} in one request and returns the selected mode",
+                    result == DesktopCommandResult.Sent && _mode == name && _modes == before + 1 &&
+                    connection.Snapshot?.Shuffle == (mode == MusicPlaybackMode.Shuffle) && connection.Snapshot?.Repeat == repeat);
+            }
+
+            _canLike = false;
+            check("An explicit can_like=false prevents a write even for a signed-in account and positive ID",
+                await connection.SetLikedAsync(song, false) == DesktopCommandResult.Unavailable && _likes == 2 &&
+                connection.Snapshot is { CanLike: false, Liked: false });
+            _canLike = true;
+            _skipOnLike = true;
+            check("Cloudy can reject a skip between validation and dispatch without a second click",
+                await connection.SetLikedAsync(song, false) == DesktopCommandResult.Unavailable && _liked && _likes == 3);
+            await Until(() => connection.Snapshot?.SongId == $"cloudy:{Song + 1}");
+            check("The refused command refreshes the new song and rejects further stale clicks",
+                await connection.SetLikedAsync(song, false) == DesktopCommandResult.Unavailable && _likes == 3);
+            _dropReply = true;
+            check("A dropped Cloudy socket reply leaves an uncertain write",
+                await connection.SetLikedAsync($"cloudy:{Song + 1}", false) == DesktopCommandResult.Uncertain);
+            await Until(() => connection.Snapshot is { CanLike: true, Liked: false });
+            check("Reconnecting recovers the actual heart without replay", _likes == 4 && connection.Snapshot is { CanLike: true, Liked: false });
         }
     }
 

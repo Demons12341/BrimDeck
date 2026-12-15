@@ -609,7 +609,7 @@ public partial class App : Application
         if (system) _presentingSystemAudio.Add(deck); else _presentingSystemAudio.Remove(deck);
         Media?.SetPresentationActive(_presentingMedia.Count > 0, _presentingSystemAudio.Count > 0);
     }
-    // Cloudy's heart and playback mode are read again every few seconds only while a panel shows the music page open.
+    // On older Cloudy builds, only poll the window's accessibility controls while a music page is open.
     internal void PresentMusicPage(MainWindow deck, bool shown)
     {
         if (shown) _showingMusicPage.Add(deck); else _showingMusicPage.Remove(deck);
