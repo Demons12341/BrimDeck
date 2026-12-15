@@ -185,12 +185,14 @@ public sealed partial class AntigravityUsage
         return resolved;
     }
 
-    // Filters candidate WSL targets strictly against the currently running distributions before any UNC path is touched.
+    // Filters candidate WSL targets strictly against the currently running distributions before any UNC path is touched. When no
+    // wsl.exe names Antigravity, guessFromAnyWsl lets the distributions of the other wsl.exe processes be looked in (agy --hub
+    // started in a WSL terminal); the caller allows it only while WSL forwards ports to Windows.
     public static Dictionary<string, (int Pid, bool Direct)> ResolveWslTargets(
         IEnumerable<(int Id, string Command)> wslProcesses,
         string? defaultDistribution,
         IReadOnlySet<string> runningDistributions,
-        bool hasWslListeners)
+        bool guessFromAnyWsl)
     {
         var targets = new Dictionary<string, (int Pid, bool Direct)>(StringComparer.OrdinalIgnoreCase);
         if (runningDistributions.Count == 0) return targets;
@@ -200,7 +202,7 @@ public sealed partial class AntigravityUsage
             if (ParseWslAntigravityDistro(command, defaultDistribution) is { } direct && runningDistributions.Contains(direct))
                 targets[direct] = (pid, true);
         }
-        if (targets.Count == 0 && hasWslListeners)
+        if (targets.Count == 0 && guessFromAnyWsl)
         {
             foreach (var (pid, command) in list)
             {
@@ -295,6 +297,51 @@ public sealed partial class AntigravityUsage
         }
         return result;
     }
+
+    // Whether WSL 2 runs with mirrored networking: "networkingMode=mirrored" in %USERPROFILE%\.wslconfig, under [wsl2] (or under
+    // [experimental], where early WSL versions read it; [wsl2] wins). Otherwise WSL uses NAT, and a port a Linux process listens on
+    // reaches Windows' loopback only when wslrelay.exe forwards it (localhostForwarding, on by default).
+    public static bool MirroredNetworking(string? wslconfig)
+    {
+        if (string.IsNullOrEmpty(wslconfig)) return false;
+        string section = "";
+        string? wsl2 = null, experimental = null;
+        foreach (var raw in wslconfig.Split('\n'))
+        {
+            var line = raw.Trim().TrimStart('﻿');
+            if (line.Length == 0 || line[0] is '#' or ';') continue;
+            if (line[0] == '[') { section = line.Trim('[', ']').Trim(); continue; }
+            int equals = line.IndexOf('=');
+            if (equals <= 0 || !line[..equals].Trim().Equals("networkingMode", StringComparison.OrdinalIgnoreCase)) continue;
+            var value = line[(equals + 1)..];
+            if (value.IndexOfAny(['#', ';']) is var comment and >= 0) value = value[..comment];
+            value = value.Trim().Trim('"').Trim();
+            if (section.Equals("wsl2", StringComparison.OrdinalIgnoreCase)) wsl2 = value;
+            else if (section.Equals("experimental", StringComparison.OrdinalIgnoreCase)) experimental = value;
+        }
+        return string.Equals(wsl2 ?? experimental, "mirrored", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // The WSL processes that hold the Windows end of a forwarded port.
+    public static bool IsWslHost(string image) =>
+        image.Equals("wslrelay.exe", StringComparison.OrdinalIgnoreCase) || image.Equals("wslhost.exe", StringComparison.OrdinalIgnoreCase)
+        || image.Equals("wslservice.exe", StringComparison.OrdinalIgnoreCase);
+
+    // Whether a port that a live language server inside WSL names leads to WSL from Windows' loopback, so its token may be sent
+    // there. owners are the Windows listeners on that port: process id and executable file name ("" when it cannot be read).
+    // NAT: a WSL process forwards it and no other program listens on it; System (4) does not count, as it holds the ports of
+    // HTTP.sys and SMB for any program. Mirrored: no ordinary Windows program listens on it; a port listed under no process, under
+    // System or under a WSL process is taken, as how Windows lists a mirrored port is not known here.
+    public static bool ReachesWsl(IReadOnlyList<(int Pid, string Image)> owners, bool mirrored) => mirrored
+        ? owners.All(o => o.Pid is 0 or 4 || IsWslHost(o.Image))
+        : owners.Count > 0 && owners.All(o => IsWslHost(o.Image));
+
+    // When the WSL scan for Antigravity runs: whenever due (the user's wsl.exe processes changed, or what was found ended), and
+    // while nothing has been found, again every WslRetryGap for WslSettle after the last change, since the language server writes
+    // its service file and WSL starts forwarding its ports a moment after its wsl.exe starts. Times are Environment.TickCount64.
+    public static readonly TimeSpan WslRetryGap = TimeSpan.FromSeconds(10), WslSettle = TimeSpan.FromMinutes(2);
+    public static bool WslScanDue(bool due, bool found, long now, long changedAt, long scannedAt) =>
+        due || !found && now - changedAt < (long)WslSettle.TotalMilliseconds && now - scannedAt >= (long)WslRetryGap.TotalMilliseconds;
 
     public void Read(ProviderSnapshot snapshot, IDesktopSources desktop, IReadOnlyList<string> folders, DateTimeOffset start, DateTimeOffset now)
     {

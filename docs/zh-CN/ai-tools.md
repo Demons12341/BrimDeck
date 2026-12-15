@@ -66,10 +66,12 @@ OpenRouter 目录中没有的两个字节跳动 Seed 模型使用内置单价：
 
 ## WSL 中的用量
 
-在"设置 › 配额与统计"中打开"同步 WSL 中的用量统计"后，BrimDeck 会读取已安装的 WSL 子系统中 Claude Code 与 Codex CLI 的会话记录，计入 Claude 与 Codex 的 Token 用量与费用。目前只有 Claude 与 Codex 支持 WSL。
+在"设置 › 配额与统计"中打开"同步 WSL 中的用量统计"后，BrimDeck 会读取已安装的 WSL 子系统中 Claude Code 与 Codex CLI 的会话记录，计入 Claude 与 Codex 的 Token 用量与费用。读取会话记录目前只支持 Claude 与 Codex。
 
 - 读取范围为每个子系统中 root 用户和 `/home` 下各用户的记录；Docker Desktop 与 Rancher Desktop 自带的子系统不会读取。
 - 读取时会启动尚未运行的 WSL 子系统，因此这个选项默认关闭。
+
+Antigravity 应用连接到 WSL 后，它的本地服务在 WSL 子系统中运行。BrimDeck 会从这个服务读取 Antigravity 的额度，不受上面的选项控制，只读取已经在运行的子系统，不会启动子系统。使用默认的 NAT 网络时，需要保持 WSL 的 `localhostForwarding` 开启（默认开启）。
 
 ## Claude 与 Grok Bot 的"联网获取额度"
 
