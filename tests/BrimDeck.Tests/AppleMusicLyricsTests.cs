@@ -16,6 +16,10 @@ internal static class AppleMusicLyricsTests
             parsed.Synced && parsed.At(2).Current == "前一句" && parsed.At(4).Current == "♪" && parsed.At(9).Current == "下一句"
             && shortGap.At(4).Current == "前一句" && shortGap.At(6).Current == "下一句");
 
+        check("The line after the one on show is told with the seconds until it starts, and none after the last",
+            shortGap.Following(2) is { Text: "下一句", In: 3 } && shortGap.Following(0) is { Text: "前一句", In: 1 } && shortGap.Following(1000) is null
+            && parsed.Following(2) is { Text: "♪" } pause && pause.In > 0 && pause.In <= 1);
+
         var reported = Track with { PositionKnown = true, ReportedPosition = TimeSpan.FromSeconds(1.35) };
         check("Apple Music lines lead by 0.2s for Apple Music only",
             parsed.At(reported, DateTimeOffset.UtcNow).Current == "前一句"

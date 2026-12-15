@@ -56,7 +56,7 @@ public sealed partial class SettingsWindow
         ShowLocated();
         var useLocation = SwitchRow(Loc.T("使用当前位置", "Use current location"), located, S.Weather.UseLocation, value =>
         {
-            Change(s => { s.Weather.UseLocation = value; if (!value && s.WeatherSelected < 0 && s.WeatherCities.Count > 0) s.WeatherSelected = 0; });
+            Change(s => { s.Weather.UseLocation = value; if (!value && s.WeatherSelected < 0 && s.WeatherCities.Count > 0) s.WeatherSelected = 0; }, DeckRefresh.None);
             Notify();
         });
         var cityRows = new StackPanel();
@@ -192,16 +192,20 @@ public sealed partial class SettingsWindow
 
         // ---- 提醒 ----
         SectionTitle(Loc.T("提醒", "Alerts"));
+        // Whether a warning or a rain alert is sent: neither shows on the collapsed row, so neither builds it again. What the
+        // row does show follows the place and the readings, refreshed by Notify.
         Group(SwitchRow(Loc.T("气象预警", "Weather warnings"), Note(Loc.T("面板上显示的位置发布新的预警时提醒。", "When a new warning is issued for the place the panel shows.")),
-                S.Weather.Warnings, value => { Change(s => s.Weather.Warnings = value); Notify(); }),
+                S.Weather.Warnings, value => { Change(s => s.Weather.Warnings = value, DeckRefresh.None); Notify(); }),
             SwitchRow(Loc.T("降雨提醒", "Rain alerts"), Note(Loc.T("两小时内将要下雨或下雪时提醒一次。", "Once when rain or snow is to start within two hours.")),
-                S.Weather.RainAlerts, value => { Change(s => s.Weather.RainAlerts = value); Notify(); }));
+                S.Weather.RainAlerts, value => { Change(s => s.Weather.RainAlerts = value, DeckRefresh.None); Notify(); }));
 
         // ---- 数据来源 ----
         SectionTitle(Loc.T("数据来源", "Data source"));
+        // The source is part of the place the collapsed part reads (WeatherPanel.WeatherSelection): Notify gives that part a new
+        // reading and draws the row again itself, so the change does not rebuild it first.
         string[] sources = [BrimDeck.Core.WeatherSettings.AutoSource, HeFengSource.Id];
         var source = Row(Loc.T("来源", "Source"), ProfileCombo(Loc.T("来源", "Source"), [Loc.T("自动", "Automatic"), WeatherSources.Name(HeFengSource.Id)],
-                Math.Max(0, Array.IndexOf(sources, S.Weather.Source)), index => { Change(s => s.Weather.Source = sources[index]); Notify(); }, 160),
+                Math.Max(0, Array.IndexOf(sources, S.Weather.Source)), index => { Change(s => s.Weather.Source = sources[index], DeckRefresh.None); Notify(); }, 160),
             Note(Loc.T("自动：根据地点所在的地区，自动选用合适的天气服务获取天气。\n和风天气：使用和风天气获取天气，需要填写 API Host 与 API Key。",
                 "Automatic: picks a suitable weather service for the region of each place.\nQWeather: gets the weather from QWeather; needs your API Host and API Key.")));
         var dot = new Ellipse { Width = 7, Height = 7, StrokeThickness = 1.5 };

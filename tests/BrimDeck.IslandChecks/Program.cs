@@ -19,6 +19,8 @@ internal static class Checks
     {
         // "line [folder]": the collapsed row's midline and baseline, measured on its parts drawn offscreen (CompactLineChecks).
         if (args is ["line", ..]) return CompactLineChecks.Run(args.Length > 1 ? args[1] : null);
+        if (args is ["toasts"]) { WindowsToastChecks.Run(); return 0; }
+        if (args is ["clipboard"]) return ClipboardChecks.Run();
         if (args is ["picker"]) return PickerMarkChecks.Run();
         // "rings": the round marks' circles and faces at their middles (RoundMarkChecks).
         if (args is ["rings", ..]) return RoundMarkChecks.Run(args.Length > 1 ? args[1] : null);
@@ -28,6 +30,7 @@ internal static class Checks
         if (args is ["settings-lines"]) return SettingsLineChecks.Run();
         // "agent-icons": the copies of the icons coding agents' reports name (AgentIconChecks).
         if (args is ["agent-icons"]) return AgentIconChecks.Run();
+        if (args is ["music-launchers"]) return MusicLauncherChecks.Run();
         try
         {
             CheckMoveContext();
@@ -121,6 +124,7 @@ internal static class Checks
             NoticeRenderingChecks.CheckBackdrop(window, deck, shape);
             window.Close();
             CheckMotionHandoff();
+            WindowsToastChecks.Run();
             NoticeRenderingChecks.Run();
             CheckBinaryRows();
             return 0;

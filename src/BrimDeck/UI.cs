@@ -254,18 +254,66 @@ internal sealed class JustifiedText(string text, double size, string color, doub
     public static double NaturalWidth(string text, double size) => Format(text, size, Brushes.White, 1).WidthIncludingTrailingWhitespace;
 
     protected override Size MeasureOverride(Size availableSize) => new(width, Format(text, size, Brushes.White, 1).Height);
+
+    // As BrowserLabel does, the glyphs are not drawn while layout runs: an element is arranged and rendered inside its parents'
+    // arrange, before their transforms (the panel's scale) are set. Render only shows the ink and marks it stale; the ink is drawn
+    // once when the layout pass ends (LayoutUpdated, before the frame is drawn), on the grid of every transform above, so the
+    // first frame is already sharp at any panel scale (#562: drawn for the monitor's DPI alone, the glyphs were stretched).
+    private readonly DrawingGroup _ink = new();
+    private PixelGrid _grid;
+    private bool _stale, _waiting;
     protected override void OnRender(DrawingContext drawing)
     {
+        drawing.DrawDrawing(_ink);
+        _stale = true;
+        if (!_waiting) { _waiting = true; LayoutUpdated += AfterLayout; }
+    }
+    private void AfterLayout(object? sender, EventArgs e) { LayoutUpdated -= AfterLayout; _waiting = false; Paint(); }
+
+    private void Paint()
+    {
+        if (VisualTreeHelper.GetParent(this) == null) return;
+        // While an ancestor moves, such as a page sliding in, PixelGrid.Of leaves out the scales above. Ink already drawn is kept
+        // and drawn again only once the motion has stopped; ink never drawn is drawn now and corrected then.
+        if (PixelGrid.Animating(this))
+        {
+            WaitForRest();
+            if (_ink.Children.Count > 0) return;
+        }
         double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var grid = PixelGrid.Of(this, pixelsPerDip);
+        if (!_stale && grid == _grid) return;
+        _stale = false; _grid = grid;
         var brush = UI.Brush(color);
         var whole = Format(text, size, brush, pixelsPerDip);
         double extra = text.Length > 1 ? (width - whole.WidthIncludingTrailingWhitespace) / (text.Length - 1) : 0;
-        if (extra <= 0) { GlyphPaint.Draw(drawing, whole, new Point()); return; }
+        var ground = TextSurface.Behind(this);
+        using var drawing = _ink.Open();
+        if (extra <= 0) { GlyphPaint.Draw(drawing, whole, new Point(), grid, ground); return; }
         // Each character keeps its natural place, the width of the text before it, plus the added spacing.
         for (int i = 0; i < text.Length; i++)
         {
             double x = (i == 0 ? 0 : Format(text[..i], size, brush, pixelsPerDip).WidthIncludingTrailingWhitespace) + i * extra;
-            GlyphPaint.Draw(drawing, Format(text[i].ToString(), size, brush, pixelsPerDip), new Point(x, 0));
+            GlyphPaint.Draw(drawing, Format(text[i].ToString(), size, brush, pixelsPerDip), new Point(x, 0), grid, ground);
         }
+    }
+
+    // Looks every 120 ms whether the motion has stopped, and gives up after 3 seconds: an animation held at its end keeps an
+    // ancestor's transform marked as animated. Paint draws again only if the grid changed.
+    private System.Windows.Threading.DispatcherTimer? _motion;
+    private int _waits;
+    private void WaitForRest()
+    {
+        if (_motion == null)
+        {
+            _motion = new(System.Windows.Threading.DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
+            _motion.Tick += (_, _) =>
+            {
+                if (PixelGrid.Animating(this) && ++_waits < 25) return;
+                _motion.Stop();
+                if (_waits < 25) Paint();
+            };
+        }
+        if (!_motion.IsEnabled) { _waits = 0; _motion.Start(); }
     }
 }

@@ -100,6 +100,35 @@ public sealed class DeviceUseBook
     public void Clear() { _heardAt.Clear(); _listed.Clear(); _askedAt.Clear(); }
 }
 
+// #539: on some computers Windows counts a game controller's raw input as the user's input, so sampling the controllers (DeviceUse
+// in the app) kept the idle timer from running and the screen from turning off. The time of the last input Windows knows of is
+// looked at as the next sample starts: when it fell within the last sample, with no input since, three samples in a row, the
+// sampling is what moved it, and the sampling stops. Input from the user between the samples starts the count again. Times are
+// GetTickCount's (GetLastInputInfo), which wraps.
+public sealed class PadSampleCheck
+{
+    public const int Strikes = 3;
+    // Input Windows takes from a report just before the registration went.
+    public const uint Margin = 250;
+    private uint _start, _end;
+    private bool _sampled;
+    private int _strikes;
+    public bool Stopped { get; private set; }
+
+    // A sample taken from start to end.
+    public void Sampled(uint start, uint end) { _start = start; _end = end; _sampled = true; }
+
+    // As the next sample is due: the time of the last input (null: not read). True once the sampling is to stop.
+    public bool Judge(uint? lastInput)
+    {
+        if (Stopped) return true;
+        bool within = _sampled && lastInput is { } last && unchecked(last - _start) <= unchecked(_end - _start) + Margin;
+        _sampled = false;
+        _strikes = within ? _strikes + 1 : 0;
+        return Stopped = _strikes >= Strikes;
+    }
+}
+
 // The use that counts for a device of each kind (DeviceUseBook); null for a kind that gives none, which is asked as before.
 public static class DeviceUses
 {

@@ -18,6 +18,8 @@
     <EmbeddedResource Include="Assets\Mail\*.png" LogicalName="BrimDeck.Mail.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\Agents\*.png" LogicalName="BrimDeck.Agents.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\MusicPlayers\*.png" LogicalName="BrimDeck.MusicPlayers.%(Filename)%(Extension)" />
+    <!-- Trial (#559): the picker's emoji as PNG, made by scripts/emoji-png/export.mjs. -->
+    <EmbeddedResource Include="Assets\EmojiPng.bin" LogicalName="BrimDeck.EmojiPng.bin" />
     <Content Include="ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
@@ -48,6 +50,9 @@
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
     <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="1048576" />
+    <!-- A pool thread with nothing to do goes to sleep at once rather than spinning for more work first: the pool's work here is
+         small and scattered (timers, awaits), and each wake spun for nothing. -->
+    <RuntimeHostConfigurationOption Include="System.Threading.ThreadPool.UnfairSemaphoreSpinLimit" Value="0" />
   </ItemGroup>
 
   <!-- A test build for one report passes -p:PlannerTrace=true: PlannerTrace then writes planner-trace.log. Without it (every release)

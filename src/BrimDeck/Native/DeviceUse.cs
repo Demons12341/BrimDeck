@@ -16,7 +16,8 @@ namespace BrimDeck.Native;
 //   process take a device class's raw input) and hands each key's device here (KeyFrom).
 // - Game controllers: they send their state even untouched, so a controller counts as used only when its buttons or sticks
 //   change (DeviceUses.Moved). Their raw input is sampled for a quarter of a second every two seconds while one is there.
-//   Their use also keeps the computer from counting as away (PadUsedWithin).
+//   Their use also keeps the computer from counting as away (PadUsedWithin). Where Windows counts their raw input as the user's
+//   input, the sampling would keep the screen on (#539): it stops then (PadSampleCheck), and the controllers are asked as before.
 // - Headsets: used while sound plays or is recorded on their audio device (one of its sessions is active), matched by the
 //   container Windows groups a device's parts in.
 // Only the device of an input is looked at, never what was typed, where the pointer went or what was played.
@@ -420,8 +421,11 @@ internal static class DeviceUse
     private static IntPtr _window;
     // The window the pointer registration is in place for, or none; under Gate.
     private static IntPtr _registered;
-    // The listener's own: whether the controllers are registered (a sample under way).
+    // The listener's own: whether the controllers are registered (a sample under way), since when, and whether the sampling moves
+    // Windows' idle timer.
     private static bool _padsRegistered;
+    private static uint _sampleFrom;
+    private static PadSampleCheck _check = new();
     private const uint WmClose = 0x0010, WmDestroy = 0x0002, WmQuit = 0x0012, WmTimer = 0x0113, WmInput = 0x00FF, WmInputDeviceChange = 0x00FE, WmArm = 0x8001;
     private const uint RidevRemove = 0x1, RidevInputSink = 0x100, RidevDevNotify = 0x2000, RidHeader = 0x10000005, RidInput = 0x10000003;
     private const uint RidiDeviceName = 0x20000007, RidiPreparsedData = 0x20000005, RidiDeviceInfo = 0x2000000b;
@@ -467,7 +471,7 @@ internal static class DeviceUse
             Relist(Environment.TickCount64, force: true);
             Register(window);
         }
-        Reports.Clear(); Parsers.Clear(); States.Clear(); _padsRegistered = false;
+        Reports.Clear(); Parsers.Clear(); States.Clear(); _padsRegistered = false; _check = new();
         SetTimer(window, SampleTimer, SampleEveryMs, IntPtr.Zero);
         bool running = true;
         while (running && GetMessage(out var message, IntPtr.Zero, 0, 0) > 0)
@@ -520,14 +524,19 @@ internal static class DeviceUse
                 {
                     bool pads;
                     lock (Gate) { Relist(Environment.TickCount64, force: false); pads = _on && Pads.Count > 0; }
-                    // Sampled while a controller is there; heard as long as Windows takes the registration.
-                    if (pads && !_padsRegistered && RegisterPads(window, remove: false)) SetTimer(window, SampleEnd, SampleMs, IntPtr.Zero);
-                    if (!pads) lock (Gate) Book.Hears(InputFrom.Pad, false);
+                    // Sampled while a controller is there, unless the sampling moves the idle timer; heard as long as Windows takes the
+                    // registration.
+                    if (pads && !_padsRegistered && !SamplingStops())
+                    {
+                        uint from = unchecked((uint)Environment.TickCount);
+                        if (RegisterPads(window, remove: false)) { _sampleFrom = from; SetTimer(window, SampleEnd, SampleMs, IntPtr.Zero); }
+                    }
+                    if (!pads || _check.Stopped) lock (Gate) Book.Hears(InputFrom.Pad, false);
                 }
                 else if (wParam == (nint)SampleEnd)
                 {
                     KillTimer(window, SampleEnd);
-                    if (_padsRegistered) RegisterPads(window, remove: true);
+                    if (_padsRegistered) { RegisterPads(window, remove: true); _check.Sampled(_sampleFrom, unchecked((uint)Environment.TickCount)); }
                     PadSampled();
                 }
                 return IntPtr.Zero;
@@ -561,6 +570,18 @@ internal static class DeviceUse
         var device = new RAWINPUTDEVICE { UsagePage = 0x01, Usage = 0x02, Flags = RidevRemove, Target = IntPtr.Zero };
         RegisterRawInputDevices([device], 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
         _registered = IntPtr.Zero;
+    }
+
+    // The listener's own, as a sample is due: whether the sampling stops for good because it moves Windows' idle timer (#539).
+    private static bool SamplingStops()
+    {
+        if (_check.Stopped) return true;
+        var info = new LASTINPUTINFO { Size = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
+        if (!_check.Judge(GetLastInputInfo(ref info) ? info.Time : null)) return false;
+        string pads;
+        lock (Gate) pads = string.Join(", ", Pads.Values.Select(pad => $"{pad.Vendor:X4}:{pad.Product:X4}").Distinct());
+        MonitorLog.Note("device use", "controller sampling", $"Game controller sampling stopped: Windows counted its input as the user's, which kept the screen on (#539). Controllers: {pads}");
+        return true;
     }
 
     // The listener's own: the joystick (0x04) and game pad (0x05) usages, for a sample.
@@ -613,6 +634,7 @@ internal static class DeviceUse
     [StructLayout(LayoutKind.Sequential)] private struct RAWINPUTDEVICE { public ushort UsagePage, Usage; public uint Flags; public IntPtr Target; }
     [StructLayout(LayoutKind.Sequential)] private struct RAWINPUTHEADER { public uint Type, Size; public IntPtr Device, WParam; }
     [StructLayout(LayoutKind.Sequential)] private struct RAWINPUTDEVICELIST { public IntPtr Device; public uint Type; }
+    [StructLayout(LayoutKind.Sequential)] private struct LASTINPUTINFO { public uint Size, Time; }
     [StructLayout(LayoutKind.Sequential)] private struct DEVPROPKEY { public Guid Category; public uint Id; }
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] private struct MSG { public IntPtr Window; public uint Message; public IntPtr WParam, LParam; public uint Time; public POINT Point; public uint Private; }
@@ -637,6 +659,7 @@ internal static class DeviceUse
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern IntPtr DispatchMessage(ref MSG message);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32")] private static extern void PostQuitMessage(int code);
+    [DllImport("user32")] private static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
     [DllImport("user32")] private static extern nuint SetTimer(IntPtr window, nuint id, uint elapse, IntPtr procedure);
     [DllImport("user32")] private static extern bool KillTimer(IntPtr window, nuint id);
     [DllImport("kernel32", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? name);

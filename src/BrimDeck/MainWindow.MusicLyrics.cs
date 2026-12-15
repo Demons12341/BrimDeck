@@ -167,6 +167,7 @@ public partial class MainWindow
             Backdrop = Look.MarqueeBackdrop,
             InkFade = Look.InkFade,
             RenderTransform = currentShift,
+            PanelLayer = PanelLayerOn,
         };
         // The current line's top never moves, so which of its rows are level with the equalizer is known now.
         double top = LyricCurrentTop;
@@ -240,7 +241,11 @@ public partial class MainWindow
         for (int i = 1; i < _lyricAfter.Count; i++) _lyricAfter[i].Visibility = Visibility.Hidden;
         if (oldNext is not null) oldNext.RenderTransform = oldNextShift;
 
+        // The lines slide and fade with no layout, which the window's layer does not follow: the old current line's sweep goes
+        // back to WPF, and the new line's goes to the layer once the lines rest (EndLyricMove).
+        oldCurrent.LayerPaused = true;
         var stack = NewLyricStack(out var shift, out var currentShift, out var rest, out var restShift);
+        _lyricCurrent!.LayerPaused = true;
         view.Children.Add(stack);
         ApplyLyricTexts(current, before, after);
         _lyricStack = stack; _lyricShift = shift; _lyricCurrShift = currentShift; _lyricRest = rest; _lyricRestShift = restShift; _lyricLeaving = old;
@@ -287,7 +292,7 @@ public partial class MainWindow
         if (_lyricLeaving is { } old) { _lyricView?.Children.Remove(old); _lyricLeaving = null; }
         foreach (var shift in new[] { _lyricShift, _lyricCurrShift, _lyricRestShift })
             if (shift is not null) SetImmediate(shift, TranslateTransform.YProperty, 0d);
-        if (_lyricCurrent is not null) SetImmediate(_lyricCurrent, UIElement.OpacityProperty, 1d);
+        if (_lyricCurrent is not null) { SetImmediate(_lyricCurrent, UIElement.OpacityProperty, 1d); _lyricCurrent.LayerPaused = false; }
         foreach (var line in _lyricBefore) SetImmediate(line, UIElement.OpacityProperty, 1d);
         foreach (var line in _lyricAfter) SetImmediate(line, UIElement.OpacityProperty, 1d);
     }

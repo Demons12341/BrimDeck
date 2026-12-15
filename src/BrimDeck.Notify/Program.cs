@@ -4,6 +4,7 @@ using System.IO.Pipes;
 using System.Reflection;
 using System.Security.Principal;
 using System.Text;
+using BrimDeck.Native;
 using BrimDeck.Protocol;
 
 namespace BrimDeck.Notify;
@@ -57,10 +58,16 @@ internal static class Program
     // wait: how long to wait for the pipe; it is not there while BrimDeck is closed.
     private static async Task<NamedPipeClientStream?> ConnectAsync(int wait = 2000)
     {
-        // CurrentUserOnly also checks that the pipe's owner is this user, so a pipe another account created under the same name is refused.
-        var pipe = new NamedPipeClientStream(".", PipeName(), PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        try { await pipe.ConnectAsync(wait); return pipe; }
-        catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException) { await pipe.DisposeAsync(); return null; }
+        // A pipe another account created under the same name is refused before anything is sent (PipeOwner).
+        var pipe = new NamedPipeClientStream(".", PipeName(), PipeDirection.InOut, PipeOptions.Asynchronous);
+        try
+        {
+            await pipe.ConnectAsync(wait);
+            if (PipeOwner.IsMine(pipe)) return pipe;
+        }
+        catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException) { }
+        await pipe.DisposeAsync();
+        return null;
     }
 
     private static async Task<NoticeMessage?> SendAsync(NoticeMessage message)

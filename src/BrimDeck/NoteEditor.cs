@@ -910,10 +910,11 @@ internal sealed class NotePictureView : Grid
         _face.Width = Math.Round(width); _face.Height = Math.Round(height);
         _mark.Width = _face.Width; _mark.Height = _face.Height;
         Width = _face.Width; Height = _face.Height;
-        // Decoded once, sharp enough for the widest it may be shown in the note.
+        // Decoded once, sharp enough for the widest it may be shown in the note, at the device pixels per DIP with the panel's
+        // scale (by the display's alone, the room left for a larger display scale fell short at a panel scale of 150 %).
         if (_shown is null && Bytes is not null)
         {
-            int pixels = (int)Math.Ceiling(Math.Max(whole, most) * scale * 1.25);
+            int pixels = (int)Math.Ceiling(Math.Max(whole, most) * Math.Max(UI.PixelsPerDip(this), 0.5) * 1.25);
             _shown = AgendaPictures.Show(Bytes, pixels);
             if (_shown is not null) _face.Background = new ImageBrush(_shown) { Stretch = Stretch.Fill };
         }

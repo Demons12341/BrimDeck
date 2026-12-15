@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -52,46 +53,78 @@ internal static class PickerGlyphs
     // The picture made already, or false.
     public static bool TryGet(Key key, out Glyph? glyph) => Cache.TryGetValue(key, out glyph);
 
-    // ---- The drawing thread ----
+    // ---- The drawing threads ----
     // Want: the pictures to make next, in order, in place of those asked for before and not yet begun (the cells in view change
     // as the list scrolls). ready runs on the asking thread as each one is made.
+    // Trial (#559): several threads take from the one list, each with its own Canvas. Their number: a file "emoji-threads-N"
+    // beside BrimDeck.exe, otherwise one less than the processors, at most 4 (measured on 2026-12-15: 300 emoji from PNG took 45 ms
+    // on 1 thread, 23 on 2, 14 to 17 on 4, 15 to 18 on 8, 19 to 24 on 16). Only pictures from PNG are made side by side: those drawn
+    // go through one Canvas, since each Canvas keeps its own Direct2D caches (all emoji drawn at 150 %: +63 MB on 1, +112 MB on 4,
+    // +144 MB on 8 threads).
+    public static int Workers { get; set; } = WorkersAsked();
+    private static int WorkersAsked()
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory, "emoji-threads-*"))
+                if (int.TryParse(Path.GetFileName(file)["emoji-threads-".Length..], out int n) && n >= 1) return Math.Min(n, 32);
+        }
+        catch (IOException) { }
+        return Math.Clamp(Environment.ProcessorCount - 1, 1, 4);
+    }
     private static readonly object Gate = new();
     private static List<Key> _queue = [];
     private static Dictionary<Key, List<Action>> _waiting = [];
-    private static Key? _running;
-    private static Thread? _thread;
+    // Being made, and made and on their way to the user interface's thread: not to be made again meanwhile (trial #559: once a
+    // picture took 0.2 ms, the sheet was drawn again before those made had arrived and asked for them a second time).
+    private static readonly HashSet<Key> _running = [];
+    private static readonly HashSet<Key> _done = [];
+    private static readonly List<Thread> _threads = [];
     private static readonly SemaphoreSlim Work = new(0);
     public static void Want(IReadOnlyList<Key> keys, Action ready)
     {
         var dispatcher = Dispatcher.CurrentDispatcher;
         var list = new List<Key>();
+        var seen = new HashSet<Key>();
         foreach (var key in keys)
         {
-            if (Cache.ContainsKey(key) || list.Contains(key)) continue;
+            if (Cache.ContainsKey(key) || !seen.Add(key)) continue;
             list.Add(key);
         }
+        int queued;
         lock (Gate)
         {
-            _queue = list;
             // Who waits for a picture no longer asked for is let go (a page built again, or closed).
             var waiting = new Dictionary<Key, List<Action>>();
-            if (_running is { } running && _waiting.TryGetValue(running, out var now)) waiting[running] = now;
+            foreach (var running in _running.Concat(_done))
+                if (_waiting.TryGetValue(running, out var now)) waiting[running] = now;
             foreach (var key in list)
             {
                 if (!waiting.TryGetValue(key, out var actions)) waiting[key] = actions = _waiting.GetValueOrDefault(key) ?? [];
                 if (!actions.Contains(ready)) actions.Add(ready);
             }
+            list.RemoveAll(key => _running.Contains(key) || _done.Contains(key));
+            _queue = list;
             _waiting = waiting;
             _dispatcher = dispatcher;
-            if (_thread is null)
+            while (_threads.Count < Workers)
             {
-                _thread = new Thread(Run) { IsBackground = true, Name = "BrimDeck picker glyphs", Priority = ThreadPriority.BelowNormal };
-                _thread.Start();
+                var thread = new Thread(Run) { IsBackground = true, Name = "BrimDeck picker glyphs " + _threads.Count, Priority = ThreadPriority.BelowNormal };
+                _threads.Add(thread);
+                thread.Start();
             }
+            queued = list.Count;
         }
-        if (list.Count > 0) Work.Release();
+        if (queued > 0) Work.Release(Math.Min(queued, _threads.Count));
     }
     private static Dispatcher? _dispatcher;
+    private static readonly object DrawLock = new();
+    private static Canvas? _drawer;
+    private static Glyph? Make(Canvas own, Key key)
+    {
+        if (key.Emoji && EmojiPictures.Enabled && EmojiPictures.Find(key.Text) is not null) return own.Render(key);
+        lock (DrawLock) return (_drawer ??= new Canvas()).Render(key);
+    }
     private static void Run()
     {
         var canvas = new Canvas();
@@ -107,15 +140,15 @@ internal static class PickerGlyphs
                     if (_queue.Count == 0) break;
                     key = _queue[0]; _queue.RemoveAt(0);
                     dispatcher = _dispatcher;
-                    _running = key;
+                    _running.Add(key);
                 }
-                Glyph? glyph = canvas.Render(key);
-                lock (Gate) _running = null;
+                Glyph? glyph = Make(canvas, key);
+                lock (Gate) { _running.Remove(key); _done.Add(key); }
                 dispatcher?.BeginInvoke(DispatcherPriority.Background, () =>
                 {
                     Keep(key, glyph);
                     List<Action>? actions;
-                    lock (Gate) _waiting.Remove(key, out actions);
+                    lock (Gate) { _done.Remove(key); _waiting.Remove(key, out actions); }
                     if (actions is not null) foreach (var ready in actions) ready();
                 });
             }
@@ -123,7 +156,7 @@ internal static class PickerGlyphs
     }
 
     // A square picture drawn into and read back, with its own Direct2D objects: each thread has its own.
-    private sealed class Canvas
+    internal sealed class Canvas
     {
         private readonly ID2D1Factory1 _draw = D2D1.D2D1CreateFactory<ID2D1Factory1>();
         private readonly IWICImagingFactory _wic = new();
@@ -149,10 +182,36 @@ internal static class PickerGlyphs
         // Three times the size across and down, so a symbol wider than its em ("x²", "⟷") still fits.
         public Glyph? Render(Key key)
         {
-            try { return Draw(key); }
+            try
+            {
+                if (key.Emoji && EmojiPictures.Enabled && EmojiPictures.Find(key.Text) is { } found) return Decode(key, found.Data, found.Length);
+                return Draw(key);
+            }
             catch (SharpGen.Runtime.SharpGenException) { return null; }
         }
-        private unsafe Glyph? Draw(Key key)
+
+        // Trial (#559): an emoji drawn ahead in a browser, its PNG in the program, scaled to the size asked for.
+        internal unsafe Glyph? Decode(Key key, nint data, int length)
+        {
+            using var stream = _wic.CreateStream();
+            using var bytes = new UnmanagedMemoryStream((byte*)data, length);
+            stream.Initialize(bytes);
+            using var decoder = _wic.CreateDecoderFromStream(stream, DecodeOptions.CacheOnDemand);
+            using var frame = decoder.GetFrame(0);
+            var size = frame.Size;
+            double scale = key.Pixels / (double)EmojiPictures.FontSize;
+            int w = Math.Max(1, (int)Math.Round(size.Width * scale)), h = Math.Max(1, (int)Math.Round(size.Height * scale));
+            using var scaler = _wic.CreateBitmapScaler();
+            scaler.Initialize(frame, (uint)w, (uint)h, Vortice.WIC.BitmapInterpolationMode.HighQualityCubic);
+            using var converter = _wic.CreateFormatConverter();
+            converter.Initialize(scaler, Vortice.WIC.PixelFormat.Format32bppPBGRA);
+            var pixels = new byte[w * h * 4];
+            fixed (byte* p = pixels) converter.CopyPixels(new Vortice.Mathematics.RectI(0, 0, w, h), (uint)(w * 4), (uint)pixels.Length, (nint)p);
+            var image = BitmapSource.Create(w, h, 96 * key.PixelsPerDip, 96 * key.PixelsPerDip, PixelFormats.Pbgra32, null, pixels, w * 4);
+            image.Freeze();
+            return new Glyph(image, w / key.PixelsPerDip, h / key.PixelsPerDip);
+        }
+        internal unsafe Glyph? Draw(Key key)
         {
             int side = Math.Clamp(key.Pixels * 3, 32, 512);
             if (_target is null || _side < side)

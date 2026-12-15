@@ -176,8 +176,13 @@ internal sealed partial class IslandNotice : Window
 
     // ----- Showing, updating and ending -----
 
+    // How many notices were shown on the islands since the start (each display's counts): a measurement tells by it whether a
+    // notice of the user's own arrived while it ran.
+    internal static int Presented;
+
     public void Present(AttentionItem item)
     {
+        Presented++;
         bool part = PartOf(item) is not null;
         var effect = NoticeLevels.Effect(item.Level, item.Subdued, _deck.Collapsed.Style switch { CompactStyle.Notch => IslandForm.Notch, CompactStyle.Capsule => IslandForm.Capsule, _ => IslandForm.Line },
             item.Style?.Liquid, item.Style?.Light ?? true, item.Style?.EffectiveMotion);

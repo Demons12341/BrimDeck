@@ -2,13 +2,8 @@ using System.IO;
 
 namespace BrimDeck.Native;
 
-// Watches the files of Windows' notification database for the current user (%LOCALAPPDATA%\Microsoft\Windows\Notifications,
-// wpndatabase.db and its write-ahead log wpndatabase.db-wal) and, from each write that starts a burst, asks for a probe every
-// ProbeEvery for ProbeFor (WindowsNoticeLoop.DatabaseChanged says why). Windows writes the files within 50 ms of a toast and every
-// 50 ms or so while it shows it; the listener returned the toast 190 to 460 ms after it was shown (measured 2026-11-25), so the
-// window covers that from the first write, and a later write starts another. The shared-memory file (wpndatabase.db-shm) is left
-// out: reading the database touches it, and BrimDeck reads it for pictures (WindowsToastPicture). Nothing is read here; the files
-// only say that something changed. Probe is called on a worker thread, never after Dispose.
+// LastWrite can arrive before the writer commits. Retry candidate ids briefly and stop early on
+// a hit. Ignore the shared-memory file: our own read-only SQLite connections can touch it.
 internal sealed class WindowsNoticeDatabase : IDisposable
 {
     private static readonly TimeSpan ProbeEvery = TimeSpan.FromMilliseconds(40), ProbeFor = TimeSpan.FromMilliseconds(520);

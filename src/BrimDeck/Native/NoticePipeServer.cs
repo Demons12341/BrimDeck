@@ -169,9 +169,9 @@ internal sealed class NoticePipeServer : IDisposable
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", Name, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
+            using var client = new NamedPipeClientStream(".", Name, PipeDirection.InOut, PipeOptions.None);
             client.Connect(200);
-            return false;
+            return !PipeOwner.IsMine(client);
         }
         catch (UnauthorizedAccessException) { return true; }
         catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException) { return false; }

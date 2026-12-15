@@ -40,6 +40,18 @@ internal readonly record struct PixelGrid(double X, double Y, double PhaseX, dou
         return FromRoot(visual, root, VisualTreeHelper.GetDpi(root), dpi, translated, location, animating);
     }
 
+    // Whether Of would now give the grid of a moving ancestor, which leaves out the scale of the transforms above the visual.
+    public static bool Animating(Visual visual)
+    {
+        for (Visual root = visual; VisualTreeHelper.GetParent(root) is Visual parent; root = parent)
+        {
+            if (root is FrameworkElement { Parent: System.Windows.Controls.Primitives.Popup,
+                LayoutTransform.Value.IsIdentity: true, RenderTransform: TranslateTransform { HasAnimatedProperties: true } }) return false;
+            if (VisualTreeHelper.GetTransform(root) is { HasAnimatedProperties: true }) return true;
+        }
+        return false;
+    }
+
     // A translation (including the identity) and a layout offset add directly in the parent's
     // coordinates. Keep WPF's full transform for scaling, rotation and effects.
     internal static bool AddOffset(Visual visual, Transform? transform, ref Vector location)

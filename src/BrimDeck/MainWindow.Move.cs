@@ -146,7 +146,7 @@ public partial class MainWindow
     private void EnterMoveMode()
     {
         RestoreFullWindowSize();
-        _moveArmed = true; _movePressed = false; _moveAway = 0; _moveStyle = EffectiveStyle;
+        _moveArmed = true; RowLayer.Check(this); _movePressed = false; _moveAway = 0; _moveStyle = EffectiveStyle;
         // A notice that shows on the island leaves it and waits for the move to end (HoldsNotices), as one that arrives meanwhile does.
         if (_noticeWindow?.Item is { } shown) { _noticeWindow.HandOver(); ShowAfterBoot(shown); }
         else if (NoticeCovering) _noticeWindow?.Abort();
