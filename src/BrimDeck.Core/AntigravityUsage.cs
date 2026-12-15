@@ -50,6 +50,7 @@ public sealed partial class AntigravityUsage
     // servers that have ended stay behind, so a record is only used while that process listens on its ports. Reading the file
     // works when Antigravity runs as administrator, whose command line a normal process cannot read.
     public sealed record LanguageServer(int ProcessId, int HttpsPort, int HttpPort, string Token);
+    public sealed record WslLanguageServer(int ProcessId, int HttpsPort, int HttpPort, string Token, string ProcCmdlinePath);
     public static string DaemonFolder(string home) => Path.Combine(home, ".gemini", "antigravity", "daemon");
 
     // Detects interactive OAuth URLs or sign-in prompts emitted by `agy` when tokens are missing/expired.
@@ -127,6 +128,172 @@ public sealed partial class AntigravityUsage
             if (server.HttpsPort > 0 || server.HttpPort > 0) servers.Add(server);
         }
         return servers;
+    }
+
+    // Extracts the target WSL distribution from a Windows wsl.exe command line that launches Antigravity's WSL
+    // language_server or agy hub (Antigravity Desktop "Connect" to WSL). Returns null for unrelated wsl.exe processes.
+    public static string? ParseWslAntigravityDistro(string? commandLine, string? defaultDistribution)
+    {
+        if (string.IsNullOrWhiteSpace(commandLine)) return null;
+        bool isLanguageServer = commandLine.Contains("language_server", StringComparison.OrdinalIgnoreCase)
+            && commandLine.Contains("antigravity", StringComparison.OrdinalIgnoreCase);
+        bool isAgyHub = commandLine.Contains("agy", StringComparison.OrdinalIgnoreCase)
+            && commandLine.Contains("--hub", StringComparison.OrdinalIgnoreCase);
+        if (!isLanguageServer && !isAgyHub) return null;
+        return ParseWslDistroArg(commandLine, defaultDistribution);
+    }
+
+    private static readonly HashSet<string> WslManagementOptions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "-l", "--list", "--status", "-v", "--version", "--help",
+        "--shutdown", "-t", "--terminate", "--unregister",
+        "--export", "--import", "--import-in-place", "--install", "--update",
+        "-s", "--set-default", "--set-version", "--set-default-version",
+        "--mount", "--unmount"
+    };
+
+    // Extracts -d / --distribution before the Linux command boundary (--, --exec, -e) on a wsl.exe command line.
+    // Returns null for WSL management invocations (e.g. --list, --status) so they never fall back to the default distro.
+    public static string? ParseWslDistroArg(string? commandLine, string? defaultDistribution)
+    {
+        if (string.IsNullOrWhiteSpace(commandLine)) return null;
+        var tokens = SplitCommandLineTokens(commandLine);
+        string? distro = null;
+        for (int i = 1; i < tokens.Count; i++)
+        {
+            string arg = tokens[i];
+            if (arg.Equals("--", StringComparison.Ordinal) || arg.Equals("--exec", StringComparison.OrdinalIgnoreCase) || arg.Equals("-e", StringComparison.OrdinalIgnoreCase)) break;
+            if (WslManagementOptions.Contains(arg)) return null;
+            if (arg.Equals("-d", StringComparison.OrdinalIgnoreCase) || arg.Equals("--distribution", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 < tokens.Count) distro = tokens[++i];
+                continue;
+            }
+            if (arg.StartsWith("--distribution=", StringComparison.OrdinalIgnoreCase))
+            {
+                distro = arg["--distribution=".Length..];
+                continue;
+            }
+        }
+        string? resolved = string.IsNullOrWhiteSpace(distro) ? defaultDistribution : distro;
+        if (string.IsNullOrWhiteSpace(resolved)) return null;
+        resolved = resolved.Trim();
+        // Guard against path traversal when forming \\wsl.localhost\<distro>.
+        if (resolved.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) >= 0 || resolved is "." or ".."
+            || resolved.Contains("..", StringComparison.Ordinal) || resolved.Any(char.IsControl))
+            return null;
+        return resolved;
+    }
+
+    // Filters candidate WSL targets strictly against the currently running distributions before any UNC path is touched.
+    public static Dictionary<string, (int Pid, bool Direct)> ResolveWslTargets(
+        IEnumerable<(int Id, string Command)> wslProcesses,
+        string? defaultDistribution,
+        IReadOnlySet<string> runningDistributions,
+        bool hasWslListeners)
+    {
+        var targets = new Dictionary<string, (int Pid, bool Direct)>(StringComparer.OrdinalIgnoreCase);
+        if (runningDistributions.Count == 0) return targets;
+        var list = wslProcesses as IReadOnlyList<(int Id, string Command)> ?? wslProcesses.ToList();
+        foreach (var (pid, command) in list)
+        {
+            if (ParseWslAntigravityDistro(command, defaultDistribution) is { } direct && runningDistributions.Contains(direct))
+                targets[direct] = (pid, true);
+        }
+        if (targets.Count == 0 && hasWslListeners)
+        {
+            foreach (var (pid, command) in list)
+            {
+                if (ParseWslDistroArg(command, defaultDistribution) is { } distro && runningDistributions.Contains(distro))
+                    targets.TryAdd(distro, (pid, false));
+            }
+        }
+        return targets;
+    }
+
+    private static List<string> SplitCommandLineTokens(string commandLine)
+    {
+        var tokens = new List<string>();
+        var current = new StringBuilder();
+        char quote = '\0';
+        for (int i = 0; i < commandLine.Length; i++)
+        {
+            char c = commandLine[i];
+            if (quote != '\0')
+            {
+                if (c == quote) quote = '\0';
+                else current.Append(c);
+                continue;
+            }
+            if (c is '"' or '\'') { quote = c; continue; }
+            if (char.IsWhiteSpace(c))
+            {
+                if (current.Length > 0) { tokens.Add(current.ToString()); current.Clear(); }
+                continue;
+            }
+            current.Append(c);
+        }
+        if (current.Length > 0) tokens.Add(current.ToString());
+        return tokens;
+    }
+
+    // Validates a Linux /proc/<pid>/cmdline buffer to ensure a WSL daemon hub file still belongs to a live
+    // Antigravity language_server or agy --hub process rather than a stale file or a reused Linux PID.
+    public static bool IsWslLanguageServerCmdline(ReadOnlySpan<byte> procCmdline)
+    {
+        if (procCmdline.IsEmpty) return false;
+        int firstNul = procCmdline.IndexOf((byte)0);
+        var arg0Span = firstNul >= 0 ? procCmdline[..firstNul] : procCmdline;
+        if (arg0Span.IsEmpty) return false;
+        string arg0 = Encoding.UTF8.GetString(arg0Span);
+        int slash = arg0.LastIndexOf('/');
+        string file = slash >= 0 ? arg0[(slash + 1)..] : arg0;
+        if (file.Contains("language_server", StringComparison.OrdinalIgnoreCase))
+            return Encoding.UTF8.GetString(procCmdline).Contains("antigravity", StringComparison.OrdinalIgnoreCase);
+        if (file.Equals("agy", StringComparison.OrdinalIgnoreCase))
+        {
+            int pos = firstNul >= 0 ? firstNul + 1 : procCmdline.Length;
+            while (pos < procCmdline.Length)
+            {
+                int next = procCmdline[pos..].IndexOf((byte)0);
+                var part = next >= 0 ? procCmdline.Slice(pos, next) : procCmdline[pos..];
+                if (part.SequenceEqual("--hub"u8)) return true;
+                if (next < 0) break;
+                pos += next + 1;
+            }
+        }
+        return false;
+    }
+
+    public static bool IsLiveWslLanguageServer(string procCmdlinePath)
+    {
+        try
+        {
+            using var stream = new FileStream(procCmdlinePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            byte[] buffer = new byte[4096];
+            int read = stream.Read(buffer, 0, buffer.Length);
+            return read > 0 && IsWslLanguageServerCmdline(buffer.AsSpan(0, read));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    // Reads live Antigravity language servers inside an already-running WSL distribution root (\\wsl.localhost\<distro>),
+    // validating each hub_<port>.json against /proc/<linuxPid>/cmdline so stale files and reused PIDs are skipped.
+    public static List<WslLanguageServer> ReadWslLanguageServers(string distributionRoot)
+    {
+        var result = new List<WslLanguageServer>();
+        var seen = new HashSet<(int Pid, int HttpsPort, int HttpPort)>();
+        foreach (var home in WslLocations.HomeDirectories(distributionRoot))
+        {
+            foreach (var server in ReadLanguageServers(DaemonFolder(home)))
+            {
+                string procPath = Path.Combine(distributionRoot, "proc", server.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture), "cmdline");
+                if (!IsLiveWslLanguageServer(procPath)) continue;
+                if (seen.Add((server.ProcessId, server.HttpsPort, server.HttpPort)))
+                    result.Add(new(server.ProcessId, server.HttpsPort, server.HttpPort, server.Token, procPath));
+            }
+        }
+        return result;
     }
 
     public void Read(ProviderSnapshot snapshot, IDesktopSources desktop, IReadOnlyList<string> folders, DateTimeOffset start, DateTimeOffset now)
