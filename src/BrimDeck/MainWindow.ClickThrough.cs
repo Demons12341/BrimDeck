@@ -42,29 +42,22 @@ public partial class MainWindow
 
     // From SetExpanded: the window lets clicks through while pass-through is on, unless the open panel takes them.
     // Turned on while the panel is open, a panel that may not take the keyboard gives back what it holds.
-    internal void ApplyClickThrough()
+    private void ApplyClickThrough()
     {
         if (!PanelTakesKeyboard) ReleaseKeyboard(giveBack: true);
         _escapeDismissal?.SetEnabled(HoldsEscape);
         if (_expanded) _passingAround = false;
         UpdatePassing();
         UpdatePointerTracking();
-        SyncHoverStrip();
     }
 
-    // LayoutExpansion hides the hover strip while pass-through is on, so a click near the edge falls to the window beneath.
-    // Pass-through toggled in the settings does not lay the panel out again (DeckRefresh.ClickThrough), so the strip's
-    // visibility and hit testing are re-run here, without rebuilding the compact row.
-    internal void SyncHoverStrip()
+    // Pass-through turned on or off without laying the panel out again: a switch in the settings (DeckRefresh.ClickThrough),
+    // which does not rebuild the compact row, or a hold. LayoutExpansion hides the hover strip while pass-through is on, so a
+    // click near the edge falls to the window beneath; the strip is placed again here as LayoutExpansion places it.
+    internal void ClickThroughChanged()
     {
-        bool expanded = _expanded, indicator = !expanded && CollapsedNow().Style == CompactStyle.Line;
-        var box = HoverExtensionBox(expanded);
-        bool stretch = double.IsNaN(box.Left) || double.IsNaN(box.Width);
-        HoverExtension.HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-        HoverExtension.Width = stretch ? double.NaN : Math.Max(0, box.Width);
-        bool strip = expanded || indicator && Settings.ClickToExpand && !_preview && !ClickThrough;
-        HoverExtension.IsHitTestVisible = strip;
-        HoverExtension.Visibility = strip ? Visibility.Visible : Visibility.Hidden;
+        ApplyClickThrough();
+        PlaceHoverStrip(_expanded, !_expanded && CollapsedNow().Style == CompactStyle.Line);
     }
 
     // From TrackPointer: collapsed, the window lets clicks through while the pointer is outside the surface's pointer area. The
@@ -97,7 +90,7 @@ public partial class MainWindow
             _pointerInside = false; _cursorInCompact = false;
             SetHoverEdge(ResizeEdges.None);
         }
-        ApplyClickThrough();
+        ClickThroughChanged();
     }
 
     private const int ExStyle = -20;

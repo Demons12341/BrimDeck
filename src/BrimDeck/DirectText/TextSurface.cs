@@ -158,6 +158,23 @@ internal static class TextSurface
                           : area.Top < start * length || area.Bottom > end * length;
     }
 
+    // The siblings' bounds found in this dispatcher operation. Every line of a row asks about the same siblings (the island's
+    // outline among them, whose bounds WPF works out from its geometry at each asking), and while the island changes its
+    // width every line is drawn again each frame: with a song of short lines that was a quarter of the UI thread's time
+    // (2026-12-10). The bounds are forgotten as soon as the operation that asked has ended.
+    [ThreadStatic] private static Dictionary<Visual, Rect>? _pass;
+    [ThreadStatic] private static bool _passPosted;
+    private static Dictionary<Visual, Rect> Pass(Visual owner)
+    {
+        var pass = _pass ??= [];
+        if (!_passPosted)
+        {
+            _passPosted = true;
+            owner.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, static () => { _pass?.Clear(); _passPosted = false; });
+        }
+        return pass;
+    }
+
     // A previous sibling can paint behind this line (album art, a moving capsule, a chart).
     // Only use LCD coverage when the visual path proves there is a plain opaque fill beneath it.
     internal static Color? Behind(Visual owner, Dictionary<Visual, Rect>? siblingBounds = null)
@@ -201,6 +218,7 @@ internal static class TextSurface
             else { ground = color; baseLayer = node; }
         }
         if (ground is not { } result) return null;
+        siblingBounds ??= Pass(owner);
         // Only inspect sibling artwork when there is an opaque base to composite on.
         // Transparent panels and unknown surfaces need no geometry walk on resize.
         var localBounds = owner is FrameworkElement elementWithSize ? new Rect(elementWithSize.RenderSize) : Rect.Empty;

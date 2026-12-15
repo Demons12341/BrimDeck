@@ -198,17 +198,19 @@ internal static class AntigravityUsageTests
         var runningOnlyUbuntu = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Ubuntu-26.04" };
         var mgmtTargets = AntigravityUsage.ResolveWslTargets(
             [(100, "wsl.exe --list --verbose"), (101, "wsl.exe -d Debian --exec /home/u/.antigravity-server/bin/2.40.0/language_server --override_ide_name antigravity")],
-            "Debian", runningOnlyUbuntu, hasWslListeners: true);
+            "Debian", runningOnlyUbuntu, guessFromAnyWsl: true);
         var activeDirectTargets = AntigravityUsage.ResolveWslTargets(
             [(100, "wsl.exe --list --verbose"), (102, connectCmd)],
-            "Debian", runningOnlyUbuntu, hasWslListeners: true);
+            "Debian", runningOnlyUbuntu, guessFromAnyWsl: true);
         var activeInferredTargets = AntigravityUsage.ResolveWslTargets(
             [(103, unrelatedCmd), (104, "wsl.exe --list --verbose")],
-            "Debian", runningOnlyUbuntu, hasWslListeners: true);
+            "Debian", runningOnlyUbuntu, guessFromAnyWsl: true);
         bool targetFilterOk = mgmtTargets.Count == 0
             && activeDirectTargets.Count == 1 && activeDirectTargets.TryGetValue("Ubuntu-26.04", out var dt) && dt == (102, true)
             && activeInferredTargets.Count == 1 && activeInferredTargets.TryGetValue("Ubuntu-26.04", out var it) && it == (103, false)
-            && AntigravityUsage.ResolveWslTargets([(102, connectCmd)], "Ubuntu-26.04", new HashSet<string>(StringComparer.OrdinalIgnoreCase), hasWslListeners: true).Count == 0;
+            && AntigravityUsage.ResolveWslTargets([(102, connectCmd)], "Ubuntu-26.04", new HashSet<string>(StringComparer.OrdinalIgnoreCase), guessFromAnyWsl: true).Count == 0
+            // Without forwarding, a terminal's wsl.exe is not looked behind.
+            && AntigravityUsage.ResolveWslTargets([(103, unrelatedCmd)], "Debian", runningOnlyUbuntu, guessFromAnyWsl: false).Count == 0;
 
         // Real filesystem simulation of a WSL distro root with live server, stale hub file, and reused PID.
         string wslRoot = Path.Combine(root, "wsl-antigravity");
@@ -236,6 +238,39 @@ internal static class AntigravityUsageTests
 
         check("Antigravity WSL discovery parses wsl.exe distros, blocks path traversal, validates /proc cmdline, filters running distros, and skips stale/reused PIDs",
             cmdlineParseOk && targetFilterOk && fsOk);
+
+        check("Antigravity WSL: mirrored networking is read from .wslconfig ([wsl2] over [experimental], comments and quotes ignored)",
+            !AntigravityUsage.MirroredNetworking(null)
+            && !AntigravityUsage.MirroredNetworking("[wsl2]\r\n")
+            && AntigravityUsage.MirroredNetworking("[wsl2]\r\nmemory=8GB\r\nnetworkingMode=mirrored\r\n")
+            && AntigravityUsage.MirroredNetworking("﻿[WSL2]\nNetworkingMode = \"Mirrored\" # comment\n")
+            && !AntigravityUsage.MirroredNetworking("[wsl2]\n# networkingMode=mirrored\n")
+            && !AntigravityUsage.MirroredNetworking("[wsl2]\nnetworkingMode=NAT\n")
+            && !AntigravityUsage.MirroredNetworking("[boot]\nnetworkingMode=mirrored\n")
+            && AntigravityUsage.MirroredNetworking("[experimental]\nnetworkingMode=mirrored\n")
+            && !AntigravityUsage.MirroredNetworking("[wsl2]\nnetworkingMode=nat\n[experimental]\nnetworkingMode=mirrored\n"));
+
+        // NAT: only a WSL forwarder, never System (HTTP.sys, SMB) and never a port nobody forwards. Mirrored: no ordinary program.
+        (int, string) relay = (7100, "wslrelay.exe"), system = (4, ""), other = (7200, "node.exe");
+        check("Antigravity WSL: a port is used only when it leads to WSL (NAT needs wslrelay; mirrored refuses other programs)",
+            AntigravityUsage.ReachesWsl([relay], mirrored: false)
+            && !AntigravityUsage.ReachesWsl([], mirrored: false)
+            && !AntigravityUsage.ReachesWsl([system], mirrored: false)
+            && !AntigravityUsage.ReachesWsl([relay, other], mirrored: false)
+            && AntigravityUsage.ReachesWsl([], mirrored: true)
+            && AntigravityUsage.ReachesWsl([system], mirrored: true)
+            && AntigravityUsage.ReachesWsl([relay], mirrored: true)
+            && !AntigravityUsage.ReachesWsl([other], mirrored: true)
+            && !AntigravityUsage.ReachesWsl([system, other], mirrored: true));
+
+        // A scan runs when due; while nothing is found, every 10 s for 2 minutes after the last change of wsl.exe processes; never otherwise.
+        const long changed = 1_000_000;
+        check("Antigravity WSL: the scan runs on a change, retries briefly while nothing is found, then stops",
+            AntigravityUsage.WslScanDue(due: true, found: true, changed + 600_000, changed, changed + 590_000)
+            && AntigravityUsage.WslScanDue(due: false, found: false, changed + 20_000, changed, changed + 10_000)
+            && !AntigravityUsage.WslScanDue(due: false, found: false, changed + 15_000, changed, changed + 10_000)
+            && !AntigravityUsage.WslScanDue(due: false, found: false, changed + 130_000, changed, changed + 110_000)
+            && !AntigravityUsage.WslScanDue(due: false, found: true, changed + 20_000, changed, changed + 10_000));
     }
 
     private static void PrefixPricing(string root, DateTimeOffset now, Action<string, bool> check)

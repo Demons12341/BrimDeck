@@ -186,6 +186,46 @@ internal static class TraeUsageTests
         WriteStorage("TRAE SOLO CN", CnAuthJson);
         var solo = (await service.RefreshAsync(cnSettings)).Single(s => s.Id == ProviderId.TraeCn);
         check("A standard running TRAE CN installation still sees its SOLO CN sign-in", solo.LiveQuota && requests.Count == 1);
+
+        // #538: the sign-in may sit under another provider's key; usertag and device keys are not sign-ins.
+        var keys = Path.Combine(root, "TRAE sign-in keys");
+        var keysFile = TraeUsage.StorageFile(keys); Directory.CreateDirectory(Path.GetDirectoryName(keysFile)!);
+        File.WriteAllText(keysFile, JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["iCubeAuthInfo://usertag"] = TraeUsage.EncryptAuth(GlobalAuthJson), ["iCubeAuthInfo://icube-dc:device-1"] = TraeUsage.EncryptAuth(GlobalAuthJson)
+        }));
+        var onlyOthers = TraeUsage.ReadSignIn([keys], TraeUsage.China, out var othersIssue);
+        File.WriteAllText(keysFile, JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["iCubeAuthInfo://usertag"] = TraeUsage.EncryptAuth(GlobalAuthJson), ["iCubeAuthInfo://another.provider"] = TraeUsage.EncryptAuth(CnAuthJson)
+        }));
+        var otherProvider = TraeUsage.ReadSignIn([keys], TraeUsage.China, out _);
+        File.WriteAllText(keysFile, JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["iCubeAuthInfo://another.provider"] = TraeUsage.EncryptAuth(SaasAuthJson), [TraeUsage.AuthKey] = TraeUsage.EncryptAuth(CnAuthJson)
+        }));
+        var preferred = TraeUsage.ReadSignIn([keys], TraeUsage.China, out _);
+        check("TRAE reads a sign-in under another provider's key, prefers icube.cloudide, and ignores usertag and device keys",
+            onlyOthers is null && othersIssue == TraeUsage.SignInIssue.MissingAccount
+            && otherProvider is { Token: "jwt-cn-1" } && preferred is { Token: "jwt-cn-1", Enterprise: false });
+
+        // #538: a profile that cannot be opened does not hide that the readable one has no sign-in.
+        var locked = Path.Combine(root, "TRAE locked profile");
+        var lockedFile = TraeUsage.StorageFile(locked); Directory.CreateDirectory(Path.GetDirectoryName(lockedFile)!);
+        File.WriteAllText(lockedFile, "{}");
+        File.WriteAllText(keysFile, "{}");
+        File.SetLastWriteTimeUtc(keysFile, DateTime.UtcNow.AddHours(1));
+        TraeUsage.SignInIssue lockedIssue, lockedFirstIssue, aloneIssue;
+        using (new FileStream(lockedFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            TraeUsage.ReadSignIn([keys, locked], TraeUsage.China, out lockedIssue);
+            File.SetLastWriteTimeUtc(keysFile, DateTime.UtcNow.AddHours(-1));
+            TraeUsage.ReadSignIn([keys, locked], TraeUsage.China, out lockedFirstIssue);
+            TraeUsage.ReadSignIn([locked], TraeUsage.China, out aloneIssue);
+        }
+        check("TRAE reports a missing sign-in over an unreadable profile in either order, and unreadable only when nothing was read",
+            lockedIssue == TraeUsage.SignInIssue.MissingAccount && lockedFirstIssue == TraeUsage.SignInIssue.MissingAccount
+            && aloneIssue == TraeUsage.SignInIssue.Unreadable);
     }
 
     private static byte[] TraeWal((int Page, byte[] Data, int Commit)[] frames)

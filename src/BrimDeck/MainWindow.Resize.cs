@@ -292,6 +292,45 @@ public partial class MainWindow
 
     private string SizeLabel(double width, double height) => _resizeCompact ? $"{width:0}" : $"{width:0} × {height:0}";
 
+#if MEM_BENCH
+    // Bench only: the open page resized as a drag of its lower right corner would, out and back over a period, for ms
+    // milliseconds, then back to the size it had. Reports the times between the frames WPF raised.
+    internal void BenchResize(int ms, Action<string> done)
+    {
+        if (!_expanded || Resizing) { done("not open"); return; }
+        BeginResize(false);
+        _resizeSettling = false; _resizeByKey = false; _resizeEdge = ResizeEdges.Right | ResizeEdges.Bottom;
+        var from = _resizeFrom;
+        var (minWidth, maxWidth, minHeight, maxHeight) = PageLimits;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var gaps = new List<double>(); double last = 0; var lastTime = TimeSpan.Zero;
+        EventHandler frame = null!;
+        frame = (_, e) =>
+        {
+            var time = ((RenderingEventArgs)e).RenderingTime;
+            if (time == lastTime) return;
+            lastTime = time;
+            double now = watch.Elapsed.TotalMilliseconds;
+            gaps.Add(now - last); last = now;
+            if (now >= ms || !_expanded)
+            {
+                CompositionTarget.Rendering -= frame;
+                _springWidth.Target = from.Width; _springHeight.Target = from.Height;
+                _resizeEdge = ResizeEdges.None; _resizeSettling = true;
+                StartSpring();
+                gaps.RemoveAt(0);
+                gaps.Sort();
+                done(gaps.Count == 0 ? "no frames" : $"page {CurrentPage} frames {gaps.Count} in {now:0} ms mean {gaps.Average():0.0} p50 {gaps[gaps.Count / 2]:0.0} p95 {gaps[(int)(gaps.Count * .95)]:0.0} max {gaps[^1]:0.0} over25 {gaps.Count(g => g > 25)} over40 {gaps.Count(g => g > 40)}");
+                return;
+            }
+            double swing = Math.Sin(now / 1200 * 2 * Math.PI);
+            _springWidth.Target = Spring.Resist(from.Width + 110 * swing, minWidth, maxWidth);
+            _springHeight.Target = Spring.Resist(from.Height + 60 * swing, minHeight, maxHeight);
+            StartSpring();
+        };
+        CompositionTarget.Rendering += frame;
+    }
+#endif
     private void StartSpring()
     {
         if (_springHooked) return;

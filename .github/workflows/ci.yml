@@ -57,6 +57,10 @@ jobs:
         run: |
           dotnet run --project tests/BrimDeck.WindowsTests -c Release --no-build -- --hosted
           if ($LASTEXITCODE -ne 0) { throw 'Windows tests failed.' }
+      - name: Clipboard history formats
+        run: |
+          dotnet run --project tests/BrimDeck.IslandChecks -c Release -p:Platform=x64 --no-build -- clipboard
+          if ($LASTEXITCODE -ne 0) { throw 'Clipboard format checks failed.' }
       # Every part of the collapsed row drawn at 100 to 300 % and each bar size, in Chinese and in English: each piece of text and
       # each icon must stand on the row's midline (tests/BrimDeck.IslandChecks/CompactLineChecks.cs).
       # The solution builds this project as x64 (bin/x64/Release), so the run names the platform to find what was built.

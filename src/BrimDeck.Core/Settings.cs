@@ -1107,12 +1107,32 @@ public sealed class DeckSettings
     public bool QuotaAlerts { get; set; } = true;
     // Also reads the Claude Code and Codex CLI session records inside WSL distributions. Off by default: it starts stopped distributions.
     public bool IncludeWsl { get; set; }
-    // Dynamic notices (see Notices/). Each profile's switch is its notices page (NoticesPage, "显示通知" under 展开外观): a screen
-    // whose profile has it on shows arriving notices on its island and lists them on the page. Notices are received while the
-    // switch of any profile is on (NoticesEnabled); each source has its own switch besides. Quiet times hold them back.
-    [JsonIgnore] public bool NoticesEnabled => NoticesPage || (Profiles ?? []).Any(profile => profile.Id != CurrentProfile && profile.Values is { } values
-        && Switched(values, nameof(NoticesPage)));
+    // Dynamic notices (see Notices/). A profile shows notices (NoticesOn) while either of its two switches is on: its notices page
+    // (NoticesPage, "显示通知" under 展开外观) or the notices' part of its collapsed form ("通知" under 收起外观 › 显示内容). A screen
+    // whose profile shows notices shows arriving notices on its island; the page lists them only while the page itself is on, and
+    // the part shows what the notices settings' 收起外观 choose. Notices are received while any profile shows them (NoticesEnabled);
+    // each source has its own switch besides. Quiet times hold them back.
+    [JsonIgnore] public bool NoticesOn => NoticesPage || ShowsNoticePart(NoticeForm(Style, LineOpens));
+    [JsonIgnore] public bool NoticesEnabled => NoticesOn || (Profiles ?? []).Any(profile => profile.Id != CurrentProfile && profile.Values is { } values
+        && ValuesShowNotices(values));
+    // The collapsed form whose notices' part counts for NoticesOn: the notch or the capsule chosen, or the one the indicator opens
+    // into; null for an indicator that opens the panel, which has no parts.
+    private static CompactStyle? NoticeForm(CompactStyle style, IndicatorOpens opens) => style != CompactStyle.Line ? style
+        : opens switch { IndicatorOpens.Capsule => CompactStyle.Capsule, IndicatorOpens.Notch => CompactStyle.Notch, _ => null };
+    private bool ShowsNoticePart(CompactStyle? style) => style switch { CompactStyle.Notch => NotchNotices, CompactStyle.Capsule => CapsuleNotices, _ => false };
+    // NoticesOn of another profile, read from its saved values (written as settings.json writes them, the styles as numbers).
+    private static bool ValuesShowNotices(JsonObject values)
+    {
+        if (Switched(values, nameof(NoticesPage))) return true;
+        return NoticeForm((CompactStyle)Number(values, nameof(Style)), (IndicatorOpens)Number(values, nameof(LineOpens))) switch
+        {
+            CompactStyle.Notch => Switched(values, nameof(NotchNotices)),
+            CompactStyle.Capsule => Switched(values, nameof(CapsuleNotices)),
+            _ => false
+        };
+    }
     private static bool Switched(JsonObject values, string name) => values[name] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue(out bool on) && on;
+    private static int Number(JsonObject values, string name) => values[name] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue(out int number) ? number : 0;
     // The WSL distributions whose notices are received (by name). None by default: not every PC has WSL, and the agent is
     // copied into a distribution only once the user chooses it.
     public List<string> NoticeWslDistros { get; set; } = [];
@@ -1200,10 +1220,11 @@ public sealed class DeckSettings
     public bool ShowsMonitor(CompactStyle style) => style switch { CompactStyle.Notch => NotchMonitor, CompactStyle.Capsule => CapsuleMonitor, _ => false };
     public bool ShowsWeather(CompactStyle style) => style switch { CompactStyle.Notch => NotchWeather, CompactStyle.Capsule => CapsuleWeather, _ => false };
     public bool ShowsDevices(CompactStyle style) => style switch { CompactStyle.Notch => NotchDevices, CompactStyle.Capsule => CapsuleDevices, _ => false };
-    // The coding agents show within the notices' part (NoticeStripAgents). The notices' count needs the notices page, which a
-    // click on it opens.
-    public bool ShowsAgents(CompactStyle style) => NoticeStripAgents && style switch { CompactStyle.Notch => NotchNotices, CompactStyle.Capsule => CapsuleNotices, _ => false };
-    public bool ShowsNotices(CompactStyle style) => DeckPages.Shown(this, DeckPage.Notices) && style switch { CompactStyle.Notch => NotchNotices, CompactStyle.Capsule => CapsuleNotices, _ => false };
+    // The coding agents show within the notices' part (NoticeStripAgents). The notices' count shows with the notices page off
+    // too: the part's switch alone turns notices on (NoticesOn); opened from it, the panel then shows its first page. A form other
+    // than the profile's own (one a window rule's indicator opens into) shows the count only while the profile shows notices.
+    public bool ShowsAgents(CompactStyle style) => NoticeStripAgents && ShowsNoticePart(style);
+    public bool ShowsNotices(CompactStyle style) => NoticesOn && ShowsNoticePart(style);
     // The planner's part needs the planner page, which a click on it opens, and a kind to show.
     public bool ShowsAgenda(CompactStyle style) => DeckPages.Shown(this, DeckPage.Agenda) && (AgendaStripEvents || AgendaStripTodos || AgendaStripNote)
         && style switch { CompactStyle.Notch => NotchAgenda, CompactStyle.Capsule => CapsuleAgenda, _ => false };
@@ -1588,6 +1609,14 @@ public sealed class DeckSettings
     ];
 }
 
+// The saved settings could not be read and could not be copied aside either (SettingsStore.KeepUnreadable). Starting with defaults
+// would replace the only copy at the first save, so BrimDeck asks to try again or exits with the file unchanged.
+public sealed class SettingsKeepException(string path, Exception reason, Exception inner) : IOException(inner.Message, inner)
+{
+    public string FilePath { get; } = path;
+    public Exception Reason { get; } = reason;
+}
+
 // appVersion is the running application's version; it defaults to the entry assembly's version.
 // settings.json holds the settings of the newest version that saved it, plus "Snapshots": the settings each earlier
 // version last saved, keyed by version. Upgrading keeps the older version's settings there; a downgraded BrimDeck reads
@@ -1671,28 +1700,46 @@ public sealed class SettingsStore(string directory, string? appVersion = null)
             return settings;
         }
         // Any exception, since a faulty migration step can throw anything. Defaults replace the file at the next save,
-        // so the file is copied aside first and can still be restored by hand.
-        catch (Exception)
+        // so the file is copied aside first and can still be restored by hand. Without that copy BrimDeck does not start
+        // (SettingsKeepException), so the file is never replaced while it is the only copy of the settings.
+        catch (Exception ex)
         {
-            var kept = KeepUnreadable();
-            _loadWarning = kept is null
-                ? () => Loc.T("无法读取已保存的设置，本次使用默认值。", "The saved settings could not be read. Default settings are used this time.")
-                : () => Loc.T($"无法读取已保存的设置，本次使用默认值。原文件已另存为 {kept}。", $"The saved settings could not be read. Default settings are used this time. The original file is kept as {kept}.");
-            return FirstStart();
+            var kept = KeepUnreadable(ex);
+            _loadWarning = () => Loc.T($"无法读取已保存的设置，本次使用默认值。原文件已另存为 {kept}。剪贴板历史和通知历史的保留设置沿用原文件中能找到的值。",
+                $"The saved settings could not be read. Default settings are used this time. The original file is kept as {kept}. How long the clipboard and notice histories are kept follows the original file where it could be found.");
+            return Recovered(text);
         }
     }
 
-    // Copies an unreadable settings file next to it and returns the copy's name, or null when there is nothing to copy.
-    private string? KeepUnreadable()
+    // The defaults after the saved settings could not be read, with the settings that decide what history is kept taken from the
+    // file's text. With the ordinary defaults a clipboard history kept past an exit would be deleted at start and notices older than a
+    // day dropped; turning keeping on instead would save what the user chose not to keep. A value the text does not hold (a file
+    // made unreadable before it) keeps its default.
+    private DeckSettings Recovered(string text)
     {
-        try
-        {
-            if (!File.Exists(FilePath)) return null;
-            var name = $"settings.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}.json";
-            File.Copy(FilePath, Path.Combine(DirectoryPath, name), true);
-            return name;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        var settings = FirstStart();
+        if (Saved(text, nameof(DeckSettings.ClipboardKeepHistory), "true|false") is { } keep) settings.ClipboardKeepHistory = keep == "true";
+        if (Saved(text, nameof(DeckSettings.ClipboardKeepFor), @"\d+") is { } length && int.TryParse(length, out var days) && Enum.IsDefined((HistoryLength)days))
+            settings.ClipboardKeepFor = (HistoryLength)days;
+        if (Saved(text, nameof(DeckSettings.NoticeHistory), "true|false") is { } notices) settings.NoticeHistory = notices == "true";
+        if (Saved(text, nameof(DeckSettings.NoticeHistoryHours), @"\d+") is { } hours && int.TryParse(hours, out var number)) settings.NoticeHistoryHours = number;
+        settings.Normalize();
+        return settings;
+    }
+
+    // The first value of a member written as settings.json writes it. The current settings come before the profiles' copies and the
+    // earlier versions' snapshots, so the first is the one in use. A name inside a text value has its quotes escaped and is not found.
+    private static string? Saved(string text, string name, string value)
+        => System.Text.RegularExpressions.Regex.Match(text, $"(?<!\\\\)\"{name}\"\\s*:\\s*({value})(?![\\w.])") is { Success: true } match ? match.Groups[1].Value : null;
+
+    // Copies an unreadable settings file next to it and returns the copy's name. A copy that cannot be made throws
+    // SettingsKeepException, which stops the start with the file unchanged.
+    private string KeepUnreadable(Exception reason)
+    {
+        var name = $"settings.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+        try { File.Copy(FilePath, Path.Combine(DirectoryPath, name), true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new SettingsKeepException(FilePath, reason, ex); }
+        return name;
     }
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 

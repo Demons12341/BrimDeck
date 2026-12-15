@@ -63,7 +63,7 @@ internal static class PageWarm
         ], []),
         new(settings => DeckPages.Shown(settings, DeckPage.Weather),
             [typeof(WeatherView), typeof(WeatherIcons), typeof(WeatherIcon), typeof(WeatherInkText)], []),
-        new(settings => settings.NoticesPage, [typeof(IslandNotice)], []),
+        new(settings => settings.NoticesOn, [typeof(IslandNotice)], []),
     ];
 
     // Which groups have been prepared, or are being prepared, in this run. Declared after Groups, which it is sized by. Used on the UI thread only.

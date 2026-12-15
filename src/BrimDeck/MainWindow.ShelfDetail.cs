@@ -541,7 +541,12 @@ public partial class MainWindow
         var grid = new Grid { VerticalAlignment = VerticalAlignment.Top };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); grid.ColumnDefinitions.Add(new ColumnDefinition());
         double icon = layout.Tier == ShelfTier.Compact ? 32 : 48;
-        var image = new Image { Source = ShelfFiles.Icon(file.Path), Width = icon, Height = icon, VerticalAlignment = VerticalAlignment.Top, Opacity = exists ? 1 : .45, Margin = new Thickness(0, 2, 14, 0) };
+        // Read at the pixels it covers, the panel's scale included, as the tiles' pictures are (LargeSource): the Explorer's icon
+        // (ShelfFiles.Icon) is 32 pixels at 100 %, stretched to 48 and blurred, more so at a panel scale of 150 %. Until it arrives
+        // (FileIconsChanged builds the detail again), and for a file that is gone, the Explorer's icon stands in.
+        int pixels = (int)Math.Ceiling(icon * VisualTreeHelper.GetDpi(this).DpiScaleX * Math.Max(1, _scale));
+        var source = (exists ? ShelfFiles.Large(file.Path, pixels) : null) ?? ShelfFiles.Icon(file.Path);
+        var image = new Image { Source = source, Width = icon, Height = icon, VerticalAlignment = VerticalAlignment.Top, Opacity = exists ? 1 : .45, Margin = new Thickness(0, 2, 14, 0) };
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
         grid.Children.Add(image);
         var text = new StackPanel();

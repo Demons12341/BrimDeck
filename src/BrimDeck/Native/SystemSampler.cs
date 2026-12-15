@@ -663,13 +663,26 @@ internal sealed class SystemSampler : IDisposable
 
 internal static class MemoryProvider
 {
+    // How long a reading of the file cache is kept, in milliseconds; read on the sampler's thread only.
+    private const long CachedEvery = 5000;
+    private static ulong _cached;
+    private static long _cachedAt;
     public static Reading<MemorySample> Sample()
     {
         var status = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
         if (!GlobalMemoryStatusEx(ref status)) return Reading<MemorySample>.Unavailable(Why.NoMemory);
         // The file cache (standby and modified pages) is free for the taking, so Task Manager counts it as available, not in use.
-        var performance = new PerformanceInformation { Size = (uint)Marshal.SizeOf<PerformanceInformation>() };
-        ulong cached = GetPerformanceInfo(ref performance, performance.Size) ? (ulong)performance.SystemCache * (ulong)performance.PageSize : 0;
+        // GetPerformanceInfo also counts every process, thread and handle on the PC, which took 10.5 ms a call with 493 processes
+        // (2026-12-10), a whole percent of a core at one reading a second; the cache is shown as a share of a bar and in gigabytes,
+        // so it is read every few seconds and kept in between.
+        long tick = Environment.TickCount64;
+        if (tick - _cachedAt >= CachedEvery || _cachedAt == 0)
+        {
+            var performance = new PerformanceInformation { Size = (uint)Marshal.SizeOf<PerformanceInformation>() };
+            _cached = GetPerformanceInfo(ref performance, performance.Size) ? (ulong)performance.SystemCache * (ulong)performance.PageSize : 0;
+            _cachedAt = tick == 0 ? 1 : tick;
+        }
+        ulong cached = _cached;
         // TotalPageFile is the commit limit: physical memory plus the page files.
         return new MemorySample(status.TotalPhys, status.TotalPhys - Math.Min(status.TotalPhys, status.AvailPhys),
             status.TotalPageFile - Math.Min(status.TotalPageFile, status.AvailPageFile), status.TotalPageFile, cached);

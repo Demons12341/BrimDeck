@@ -85,6 +85,11 @@ public partial class MainWindow
         _rowFit = (shown, slots, start, each, gap);
         PageWindow.Width = PageSwitchFit.Width(slots, each, 0, gap);
         PageWindow.Height = _header.ButtonHeight;
+        // The row takes the width of all its buttons here, in the same step as the buttons. A Canvas arranges its child at the size
+        // the child last measured, and a child WPF measures again only while its parent arranges it does not tell the parent its
+        // new size: a row measured with narrower buttons (another page's width) could then keep that width and cut off its last
+        // button while the window around it had room for it (#538). Set here, the row's size no longer depends on its buttons'.
+        PageRow.Width = PageSwitchFit.Width(count, each, 0, gap);
         // The row moves with the chosen page (or the keyboard) as the capsule glides to it; a resize sets it in place.
         PlacePageRow(led && _expanded && !_preview && PageSwitch.IsVisible && Animates ? Soft.Choose : 0);
 

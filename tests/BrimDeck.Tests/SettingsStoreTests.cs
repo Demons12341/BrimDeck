@@ -33,6 +33,35 @@ internal static class SettingsStoreTests
         var unreadableCopies = Directory.GetFiles(store.DirectoryPath, "settings.unreadable-*.json");
         check("Corrupt settings are copied aside before defaults replace them", unreadableCopies.Length == 1 && File.ReadAllText(unreadableCopies[0]) == "broken json" &&
             store.LoadWarning!.Contains(Path.GetFileName(unreadableCopies[0])));
+        // A migration step that fails is handled the same way. What history is kept follows the file where its text says it, so the
+        // defaults neither delete a history the user kept nor start keeping one the user did not.
+        File.WriteAllText(store.FilePath, """
+            {
+              "Title": "\"ClipboardKeepFor\": 2",
+              "ClipboardKeepHistory": true,
+              "ClipboardKeepFor": 1,
+              "NoticeHistory": false,
+              "NoticeHistoryHours": 72,
+              "Profiles": [ { "Values": { "ClipboardKeepHistory": false, "NoticeHistoryHours": 1 } } ],
+            """);
+        var recovered = store.Load();
+        check("Unreadable settings keep the history settings their text holds",
+            recovered.ClipboardKeepHistory && recovered.ClipboardKeepFor == HistoryLength.Week && !recovered.NoticeHistory && recovered.NoticeHistoryHours == 72
+            && store.LoadWarning is not null);
+        File.WriteAllText(store.FilePath, "broken json");
+        var plain = store.Load();
+        check("Unreadable settings without those values take the ordinary defaults",
+            !plain.ClipboardKeepHistory && plain.ClipboardKeepFor == HistoryLength.Month && plain.NoticeHistory && plain.NoticeHistoryHours == 24);
+        // Without a copy aside the file would be the only one, so Load refuses to start with defaults and leaves it as it is.
+        var keepless = new SettingsStore(Path.Combine(root, "settings-keepless"));
+        Directory.CreateDirectory(keepless.DirectoryPath);
+        File.WriteAllText(keepless.FilePath, "{ broken");
+        for (int second = 0; second < 10; second++)
+            Directory.CreateDirectory(Path.Combine(keepless.DirectoryPath, $"settings.unreadable-{DateTime.Now.AddSeconds(second):yyyyMMdd-HHmmss}.json"));
+        bool refused = false;
+        try { keepless.Load(); } catch (SettingsKeepException ex) { refused = ex.FilePath == keepless.FilePath && ex is IOException; }
+        check("Unreadable settings that cannot be copied aside stop the start and stay unchanged",
+            refused && File.ReadAllText(keepless.FilePath) == "{ broken");
         var oldSettings = SettingsMigrations.Read("""{"Width":890,"Claude":false,"CodexHome":"obsolete","ClaudeHome":"obsolete","CursorDatabase":"obsolete","OnlineQuota":false}""");
         oldSettings.Normalize();
         var migrated = JsonSerializer.Serialize(oldSettings);

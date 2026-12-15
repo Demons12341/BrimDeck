@@ -482,16 +482,14 @@ public partial class MainWindow : Window
     // The window's own settings changed (whether a recording app may capture it): the window takes them and the collapsed row,
     // which shows none of them, keeps its parts instead of being built again.
     internal void ApplySettingsKeepingRow() => ApplySettings(false, keepRow: true);
-    // A window rule's answer changed in the settings: it is re-applied to the current context the way a foreground switch to
-    // another app with a different answer is (AppChanged). The rules do not act on the desktop, and an unchanged answer
-    // re-applies nothing — most rule edits are for a context the panel is not in.
+    // What the window rules call for in the context this panel acts on now: the answer a rule edit is compared by.
+    internal WindowBehavior RuleAnswer => Settings.Behavior(_context, _host.App.Name, _host.App.Path, _host.BackgroundKind);
+    // A window rule was edited in the settings; before is this panel's answer from before the edit. A changed answer is re-applied
+    // the way a foreground switch to another app with a different answer is (AppChanged). An unchanged one re-applies nothing:
+    // most rule edits are for a context the panel is not in, or one an app's own rule decides.
     internal void RulesChanged(WindowBehavior before)
     {
-        if (_preview) return;
-        var context = _host.Current;
-        if (context == ScreenContext.Desktop) return;
-        var after = Settings.Behavior(context, _host.App.Name, _host.App.Path, _host.BackgroundKind);
-        if (after == before) return;
+        if (_preview || RuleAnswer == before) return;
         ApplySettings(!_expanded);
     }
     // animatePage also animates the collapsed shape, which is how a screen-context change (maximized window, full screen)
@@ -560,9 +558,17 @@ public partial class MainWindow : Window
         _fullFrameWidth = Math.Min(MonitorBoundsDip.Width, Math.Max(Math.Max(hostAlong, widestSurface), Collapsed.Surface.Width) + 2 * ResizeGrips.Room);
         double panelSpace = panelTop > 0 ? panelTop + hostPanel.HeaderExtra + hostDepth + 12 : Math.Min(hostDepth + 16, WorkDip.Bottom - 16);
         _fullFrameHeight = Math.Max(1, Math.Min(MonitorBoundsDip.Height, Math.Max(Math.Max(140, panelSpace), Collapsed.Surface.Bottom + 24)));
-        _windowCompact = false;
-        FrameWidth = _fullFrameWidth;
-        FrameHeight = _fullFrameHeight;
+        // A closed panel whose window was cut down to the collapsed surface (ShrinkWindowForCompact) keeps it so on a page change:
+        // the panel on another display follows every page chosen (App.PageChosen), and setting the full size here gave its window
+        // back its whole area on each switch and opening, which cost the dispatcher 20 to 60 ms and a full repaint of a window as
+        // wide as the monitor, only for it to be cut down again a moment later (2026-12-14). Opening restores it (SetExpanded).
+        if (pageOnly && !newEdge && _windowCompact && !_expanded && !_preview && !Resizing && !_moveArmed) EnsureCompactWindowFits();
+        else
+        {
+            _windowCompact = false;
+            FrameWidth = _fullFrameWidth;
+            FrameHeight = _fullFrameHeight;
+        }
         Place(bounds, scale);
         UpdateClock();
         if (!keepRow && (!pageOnly || newEdge)) RenderCompact();
@@ -1048,10 +1054,28 @@ public partial class MainWindow : Window
         return target;
     }
 
+    // The pointer near the collapsed surface (TrackPointer): the window is given its whole area at once; gone, it is cut down again
+    // after ShrinkAway, if the pointer has not come back meanwhile. A pointer passing to and fro along the top of the screen gives
+    // and cuts it at most once in that time.
+    private static readonly TimeSpan ShrinkAway = TimeSpan.FromSeconds(10);
+    private DispatcherTimer? _shrinkAway;
+    private void WindowForApproach(bool near)
+    {
+        if (near) { _shrinkAway?.Stop(); RestoreFullWindowSize(); return; }
+        if (_shrinkAway is null)
+        {
+            _shrinkAway = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = ShrinkAway };
+            _shrinkAway.Tick += (_, _) => { _shrinkAway.Stop(); if (!_nearRow && Island.SettledClip) ShrinkWindowForCompact(); };
+        }
+        _shrinkAway.Stop(); _shrinkAway.Start();
+    }
+
     // Shrinks the layered HWND to cover only the collapsed island + shadow + grip margin while collapsed and settled on the
     // top edge. Left and Top stay unchanged so Windows never shifts the existing layered bitmap on shrink or restore.
     private void ShrinkWindowForCompact()
     {
+        // Not while the pointer is near the surface: it is likely to open the panel again (WindowForApproach).
+        if (_nearRow) return;
         if (_expanded || _preview || _poweringOff || _booting || _bootWaiting || Resizing || _moveArmed) return;
         if (_frame.Edge != ScreenEdge.Top || _fullFrameHeight <= 0 || _fullFrameWidth <= 0) return;
         double compactH = Math.Min(_fullFrameHeight, Math.Max(64, Math.Ceiling(Collapsed.Surface.Bottom + 36)));
@@ -1276,19 +1300,7 @@ public partial class MainWindow : Window
         // While an opening is still in flight its visible row keeps fading from its current opacity.
         if (!line && (!expanded || !wasExpanded)) Compact.Visibility = Visibility.Visible;
         else if (line && duration == 0) Compact.Visibility = Visibility.Hidden;
-        // Collapsed, the hover strip covers the box MainWindow.Hover.cs gives (Stage coordinates; HoverZone starts at the island's
-        // left edge). Open, it stretches across the island and shrinks to nothing, as the NaN box asks.
-        var box = HoverExtensionBox(expanded);
-        bool stretch = double.IsNaN(box.Left) || double.IsNaN(box.Width);
-        HoverExtension.HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-        HoverExtension.Width = stretch ? double.NaN : Math.Max(0, box.Width);
-        // Collapsed, hovering is detected by polling the cursor (TrackPointer), so the strip is not drawn: its nearly transparent
-        // pixels would still catch clicks for this layered window (Windows only lets clicks through fully transparent pixels).
-        // The indicator that a click opens (ClickToExpand) is the exception: it is a few pixels thick and stands off the screen's
-        // edge, so the strip takes the clicks around it, up to the edge, where the pointer pushed against the edge lands.
-        bool strip = expanded || indicator && Settings.ClickToExpand && !_preview && !ClickThrough;
-        HoverExtension.IsHitTestVisible = strip;
-        HoverExtension.Visibility = strip ? Visibility.Visible : Visibility.Hidden;
+        var (box, stretch) = PlaceHoverStrip(expanded, indicator);
         double boxTop = double.IsFinite(box.Top) ? box.Top : 0;
         // Collapsing runs in three stages: the content leaves first, the surface follows a moment later on the drawer's curve
         // (leaving at once, landing softly), the compact content lands last.
@@ -1466,6 +1478,7 @@ public partial class MainWindow : Window
         if (completed is null && AtAnimationTarget(target, property, value)) return;
         var animation = Timed(new DoubleAnimation { To = value, EasingFunction = easing }, duration, track);
         if (completed is not null) animation.Completed += (_, _) => completed();
+        RowLayer.Hold(duration * track.End);
         target.BeginAnimation(property, animation, HandoffBehavior.SnapshotAndReplace);
     }
     private static void SetImmediate(IAnimatable target, DependencyProperty property, object value)
@@ -1552,6 +1565,9 @@ public partial class MainWindow : Window
         double dx = Math.Max(0, Math.Max(area.Left - cursor.X, cursor.X - area.Right)), dy = Math.Max(0, Math.Max(area.Top - cursor.Y, cursor.Y - area.Bottom));
         bool near = NearRow(_nearRow, dx * dx + dy * dy);
         if (!_expanded && near) _app.OnPointerApproaching(entered: !_nearRow);
+        // The window takes its whole area back as the pointer comes near (and is cut down again a while after it has gone), so that
+        // the repaint of a window as wide as the monitor comes before the panel opens, not on the first frame of its opening.
+        if (!_expanded && near != _nearRow) WindowForApproach(near);
         _nearRow = near;
         if (!_preview && !_expanded && !NoticeCovering && grip == ResizeEdges.None && !_app.WindowDrags.Active && NeedsApproachPrebuild())
         {

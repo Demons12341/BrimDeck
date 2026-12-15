@@ -128,7 +128,7 @@ internal sealed partial class Renderer
                     var view = Program.Field(_deck, "_weatherView")!;
                     Program.SetProperty(view, "Frozen", true);
                     Program.SetProperty(view, "Clock", (Func<DateTimeOffset>)(() => WeatherNow));
-                    var snapshot = Main();
+                    var snapshot = SampleWeather();
                     snapshot.Name = Loc.T("东莞市 · 广东省 · 中国", "Dongguan · Guangdong · China");
                     Program.Call(view, "Present", [typeof(WeatherSnapshot), typeof(bool), typeof(bool), typeof(string)], snapshot, false, false, null);
                 }

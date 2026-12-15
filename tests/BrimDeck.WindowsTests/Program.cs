@@ -50,6 +50,7 @@ internal static class Program
             if (args is ["--only", "droprelay"]) { DropRelayChecks.Run(Check); return Finish(); }
             if (args is ["--only", "mirror"]) { TaskbarMirrorChecks.Run(Check); return Finish(); }
             if (args is ["--only", "secrets"]) { ProviderSecretsChecks.Run(Check); return Finish(); }
+            if (args is ["--only", "pipes"]) { PipeOwnerChecks.Run(Check); return Finish(); }
             if (args is ["--only", "pixels"]) { PicturePixelsChecks.Run(Check); return Finish(); }
             if (args is ["--only", "handover"]) { HandoverScaleChecks.Run(Check); return Finish(); }
             if (args is ["--only", "capsule"])
@@ -76,6 +77,7 @@ internal static class Program
             CheckDockedTopRim();
             CheckPageToolTips();
             NoticeProtectionTests.Run(Check);
+            PipeOwnerChecks.Run(Check);
             AppIconChecks.Run(Check);
             NoticeFlashWatchTests.Run(Check);
             NoticeChatRestoreWindowsTests.Run(Check);

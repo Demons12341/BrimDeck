@@ -184,11 +184,11 @@ internal static class NoticeRobustTests
 
         public bool Probe(IEnumerable<uint> ids) => ids.Any(Listed.ContainsKey);
 
-        public Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlySet<uint> known, CancellationToken token)
+        public Task<WindowsNoticeReadSnapshot> ReadAll(IReadOnlyDictionary<uint, WindowsNoticeVersion> known, bool baseline, CancellationToken token)
         {
             ListReads++;
             var read = new TaskCompletionSource<WindowsNoticeReadSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _pending.Add((read, known));
+            _pending.Add((read, known.Keys.ToHashSet()));
             return read.Task;
         }
 

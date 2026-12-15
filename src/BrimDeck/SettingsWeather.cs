@@ -201,9 +201,11 @@ public sealed partial class SettingsWindow
 
         // ---- 数据来源 ----
         SectionTitle(Loc.T("数据来源", "Data source"));
+        // The source is part of the place the collapsed part reads (WeatherPanel.WeatherSelection): Notify gives that part a new
+        // reading and draws the row again itself, so the change does not rebuild it first.
         string[] sources = [BrimDeck.Core.WeatherSettings.AutoSource, HeFengSource.Id];
         var source = Row(Loc.T("来源", "Source"), ProfileCombo(Loc.T("来源", "Source"), [Loc.T("自动", "Automatic"), WeatherSources.Name(HeFengSource.Id)],
-                Math.Max(0, Array.IndexOf(sources, S.Weather.Source)), index => { Change(s => s.Weather.Source = sources[index]); Notify(); }, 160),
+                Math.Max(0, Array.IndexOf(sources, S.Weather.Source)), index => { Change(s => s.Weather.Source = sources[index], DeckRefresh.None); Notify(); }, 160),
             Note(Loc.T("自动：根据地点所在的地区，自动选用合适的天气服务获取天气。\n和风天气：使用和风天气获取天气，需要填写 API Host 与 API Key。",
                 "Automatic: picks a suitable weather service for the region of each place.\nQWeather: gets the weather from QWeather; needs your API Host and API Key.")));
         var dot = new Ellipse { Width = 7, Height = 7, StrokeThickness = 1.5 };

@@ -248,6 +248,7 @@ internal sealed class PowerBlock : RasterTextElement
     protected override void OnRender(DrawingContext drawing)
     {
         double w = ActualWidth, ppd = MonitorDraw.PixelsPerDip(this), now = Eased.Now;
+        using var pixels = MonitorDraw.On(this, ppd);
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
         var c = ColumnsAt(ppd);
         double appear = Math.Clamp(_appear.At(now), 0, 1);
