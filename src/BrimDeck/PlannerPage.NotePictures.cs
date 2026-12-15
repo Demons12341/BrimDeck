@@ -25,7 +25,8 @@ internal sealed partial class PlannerPage
         if (width > areaWidth) { width = areaWidth; height = width / view.Aspect; }
         // Too narrow to see at the area's height: as wide as the area, scrolled.
         if (width < areaWidth / 2) { width = areaWidth; height = width / view.Aspect; }
-        double scale = Math.Max(VisualTreeHelper.GetDpi(_noteHost).DpiScaleX, 0.5);
+        // The device pixels per DIP, the panel's scale included: by the display's alone the picture was stretched at 150 %.
+        double scale = Math.Max(UI.PixelsPerDip(_noteHost), 0.5);
         var shown = AgendaPictures.Show(bytes, (int)Math.Ceiling(Math.Max(width, height) * scale));
         var face = new Border
         {

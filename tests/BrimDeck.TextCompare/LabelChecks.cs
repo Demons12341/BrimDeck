@@ -128,6 +128,75 @@ internal static class LabelChecks
             if (images.Length == 0 || images.Any(i => Math.Abs(((BitmapSource)i.ImageSource).DpiX - 96 * scale) > .01))
                 throw new InvalidOperationException($"A retained caption did not repaint after a DPI change to {scale}.");
         }
+        // #562: under the panel's scale (a layout transform on the expanded content, MainWindow.ApplyScale) the caption's glyphs
+        // are drawn at that scale, whether they are set apart or drawn whole, rather than for the monitor's DPI and then stretched.
+        // Both when the whole tree is laid out for the first time, the captions painted inside their parents' arrange before the
+        // scale is set, and when a caption arrives in a panel already laid out, as the usage columns are rebuilt.
+        var scaledPanel = new StackPanel { LayoutTransform = new ScaleTransform(1.5, 1.5) };
+        var scaledHost = new StackPanel();
+        scaledHost.Children.Add(scaledPanel);
+        VisualTreeHelper.SetRootDpi(scaledHost, new DpiScale(1, 1));
+        // One layout pass and no turn of the dispatcher: the repaint belongs to the same frame.
+        void LayScaled() { scaledHost.Measure(new Size(400, 200)); scaledHost.Arrange(new Rect(0, 0, 400, 200)); scaledHost.UpdateLayout(); }
+        void CheckScaled(JustifiedText caption, string words)
+        {
+            var dpis = Leaves(VisualTreeHelper.GetDrawing(caption)!).OfType<ImageDrawing>().Select(i => ((BitmapSource)i.ImageSource).DpiX).ToArray();
+            if (dpis.Length == 0 || dpis.Any(dpi => Math.Abs(dpi - 144) > .01))
+                throw new InvalidOperationException($"The caption \"{words}\" under a panel scale of 1.5 was drawn at {string.Join(", ", dpis)} DPI, not 144.");
+        }
+        var firstWeek = new JustifiedText("Week", 14, "#FFFFFF", 60);
+        var firstToday = new JustifiedText("Today", 14, "#FFFFFF", 0);
+        scaledPanel.Children.Add(firstWeek); scaledPanel.Children.Add(firstToday);
+        LayScaled();
+        CheckScaled(firstWeek, "Week"); CheckScaled(firstToday, "Today");
+        var lateWeek = new JustifiedText("Week", 14, "#FFFFFF", 60);
+        scaledPanel.Children.Add(lateWeek);
+        LayScaled();
+        CheckScaled(lateWeek, "Week");
+        // The monitor and device pages' text (MonitorDraw.Baseline, BaselineKept) under the panel's scale, in an element that starts
+        // on half a device pixel, and at places across between pixels: every glyph bitmap at 144 DPI on whole device pixels.
+        var monitorLine = new MonitorLine { Margin = new Thickness(3, 1, 0, 0) };
+        scaledPanel.Children.Add(monitorLine);
+        UI.SetScale(scaledPanel, 1.5);
+        LayScaled();
+        var placedRoot = (Visual)scaledHost;
+        var toRoot = monitorLine.TransformToAncestor(placedRoot);
+        static IEnumerable<(Rect Box, BitmapSource Image)> Placed(Drawing drawing, Matrix around)
+        {
+            if (drawing is DrawingGroup group)
+            {
+                var inner = group.Transform is { } t ? t.Value * around : around;
+                foreach (var child in group.Children) foreach (var found in Placed(child, inner)) yield return found;
+            }
+            else if (drawing is ImageDrawing image) yield return (Rect.Transform(image.Rect, around), (BitmapSource)image.ImageSource);
+        }
+        var monitorImages = Placed(VisualTreeHelper.GetDrawing(monitorLine)!, Matrix.Identity).ToArray();
+        static bool Whole(double value) => Math.Abs(value - Math.Round(value)) < .01;
+        foreach (var (box, image) in monitorImages)
+        {
+            var device = toRoot.TransformBounds(box);
+            if (Math.Abs(image.DpiX - 144) > .01 || !Whole(device.X) || !Whole(device.Y) || Math.Abs(device.Width - image.PixelWidth) > .01)
+                throw new InvalidOperationException($"Monitor text drawn at {image.DpiX} DPI at {device.X:0.###},{device.Y:0.###} ({device.Width:0.###} for {image.PixelWidth} pixels), not on whole pixels at 144 DPI.");
+        }
+        if (monitorImages.Length < 3) throw new InvalidOperationException($"Monitor text drew {monitorImages.Length} bitmaps, fewer than its three texts.");
+        // The music page's equalizer under the panel's scale, in an element that starts between device pixels: its bars on the
+        // half device pixels it puts them on (EqualizerLayout), counted from the screen's pixels rather than from the element.
+        var equalizer = new MusicEqualizer { Bars = 5, Width = 30, Height = 16, BarWidth = 3, Color = Brushes.White, Margin = new Thickness(3.1, 1, 0, 0) };
+        scaledPanel.Children.Add(equalizer);
+        LayScaled();
+        var toRootBars = equalizer.TransformToAncestor(placedRoot);
+        static IEnumerable<Rect> Bars(Drawing drawing, Matrix around)
+        {
+            if (drawing is DrawingGroup group)
+            {
+                var inner = group.Transform is { } t ? t.Value * around : around;
+                foreach (var child in group.Children) foreach (var found in Bars(child, inner)) yield return found;
+            }
+            else if (drawing is GeometryDrawing { Geometry: RectangleGeometry bar }) yield return Rect.Transform(bar.Rect, around);
+        }
+        var bars = Bars(VisualTreeHelper.GetDrawing(equalizer)!, Matrix.Identity).Select(toRootBars.TransformBounds).ToArray();
+        if (bars.Length != 5 || bars.Any(bar => !Whole(bar.X * 2)))
+            throw new InvalidOperationException($"Equalizer bars at {string.Join(", ", bars.Select(bar => bar.X.ToString("0.###")))} device pixels, not on half pixels.");
         var rows = new StackPanel();
         for (int i = 0; i < 40; i++) rows.Children.Add(new BrowserLabel { Text = $"收件箱消息 {i}", Height = 24 });
         var viewer = new ScrollViewer { Content = rows };
@@ -174,5 +243,21 @@ internal static class LabelChecks
         island.Gradient = new LinearGradientBrush(Colors.White, Colors.Black, 90);
         if (TextSurface.Behind(sample) != null) throw new InvalidOperationException("Gradient island used LCD coverage.");
         Console.WriteLine("PASS: detached rich labels retain WPF layout, wrapping, ellipsis and updated inline ink at eight scales.");
+    }
+}
+
+// Text drawn as the monitor page draws it: on the element's pixels (MonitorDraw.On), once placed and twice kept at places that
+// fall between pixels.
+internal sealed class MonitorLine : FrameworkElement
+{
+    protected override Size MeasureOverride(Size availableSize) => new(80, 20);
+    protected override void OnRender(DrawingContext drawing)
+    {
+        double ppd = MonitorDraw.PixelsPerDip(this);
+        using var pixels = MonitorDraw.On(this, ppd);
+        var text = MonitorDraw.Text("37%", 13, "#FFFFFF", ppd);
+        MonitorDraw.Baseline(drawing, text, 3.3, 14);
+        MonitorDraw.BaselineKept(drawing, text, 20.7, 14);
+        MonitorDraw.BaselineKept(drawing, text, 41.15, 14);
     }
 }

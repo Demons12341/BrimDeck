@@ -337,8 +337,29 @@ internal sealed class MusicEqualizer : FrameworkElement
             return true;
         }
     }
-    protected override void OnRender(DrawingContext dc) { _dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip; Redraw(force: true); dc.DrawDrawing(_drawing); }
-    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi) { base.OnDpiChanged(oldDpi, newDpi); _dpi = newDpi.PixelsPerDip; _bars = null; _layerBars = null; InvalidateVisual(); }
+    // The bars stand on device pixels with the panel's scale (UI.PixelsPerDip): by the display's DPI alone they stood on half
+    // pixels at a panel scale of 150 %. Off the collapsed row they are also moved onto the pixels the element begins among
+    // (PixelGrid.Of), taken when layout ends (LayoutUpdated, before the frame is drawn): an element renders inside its parents'
+    // arrange, before their transforms are set. The row keeps its own alignment (CompactLine, RowLayer).
+    private readonly TranslateTransform _shift = new();
+    private bool _placing;
+    protected override void OnRender(DrawingContext dc)
+    {
+        _dpi = UI.PixelsPerDip(this); Redraw(force: true);
+        if (OnRowLine) { dc.DrawDrawing(_drawing); return; }
+        dc.PushTransform(_shift); dc.DrawDrawing(_drawing); dc.Pop();
+        if (!_placing) { _placing = true; LayoutUpdated += PlaceOnPixels; }
+    }
+    private void PlaceOnPixels(object? sender, EventArgs e)
+    {
+        LayoutUpdated -= PlaceOnPixels; _placing = false;
+        if (VisualTreeHelper.GetParent(this) == null || PixelGrid.Animating(this)) return;
+        var grid = PixelGrid.Of(this, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        double x = (Math.Round(grid.PhaseX) - grid.PhaseX) / grid.X, y = (Math.Round(grid.PhaseY) - grid.PhaseY) / grid.Y;
+        if (_shift.X != x) _shift.X = x;
+        if (_shift.Y != y) _shift.Y = y;
+    }
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi) { base.OnDpiChanged(oldDpi, newDpi); _dpi = newDpi.PixelsPerDip * UI.GetScale(this); _bars = null; _layerBars = null; InvalidateVisual(); }
     public MusicEqualizer()
     {
         // Out of the row (it is built anew, or hidden): the layer's bars go with the element.
@@ -384,7 +405,7 @@ internal sealed class MusicEqualizer : FrameworkElement
         if (_piece is not { On: true } piece || Color is not SolidColorBrush brush) return;
         var size = RenderSize;
         int count = Math.Min(Bars, _levels.Length), width = piece.Width, height = piece.Height;
-        double dpi = _dpi > 0 ? _dpi : (_dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip), radius = BarWidth / 2 * dpi;
+        double dpi = _dpi > 0 ? _dpi : (_dpi = UI.PixelsPerDip(this)), radius = BarWidth / 2 * dpi;
         var color = brush.Color;
         if (_layerBars is null || _layerBars.Length != count) { _layerBars = new Rect[count]; all = true; }
         if (_layerPixels is null || _layerPixels.Length != width * height * 4) { _layerPixels = new byte[width * height * 4]; all = true; }
@@ -439,7 +460,7 @@ internal sealed class MusicEqualizer : FrameworkElement
     {
         var size = RenderSize;
         int count = Math.Min(Bars, _levels.Length);
-        double dpi = _dpi > 0 ? _dpi : (_dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        double dpi = _dpi > 0 ? _dpi : (_dpi = UI.PixelsPerDip(this));
         double radius = BarWidth / 2;
         if (ToLayer(size, count, dpi)) return;
         bool rebuild = force || _bars is null || size != _drawnSize || !ReferenceEquals(_barsColor, Color);

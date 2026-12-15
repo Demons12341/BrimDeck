@@ -70,6 +70,7 @@ internal sealed class FramesBlock : RasterTextElement
     protected override void OnRender(DrawingContext drawing)
     {
         double w = ActualWidth, h = ActualHeight, ppd = MonitorDraw.PixelsPerDip(this);
+        using var pixels = MonitorDraw.On(this, ppd);
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
         // The glyph in the room a dial takes, as the network line's arrows are, so the figures line up with memory's.
         double badge = Math.Round(_body + 5), glyph = Math.Round(badge * .72), baseline = Math.Round(h / 2 + _body * .38), gap = Math.Round(_body * .8);
@@ -134,6 +135,7 @@ internal sealed class FigureGauge : RasterTextElement
     private string _memory = "", _memoryColor = PanelTheme.Main.Tertiary;
     private readonly DrawingCache<(string, string, string, string, string, string, string, double, double, double)> _text = new();
     private (string, string, string, string, string, string, string, double, double, double) _layoutKey;
+    private PixelGrid? _layoutGrid;
     private (double X, double Start, double End, double Baseline, double TailWidth, double NumberW, double UnitW) _layoutCache;
     private readonly DrawingCache<(IReadOnlyList<double>, double, double)> _trend = new();
     private IReadOnlyList<double> _history = [];
@@ -199,13 +201,16 @@ internal sealed class FigureGauge : RasterTextElement
     protected override void OnRender(DrawingContext drawing)
     {
         double ppd = MonitorDraw.PixelsPerDip(this), h = ActualHeight, w = ActualWidth, now = Eased.Now;
+        using var pixels = MonitorDraw.On(this, ppd);
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
         double badge = Math.Round(_figure + 3), gap = Math.Round(_figure * .4);
         string tertiary = Look.Tertiary;
         var textKey = (_number, _unit, _detail, _detailColor, _memory, _memoryColor, tertiary, w, h, ppd);
         Drawing textDrawing;
-        if (textKey != _layoutKey)
+        // The kept text is drawn again on other pixels too (DrawingCache), never left empty by the branch below.
+        if (textKey != _layoutKey || _layoutGrid != MonitorDraw.CurrentGrid)
         {
+            _layoutGrid = MonitorDraw.CurrentGrid;
             var number = MonitorDraw.Text(_number, _figure, Look.Primary, ppd, display: true);
             var unit = MonitorDraw.Text(_unit, _small, Look.Secondary, ppd);
             var detail = MonitorDraw.Text(_detail, _small, _detailColor, ppd);
@@ -459,6 +464,7 @@ internal sealed class ColumnGraph : RasterTextElement
     protected override void OnRender(DrawingContext drawing)
     {
         double w = ActualWidth, ppd = MonitorDraw.PixelsPerDip(this), h = ActualHeight - LabelHeight(ppd), now = Eased.Now;
+        using var pixels = MonitorDraw.On(this, ppd);
         if (_button) drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
         if (_columns.Count > 0 && h > 4 && UseMatrix(w, ppd)) { _renderedMatrix = true; Matrix(drawing, w, ppd, now); return; }
         _renderedMatrix = false;
@@ -604,6 +610,7 @@ internal sealed class BlockGauge : RasterTextElement
         if (_label.Length > 0 && _caption > 0 && h >= _caption * 3 + 8)
         {
             double ppd = MonitorDraw.PixelsPerDip(this);
+            using var pixels = MonitorDraw.On(this, ppd);
             var label = (_words.Get((_label, _short, w, _caption, ppd, Look.Secondary), context =>
             {
                 var text = MonitorDraw.Text(_label, _caption, Look.Secondary, ppd);
@@ -646,6 +653,7 @@ internal sealed class MemoryBlock : RasterTextElement
     private string _figureText = "—", _unitText = "";
     private readonly DrawingCache<(string, string, double, double, string, string)> _text = new();
     private (string, string, double, double, string, string) _textKey;
+    private PixelGrid? _textGrid;
     private double _textEndX;
 
     public MemoryBlock(MonitorColors colors, bool compact, double body, double caption, bool free = false, bool compactBar = false)
@@ -685,14 +693,16 @@ internal sealed class MemoryBlock : RasterTextElement
     protected override void OnRender(DrawingContext drawing)
     {
         double w = ActualWidth, ppd = MonitorDraw.PixelsPerDip(this), now = Eased.Now, line = ExpandedCards.LineHeight(_body), badge = Math.Round(_body + 5);
+        using var pixels = MonitorDraw.On(this, ppd);
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
         string color = _memory is null ? Look.Tertiary : _colors.Memory;
         MonitorDraw.Dial(drawing, new Point(badge / 2, line / 2), badge, FigureGauge.DialRing(badge), FigureGauge.DialLetter(badge), _memory is null ? null : Shown(_used.At(now)), color, "M", ppd, look: Look);
         double x = badge + Math.Round(_body * .5), baseline = Math.Round(line / 2 + _body * .38);
         var key = (_figureText, _unitText, line, ppd, Look.Primary, Look.Tertiary);
         Drawing textDrawing;
-        if (key != _textKey)
+        if (key != _textKey || _textGrid != MonitorDraw.CurrentGrid)
         {
+            _textGrid = MonitorDraw.CurrentGrid;
             var figure = MonitorDraw.Text(_figureText, _body + 1, Look.Primary, ppd, strong: true);
             double endX = x + figure.WidthIncludingTrailingWhitespace;
             FormattedText? unit = _unitText.Length > 0 ? MonitorDraw.Text(_unitText, _caption, Look.Tertiary, ppd) : null;
@@ -812,6 +822,7 @@ internal sealed class NetworkBlock : RasterTextElement
     protected override void OnRender(DrawingContext drawing)
     {
         double w = ActualWidth, ppd = MonitorDraw.PixelsPerDip(this), line = ExpandedCards.LineHeight(_body), half = Math.Floor((w - 12) / 2);
+        using var pixels = MonitorDraw.On(this, ppd);
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
         if (_download && _upload)
         {
@@ -1004,6 +1015,7 @@ internal sealed class StorageBlock : RasterTextElement
         double now = Eased.Now, opacity = Math.Clamp(_shown.At(now), 0, 1);
         if (_rows.Count == 0 || opacity <= .001) return;
         double w = ActualWidth, ppd = MonitorDraw.PixelsPerDip(this);
+        using var pixels = MonitorDraw.On(this, ppd);
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
         if (opacity < .999) drawing.PushOpacity(opacity);
         // As the network line: a dial's room (badge), the arrow in it, the figure half the type's size after it.
