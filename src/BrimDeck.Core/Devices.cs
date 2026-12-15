@@ -369,6 +369,28 @@ public static partial class Devices
         return runs.Count > 0 ? runs[^1].Groups[1].Value.ToUpperInvariant() : null;
     }
 
+    // Whether a Bluetooth device node belongs to the LE link (BTHLE\..., BTHLEDevice\...) rather than the classic one (BTHENUM\...).
+    public static bool LowEnergyNode(string id) => id.StartsWith("BTHLE", StringComparison.OrdinalIgnoreCase);
+
+    // The level Windows keeps for one Bluetooth device, from the levels on its device nodes. A dual-mode device has classic
+    // nodes (the hands-free level is on BTHENUM\{0000111E...}) and LE nodes (BTHLE\...), and Windows leaves each node's last
+    // level after its link drops: a WH-1000XM6 connected over classic kept 100 on its LE node from a connection two months
+    // before, while its hands-free node followed the headset (#523). So a level counts from the nodes of a link that is
+    // connected; the nodes of a link with no paired endpoint at all (connection unknown) only when no connected link has one.
+    // classic, lowEnergy: whether that link's endpoint is connected, null when Windows lists no endpoint for it.
+    public static int? BluetoothLevel(IEnumerable<(string NodeId, int? Level)> nodes, bool? classic, bool? lowEnergy)
+    {
+        int? unknown = null;
+        foreach (var (id, level) in nodes)
+        {
+            if (level is null) continue;
+            bool? connected = LowEnergyNode(id) ? lowEnergy : classic;
+            if (connected == true) return level;
+            if (connected is null) unknown ??= level;
+        }
+        return unknown;
+    }
+
     // Suspensions of a phone's Bluetooth name that still name the same phone: "Xiaomi 13 Ultra 5G" is the "Xiaomi 13
     // Ultra" Phone Link shows. Anything else after the shorter name is a different model ("Pixel 8" and "Pixel 8 Pro").
     private static readonly string[] PhoneSuffixes = ["5g", "4g", "lte", "5ge", "nr", "dualsim", "双卡", "双卡双待"];
