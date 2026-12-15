@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
+using BrimDeck.Core.Agents;
 
 namespace BrimDeck.Native;
 
@@ -14,6 +15,16 @@ internal sealed class DesktopDataDirectories
     private readonly ConcurrentDictionary<string, (int[] Pids, string? Folder)> _cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly int Session = CurrentSession();
 
+    // The desktop agents (DesktopAgents) read their clients' folders while the clients may be closed: the folder a client last
+    // ran with in this run of BrimDeck stands until it runs again. Doubao, Doubao Work and Dola build on Chromium, where only
+    // the crash handler carries --user-data-dir (checked 2026-12-15); a shortcut can give them any folder.
+    private static readonly string[] Remembered = ["Doubao", "DoubaoWork", "Cici", "Xiaomi MiMo"];
+    private static readonly ConcurrentDictionary<string, string> s_last = new(StringComparer.OrdinalIgnoreCase);
+    internal static readonly DesktopDataDirectories Shared = new();
+
+    // The folders of the desktop agents' clients: the running client's own, otherwise the default (AgentPaths.AppData).
+    internal static AgentPaths Paths() => AgentPaths.Current() with { AppData = Shared.Find };
+
     private static int CurrentSession()
     {
         using var process = Process.GetCurrentProcess();
@@ -22,7 +33,16 @@ internal sealed class DesktopDataDirectories
 
     public string? Find(string application)
     {
-        if (application is not ("Trae" or "Trae CN" or "TRAE SOLO" or "TRAE SOLO CN" or "Cursor" or "Grok Bot" or "QwenWork" or "QwenWorkCN")) return null;
+        if (application is not ("Trae" or "Trae CN" or "TRAE SOLO" or "TRAE SOLO CN" or "Cursor" or "Grok Bot" or "QwenWork" or "QwenWorkCN"
+            or "Doubao" or "DoubaoWork" or "Cici" or "Xiaomi MiMo")) return null;
+        var found = Running(application);
+        if (!Remembered.Contains(application)) return found;
+        if (found is not null) s_last[application] = found;
+        return found ?? s_last.GetValueOrDefault(application);
+    }
+
+    private string? Running(string application)
+    {
         try
         {
             var processes = Process.GetProcessesByName(application);
@@ -55,18 +75,18 @@ internal sealed class DesktopDataDirectories
 
     internal static string? SelectFolder(IEnumerable<string> lines)
     {
-        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var renderers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Renderers first (the resolved folder), then the main process, then the crash handler (all a Chromium client shows).
+        var found = new[] { new HashSet<string>(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase) };
         foreach (var line in lines)
-            if (Parse(line, out bool renderer) is { } folder) (renderer ? renderers : folders).Add(folder);
+            if (Parse(line, out int rank) is { } folder) found[rank].Add(folder);
         // Never choose an arbitrary account when several profiles are open.
-        var candidates = renderers.Count > 0 ? renderers : folders;
-        return candidates.Count == 1 ? candidates.Single() : null;
+        var candidates = found.FirstOrDefault(set => set.Count > 0);
+        return candidates?.Count == 1 ? candidates.Single() : null;
     }
 
-    private static string? Parse(string line, out bool renderer)
+    private static string? Parse(string line, out int rank)
     {
-        renderer = false;
+        rank = 1;
         if (!line.Contains("--user-data-dir", StringComparison.Ordinal)) return null;
         nint args = CommandLineToArgvW(line, out int count);
         if (args == 0) return null;
@@ -79,7 +99,8 @@ internal sealed class DesktopDataDirectories
             {
                 string arg = Arg(i);
                 if (arg == "--") break;
-                if (arg == "--type=renderer") renderer = true;
+                if (arg == "--type=renderer") rank = 0;
+                else if (arg == "--type=crashpad-handler") rank = 2;
                 else if (arg.StartsWith("--type=", StringComparison.Ordinal)) return null;
                 else if (arg == option && i + 1 < count) path = Arg(++i);
                 else if (arg.StartsWith(option + "=", StringComparison.Ordinal)) path = arg[(option.Length + 1)..];

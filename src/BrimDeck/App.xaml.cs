@@ -213,6 +213,7 @@ public partial class App : Application
         // used to skip every later one, which left a panel with no tray icon, no saving and no answer to a second start.
         Step(Deck.Show);
         Step(Notices.ApplySettings);
+        Step(Agents.ApplyDesktopSettings);
         // The planner's reminders are notices: given once the notices take them in.
         Step(() => Agenda.Notices = Notices);
         Step(Mail.ApplySettings);
@@ -460,6 +461,7 @@ public partial class App : Application
         else if (refresh != DeckRefresh.None)
             foreach (var deck in Decks.ToList()) deck.RefreshPageSettings(refresh);
         Notices.ApplySettings();
+        Agents.ApplyDesktopSettings();
         Mail.ApplySettings();
         // The planner's to-dos left on earlier days move to today once the setting says so (AgendaCenter.ApplySettings).
         Agenda.ApplySettings();
@@ -913,7 +915,7 @@ public partial class App : Application
     {
         // The notices save their last state before the settings are written for the last time.
         // A change still waiting for its timer is written too: signing out ends the app here, without ExitApplication.
-        Exiting = true; Lifetime.Cancel(); Mail?.Dispose(); Notices?.Dispose(); Agenda?.Dispose(); if (_save.IsEnabled) FlushSettings(); _trim?.Stop(); _release?.Stop(); RequestGate.Flush(); FinishWriting(); StopBackgroundUpdates();
+        Exiting = true; Lifetime.Cancel(); Agents?.StopLogs(); Mail?.Dispose(); Notices?.Dispose(); Agenda?.Dispose(); if (_save.IsEnabled) FlushSettings(); _trim?.Stop(); _release?.Stop(); RequestGate.Flush(); FinishWriting(); StopBackgroundUpdates();
 #if MEM_BENCH
         MemBench.Uninstall();
 #endif

@@ -159,6 +159,9 @@ internal static class Program
         Check("Desktop profiles ignore other helpers, relative paths, devices, network shares and positional arguments",
             Find(@"app.exe --type=utility --user-data-dir=C:\other", @"app.exe --user-data-dir=..\elsewhere",
                 @"app.exe --user-data-dir=\\?\C:\device", @"app.exe --user-data-dir=\\server\share", @"app.exe -- --user-data-dir=C:\other") is null);
+        const string crash = "\"D:\\Programs\\Doubao\\app\\Doubao.exe\" --type=crashpad-handler \"--user-data-dir=D:\\豆包 数据\" /prefetch:4";
+        Check("Chromium clients' profiles come from the crash handler, only when nothing else names one",
+            Find("Doubao.exe", "Doubao.exe --type=renderer", crash) == @"D:\豆包 数据" && Find(crash, renderer) == @"E:\实际 目录" && Find(crash, main) == @"D:\custom profile");
         Check("Desktop profiles do not select a random profile from conflicting renderers",
             Find(main, renderer, @"app.exe --user-data-dir=C:\other --type=renderer") is null);
     }

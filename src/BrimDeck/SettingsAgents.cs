@@ -99,13 +99,15 @@ public sealed partial class SettingsWindow
             again.Style = (Style)FindResource("SettingsOutlineButton");
             again.IsEnabled = !_agentsLooking;
         }
+        var desktop = S.AgentHarnessesFound.Select(DesktopAgents.Find).OfType<DesktopAgent>().ToList();
         SectionTitle(Loc.T("本机的工具", "Tools on this PC"), again, () => Loc.T(
-            $"支持：{SupportedAgents()}。\n不支持：{UnsupportedAgents()}。\n开启时在工具的设置文件中加入 Hooks，关闭时删除。",
-            $"Supported: {SupportedAgents()}.\nNot supported: {UnsupportedAgents()}.\nOn adds hooks to the tool’s settings file; off removes them."));
-        WatchAgents(targets);
-        AgentToolsGroup(targets, states, brim);
+            $"支持：{SupportedAgents()}。\n不支持：{UnsupportedAgents()}。\n开启时，多数工具在设置文件中加入 Hooks，关闭时删除；豆包在你的账号中安装插件；Dola、Grok Bot、小米 MiMo 桌面版只读取本机记录，不修改工具。",
+            $"Supported: {SupportedAgents()}.\nNot supported: {UnsupportedAgents()}.\nMost tools get hooks in their settings file when turned on, removed when turned off. Doubao gets a plugin in your account. Dola, Grok Bot and Xiaomi MiMo desktop are only read from their local records; nothing of theirs is changed."));
+        WatchAgents(targets, [.. desktop.Select(tool => tool.Id)]);
+        AgentToolsGroup(targets, states, brim, desktop);
 
-        AgentStylesSection([.. targets.Where(t => IsOn(states[t.Key])).Select(t => t.Harness).DistinctBy(h => h.Id)]);
+        AgentStylesSection([.. targets.Where(t => IsOn(states[t.Key])).Select(t => t.Harness).DistinctBy(h => h.Id),
+            .. desktop.Where(tool => S.AgentDesktopOn.Contains(tool.Id))]);
         OtherToolsSection();
     }
 
@@ -158,12 +160,10 @@ public sealed partial class SettingsWindow
     }
 
     // Each name kept on one line where the list wraps ("TRAE CN" broke after "TRAE").
-    private static string SupportedAgents() => AgentNames(AgentHarnesses.All.Select(h => h.Name));
+    private static string SupportedAgents() => AgentNames(AgentHarnesses.All.Select(h => h.Name).Concat(DesktopAgents.All.Select(tool => tool.Name)));
 
     // The tools found but not supported: they are not listed, and are named here. Why each is not is in docs/agents.md.
-    private static string UnsupportedAgents() => AgentNames(Loc.IsEnglish
-        ? ["QwenWork CN", "QwenWork"]
-        : ["千问办公", "QwenWork"]);
+    private static string UnsupportedAgents() => Loc.T("QwenWork 国际版", "QwenWork (international)");
 
     private static string AgentNames(IEnumerable<string> names) => string.Join(Loc.T("、", ", "), names.Select(name => name.Replace(' ', ' ')));
 
@@ -185,10 +185,11 @@ public sealed partial class SettingsWindow
 
         Task.Run(() =>
         {
-            var paths = AgentPaths.Current();
             var running = new DesktopDataDirectories();
+            var paths = AgentPaths.Current() with { AppData = running.Find };
             var winFound = only is not null ? null
-                : AgentHarnesses.All.Where(h => AgentHarnesses.Detected(h, paths, p => File.Exists(p) || Directory.Exists(p), running.Find)).Select(h => h.Id).ToList();
+                : AgentHarnesses.All.Where(h => AgentHarnesses.Detected(h, paths, p => File.Exists(p) || Directory.Exists(p), running.Find)).Select(h => h.Id)
+                    .Concat(DesktopAgents.All.Where(tool => DesktopAgents.Detected(tool, paths)).Select(tool => tool.Id)).ToList();
             var targetDistros = WslAgentHarnesses.TargetDistributions(listDistros(), enabledDistros);
             var wslFound = targetDistros.Count > 0 ? discoverWsl(targetDistros) : [];
             var wslStates = new Dictionary<string, HookState>(StringComparer.Ordinal);
@@ -328,10 +329,11 @@ public sealed partial class SettingsWindow
 
     // The first report from a listed tool changes its status to "Connected". A list the user is choosing from
     // keeps its place until it closes, then the page can show the new status.
-    private void WatchAgents(IReadOnlyList<AgentTarget> targets)
+    private void WatchAgents(IReadOnlyList<AgentTarget> targets, IReadOnlyList<string> desktop)
     {
-        if (targets.Count == 0) return;
-        string Seen() => string.Join(",", targets.Where(t => S.AgentHarnessesSeen.Contains(t.SeenKey)).Select(t => t.Key));
+        if (targets.Count == 0 && desktop.Count == 0) return;
+        string Seen() => string.Join(",", targets.Where(t => S.AgentHarnessesSeen.Contains(t.SeenKey)).Select(t => t.Key)
+            .Concat(desktop.Where(S.AgentHarnessesSeen.Contains)));
         string built = Seen();
         var watcher = new Border();
         var retry = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };

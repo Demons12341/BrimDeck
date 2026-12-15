@@ -56,7 +56,7 @@ public partial class MainWindow
     // can change the available families. A preview without a change subscription reads directly.
     private IReadOnlyList<NoticeFamily> ShownFamilies(NoticeCenter center)
     {
-        bool agents = AgentHookPresence.Present || _app.Agents?.Count > 0;
+        bool agents = Settings.AgentDesktopOn.Count > 0 || AgentHookPresence.Present || _app.Agents?.Count > 0;
         bool mail = Settings.MailAccounts.Count > 0;
         if (_noticesSubscribed && _shownNoticeFamilies is { } known && known.Agents == agents && known.Mail == mail) return known.Items;
         var items = NoticeFamilies.Shown(center.Hub.Notices, agents, mail);

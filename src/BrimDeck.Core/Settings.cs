@@ -1027,6 +1027,9 @@ public sealed class DeckSettings
     // the coding agents' sessions; shown only while there is any. Off by default.
     public bool NotchNotices { get; set; }
     public bool CapsuleNotices { get; set; }
+    // The desktop clients turned on in the Agent settings (DesktopAgents ids): their account plugin is let through, or their
+    // local records are read. Belongs to this PC, as the hooks do.
+    public List<string> AgentDesktopOn { get; set; } = [];
     // The coding agents found on this PC the last time the settings looked (AgentHarnesses ids), listed again without looking.
     public List<string> AgentHarnessesFound { get; set; } = [];
     // The coding agents found inside WSL distributions the last time the settings looked.
@@ -1317,6 +1320,7 @@ public sealed class DeckSettings
         copy._notchOrder = [.. _notchOrder]; copy._capsuleOrder = [.. _capsuleOrder]; copy._pageOrder = [.. _pageOrder];
         copy.ClockGradient = [.. ClockGradient ?? [.. ClockColors.Sunset]];
         copy.DisplayMonitors = [.. DisplayMonitors ?? []];
+        copy.AgentDesktopOn = [.. AgentDesktopOn ?? []];
         copy.AgentHarnessesFound = [.. AgentHarnessesFound ?? []];
         copy.AgentWslFound = [.. (AgentWslFound ?? []).Select(entry => entry with { })];
         copy.AgentApprovalsHeld = [.. AgentApprovalsHeld ?? []];
@@ -1340,6 +1344,7 @@ public sealed class DeckSettings
     }
     public void Normalize()
     {
+        AgentDesktopOn = [.. (AgentDesktopOn ?? []).Where(id => BrimDeck.Core.Agents.DesktopAgents.Find(id) is not null).Distinct(StringComparer.Ordinal)];
         AgentHarnessesFound = [.. (AgentHarnessesFound ?? []).Where(id => id is { Length: > 0 }).Distinct(StringComparer.Ordinal)];
         AgentWslFound = [.. (AgentWslFound ?? [])
             .Where(e => e is { HarnessId.Length: > 0, Distro.Length: > 0, Home.Length: > 0 } && e.Home.StartsWith('/'))

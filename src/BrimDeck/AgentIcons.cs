@@ -48,6 +48,12 @@ internal static class AgentIcons
         ["commandcode"] = () => [.. Aumids("commandcode"), Brand("commandcode")],
         // Its CLI is run by Node, which carries no icon of its own.
         ["dsh"] = () => [.. Aumids("dsh"), Brand("dsh")],
+        ["doubao"] = () => [.. Aumids("doubao")],
+        ["doubaowork"] = () => [.. Aumids("doubaowork")],
+        ["dola"] = () => [.. Aumids("dola")],
+        ["qwenworkcn"] = () => [.. Aumids("qwenworkcn")],
+        ["mimo-desktop"] = () => [.. Aumids("mimo")],
+        ["grokbot"] = () => [.. Aumids("grokbot")],
     };
 
     // The tools whose icon is built in (Assets\Agents\<id>.png).

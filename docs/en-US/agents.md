@@ -11,11 +11,30 @@ Everything stays on this PC: the hooks hand the session state to BrimDeck over a
 ## Turning tools on
 
 1. Open Settings › Notices › Agents.
-2. Choose "Find installed tools". BrimDeck looks for each tool's settings folder and program and lists the tools it finds.
-3. Turn on the switch at the right of a tool's row, or use "Turn all on" and "Turn all off" for every tool found. Turning a tool on adds BrimDeck's hooks to the tool's settings file; turning it off removes them.
+2. Choose "Find installed tools". BrimDeck looks for each tool's settings folder and program and lists the supported tools it finds in the "Tools on this PC" table.
+3. Turn on the switch at the right of a tool's row, or use "Turn all on" and "Turn all off" for every tool found. For most tools, turning one on adds BrimDeck's hooks to the tool's settings file, and turning it off removes them. Doubao, and Dola, Grok Bot and Xiaomi MiMo desktop, work differently; see below.
 4. Some tools need a step or two done in the tool afterwards: the status then says "One more step", and a click on it shows the steps. Once the tool's first session arrives, the status says "Connected".
 
 The table's "Approvals" and "Questions" columns say what the island can do: "On the island" means that both the island and the tool can answer, and the first answer counts; "Notice only" means that the island only tells you and you answer in the tool; "No notice" means that the tool does not report it. An item with an arrow can be changed to "Island only"; see "Approvals and questions" below.
+
+### Doubao and Doubao Work
+
+Doubao keeps its plugins in your Doubao account and syncs them to Doubao and Doubao Work signed in to that account, so the table has one Doubao row.
+
+- **Turning it on**: if the account has no plugin yet, BrimDeck asks first. Once you confirm, BrimDeck opens Doubao, goes to “插件 · 技能 › 添加 › 上传插件” (Plugins & skills › Add › Upload plugin) and chooses the plugin file. This takes about 10 seconds; leave the Doubao window alone meanwhile, and sign in to Doubao first. Then send a message in Work mode, and the status says "Connected".
+- **If the automatic install does not finish** (Doubao is not signed in, or its window differs from what BrimDeck knows), the status says "Upload needed"; click it for the steps: in Doubao, press Ctrl+Shift+S to open “插件 · 技能”, select “添加 › 上传插件 › 选择文件” and choose `brimdeck-status.zip`. "Show plugin file" finds the file in File Explorer.
+- **How it works**: the plugin runs in Work mode only. Through the Windows `brim` command it hands each turn's prompt and last reply to BrimDeck on this PC, which keeps them as your notice history settings say. The plugin runs `brim` by name, so BrimDeck's folder must be in PATH (the installer adds it); when it is not, the status says "brim not found", where you can add it. Right after installing BrimDeck, restart Doubao so that it reads the new PATH. Approvals and questions are still handled in Doubao.
+- **Turning it off**: BrimDeck stops showing Doubao's sessions. The plugin stays in the account, so turning Doubao on again needs no new install. To uninstall it, in Doubao's “插件 · 技能 › 管理” (Plugins & skills › Manage) select “BrimDeck 会话状态” (BrimDeck session status), then “…” at the lower right, and choose “卸载” (Uninstall); "Open plugin manager" opens the manager. The plugin syncs with the account: once uninstalled, BrimDeck on your other PCs stops receiving Doubao sessions too.
+
+### Dola, Grok Bot and Xiaomi MiMo desktop
+
+These three have no settings that could hold hooks, so BrimDeck only reads the records they write on this PC. Nothing of theirs is changed, and turning them on asks nothing. BrimDeck reads only what is added after they are turned on, and keeps no conversation text. A client update, or a client that writes no record, may leave gaps.
+
+- Dola Work reports starts, ends and pending questions through its local task events. A question alert may remain until the task ends.
+- Grok Bot covers user requests handled by the local agent on this PC. Cloud tasks are not covered.
+- Xiaomi MiMo uses a read-only query to track desktop sessions with membership and custom models, including Zhipu Coding Plan. The island shows activity, pending questions, completion and errors. When MiMo records a pending permission request, the island also shows an approval alert. Answer questions and review approvals in MiMo. Each check reads only the few new or unfinished records, by their number, so it does not slow down as the history grows. The MiMo Code CLI uses its own plugin.
+
+## Tools connected with hooks
 
 Apps that share one settings file count as one tool. For example, the Claude Code CLI, the Claude desktop app and the IDE extensions all read `%USERPROFILE%\.claude\settings.json`, so installing once covers them all.
 
@@ -44,6 +63,7 @@ The table lists default locations. For TRAE and Cursor, `--user-data-dir` change
 | CodeAgent CLI | `%USERPROFILE%\.cac\settings.json` (or `CODEAGENT3_CONFIG_DIR`) | State, finished notices, approvals, answering questions (needs its switch) |
 | Qoder (CLI, desktop app, IDE) | `%USERPROFILE%\.qoder\settings.json` | State, finished notices, approvals (the IDE needs its switch), answering questions (the desktop app needs its switch; a reminder in the IDE) |
 | Qoder CN (CLI, desktop app, IDE) | `%USERPROFILE%\.qoder-cn\settings.json` | State, finished notices, approvals (the IDE needs its switch), answering questions (the desktop app needs its switch; a reminder in the IDE) |
+| QwenWork CN (OpenCode engine) | `%USERPROFILE%\.qwenworkcn\settings.json` | State, completion and question notices. Answer in the app. |
 | WorkBuddy | `%USERPROFILE%\.workbuddy\settings.json` | State, finished notices, approvals (allow, deny; needs its switch) |
 | WorkBuddy AI | `%USERPROFILE%\.workbuddy-ai\settings.json` | State, finished notices, approvals (allow, deny; needs its switch); a reminder for a question |
 | ZCode (its own agent) | `%USERPROFILE%\.zcode\cli\config.json` | State, finished notices, approvals, answering questions (needs its switch) |
@@ -68,7 +88,7 @@ Notes:
 - **The Qoder IDE and Qoder CN IDE** read the desktop app's settings file, but their hooks behave differently: the IDE waits for the hook to return before it shows its own approval card or question. Its approvals are therefore only a reminder by default, answered on the island once "approve on the island (Qoder IDE)" is switched on; its questions are a reminder only and are answered in the IDE. The IDE ends its session after every turn, and the island keeps the session as idle.
 - **WorkBuddy and WorkBuddy AI**'s hooks cannot add an "always allow" rule or answer a question (the question's hook runs only after you answered), so the island offers Allow and Deny, and questions stay in the app. By default both run commands without asking for approval, and then no approval shows on the island; a confirmation their sandbox rules ask for (such as a file write that matches an ask rule) does not reach the hooks either and shows only in the app. When WorkBuddy AI asks a question, the island shows a reminder, which closes once you answered in WorkBuddy AI.
 - **OpenCode** has no command hooks. BrimDeck writes the plugin `brimdeck.js` into its plugin folder, which OpenCode loads when it starts; removing deletes the file. Restart OpenCode after installing. OpenCode's own prompt and the island's buttons work at the same time and the first answer counts; answered in OpenCode first, the notice on the island closes. The same file serves OpenCode 2.x and 1.x from 1.18.29. Whether the OpenCode desktop app loads this plugin is not verified yet. A plugin of OpenCode 2.x cannot answer a question: the island shows a reminder for one, which closes once you answered in OpenCode.
-- **MiMo Code** is built on OpenCode 1.x and is connected with the same plugin. The Xiaomi MiMo desktop app empties its own plugin folder at each start and loads no user plugins, so only sessions of the MiMo Code CLI show.
+- **MiMo Code** is built on OpenCode 1.x and is connected with the same plugin. The Xiaomi MiMo desktop app empties its own plugin folder at each start and loads no user plugins; the desktop app has its own row, Xiaomi MiMo, connected through its local records.
 - **Command Code**'s command hooks have no approval event, so BrimDeck writes a mod, `brimdeck.ts`, which the CLI and the desktop app load in new sessions; removing deletes the file. Command Code waits for the mod before it shows its own prompt, so by default the island only tells of its approvals and questions; with the switches on they wait on the island first, and handed back, Command Code asks as it always does. A prompt Command Code forces for safety takes no "allow" from a mod and is always confirmed in Command Code.
 - **DeepSeek Harness** has no command hooks. BrimDeck writes a plugin, `brimdeck.mjs`, and adds a row that loads it at the end of `cordis.patch.yml` beside it (DeepSeek Harness's personal startup configuration, read by its desktop app, web and headless runs); removing takes out the row and deletes the plugin. Restart DeepSeek Harness after installing. DeepSeek Harness waits for the plugin before it shows its own approval and question cards, so by default the island only tells of its approvals and questions; with the switches on they wait on the island first, and handed back, DeepSeek Harness asks as it always does. A question that presents a plan for review or asks for a permission does not come to the island and is answered in DeepSeek Harness. Subagents do not show on their own; their work counts toward the session that started them. DeepSeek Harness lets no subagent ask for approval or ask a question: such a request is refused at once and shows neither on the island nor in DeepSeek Harness.
 - **Kimi Code**'s hooks are `[[hooks]]` tables at the end of `config.toml`; restart Kimi Code after installing. Its hooks decide nothing: when it needs approval or asks a question, the island shows a reminder that stays, and closes it once you answered in Kimi Code.
@@ -81,7 +101,7 @@ These tools are not supported yet, and looking for tools does not list them:
 
 | Tool | Why |
 |---|---|
-| QwenWork, QwenWork CN | User hooks run only with some of its engines, and a hook cannot answer an approval |
+| QwenWork (international) | User hooks run only with some of its engines, and a hook cannot answer an approval |
 
 ## Approvals and questions
 

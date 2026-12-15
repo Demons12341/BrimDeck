@@ -79,8 +79,7 @@ public sealed record AgentForm(Func<string>? Name, AgentAnswer Approvals, AgentA
 
 // A coding agent ("harness") whose hooks BrimDeck can install: where its settings are, how they hold hooks, and which events
 // it reports. Tools that share one settings file are one harness (the Claude desktop app and the Claude Code CLI; the
-// Antigravity app, IDE and CLI). Only tools whose sessions BrimDeck can connect are listed: one it cannot (QwenWork has no hooks
-// a settings file could hold) is not looked for, and so never shown.
+// Antigravity app, IDE and CLI). Desktop apps that supply only local status records have their own switches.
 // Components: the apps the hooks cover, in a few words, under the tool's name in the settings page.
 public sealed record AgentHarness(
     string Id, string Name, string Format, Func<string> Components,
@@ -105,7 +104,7 @@ public sealed record AgentHarness(
     // not what Approvals, Questions and Tells give (Codex and Antigravity tell of a question their hooks cannot answer).
     IReadOnlyList<AgentForm>? Forms = null,
     // The file that must name the plugin file before the tool loads it (HookFileShape.PluginFile), when the tool has one.
-    PluginRegistration? Registration = null)
+    PluginRegistration? Registration = null) : IAgentTool
 {
     // The tool shows no approval prompt, or no question, of its own while its hook waits on the island (AgentHook says which
     // tools, and how that is known). Such a one is answered on the island only when the user chose so (AgentAsks); otherwise
@@ -127,6 +126,12 @@ public sealed record AgentPaths(string Home, string Roaming, string Local, Func<
 {
     public static AgentPaths Current() => new(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable);
+
+    // The data folder a desktop client runs with, by its process name (a shortcut's --user-data-dir can move it); null: unknown.
+    public Func<string, string?> AppData { get; init; } = _ => null;
+
+    // A client's data folder: the one it runs with, otherwise its default.
+    public string AppFolder(string process, string fallback) => DataLocations.AbsolutePath(AppData(process)) ?? fallback;
 
     // A folder in the user's home, or the one the variable names.
     public string Under(string? variable, params string[] parts)
@@ -300,6 +305,15 @@ public static class AgentHarnesses
             p => [Path.Combine(p.Under("QODER_CONFIG_DIR", ".qoder"), "bin", "qodercli"), Path.Combine(p.Under("QODER_CONFIG_DIR", ".qoder"), "settings.json")], QoderForms()),
         ClaudeLike("qoder-cn", "Qoder CN", QoderCovers, ".qoder-cn", "QODERCN_CONFIG_DIR",
             p => [Path.Combine(p.Under("QODERCN_CONFIG_DIR", ".qoder-cn"), "bin"), Path.Combine(p.Under("QODERCN_CONFIG_DIR", ".qoder-cn"), "settings.json")], QoderForms()),
+        // QwenWork CN 2.1.0 loads user hooks on its OpenCode engine. Its imported plugin
+        // adapter handles only tool calls. A returned AskUserQuestion answer still opens its form.
+        new("qwenworkcn", "千问办公", AgentHookFormats.Claude, () => Loc.T("桌面版 · OpenCode 引擎", "QwenWork CN · OpenCode engine"),
+            p => Path.Combine(p.Home, ".qwenworkcn", "settings.json"),
+            p => [Path.Combine(p.Home, ".qwenworkcn", ".harness", "flash-cli"), Path.Combine(p.Home, ".qwenworkcn", "settings.json")],
+            HookFileShape.Nested, HookCommandStyle.Cmd,
+            [new("UserPromptSubmit", null, false), new("PreToolUse", "^AskUserQuestion$", false),
+             new("PostToolUse", null, false), new("PostToolUseFailure", null, false), new("Stop", null, false), new("SessionEnd", null, false)],
+            Approvals: false, Questions: false, Async: false, Forms: [new(null, AgentAnswer.None, AgentAnswer.Notice)]),
         WorkBuddy("workbuddy", "WorkBuddy", () => Loc.T("桌面版（内置 CodeBuddy Code）", "Desktop app (with CodeBuddy Code)"), ".workbuddy"),
         WorkBuddy("workbuddy-ai", "WorkBuddy AI", () => Loc.T("桌面版（内置 CodeBuddy Code）", "Desktop app (with CodeBuddy Code)"), ".workbuddy-ai",
             [new(null, AgentAnswer.Choice, AgentAnswer.Notice)]),
@@ -346,7 +360,9 @@ public static class AgentHarnesses
     // copies its global fields back into the settings (Profiles.Store), so it must carry the mark too.
     public static bool MarkSeen(string id, DeckSettings current, IEnumerable<DeckSettings> cached)
     {
-        bool known = Find(id) is not null || (WslAgentHarnesses.TryParseSeenKey(id, out _, out var wslHarness) && Find(wslHarness) is not null);
+        // The desktop clients (DesktopAgents) count too: their rows say "Connected" by the same list.
+        bool known = Find(id) is not null || DesktopAgents.Find(id) is not null
+            || (WslAgentHarnesses.TryParseSeenKey(id, out _, out var wslHarness) && Find(wslHarness) is not null);
         if (current.AgentHarnessesSeen.Contains(id) || !known) return false;
         current.AgentHarnessesSeen.Add(id);
         foreach (var settings in cached)

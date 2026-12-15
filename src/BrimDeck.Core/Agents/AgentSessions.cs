@@ -288,6 +288,8 @@ public sealed class AgentSessions
             }
             var session = saved with { Turns = turns, Call = null, FirstPrompt = saved.FirstPrompt ?? "", Prompt = saved.Prompt ?? "", Message = saved.Message ?? "", Project = saved.Project ?? "" };
             if (session.State is AgentState.Approval or AgentState.Question) session = session with { State = AgentState.Working };
+            // A log watcher starts at EOF and cannot match the previous process's unfinished turns.
+            if (session.State == AgentState.Working && DesktopAgentLog.Known(session.Harness)) session = Quieted(session);
             _sessions[saved.Key] = session;
             changed = true;
         }

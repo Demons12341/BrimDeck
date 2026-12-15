@@ -152,7 +152,21 @@ public static class AgentHook
             if (evt is not ("pretooluse" or "posttooluse" or "posttoolusefailure" or "permissionrequest")) return new();
             (session, transcript) = parent;
         }
+        // Both clients install the same personal plugin. Their chat working directories distinguish them.
+        if (format == AgentHookFormats.Claude && id == "doubao")
+        {
+            bool work = Text(input, "cwd")?.Replace('\\', '/').Contains("/DoubaoWork/chats/", StringComparison.OrdinalIgnoreCase) == true;
+            if (work) id = "doubaowork";
+            name = work ? T("豆包工作", "DoubaoWork") : T("豆包", "Doubao");
+        }
         var scope = new Scope(format, id, name, session, Project(input), transcript, T, ide);
+        if (format == AgentHookFormats.Claude && id == "qwenworkcn")
+        {
+            if (evt == "userpromptsubmit") return new() { Report = scope.State(AgentSessionStates.Working, QwenPrompt(Text(input, "prompt") ?? "")) };
+            if (evt == "pretooluse" && Tool(input) == QuestionTool)
+                return scope.Told(AgentSessionStates.Question, T("需要你选择", "Needs your choice"), FirstQuestion(Arguments(input)), null);
+            if (evt is not ("posttooluse" or "posttoolusefailure" or "stop" or "sessionend")) return new();
+        }
         // Antigravity runs a subagent (invoke_subagent) as a conversation of its own (rootConversationId names the parent) that
         // starts, runs and stops like one: it shows as a session of its own, its task as its prompt (2.39.0, 2026-12-11).
         if (format == AgentHookFormats.Antigravity) return Antigravity(scope, evt, input);
@@ -229,6 +243,29 @@ public static class AgentHook
                 return scope.Told(AgentSessionStates.Question, Header(args) ?? T("需要你选择", "Needs your choice"), FirstQuestion(args), null, Stamp(tool, args));
             default: return new();
         }
+    }
+
+    // QwenWork prepends workspace instructions and a tool catalog to the first turn.
+    // If that envelope changes, do not display its internal instructions as a user's prompt.
+    private static string QwenPrompt(string prompt)
+    {
+        if (prompt.StartsWith("<host_context>", StringComparison.Ordinal))
+        {
+            // 2.5.2 wraps the entire generated block, even on machines with no MCP tools.
+            const string closing = "</host_context>";
+            int end = prompt.IndexOf(closing, StringComparison.Ordinal);
+            if (end < 0) return "";
+            prompt = prompt[(end + closing.Length)..].TrimStart();
+        }
+        else if (prompt.StartsWith("<workspace_context>", StringComparison.Ordinal) || prompt.StartsWith("<system-reminder>", StringComparison.Ordinal))
+        {
+            prompt = prompt.ReplaceLineEndings("\n");
+            int tools = prompt.IndexOf("\n\nAvailable tools:\n", StringComparison.Ordinal);
+            int end = tools < 0 ? -1 : prompt.IndexOf("\n\n", tools + 2, StringComparison.Ordinal);
+            if (end < 0) return "";
+            prompt = prompt[(end + 2)..];
+        }
+        return OneLine(prompt, 200);
     }
 
     // Claude Code skipping its permission prompts (bypassPermissions) still asks for a removal its safety check flags. The Claude
