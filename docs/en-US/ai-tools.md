@@ -317,6 +317,8 @@ Each item of the returned array is one quota, shown in order:
 | `note` | Optional. Shown at the right of the name's line |
 | `resetAt` | Optional. Shown at the right of the figure's line, as written, such as `"in 2h 13m"` |
 
+To show a plan tag beside the name, such as Pro, return an object instead: `{ plan: "Pro", items: [ … ] }`. `plan` is an optional string; `items` is the array of quotas described above.
+
 Items that do not meet these rules are skipped, and the result explains why. Errors thrown by the script are shown as they are.
 
 Scripts run in a sandbox with no access to files, processes or .NET objects. Each read may take up to 10 seconds and send up to 16 requests, with requests and responses of up to 1 MB each.

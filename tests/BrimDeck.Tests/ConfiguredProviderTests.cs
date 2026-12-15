@@ -11,6 +11,8 @@ internal static class ConfiguredProviderTests
         var metrics = MetricParser.Parse(Json("""{"metrics":[{"kind":"balance","label":"余额","amount":75,"total":100,"currency":"CNY"},{"kind":"balance","label":"钱包","amount":0,"currency":"USD"},{"kind":"spend","label":"消费","amount":0,"unlimited":true},{"kind":"count","label":"MCP","used":1860,"total":2000,"unit":"次"}]}""")).Metrics;
         var partial = MetricParser.Parse(Json("""{"metrics":[{"kind":"percent","label":"有效","percent":0},{"kind":"percent","label":"缺失"}]}"""));
         var texts = MetricParser.Parse(Json("""[{"title":"5 小时","percent":35,"value":"$12.50","suffix":"已用","note":"无上限","resetAt":"2 时 13 分后"},{"title":"余额","percent":null,"value":"","suffix":"可用"},{"percent":10},{"title":"每周","value":12},{"title":"每月","percent":101}]"""));
+        var planned = MetricParser.Parse(Json("""{"plan":" Google AI Pro ","items":[{"title":"Gemini Weekly","percent":28.6},{"percent":5}]}"""));
+        var unplanned = MetricParser.Parse(Json("""{"plan":null,"items":[{"title":"Week"}]}"""));
         static string Failure(string json) { try { MetricParser.Parse(Json(json)); return ""; } catch (InvalidDataException ex) { return ex.Message; } }
         check("MetricParser parses balance/spend/count/custom arrays, keeps zero, and reports invalid items",
             metrics[0].UsedPercent == 25 && (metrics[0] with { Amount = 150 }).UsedPercent == -50 && metrics[1].UsedPercent == 100
@@ -18,6 +20,10 @@ internal static class ConfiguredProviderTests
             && partial.Metrics.Single().Percent == 0 && partial.Warnings.Single().Contains("metrics[1].percent")
             && texts.Metrics.Count == 2 && texts.Metrics[0] is { Kind: MetricKind.Text, UsedPercent: 35, ValueText: "$12.50" } && texts.Metrics[1] is { UsedPercent: null, ValueText: "", ValueSuffix: "" }
             && texts.Warnings.Count == 3 && Failure("[]") != "" && Failure("""{"title":"x"}""").Contains("fetchUsage"));
+        check("Custom scripts may return { plan, items }: the plan is trimmed, items are read like the array, and a non-string plan is refused",
+            texts.Plan == "" && planned.Plan == "Google AI Pro" && planned.Metrics.Single() is { Kind: MetricKind.Text, Label: "Gemini Weekly" } && planned.Warnings.Count == 1
+            && unplanned is { Plan: "" } && unplanned.Metrics.Count == 1
+            && Failure("""{"plan":3,"items":[{"title":"x"}]}""").Contains("plan") && Failure("""{"plan":"Pro","items":[]}""") != "");
 
         var claude = QuotaParser.Claude(Json("""{"five_hour":{"utilization":45},"seven_day":{"utilization":9},"seven_day_opus":null,"limits":[{"kind":"weekly_all","group":"weekly","percent":9},{"kind":"weekly_scoped","group":"weekly","percent":18,"resets_at":"2026-09-25T10:00:00Z","scope":{"model":{"display_name":"Fable"}}}]}"""));
         var blank = new AppEntry { QuotaSource = ProviderId.Custom, Script = " " }; blank.Normalize();
