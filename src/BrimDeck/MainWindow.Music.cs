@@ -879,10 +879,15 @@ public partial class MainWindow
                     var scale = new ScaleTransform(GlyphGrowth.From, GlyphGrowth.From);
                     grown.RenderTransformOrigin = new Point(.5, .5); grown.RenderTransform = scale;
                     var grow = Soft.Fade(GlyphGrowth.From, 1, GlyphGrowth.Milliseconds); grow.FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop;
-                    var fade = Soft.Fade(0, 1, GlyphGrowth.Milliseconds); fade.FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop;
                     scale.ScaleX = scale.ScaleY = 1;
                     scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow); scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
-                    grown.BeginAnimation(OpacityProperty, fade);
+                    // Keep Cloudy's heart visible as the socket reply replaces its outline with a fill or vice versa.
+                    if (id != MediaCommand.Like || track?.Source != "Cloudy")
+                    {
+                        var fade = Soft.Fade(0, 1, GlyphGrowth.Milliseconds);
+                        fade.FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop;
+                        grown.BeginAnimation(OpacityProperty, fade);
+                    }
                 }
                 button.Content = icon;
             }
