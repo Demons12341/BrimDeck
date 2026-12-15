@@ -257,12 +257,26 @@ internal sealed class PickerSheet : Panel
             double y = Math.Round((box.Y + (box.Height - glyph.Height) / 2) * pixels) / pixels;
             dc.DrawImage(glyph.Image, new Rect(x, y, glyph.Width, glyph.Height));
         }
+        // Trial (#559): how long the first screen took to show in full, from the sheet's first drawing.
+        int missing = wanted.Count;
+        if (!_firstLogged)
+        {
+            if (_firstAt == 0) { _firstAt = System.Diagnostics.Stopwatch.GetTimestamp(); _firstMissing = missing; }
+            if (missing == 0)
+            {
+                _firstLogged = true;
+                PickerGlyphs.Timing.Note($"sheet: {_firstMissing} cells in view not made at its first drawing, all shown {System.Diagnostics.Stopwatch.GetElapsedTime(_firstAt).TotalMilliseconds:0.0} ms after it ({PickerGlyphs.Workers} threads)");
+            }
+        }
         // Then, made ahead, the screen above and the screen below, for the wheel to find them made.
         foreach (var c in _cells)
             if (!c.Kaomoji && !c.Box.IsEmpty && c.Box.Bottom >= at - view && c.Box.Top <= at + 2 * view && (c.Box.Bottom < top || c.Box.Top > bottom))
                 wanted.Add(KeyOf(c, pixels));
         PickerGlyphs.Want(wanted, _made ??= Made);
     }
+    private long _firstAt;
+    private int _firstMissing;
+    private bool _firstLogged;
     private PickerGlyphs.Key KeyOf(Cell c, double pixels)
     {
         bool emoji = c.Item.Kind == PickerKind.Emoji;
