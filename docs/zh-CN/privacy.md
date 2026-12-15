@@ -21,7 +21,7 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 | OpenCode | 以只读方式读取 OpenCode 数据库（`%USERPROFILE%\.local\share\opencode\opencode.db`）中的 OpenCode Console 登录，没有时读取同一目录下 `auth.json` 中的 API 密钥，向 opencode.ai 查询 OpenCode Go 额度；不续期登录，不修改 OpenCode 的任何文件 | 以只读方式读取同一数据库中的模型请求记录 |
 | Hermes | 不读取登录，不查询额度 | 以只读方式读取每个 profile 的 `state.db`（`%LOCALAPPDATA%\hermes` 及其下的 `profiles`）中的用量合计，不读取会话内容 |
 | Command Code | 读取 Command Code 的登录密钥（`%USERPROFILE%\.commandcode\auth.json`），向 api.commandcode.ai 查询套餐额度、账期与本账期用量；不修改 Command Code 的任何文件 | 读取本地会话记录（`%USERPROFILE%\.commandcode\projects`）与模型目录中的单价（`%USERPROFILE%\.commandcode\cache\model-catalog`） |
-| WorkBuddy | 使用在设置中通过 WorkBuddy 官网登录获得的凭据（加密保存在 BrimDeck 设置目录的 `secrets.dat`），向 www.workbuddy.cn 查询积分余额、套餐名称与周期，过期时向同一地址续期；不读取 WorkBuddy 桌面版的登录，不修改 WorkBuddy 的任何文件 | 读取本地会话记录（`%USERPROFILE%\.workbuddy\projects`）中的 Token 数 |
+| WorkBuddy | 使用在设置中通过 WorkBuddy 官网登录获得的凭据（加密保存在 BrimDeck 设置目录的 `secrets.dat`），向 www.workbuddy.cn 查询关联账号、个人积分余额、套餐名称与周期以及企业成员用量和限额。账号标识与企业名称随凭据加密保存，企业及多账号配额仅在内存中缓存。登录凭据过期时向同一地址续期。BrimDeck 不读取 WorkBuddy 桌面版的登录，不修改 WorkBuddy 的任何文件 | 读取本地会话记录（`%USERPROFILE%\.workbuddy\projects`）中的 Token 数 |
 | WorkBuddy AI | 与 WorkBuddy 相同，凭据单独保存，只发往 www.workbuddy.ai；不读取 WorkBuddy AI 桌面版的登录 | 读取本地会话记录（`%USERPROFILE%\.workbuddy-ai\projects`）中的 Token 数 |
 | Xiaomi MiMo 桌面订阅 | 使用在设置中通过浏览器登录小米账号获得的登录信息（加密保存在 BrimDeck 设置目录的 `mimo-session.dat`），向 mimo-server-cn.xiaomimimo.com 查询桌面版会员额度，过期时经 account.xiaomi.com 续期；登录时打开的浏览器窗口使用独立的临时目录，登录后删除 | 读取本地数据库（`%USERPROFILE%\.local\share\mimocode\mimocode.db`） |
 | Xiaomi MiMo | 读取 Xiaomi MiMo 桌面版与 MiMo Code CLI 保存的开放平台密钥（`%USERPROFILE%\.local\share\mimocode\auth.json`），向 api.xiaomimimo.com 查询余额与本月扣费，向对应集群的 token-plan 地址查询 Token Plan 额度；不修改这个文件 | 使用 Xiaomi MiMo 的本机记录 |

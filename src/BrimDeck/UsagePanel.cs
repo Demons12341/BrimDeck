@@ -415,7 +415,7 @@ public partial class MainWindow
         const bool center = true;
         var grid = new UniformGrid { Columns = count, Rows = 1 };
         for (int i = first; i < Math.Min(first + pageSize, columns.Count); i++)
-            grid.Children.Add(Column(columns[i].Entry, columns[i].Quota, columns[i].Usage, views[i], layout, inline, wide, center, i > first, columnWidth - layout.ColumnPad * 2 - (i > first ? 1 : 0)));
+            grid.Children.Add(Column(columns[i].Entry, columns[i].Quota, columns[i].Usage, views[i], columns[i].ShowUsage ? layout : layout with { Footer = false }, inline, wide, center, i > first, columnWidth - layout.ColumnPad * 2 - (i > first ? 1 : 0)));
         UsageContent.Children.Add(grid);
     }
 
@@ -450,7 +450,8 @@ public partial class MainWindow
         var name = UI.Centered(entry.Name, layout.Name, off ? Look.Secondary : Look.Primary, FontWeights.SemiBold);
         name.HorizontalAlignment = HorizontalAlignment.Left;
         name.VerticalAlignment = VerticalAlignment.Top; name.Margin = new Thickness(0, nameTop, 0, 0);
-        name.ToolTip = QuotaTooltip(snapshot);
+        var tip = QuotaTooltip(snapshot);
+        name.ToolTip = snapshot.AccountTitle.Length > 0 ? (entry.Name + "\n" + tip).TrimEnd() : tip;
         AutomationProperties.SetAutomationId(name, "quota-title-" + entry.InstanceId.ToString("N"));
         head.Children.Add(name);
         double occupied = 0;

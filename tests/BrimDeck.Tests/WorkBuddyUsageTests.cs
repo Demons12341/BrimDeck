@@ -72,6 +72,102 @@ static class WorkBuddyUsageTests
 
         await CheckReadingAndInternationalAsync(now, check);
         await CheckKeptReadingAsync(root, check);
+        await CheckEnterpriseAsync(root, check);
+    }
+
+    private static async Task CheckEnterpriseAsync(string root, Action<string, bool> check)
+    {
+        const string accounts = """
+            {"code":0,"data":{"accounts":[
+              {"uid":"u","lastLogin":true},
+              {"uid":"u","enterpriseId":"one","enterpriseName":"Company One"},
+              {"uid":"u","enterpriseId":"one","enterpriseName":"Duplicate"},
+              {"uid":"two-user","enterpriseId":"two","enterpriseName":"Company Two"},
+              {"uid":"bad","isCurrentOneIdEnterprise":true}]}}
+            """;
+        const string member = """
+            {"code":0,"data":{"data":{"credit":23,"limitNum":2000,"cycleEndTime":"2030-01-31 23:59:59",
+              "exclusiveGift":{"hasGift":true,"totalCredits":500,"usedCredits":100,"remainCredits":400,"expireAt":"2030-01-25 12:00:00"}}}}
+            """;
+        const string second = """{"code":0,"data":{"limitNum":-1,"credit":18}}""";
+        var now = DateTimeOffset.Now;
+        var store = new Secrets();
+        var cn = WorkBuddyUsage.China;
+        var settings = new DeckSettings { Apps = [new AppEntry { QuotaSource = cn.Id }] };
+        settings.Normalize();
+        var enterpriseOnly = false;
+        var unavailable = false;
+        int renewals = 0;
+        using var http = new HttpClient(new Site(req =>
+        {
+            if (req.RequestUri!.Host != "www.workbuddy.cn") throw new InvalidOperationException();
+            var path = req.RequestUri.AbsolutePath;
+            if (path == "/v2/plugin/auth/state") return (HttpStatusCode.OK, """{"code":0,"data":{"state":"s","authUrl":"https://www.workbuddy.cn/login?state=s"}}""");
+            if (path == "/v2/plugin/auth/token") return (HttpStatusCode.OK, """{"code":0,"data":{"accessToken":"separate","refreshToken":"s2","domain":"www.workbuddy.cn"}}""");
+            if (path == "/v2/plugin/auth/token/refresh")
+            {
+                Interlocked.Increment(ref renewals);
+                return (HttpStatusCode.OK, """{"code":0,"data":{"accessToken":"new","refreshToken":"r2"}}""");
+            }
+            var token = req.Headers.Authorization!.Parameter;
+            if (path == "/v2/plugin/accounts") return (HttpStatusCode.OK, enterpriseOnly ?
+                """{"code":0,"data":{"accounts":[{"uid":"u","enterpriseId":"one","enterpriseName":"Company One","isCurrentOneIdEnterprise":true}]}}""" : accounts);
+            var uid = req.Headers.GetValues("X-User-Id").Single();
+            if (path == "/v2/billing/meter/get-enterprise-user-usage")
+            {
+                var org = req.Headers.GetValues("X-Enterprise-Id").Single();
+                if (req.Headers.GetValues("X-Tenant-Id").Single() != org || req.Method != HttpMethod.Post ||
+                    req.Headers.GetValues("X-Domain").Single() != "www.workbuddy.cn") throw new InvalidOperationException();
+                if (org == "two" && uid == "two-user" && token == "new") return (HttpStatusCode.OK, second);
+                if (org != "one" || uid != "u" || token != (enterpriseOnly ? "separate" : "new")) throw new InvalidOperationException();
+                return unavailable ? (HttpStatusCode.Forbidden, "{}") : (HttpStatusCode.OK, member);
+            }
+            if (uid != "u" || req.Headers.Contains("X-Enterprise-Id") || req.Headers.Contains("X-Tenant-Id")) throw new InvalidOperationException();
+            if (token == "old") return (HttpStatusCode.Unauthorized, "{}");
+            return (HttpStatusCode.OK, path.EndsWith("summary") ? TrialSummary : """{"code":0,"data":{"Accounts":[]}}""");
+        }));
+        store.Write(cn.SessionKey, new WorkBuddyUsage.Session("old", "r", "u", "www.workbuddy.cn").Serialize());
+        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", "") { WorkBuddyHome = Path.Combine(root, "workbuddy-home") }, http, () => now, store);
+        async Task<ProviderSnapshot> Read() => (await service.RefreshAsync(settings)).Single(s => s.Id == cn.Id);
+        var first = await Read();
+        var columns = DashboardUsage.Columns(settings, [first]);
+        check("WorkBuddy migrates personal sessions, renews once and shows all unique member quotas beside a single local history",
+            renewals == 1 && columns.Count == 3 && columns.Select(c => c.Entry.InstanceId).Distinct().Count() == 3
+            && columns.Count(c => c.ShowUsage) == 1 && DashboardUsage.Statistics(settings, [first]).Single().Entries.Count == 3
+            && columns[0].Quota.Plan == "体验版" && columns[1].Entry.Name.Contains("Company One")
+            && columns[1].Quota.Metrics[0] is { Total: 500, Used: 100, ExpiresAt: not null }
+            && columns[1].Quota.Metrics[1] is { Total: 2000, Used: 23 } shared && shared.ResetAt == WorkBuddyUsage.CycleEnd("2030-02-01 00:00:00")
+            && columns[2].Quota.Metrics.Single() is { Unlimited: true, Amount: 18, UsedPercent: null }
+            && first.Metrics.Count == 5 && first.Metrics.DistinctBy(m => m.Id).Count() == 5);
+        var path = Path.Combine(root, "workbuddy-cache.json");
+        var cache = new UsageLastSeen(path, () => now);
+        cache.Save([first], settings);
+        check("WorkBuddy account names and identifiers stay out of the unencrypted usage cache",
+            !File.ReadAllText(path).Contains("Company") && !File.ReadAllText(path).Contains(first.AccountQuotas[1].AccountKey)
+            && cache.Load(settings).Single().Metrics.Count == 0);
+        unavailable = true;
+        now = now.AddMinutes(5);
+        var partial = await Read();
+        check("WorkBuddy isolates denied membership and keeps only that membership's last reading",
+            !partial.AccountQuotas[0].IsStale && !partial.AccountQuotas[2].IsStale &&
+            partial.AccountQuotas[1] is { IsStale: true, Metrics.Count: 2 } && renewals == 1);
+        enterpriseOnly = true;
+        unavailable = false;
+        var connected = await service.ConnectWorkBuddyAsync(cn.Id, _ => true, CancellationToken.None);
+        var appended = await Read();
+        check("WorkBuddy separately authorized enterprise replaces the overlapping identity without removing personal or other enterprise quotas",
+            connected && appended.AccountQuotas.Count == 3 && appended.AccountQuotas.All(x => x.LiveQuota && !x.IsStale)
+            && WorkBuddyUsage.Sessions(store.Read(cn.SessionKey)).Count == 2);
+        service.DisconnectWorkBuddy(cn.Id);
+        var enterprise = await WorkBuddyUsage.WaitForLoginAsync(http, cn, "s", CancellationToken.None, TimeSpan.Zero);
+        store.Write(cn.SessionKey, enterprise!.Serialize());
+        unavailable = true;
+        var denied = await Read();
+        check("WorkBuddy enterprise-only sign-in never uses personal summary or a signed-out account's cache",
+            denied.AccountQuotas.Single() is { LiveQuota: false, Metrics.Count: 0 });
+        using var malformed = JsonDocument.Parse("""{"credit":30}""");
+        try { WorkBuddyUsage.ParseEnterprise(malformed.RootElement); check("Missing enterprise limit", false); }
+        catch (InvalidDataException) { check("WorkBuddy rejects malformed enterprise data", true); }
     }
 
     private static async Task CheckReadingAndInternationalAsync(DateTimeOffset now, Action<string, bool> check)

@@ -1841,61 +1841,6 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         finally { response.Dispose(); }
     }
 
-    // WorkBuddy's credits (WorkBuddyUsage), read with the sign-in BrimDeck got from the edition's website (ConnectWorkBuddyAsync).
-    // A renewed sign-in is saved at once, as the website may replace the refresh token with it.
-    private async Task ReadWorkBuddyAsync(ProviderSnapshot snapshot, WorkBuddyUsage.Edition edition, DateTimeOffset now, CancellationToken ct)
-    {
-        if (snapshot.UsageAvailable) snapshot.UsageNote += Loc.T(" · 费用按模型公开单价估算，非 WorkBuddy 积分", " · Costs estimated at public model prices, not WorkBuddy credits");
-        if (ReadWorkBuddySession(edition) is not { } session)
-        {
-            ForgetReading(snapshot.Id);
-            snapshot.StatusLabel = Loc.T("未连接", "Not connected"); snapshot.Status = Loc.T("请在设置中登录 WorkBuddy", "Sign in to WorkBuddy in settings");
-            return;
-        }
-        ReadingFor(snapshot.Id, session.Uid);
-        WorkBuddyUsage.Reading reading;
-        try { reading = await WorkBuddyUsage.ReadAsync(_http, edition, session, renewed => secrets?.Write(edition.SessionKey, renewed.Serialize()), ct); }
-        catch (WorkBuddyUsage.RejectedException)
-        {
-            snapshot.StatusLabel = Loc.T("登录已失效", "Sign-in expired");
-            snapshot.Status = Loc.T("WorkBuddy 登录已失效，请在设置中重新登录", "The WorkBuddy sign-in has expired. Sign in again in settings.");
-            ShowLastReading(snapshot, now, retrying: false);
-            return;
-        }
-        if (reading.Metrics.Count == 0) throw new InvalidDataException(Loc.T("WorkBuddy 没有返回积分", "WorkBuddy returned no credits"));
-        snapshot.Metrics = reading.Metrics;
-        snapshot.Plan = reading.Plan;
-        snapshot.PlanSource = ProviderCatalog.Name(edition.Id) + Loc.T(" 账户", " account");
-        snapshot.Scope = "account";
-        Connected(snapshot, snapshot.PlanSource, now);
-        KeepReading(snapshot, session.Uid, now);
-    }
-
-    private WorkBuddyUsage.Session? ReadWorkBuddySession(WorkBuddyUsage.Edition edition)
-    {
-        try { return WorkBuddyUsage.Session.Parse(secrets?.Read(edition.SessionKey) ?? ""); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or JsonException or FormatException) { return null; }
-    }
-
-    public bool WorkBuddyConnected(ProviderId id) => ReadWorkBuddySession(WorkBuddyUsage.For(id)) is not null;
-
-    // Signs in to WorkBuddy in the browser (WorkBuddyUsage): open receives the website's sign-in page and returns false when it
-    // could not be opened. True once the sign-in is saved; false when the user did not finish within ten minutes.
-    public async Task<bool> ConnectWorkBuddyAsync(ProviderId id, Func<string, bool> open, CancellationToken ct)
-    {
-        if (secrets is null) throw new InvalidOperationException("No secrets store");
-        var edition = WorkBuddyUsage.For(id);
-        var (state, url) = await WorkBuddyUsage.StartLoginAsync(_http, edition, ct);
-        if (!open(url)) throw new InvalidDataException(Loc.T("无法打开默认浏览器", "The default browser could not be opened"));
-        var session = await WorkBuddyUsage.WaitForLoginAsync(_http, edition, state, ct);
-        if (session is null) return false;
-        secrets.Write(edition.SessionKey, session.Serialize());
-        ForgetReading(id);
-        return true;
-    }
-
-    public void DisconnectWorkBuddy(ProviderId id) { secrets?.Delete(WorkBuddyUsage.For(id).SessionKey); ForgetReading(id); }
-
     // Qianwen and QwenCloud (QianwenUsage), read with the sign-in BrimDeck got from the edition's account page (ConnectQianwenAsync).
     private async Task ReadQianwenAsync(ProviderSnapshot snapshot, QianwenUsage.Edition edition, DateTimeOffset now, CancellationToken ct)
     {

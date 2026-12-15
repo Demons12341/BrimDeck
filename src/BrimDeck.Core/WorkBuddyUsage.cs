@@ -14,8 +14,8 @@ namespace BrimDeck.Core;
 //
 // Sign-in: POST /v2/plugin/auth/state?platform=<Edition.Platform> returns {state, authUrl} (<website>/login?platform&state); the
 // browser opens authUrl, and GET /v2/plugin/auth/token?state= answers code 11217 until the user has signed in, then {accessToken,
-// refreshToken, expiresIn, refreshExpiresIn, domain}. GET /v2/plugin/accounts lists the accounts of that sign-in; the personal one
-// (no enterpriseId) gives the uid. An expired token is renewed with POST /v2/plugin/auth/token/refresh (X-Refresh-Token).
+// refreshToken, expiresIn, refreshExpiresIn, domain}. GET /v2/plugin/accounts lists the accounts of that sign-in; each identity
+// has its own uid and, for an enterprise member, an enterpriseId. An expired token is renewed with POST /v2/plugin/auth/token/refresh (X-Refresh-Token).
 //
 // Quota: POST /billing/meter/get-user-resource-summary answers {SubscriptionPackageName, TotalCredits, Packages: [{PackageCode,
 // CycleTotalCapacity, CycleRemainCapacity, CycleUsedCapacity}], CreditGroups: [{Kind: plan_base | plan_bonus | addon | benefit,
@@ -59,8 +59,19 @@ public static class WorkBuddyUsage
     public static readonly Edition International = new(ProviderId.WorkBuddyAi, "https://www.workbuddy.ai", new("c41e7a90-3d52-4b8f-a6e1-95f0b2d7c368"), KindsFor(international: true), "cli");
     public static Edition For(ProviderId id) => id == ProviderId.WorkBuddyAi ? International : China;
 
+    public sealed record Account(string Uid, string EnterpriseId, string Name)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool Enterprise => EnterpriseId.Length > 0;
+    }
+
+    // One browser grant can list several identities. Keep its current identity first so a separate
+    // enterprise sign-in takes precedence over a membership also listed by the personal sign-in.
     public sealed record Session(string AccessToken, string RefreshToken, string Uid, string Domain)
     {
+        public Account[]? Accounts { get; init; }
+        internal Account[] Identities() => Accounts is { Length: > 0 } ? Accounts : [new(Uid, "", "")];
+
         public string Serialize() => JsonSerializer.Serialize(this);
         public static Session? Parse(string text)
         {
@@ -68,6 +79,13 @@ public static class WorkBuddyUsage
             try { return JsonSerializer.Deserialize<Session>(text) is { AccessToken.Length: > 0, Uid.Length: > 0 } session ? session : null; }
             catch (JsonException) { return null; }
         }
+    }
+
+    internal static List<Session> Sessions(string text)
+    {
+        if (!text.TrimStart().StartsWith('[')) return Session.Parse(text) is { } one ? [one] : [];
+        try { return JsonSerializer.Deserialize<List<Session>>(text) ?? []; }
+        catch (JsonException) { return []; }
     }
 
     // The website refused the sign-in (HTTP 401), or a renewal was refused.
@@ -94,7 +112,7 @@ public static class WorkBuddyUsage
         Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.GetLeftPart(UriPartial.Authority) == edition.Origin && uri.AbsolutePath == "/login"
         && uri.Query.TrimStart('?').Split('&').Any(pair => pair == "state=" + Uri.EscapeDataString(state));
 
-    // Waits for the user to finish signing in, up to ten minutes, then picks the personal account. Null when the time ran out.
+    // Waits for the user to finish signing in, up to ten minutes, then lists the authorized identities. Null when the time ran out.
     public static async Task<Session?> WaitForLoginAsync(HttpClient http, Edition edition, string state, CancellationToken ct, TimeSpan? interval = null)
     {
         var until = DateTime.UtcNow.AddMinutes(10);
@@ -115,34 +133,55 @@ public static class WorkBuddyUsage
                 var auth = doc.RootElement.Get("data");
                 string token = auth.Get("accessToken").Text(), refresh = auth.Get("refreshToken").Text(), domain = auth.Get("domain").Text();
                 if (token.Length == 0) throw new InvalidDataException(Loc.T("WorkBuddy 官网没有返回登录凭据", "The WorkBuddy website returned no sign-in"));
-                var uid = await PersonalAccountAsync(http, edition, token, domain, ct);
-                return new Session(token, refresh, uid, domain);
+                var accounts = await AccountsAsync(http, edition, token, domain, ct);
+                return new Session(token, refresh, accounts[0].Uid, domain) { Accounts = accounts };
             }
         }
         return null;
     }
 
-    private static async Task<string> PersonalAccountAsync(HttpClient http, Edition edition, string token, string domain, CancellationToken ct)
+    internal static async Task<Account[]> AccountsAsync(HttpClient http, Edition edition, string token, string domain, CancellationToken ct)
     {
         using var request = Authorized(edition, HttpMethod.Get, "/v2/plugin/accounts", token, "", domain);
         using var doc = await SendAsync(http, request, ct);
-        foreach (var account in doc.RootElement.Get("data").Get("accounts").Items())
-            if (account.Get("enterpriseId").Text().Length == 0 && account.Get("isCurrentOneIdEnterprise").ValueKind != JsonValueKind.True
-                && account.Get("uid").Text() is { Length: > 0 } uid)
-                return uid;
-        throw new InvalidDataException(Loc.T("请使用 WorkBuddy 个人账号登录", "Sign in with a personal WorkBuddy account"));
+        var accounts = new List<(Account Account, int Priority)>();
+        if (doc.RootElement.Get("code").Number() == 0)
+            foreach (var row in doc.RootElement.Get("data").Get("accounts").Items())
+            {
+                var uid = row.Get("uid").Text().Trim();
+                var field = row.Get("enterpriseId");
+                var enterprise = field.ValueKind == JsonValueKind.Number ? field.GetRawText() : field.Text().Trim();
+                if (enterprise == "personal") enterprise = "";
+                bool currentEnterprise = row.Get("isCurrentOneIdEnterprise").ValueKind == JsonValueKind.True;
+                if (uid.Length == 0 || uid.Any(char.IsControl) || enterprise.Any(char.IsControl)) continue;
+                if (enterprise.Length == 0 && (currentEnterprise || row.Get("type").Text() is "ultimate" or "exclusive" or "enterprise")) continue;
+                var name = row.Get("enterpriseName").Text().Trim();
+                if (name.Length == 0) name = row.Get("enterprise").Get("name").Text().Trim();
+                var current = currentEnterprise || row.Get("isCurrentOneIdPersonal").ValueKind == JsonValueKind.True;
+                accounts.Add((new(uid, enterprise, name), current ? 0 : row.Get("lastLogin").ValueKind == JsonValueKind.True ? 1 : 2));
+            }
+        if (accounts.Count == 0) throw new InvalidDataException(Loc.T("WorkBuddy 没有返回可用账号，请在官网确认登录身份。", "WorkBuddy returned no usable accounts. Check the identity on the website."));
+        return accounts.OrderBy(x => x.Priority).Select(x => x.Account).DistinctBy(x => (x.Uid, x.EnterpriseId)).ToArray();
     }
 
     // Reads the credits with the session; a refused token is renewed once and the new session handed to save before the credits
     // are read again, since the website may replace the refresh token as well.
     public static async Task<Reading> ReadAsync(HttpClient http, Edition edition, Session session, Action<Session> save, CancellationToken ct)
     {
-        try { return await ReadOnceAsync(http, edition, session, ct); }
-        catch (RejectedException) when (session.RefreshToken.Length > 0)
+        return await ReadAccountAsync(http, edition, session, session.Identities()[0], save, ct);
+    }
+
+    internal static async Task<Reading> ReadAccountAsync(HttpClient http, Edition edition, Session session, Account account, Action<Session> save, CancellationToken ct)
+    {
+        async Task<Reading> Read(Session grant) => account.Enterprise
+            ? await EnterpriseAsync(http, edition, grant, account, ct)
+            : await ReadOnceAsync(http, edition, grant with { Uid = account.Uid }, ct);
+        try { return await Read(session); }
+        catch (RejectedException) when (session.RefreshToken.Length > 0 && account == session.Identities()[0])
         {
             var renewed = await RenewAsync(http, edition, session, ct);
             save(renewed);
-            return await ReadOnceAsync(http, edition, renewed, ct);
+            return await Read(renewed);
         }
     }
 
@@ -166,6 +205,66 @@ public static class WorkBuddyUsage
             var domain = data.Get("domain").Text();
             return session with { AccessToken = token, RefreshToken = refresh.Length > 0 ? refresh : session.RefreshToken, Domain = domain.Length > 0 ? domain : session.Domain };
         }
+    }
+
+    // The desktop client uses /v2 and the account page uses the unversioned route. Both
+    // refer to this member's allowance, not the entire organization's balance.
+    private static async Task<Reading> EnterpriseAsync(HttpClient http, Edition edition, Session session, Account account, CancellationToken ct)
+    {
+        const string path = "/billing/meter/get-enterprise-user-usage";
+        async Task<JsonDocument> Fetch(string route)
+        {
+            using var request = Authorized(edition, HttpMethod.Post, route, session.AccessToken, account.Uid, session.Domain, "{}");
+            request.Headers.Add("X-Enterprise-Id", account.EnterpriseId);
+            request.Headers.Add("X-Tenant-Id", account.EnterpriseId);
+            return await SendAsync(http, request, ct);
+        }
+        JsonDocument doc;
+        try { doc = await Fetch("/v2" + path); }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+        { doc = await Fetch(path); }
+        using (doc)
+        {
+            var data = doc.RootElement;
+            for (int depth = 0; depth < 2; depth++)
+            {
+                if (data.Get("code").Number() is not (null or 0)) throw new InvalidDataException();
+                if (data.Get("data").ValueKind != JsonValueKind.Object) break;
+                data = data.Get("data");
+            }
+            return ParseEnterprise(data);
+        }
+    }
+
+    internal static Reading ParseEnterprise(JsonElement data)
+    {
+        static decimal Credits(JsonElement value) =>
+            decimal.TryParse(value.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var amount) && amount >= 0
+                ? amount : throw new InvalidDataException();
+        static DateTimeOffset? Time(JsonElement v) => CycleEnd(v.Text()) ?? v.Date();
+        if (data.ValueKind != JsonValueKind.Object) throw new InvalidDataException();
+        var limit = data.TryGetProperty("limitNum", out var value) ? value : data.Get("limit_num");
+        bool unlimited = limit.Number() == -1;
+        var credit = data.TryGetProperty("credit", out value) ? value : data.Get("used_num");
+        var used = credit.ValueKind == JsonValueKind.Undefined ? 0 : Credits(credit);
+        var reset = Time(data.Get("cycleEndTime"))?.AddSeconds(1) ?? Time(data.Get("cycleResetTime"));
+        var gift = data.Get("exclusiveGift");
+        var metrics = new List<UsageMetric>();
+        if (gift.Get("hasGift").ValueKind == JsonValueKind.True && gift.Get("totalCredits").Number() > 0)
+        {
+            var total = Credits(gift.Get("totalCredits"));
+            var spent = gift.Get("usedCredits").Number() is not null ? Credits(gift.Get("usedCredits"))
+                : gift.Get("remainCredits").Number() is not null ? Math.Max(0, total - Credits(gift.Get("remainCredits"))) : 0;
+            metrics.Add(new(MetricKind.Count, Loc.T("专属赠送积分", "Gift credits"))
+            {
+                Id = "gift", Total = total, Used = spent, Unit = "积分", ResetAt = Time(gift.Get("nextResetAt"))?.AddSeconds(1), ExpiresAt = Time(gift.Get("expireAt"))
+            });
+        }
+        var label = Loc.T("企业积分", "Enterprise credits");
+        metrics.Add(unlimited
+            ? new(MetricKind.Spend, label) { Id = "enterprise", Amount = used, Unit = "积分", Unlimited = true, ResetAt = reset }
+            : new(MetricKind.Count, label) { Id = "enterprise", Total = Credits(limit), Used = used, Unit = "积分", ResetAt = reset });
+        return new(metrics, Loc.T("企业版", "Enterprise"));
     }
 
     private static async Task<Reading> ReadOnceAsync(HttpClient http, Edition edition, Session session, CancellationToken ct)
