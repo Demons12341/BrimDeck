@@ -21,7 +21,9 @@ internal sealed class WindowsToastStore(string database, Func<bool> allowed)
     internal static string Database => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Microsoft", "Windows", "Notifications", "wpndatabase.db");
 
-    internal sealed record Toast(uint Id, string AppId, DateTimeOffset Created, long Version, string? Payload)
+    // Tag and Group are the sender's own name for the toast: a new toast with the same pair takes the place of the earlier one
+    // (NoticeReplacements.ToastKey).
+    internal sealed record Toast(uint Id, string AppId, DateTimeOffset Created, long Version, string? Payload, string? Tag = null, string? Group = null)
     {
         public WindowsNoticeVersion Stamp => new(Created.UtcTicks, Version);
         public Dictionary<string, string> Data { get; } = new(StringComparer.Ordinal);
@@ -75,7 +77,7 @@ internal sealed class WindowsToastStore(string database, Func<bool> allowed)
         string filter = id.HasValue ? FormattableString.Invariant($"AND n.Id = {id.Value}") : "";
         var rows = Query($"""
             SELECT n.Id, h.PrimaryId, n.ArrivalTime, n.DataVersion,
-                   CASE WHEN length(n.Payload) <= 1048576 THEN n.Payload END, d.[Key], d.Value
+                   CASE WHEN length(n.Payload) <= 1048576 THEN n.Payload END, d.[Key], d.Value, n.Tag, n.[Group]
             FROM Notification n LEFT JOIN NotificationHandler h ON h.RecordId = n.HandlerId
             LEFT JOIN NotificationData d ON d.NotificationId = n.Id
             WHERE {Active} {filter}
@@ -93,7 +95,7 @@ internal sealed class WindowsToastStore(string database, Func<bool> allowed)
                 if (!long.TryParse(row[3] ?? "0", CultureInfo.InvariantCulture, out long version))
                     throw new Unavailable("Invalid Windows notification data version.");
                 string app = row[1] is { Length: > 0 } name && !name.Any(char.IsControl) ? name : "";
-                result.Add(new(key, app, DateTimeOffset.FromFileTime(time).ToUniversalTime(), version, row[4]));
+                result.Add(new(key, app, DateTimeOffset.FromFileTime(time).ToUniversalTime(), version, row[4], row[7], row[8]));
             }
             if (row[5] is { Length: > 0 } field) result[^1].Data[field] = row[6] ?? "";
         }

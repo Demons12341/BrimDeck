@@ -212,9 +212,28 @@ public static partial class WindowsNoticeApps
 // gathers its new messages into one notification): the old one leaves the list and the new one arrives with a new id, in
 // the same change. Within one reading, a new notice from the same application with the same title as one that left is
 // taken as its replacement, so BrimDeck updates its notice instead of keeping both.
-public static class NoticeReplacements
+public static partial class NoticeReplacements
 {
     public sealed record Gone(string InstanceKey, string AppKey, string Title);
+
+    // A Windows toast's ReplaceKey: its Tag and Group. Windows lets a new toast with the same pair from the same application take
+    // the place of the earlier one, so the hub finds the earlier notice the moment the new one arrives, before a full reading
+    // could pair them by title. None for a toast without a tag.
+    public static string? ToastKey(string? tag, string? group)
+        => string.IsNullOrEmpty(tag) ? null : "toast:" + (group ?? "") + "\u001f" + tag;
+
+    // How soon the next version of a toast must follow for a change of its numbers alone to count as progress
+    // (NoticeHub.Receive): a download's toast says so every second or two.
+    public static readonly TimeSpan ProgressWindow = TimeSpan.FromSeconds(15);
+
+    // Whether a notice's body changing from before to after only counts on ("194.91 MB / 4.00 GB" to "195.89 MB / 4.00 GB"): an
+    // application that puts a task's progress in a toast's words instead of its progress bar. A new verification code differs
+    // from the last in its digits alone too, and is a new message.
+    public static bool OnlyNumbersDiffer(string title, string before, string after)
+        => before != after && Numbers().Replace(before, "#") == Numbers().Replace(after, "#") && VerificationCode.Find(title, after) is null;
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\d+(?:[.,:]\d+)*")]
+    private static partial System.Text.RegularExpressions.Regex Numbers();
 
     public static (List<NoticeInput> Added, List<string> Removed) Pair(IReadOnlyList<NoticeInput> added, IReadOnlyList<Gone> removed)
     {
