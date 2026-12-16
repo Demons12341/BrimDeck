@@ -230,6 +230,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("agent-icons")) await AgentIconsScene();
             // The agents' settings page in each state: the tools' table, the notice styles, and the dialog for other tools; for checking.
             if (scenes.Contains("agent-tools")) await AgentToolsScene();
+            // The off-peak week of an expanded application row in each of its states; for checking.
+            if (scenes.Contains("offpeak")) await OffPeakScene();
             if (scenes.Contains("agent-styles")) await AgentStylesScene();
             if (scenes.Contains("agent-connect")) await AgentConnectScene();
             // The same page with WSL distributions: those left out of the search, tools found in them, a stopped one; for checking.

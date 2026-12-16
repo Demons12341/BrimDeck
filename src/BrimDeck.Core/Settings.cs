@@ -346,16 +346,17 @@ public sealed class AppEntry
     public List<string> QuotaGroupOrder { get; set; } = [];
     public Dictionary<string, decimal> QuotaTargets { get; set; } = [];
     public bool IsOffPeak(DateTime local) => OffPeak?.Any(period => period.Contains(local)) == true;
-    // The next minute at which this row enters or leaves its off-peak time; null without periods, or when they cover the
-    // whole day. A boundary inside another period changes nothing, so the first boundary that flips the state is taken.
+    // The next minute at which this row enters or leaves its off-peak time; null without periods, or when the state never
+    // changes in the week ahead. The state changes only at a period's start or end, or at midnight where the day changes, so
+    // the first of those that flips it is taken.
     public DateTime? NextOffPeakChange(DateTime local)
     {
         if (OffPeak is not { Count: > 0 }) return null;
         bool now = IsOffPeak(local);
         var minute = local.Date.AddMinutes(local.Hour * 60 + local.Minute);
-        return OffPeak.SelectMany(period => new[] { period.Start, period.End }).Distinct()
-            .Select(boundary => local.Date.AddMinutes(boundary)).Select(at => at <= minute ? at.AddDays(1) : at)
-            .Order().Cast<DateTime?>().FirstOrDefault(at => IsOffPeak(at!.Value) != now);
+        int[] boundaries = [.. OffPeak.SelectMany(period => new[] { period.Start, period.End }).Append(0).Distinct()];
+        return Enumerable.Range(0, 8).SelectMany(day => boundaries.Select(boundary => local.Date.AddDays(day).AddMinutes(boundary)))
+            .Where(at => at > minute).Order().Cast<DateTime?>().FirstOrDefault(at => IsOffPeak(at!.Value) != now);
     }
     public AppEntry Copy()
     {
@@ -381,7 +382,7 @@ public sealed class AppEntry
         WarningColor = AppPresets.NormalizeColor(WarningColor);
         CriticalColor = AppPresets.NormalizeColor(CriticalColor);
         BalanceTarget = BalanceTarget is { } target && decimal.Round(target, 2, MidpointRounding.AwayFromZero) is > 0 and <= AppPresets.MaximumBalanceTarget and var rounded ? rounded : null;
-        OffPeak = [.. (OffPeak ?? []).Where(period => period is not null).Take(AppPresets.MaximumOffPeakPeriods).Select(period => period.Normalized())];
+        OffPeak = [.. (OffPeak ?? []).Where(period => period is not null).Select(period => period.Normalized()).Where(period => period.Days != 0).Take(AppPresets.MaximumOffPeakPeriods)];
         OffPeakColor = AppPresets.NormalizeColor(OffPeakColor);
         OffPeakWarningColor = AppPresets.NormalizeColor(OffPeakWarningColor);
         OffPeakCriticalColor = AppPresets.NormalizeColor(OffPeakCriticalColor);
@@ -395,32 +396,25 @@ public sealed class AppEntry
     }
 }
 
-// One daily off-peak period: Start and End are minutes after local midnight. An End before Start runs past midnight
-// into the next day; an End equal to Start covers the whole day, as the settings bar dragged out to both edges gives.
+// One off-peak period on the days it names: Start and End are minutes after local midnight. An End before Start runs past
+// midnight into the next day; an End equal to Start covers the whole day. Days holds a bit for each day the period starts
+// on, Monday first (OffPeakWeek.DayOf); a file written before days existed has none and so means every day.
 public sealed class OffPeakPeriod
 {
-    public const int Day = 24 * 60;
+    public const int Day = 24 * 60, EveryDay = 0b111_1111;
     public int Start { get; set; }
     public int End { get; set; } = 8 * 60;
+    public int Days { get; set; } = EveryDay;
     public OffPeakPeriod Copy() => (OffPeakPeriod)MemberwiseClone();
-    public OffPeakPeriod Normalized() => new() { Start = Math.Clamp(Start, 0, Day - 1), End = Math.Clamp(End, 0, Day - 1) };
+    public OffPeakPeriod Normalized() => new() { Start = Math.Clamp(Start, 0, Day - 1), End = Math.Clamp(End, 0, Day - 1), Days = Days & EveryDay };
+    public bool On(int day) => (Days >> day & 1) != 0;
     public bool Contains(DateTime local)
     {
-        int minute = local.Hour * 60 + local.Minute;
-        return Start < End ? minute >= Start && minute < End : Start == End || minute >= Start || minute < End;
+        int minute = local.Hour * 60 + local.Minute, day = OffPeakWeek.DayOf(local), before = (day + 6) % 7;
+        if (Start == End) return On(day);
+        return Start < End ? On(day) && minute >= Start && minute < End : On(day) && minute >= Start || On(before) && minute < End;
     }
     public static string Format(int minutes) => $"{minutes / 60:00}:{minutes % 60:00}";
-    // Accepts "8:30", "08:30", "0830" and "8"; anything else, or a time past 23:59, is refused.
-    public static bool TryParse(string text, out int minutes)
-    {
-        minutes = 0;
-        var match = Regex.Match(text.Trim().Replace('：', ':'), @"^(\d{1,2})(?::?(\d{2}))?$");
-        if (!match.Success) return false;
-        int hour = int.Parse(match.Groups[1].Value), minute = match.Groups[2].Success ? int.Parse(match.Groups[2].Value) : 0;
-        if (hour > 23 || minute > 59) return false;
-        minutes = hour * 60 + minute;
-        return true;
-    }
 }
 
 public static class AppPresets
@@ -431,7 +425,8 @@ public static class AppPresets
     public const int MaximumFullscreenExceptions = 32;
     public const int MaximumIgnoredMediaApps = 32;
     public const string WarningColor = "#E5C890", CriticalColor = "#E78284";
-    public const int MaximumOffPeakPeriods = 6;
+    // Painted half hours give at most 24 periods a day, and days with the same periods share them.
+    public const int MaximumOffPeakPeriods = 7 * 24;
     public const decimal MaximumBalanceTarget = 1_000_000_000;
     public const double WarningPercent = 70, CriticalPercent = 90;
     // Each column needs this much width; the panel's minimum width follows the number of enabled applications.

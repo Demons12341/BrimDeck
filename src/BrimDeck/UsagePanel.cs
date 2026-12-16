@@ -770,9 +770,8 @@ public partial class MainWindow
         return string.Join("\n", busy, idle, next);
     }
 
-    // The row's off-peak periods, written as the settings write them.
-    private static string OffPeakTooltip(AppEntry entry) => Loc.T("低峰时间：", "Off-peak time: ") + string.Join(Loc.T("、", ", "), entry.OffPeak.Select(period =>
-        OffPeakPeriod.Format(period.Start) + " – " + (period.End <= period.Start ? Loc.T("次日 ", "next day ") : "") + OffPeakPeriod.Format(period.End)));
+    // The row's off-peak time in the words the settings write under its week.
+    private static string OffPeakTooltip(AppEntry entry) => Loc.T("低峰时间：", "Off-peak time: ") + OffPeakWeek.From(entry.OffPeak).Describe();
 
     // A rounded share hides small usage of a large grant, so counts show the exact amounts. With what is left chosen the figure
     // that comes first is what is left, as the number and the bar show it.

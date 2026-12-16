@@ -51,7 +51,7 @@ internal static class PageWarm
             typeof(MonitorView), typeof(FigureGauge), typeof(ColumnGraph), typeof(BlockGauge), typeof(MemoryBlock), typeof(NetworkBlock), typeof(StorageBlock),
             typeof(FramesBlock), typeof(ProcessListView), typeof(ProcessCard), typeof(MonitorDraw), typeof(PowerBlock),
             typeof(MusicVisuals), typeof(MusicEqualizer), typeof(MusicMarquee), typeof(MusicControlButton), typeof(MusicSeekSlider),
-            typeof(ShelfRowList), typeof(DevicesView), typeof(QuotaBar), typeof(OffPeakBar),
+            typeof(ShelfRowList), typeof(DevicesView), typeof(QuotaBar), typeof(OffPeakGrid),
             typeof(MusicLayout), typeof(MonitorLayout), typeof(PanelHeader), typeof(DeckPages),
             typeof(NoticeLetter), typeof(FitLine), typeof(FitLineBox), typeof(ViewportStack), typeof(NoticeRowTexts), typeof(NoticeButtons), typeof(NoticeFade),
             typeof(NoticeHead), typeof(BrimDeck.Core.Notices.RowBatches<BrimDeck.Core.Notices.Notice>),
