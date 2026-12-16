@@ -87,7 +87,7 @@ public partial class MainWindow
         string key = SessionNoticeKey(session);
         var state = session.State;
         string look = string.Join('\u0001', session.Shown, session.Name, session.Project, state, session.UpdatedAt.UtcTicks, session.Since.UtcTicks, session.Prompt,
-            session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running, session.Icon);
+            session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running, session.Icon, SessionSpeed(session)?.Text);
         if (_sessionNotices.TryGetValue(key, out var kept) && kept.Look == look) return kept.Notice;
         var notice = kept.Notice ?? new Notice { Id = key, ReplaceKey = key, InstanceKey = key, Origin = NoticeOrigin.Internal, Viewed = true, Category = NoticeCategory.Info };
         notice.AppKey = "cli:" + session.Name; notice.AppName = session.Name; notice.AppId = session.Harness;
@@ -176,6 +176,78 @@ public partial class MainWindow
     };
 
 
+    // How fast the model wrote in the session's last turn (AgentSpeedWatch), so far while it runs; null when nothing timed it.
+    internal static AgentSpeed? SessionSpeed(AgentSession session) => session.Turns.Count > 0 ? session.Turns[^1].Speed : null;
+
+    // The speed's tooltip, built when it opens: the turn's tokens as the token statistics split them, how long the model took
+    // and in how many responses, a name on the left and its figure on the right of each line. The cache write line is left out when it is 0 (Codex).
+    internal static void SpeedTip(FrameworkElement owner, AgentSpeed speed)
+    {
+        owner.ToolTip = "";
+        owner.ToolTipOpening += (_, _) =>
+        {
+            if (owner.ToolTip is FrameworkElement) return;
+            static string N(long n) => n.ToString("#,0", CultureInfo.InvariantCulture);
+            var lines = new List<(string Name, string Figure)> { (Loc.T("输入", "Input"), N(speed.Input)) };
+            if (speed.CacheWrite > 0) lines.Add((Loc.T("缓存写入", "Cache write"), N(speed.CacheWrite)));
+            lines.Add((Loc.T("缓存读取", "Cache read"), N(speed.CacheRead)));
+            lines.Add((Loc.T("输出", "Output"), N(speed.Output)));
+            lines.Add((Loc.T("生成用时", "Generation time"), GenerationTime(TimeSpan.FromMilliseconds(speed.Millis))));
+            lines.Add((Loc.T("回应次数", "Responses"), N(speed.Responses)));
+            var table = new Grid();
+            table.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            table.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            for (int i = 0; i < lines.Count; i++)
+            {
+                table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var name = new TextBlock { Text = lines[i].Name, Foreground = UI.Brush(UI.Secondary) };
+                var figure = new TextBlock { Text = lines[i].Figure, Margin = new Thickness(16, 0, 0, 0), TextAlignment = TextAlignment.Right };
+                Grid.SetRow(name, i); Grid.SetRow(figure, i); Grid.SetColumn(figure, 1);
+                table.Children.Add(name); table.Children.Add(figure);
+            }
+            owner.ToolTip = table;
+        };
+    }
+
+    // The speed at the right end of a row's second line, drawn as that line is (the same font, size and line), so that both
+    // stand on one baseline.
+    internal static BrowserLabel SpeedLabel(AgentSpeed speed)
+    {
+        var label = new BrowserLabel
+        {
+            Text = speed.Text, FontFamily = UI.PanelFont, FontSize = 12, LineHeight = NoticeLines.RowPreviewLine, Foreground = UI.Brush(UI.Tertiary),
+            TextWrapping = TextWrapping.NoWrap
+        };
+        SpeedTip(label, speed);
+        return label;
+    }
+
+    // "8 秒", "2 分 8 秒", "1 小时 3 分".
+    private static string GenerationTime(TimeSpan span)
+    {
+        int seconds = (int)Math.Round(span.TotalSeconds);
+        if (seconds < 60) return Loc.T($"{seconds} 秒", $"{seconds} s");
+        if (seconds < 3600) return seconds % 60 == 0 ? Loc.T($"{seconds / 60} 分钟", $"{seconds / 60} min") : Loc.T($"{seconds / 60} 分 {seconds % 60} 秒", $"{seconds / 60} min {seconds % 60} s");
+        return Loc.T($"{seconds / 3600} 小时 {seconds % 3600 / 60} 分", $"{seconds / 3600} h {seconds % 3600 / 60} min");
+    }
+
+    // The right of the focus's status line: how long the turn shown waited, worked or took, then its speed. Where the column
+    // is too narrow for both, the speed is left out whole (the list still shows it). Hovering over the speed shows the turn's tokens.
+    internal static FrameworkElement StatusAside(string aside, AgentSpeed? speed)
+    {
+        if (speed is null)
+        {
+            var only = UI.Fixed(aside, 11.5, 20, UI.Tertiary); only.HorizontalAlignment = HorizontalAlignment.Right;
+            return only;
+        }
+        var line = new DroppingLine { Height = 20, HorizontalAlignment = HorizontalAlignment.Right };
+        if (aside.Length > 0) line.Children.Add(UI.Fixed(aside, 11.5, 20, UI.Tertiary));
+        var rate = UI.Fixed((aside.Length > 0 ? " · " : "") + Loc.T("本轮 " + speed.Text, speed.Text + " this turn"), 11.5, 20, UI.Tertiary);
+        SpeedTip(rate, speed);
+        line.Children.Add(rate);
+        return line;
+    }
+
     private static string TurnTime(AgentTurn turn, DateTimeOffset now)
         => turn.EndedAt is { } ended ? Loc.T("用时 ", "took ") + Minutes(ended - turn.StartedAt) : Loc.T("已运行 ", "running for ") + Minutes(now - turn.StartedAt);
 
@@ -214,7 +286,7 @@ public partial class MainWindow
         var turn = past ? turns[_turnShown] : null;
         var (status, color) = turn is not null ? TurnWord(turn, session) : SessionWord(session);
         string aside = turn is not null ? Loc.T($"{Clock(turn.StartedAt, now)} 开始 · ", $"Started {Clock(turn.StartedAt, now)} · ") + TurnTime(turn, now) : SessionMeta(session, now);
-        stack.Children.Add(StatusLine(status, color, aside));
+        stack.Children.Add(StatusLine(status, color, aside, turn is not null ? turn.Speed : SessionSpeed(session)));
         stack.Children.Add(SessionHero(notice, session, center, null));
 
         var buttons = SessionButtons(session, center);
@@ -266,13 +338,12 @@ public partial class MainWindow
     }
 
     // The status line of the focus: a dot and the state in its color, and on the right what goes with it.
-    private static DockPanel StatusLine(string status, string color, string aside)
+    private static DockPanel StatusLine(string status, string color, string aside, AgentSpeed? speed)
     {
         var meta = new DockPanel { Height = 20 };
         DockPanel.SetDock(meta, System.Windows.Controls.Dock.Top);
         meta.Children.Add(DotWords(status, 12, 20, color, color, 6, FontWeights.SemiBold));
-        var asideText = UI.Fixed(aside, 11.5, 20, UI.Tertiary); asideText.HorizontalAlignment = HorizontalAlignment.Right;
-        meta.Children.Add(asideText);
+        meta.Children.Add(StatusAside(aside, speed));
         return meta;
     }
 
@@ -466,12 +537,16 @@ public partial class MainWindow
         second.Inlines.Add(new System.Windows.Documents.Run(word) { Foreground = UI.Brush(color) });
         second.Inlines.Add(new System.Windows.Documents.Run(" · " + TurnTime(turn, now)));
         texts.Children.Add(second);
+        // How fast the model wrote in the turn, under its time.
+        var rate = turn.Speed is { } speed ? SpeedLabel(speed) : null;
+        if (rate is not null) texts.Children.Add(rate);
         bool over = false, down = false;
         void Paint()
         {
             string? fill = down ? "pressed" : selected ? "fillSelected" : over ? "hover" : null;
             row.Background = UI.Brush(fill is null ? "Transparent" : PanelTheme.Hex(fill));
             when.Foreground = UI.Brush(fill is null ? UI.Tertiary : UI.Secondary);
+            rate?.Foreground = UI.Brush(fill is null ? UI.Tertiary : UI.Secondary);
             BrowserLabel.RefreshBackground(texts);
         }
         Paint();
@@ -483,7 +558,7 @@ public partial class MainWindow
         row.Focusable = true;
         row.FocusVisualStyle = (Style)Application.Current.FindResource("PanelRowKeyboardFocus");
         row.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space && e.OriginalSource == row) { Pick(); e.Handled = true; } };
-        AutomationProperties.SetName(row, turn.Prompt + ", " + word + ", " + TurnTime(turn, now));
+        AutomationProperties.SetName(row, turn.Prompt + ", " + word + ", " + TurnTime(turn, now) + (turn.Speed is { } said ? ", " + said.Text : ""));
         return row;
     }
 }

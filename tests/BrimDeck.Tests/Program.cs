@@ -40,6 +40,7 @@ try
     await WslAgentRelayTests.Run(Check);
     WslTranscriptWatchTests.Run(Check);
     AgentHookTests.Run(Check);
+    AgentSpeedTests.Run(Check);
     DesktopAgentLogTests.Run(root, Check);
     WslAgentHarnessesTests.Run(Check);
     AgentConnectTests.Run(Check);

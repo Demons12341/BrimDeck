@@ -21,6 +21,8 @@ internal sealed class AgentCenter
     private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(3) };
     // Where each session's transcript was read up to, by the session's key.
     private readonly Dictionary<string, TranscriptTail> _tails = new(StringComparer.Ordinal);
+    // How fast the model writes in each session's turns, read from the same transcripts (AgentTurn.Speed).
+    private readonly AgentSpeedWatch _speeds = new();
     private bool _reading;
     // The sessions that said they started and have shown no prompt yet (Report), by the session's key.
     private readonly HashSet<string> _starting = new(StringComparer.Ordinal);
@@ -457,9 +459,14 @@ internal sealed class AgentCenter
             var reads = new List<(AgentSession Session, TranscriptTail Tail)>();
             foreach (var (key, tail) in _tails)
                 if (_sessions.Find(key) is { } session && Busy(session)) reads.Add((session, tail));
-            if (reads.Count == 0) return;
-            var stopped = await Task.Run(() => reads.Where(read => Stopped(read.Tail)).ToList());
+            var now = DateTimeOffset.UtcNow;
+            var timed = _sessions.All.Where(s => AgentSpeedWatch.Wanted(s, now)).ToList();
+            if (reads.Count == 0 && timed.Count == 0) return;
+            var stopped = reads.Count == 0 ? [] : await Task.Run(() => reads.Where(read => Stopped(read.Tail)).ToList());
             bool changed = false;
+            // A turn's speed so far, or once it ended; a session stopped meanwhile keeps the turn it was read for.
+            foreach (var (session, started, speed) in timed.Count == 0 ? [] : await _speeds.ReadAsync(timed, now))
+                changed |= _sessions.Sped(session.Harness, session.Id, started, speed);
             foreach (var (session, tail) in stopped)
             {
                 // Read anew since (a new prompt came meanwhile): what was read is of the turn before.
@@ -485,7 +492,7 @@ internal sealed class AgentCenter
         return stopped;
     }
 
-    // The timers run only while there is a session to age, and one whose transcript is read.
+    // The timers run only while there is a session to age, and one whose transcript is read (for a stopped turn, or for its speed).
     private void UpdateTimers()
     {
         if (_sessions.Count > 0 && !_age.IsEnabled) _age.Start(); else if (_sessions.Count == 0) _age.Stop();
@@ -496,11 +503,14 @@ internal sealed class AgentCenter
             if (session is null) _tails.Remove(key);
             else if (Busy(session)) watch = true;
         }
+        var now = DateTimeOffset.UtcNow;
+        watch |= _sessions.All.Any(s => AgentSpeedWatch.Wanted(s, now));
+        _speeds.Keep(key => _sessions.Find(key) is not null);
         _starting.RemoveWhere(key => _sessions.Find(key) is null);
         foreach (var key in _promptRead.Keys)
             if (_sessions.Find(key) is null) _promptRead.Remove(key);
         if (watch && !_watch.IsEnabled) _watch.Start(); else if (!watch) _watch.Stop();
     }
 
-    public void Clear() { _sessions.Clear(); _tails.Clear(); _starting.Clear(); UpdateTimers(); Changed?.Invoke(); }
+    public void Clear() { _sessions.Clear(); _tails.Clear(); _speeds.Clear(); _starting.Clear(); UpdateTimers(); Changed?.Invoke(); }
 }

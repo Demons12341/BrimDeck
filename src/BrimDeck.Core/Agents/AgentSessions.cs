@@ -38,7 +38,12 @@ public sealed record AgentSession(string Harness, string Name, string Id, AgentS
 public enum AgentTurnEnd { Running, Done, Stopped, Unknown }
 
 // One turn of a session: the prompt that started it, when it started and ended, how, and the last thing the agent said in it.
-public sealed record AgentTurn(string Prompt, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, AgentTurnEnd End, string Reply);
+// Speed: how fast the model wrote in it, read from the session's transcript (AgentSpeedWatch); null while no response of it
+// ended, for a tool whose transcript is not read, and for a turn kept from a version without it.
+public sealed record AgentTurn(string Prompt, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, AgentTurnEnd End, string Reply)
+{
+    public AgentSpeed? Speed { get; init; }
+}
 
 // The sessions BrimDeck knows of, with their turns. They are kept with the recent notices (NoticeHistory, for as long as the
 // notices are), so that a restart brings them back (Restore). A session that works but reports nothing for a while counts as
@@ -203,6 +208,20 @@ public sealed class AgentSessions
         {
             Turns = turns, Prompt = session.Prompt.Length > 0 ? session.Prompt : prompt, FirstPrompt = session.FirstPrompt.Length > 0 ? session.FirstPrompt : prompt
         };
+        return true;
+    }
+
+    // The speed of the session's turn that started at `started` (AgentTurn.Speed). True when it changed.
+    public bool Sped(string harness, string id, DateTimeOffset started, AgentSpeed? speed)
+    {
+        string key = harness + "\u0001" + id;
+        if (!_sessions.TryGetValue(key, out var session)) return false;
+        int at = -1;
+        for (int i = session.Turns.Count - 1; i >= 0; i--) if (session.Turns[i].StartedAt == started) { at = i; break; }
+        if (at < 0 || session.Turns[at].Speed == speed) return false;
+        var turns = session.Turns.ToList();
+        turns[at] = turns[at] with { Speed = speed };
+        _sessions[key] = session with { Turns = turns };
         return true;
     }
 

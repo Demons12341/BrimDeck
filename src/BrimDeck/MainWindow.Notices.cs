@@ -1282,7 +1282,7 @@ public partial class MainWindow
     // up to date in place (RetimeFocus); in the key, the column was built again, all its messages at once, each time one moved on.
     private string FocusKey(Notice? notice, DateTimeOffset now) => notice is null ? "" : string.Join('\u0001', notice.Id, notice.Revision,
         notice.Progress, NoticeClock.IsLive(notice.Timing, now), _app.Notices.CanOpen(notice), AgendaKey(notice),
-        IsSession(notice) && SessionOf(notice) is { } session ? SessionMeta(session, now) : "");
+        IsSession(notice) && SessionOf(notice) is { } session ? SessionMeta(session, now) + SessionSpeed(session)?.Text : "");
 
     // ----- The focus column -----
 
@@ -1325,8 +1325,7 @@ public partial class MainWindow
         string aside = asSession is not null ? SessionMeta(asSession, now)
             : !ShownPresent(notice) ? Loc.T("来源已关闭", "Closed at the source") + (merged.Length > 0 ? " · " + merged : "")
             : merged.Length > 0 ? merged : NoticeText.OriginName(notice.Origin, notice.Distro);
-        var asideText = UI.Fixed(aside, 11.5, 20, UI.Tertiary); asideText.HorizontalAlignment = HorizontalAlignment.Right;
-        meta.Children.Add(asideText);
+        meta.Children.Add(StatusAside(aside, asSession is not null ? SessionSpeed(asSession) : null));
 
         // The hero: the icon as the cover, the application and when, the title, and where it came from.
         var hero = new Grid { Margin = new Thickness(0, 12, 0, 0) };
@@ -2274,6 +2273,9 @@ public partial class MainWindow
         IslandNotice.Directed(second);
         if (codeWords.HasCode && notice.Body.Length > 0) AutomationProperties.SetName(second, (status.Length > 0 ? status + ", " : "") + NoticeText.Summary(codeWords.SpokenBody));
         texts.Children.Add(second);
+        // A session's row: how fast the model wrote in its last turn, under the time (MainWindow.NoticeSessions.cs).
+        var rate = session is not null && SessionSpeed(session) is { } speed ? SpeedLabel(speed) : null;
+        if (rate is not null) texts.Children.Add(rate);
         // Under the pointer a bin stands at the right end of the title line, in the time's place: it deletes what the row stands
         // for, as the delete of its menu does. The title leaves it room (NoticeRowTexts.EndRoom), also where the time sits under it.
         var binGlyph = MenuGlyph(BinIcon, UI.Secondary); binGlyph.Margin = new Thickness(0); binGlyph.HorizontalAlignment = HorizontalAlignment.Center;
@@ -2293,6 +2295,7 @@ public partial class MainWindow
             string? fill = down ? "pressed" : selected ? "fillSelected" : over ? "hover" : null;
             row.Background = UI.Brush(fill is null ? "Transparent" : PanelTheme.Hex(fill));
             when.Foreground = UI.Brush(fill is null ? UI.Tertiary : UI.Secondary);
+            rate?.Foreground = UI.Brush(fill is null ? UI.Tertiary : UI.Secondary);
             dot?.Stroke = UI.Brush(RowGround(fill));
             bool shown = over && heldBy is null;
             bin.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
