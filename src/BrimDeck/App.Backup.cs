@@ -168,7 +168,7 @@ public partial class App
             absent = prepared.DeviceChoices.Where(c => !connected.Contains(c.Key)).Select(c => string.IsNullOrWhiteSpace(c.Label) ? c.Name : c.Label!).Where(n => n.Length > 0).Distinct().ToList();
         }
         var signIns = new List<string>();
-        foreach (var edition in new[] { WorkBuddyUsage.China, WorkBuddyUsage.International })
+        foreach (var edition in new[] { WorkBuddyUsage.China, WorkBuddyUsage.International, WorkBuddyUsage.CodeBuddy, WorkBuddyUsage.CodeBuddyCn })
             if (prepared.Apps.Any(a => a.Enabled && a.QuotaSource == edition.Id) && ReadKey(edition.SessionKey) is not { Length: > 0 })
                 signIns.Add(AppPresets.Name(edition.Id));
         if (prepared.Apps.Any(a => a.Enabled && a.QuotaSource == ProviderId.MiMo) && !MiMo.SignedIn) signIns.Add(AppPresets.Name(ProviderId.MiMo));

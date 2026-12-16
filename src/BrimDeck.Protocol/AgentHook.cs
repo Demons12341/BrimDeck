@@ -195,6 +195,9 @@ public static class AgentHook
         var args = Arguments(input);
         switch (evt)
         {
+            // Craft 4.12.2 reports that it displayed the form, before the user answers.
+            case "posttooluse" when id == "codebuddy" && format == AgentHookFormats.CodeBuddy && tool == "ask_followup_question":
+                return scope.Told(AgentSessionStates.Question, T("需要你选择", "Needs your choice"), FirstQuestion(args), null);
             case "sessionstart": return new() { Report = scope.State(AgentSessionStates.Started) };
             // The Qoder IDE ends its session after every turn, finished or stopped, while its chat stays open.
             case "sessionend": return new() { Report = scope.State(scope.Ide ? AgentSessionStates.Idle : AgentSessionStates.Ended) };
@@ -208,7 +211,8 @@ public static class AgentHook
                 // Cursor says how the turn ended; an aborted turn is no result to tell. WorkBuddy's CodeBuddy Code ends a turn the
                 // user stopped with Stop too, and these words in place of its last message.
                 string? status = Text(input, "status"), last = Text(input, "last_assistant_message");
-                bool stopped = status is "aborted" || format == AgentHookFormats.CodeBuddy && last == "Interrupted by user";
+                bool stopped = status is "aborted" || format == AgentHookFormats.CodeBuddy && (last == "Interrupted by user"
+                    || id == "codebuddy" && Text(input, "stop_reason") == "cancelled");
                 return stopped ? new() { Report = scope.State(AgentSessionStates.Idle) } : scope.Finished(status is "error", last);
             }
             // Claude Code: the turn ended with an error of the API (no sign-in, a rate limit), in place of Stop.
@@ -448,6 +452,8 @@ public static class AgentHook
         var T = scope.T;
         string format = scope.Format;
         var (title, code) = Wanted(tool, args, T);
+        if (format == AgentHookFormats.CodeBuddy && scope.Id == "codebuddy" && tool == "Read")
+            title = T("请求读取文件", "Wants to read a file");
         var actions = new List<NoticeActionInfo>
         {
             new() { Key = Allow, Label = T("允许", "Allow"), Style = NoticeActionTypes.Primary },

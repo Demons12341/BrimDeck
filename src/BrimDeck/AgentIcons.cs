@@ -42,6 +42,7 @@ internal static class AgentIcons
         ["trae-cn"] = () => [.. Aumids("trae-cn")],
         ["opencode"] = () => [.. Aumids("opencode"), Brand("opencode")],
         ["workbuddy"] = () => [.. Aumids("workbuddy")],
+        ["codebuddy"] = () => [.. Aumids("codebuddy")],
         ["workbuddy-ai"] = () => [.. Aumids("workbuddy-ai")],
         ["zcode"] = () => [.. Aumids("zcode")],
         ["mimo"] = () => [.. Aumids("mimo")],

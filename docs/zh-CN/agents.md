@@ -53,6 +53,7 @@
 - OpenCode 优先使用 `OPENCODE_CONFIG_DIR\plugins`，其次是 `XDG_CONFIG_HOME\opencode\plugins`。
 - MiMo Code 优先使用 `MIMOCODE_HOME\config\plugins`，其次是 `XDG_CONFIG_HOME\mimocode\plugins`。
 - WorkBuddy 和 WorkBuddy AI 支持 `WORKBUDDY_CONFIG_DIR`，未设置时检查 `CODEBUDDY_CONFIG_DIR`。BrimDeck 根据目录中客户端生成的产品快照区分国内版和国际版。无法确认归属时，两者各自使用默认目录。会话统计和 Hook 使用相同的目录规则。
+- CodeBuddy 的三个应用共用一个开关。`CODEBUDDY_CONFIG_DIR` 可以指定配置目录。若产品快照将该目录标为 WorkBuddy 或 WorkBuddy AI，CodeBuddy 使用默认目录。
 
 | 工具 | 设置文件 | 岛上能做的事 |
 |---|---|---|
@@ -66,6 +67,9 @@
 | 千问办公（OpenCode 引擎） | `%USERPROFILE%\.qwenworkcn\settings.json` | 显示状态和完成通知，提问时提醒，请在千问办公内回答 |
 | WorkBuddy | `%USERPROFILE%\.workbuddy\settings.json` | 显示状态、完成通知、审批（允许、拒绝；需打开开关） |
 | WorkBuddy AI | `%USERPROFILE%\.workbuddy-ai\settings.json` | 显示状态、完成通知、审批（允许、拒绝；需打开开关）；提问时提醒 |
+| CodeBuddy 命令行 | `%USERPROFILE%\.codebuddy\settings.json` | 会话状态和完成通知。可选择在岛上审批，提问仅提醒 |
+| CodeBuddy 国际版 IDE（Craft） | 同上 | 会话状态和完成通知。提问仅提醒，在 IDE 中审批 |
+| CodeBuddy 国内版 IDE | 同上 | 会话状态和完成通知。审批和提问在 IDE 中处理 |
 | ZCode（自带的代理） | `%USERPROFILE%\.zcode\cli\config.json` | 显示状态、完成通知、审批、回答提问（需打开开关） |
 | OpenCode（CLI、桌面版） | 插件 `%USERPROFILE%\.config\opencode\plugins\brimdeck.js` | 显示状态、完成通知、审批（允许一次、总是允许、拒绝）；1.x 还可以回答提问，2.x 提问时提醒 |
 | MiMo Code（CLI） | 插件 `%USERPROFILE%\.config\mimocode\plugins\brimdeck.js` | 显示状态、完成通知、审批、回答提问 |

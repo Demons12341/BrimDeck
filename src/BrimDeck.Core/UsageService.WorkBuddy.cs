@@ -35,12 +35,10 @@ public sealed partial class UsageService
         lock (_workBuddyLock)
         {
             ct.ThrowIfCancellationRequested();
-            var sessions = Sessions(secrets.Read(edition.SessionKey));
-            var key = Identity(session.Identities()[0]);
-            sessions.RemoveAll(s => Identity(s.Identities()[0]) == key);
-            sessions.Add(session);
-            SaveWorkBuddy(edition, sessions);
+            // The new sign-in replaces the previous one, whichever account that was.
+            SaveWorkBuddy(edition, [session]);
             ForgetReading(id);
+            foreach (var key in _workBuddyLast.Keys.Where(k => k.Item1 == id).ToArray()) _workBuddyLast.Remove(key);
         }
         return true;
     }
@@ -58,14 +56,15 @@ public sealed partial class UsageService
     private async Task ReadWorkBuddyAsync(ProviderSnapshot snapshot, Edition edition, DateTimeOffset now, CancellationToken ct)
     {
         var id = edition.Id;
-        if (snapshot.UsageAvailable) snapshot.UsageNote += Loc.T(" · 费用按模型公开单价估算，非 WorkBuddy 积分", " · Costs estimated at public model prices, not WorkBuddy credits");
+        var name = ProviderCatalog.Name(id);
+        if (snapshot.UsageAvailable) snapshot.UsageNote += Loc.T($" · 费用按模型公开单价估算，非 {name} 积分", $" · Costs estimated at public model prices, not {name} credits");
         snapshot.OmitSavedQuota = true;
         var sessions = WorkBuddySessions(edition).ToArray();
         if (sessions.Length == 0)
         {
             ForgetReading(id);
             snapshot.StatusLabel = Loc.T("未连接", "Not connected");
-            snapshot.Status = Loc.T("请在设置中登录 WorkBuddy", "Sign in to WorkBuddy in settings");
+            snapshot.Status = Loc.T($"请在设置中登录 {name}", $"Sign in to {name} in settings");
             return;
         }
 
@@ -170,7 +169,7 @@ public sealed partial class UsageService
             bool denied = ex is RejectedException or HttpRequestException { StatusCode: HttpStatusCode.Forbidden };
             column.StatusLabel = denied ? Loc.T("登录已失效", "Sign-in expired") : Loc.T("读取失败", "Read failed");
             column.Status = denied || ex is HttpRequestException { StatusCode: HttpStatusCode.BadRequest } && account.Enterprise
-                ? Loc.T("请在设置中添加或重新登录此账号", "Add this account or sign in again in Settings.")
+                ? Loc.T("请在设置中重新登录", "Sign in again in Settings.")
                 : Loc.T("暂时无法读取积分，稍后重试", "Credits unavailable. Retrying later.");
         }
         return column;

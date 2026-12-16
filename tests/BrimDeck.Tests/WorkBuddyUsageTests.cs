@@ -53,6 +53,44 @@ static class WorkBuddyUsageTests
             && pricing.Estimate(pEntry with { PriceModel = "Hy4" }) == Cost(1) && pricing.Estimate(pEntry) is null
             && pricing.Estimate(pEntry with { Model = "glm-5.2", PriceModel = "GLM-5.2 (WorkBuddy)" }) == Cost(2));
 
+        var cbHome = Path.Combine(root, "cb");
+        var cbFile = Path.Combine(Directory.CreateDirectory(Path.Combine(cbHome, "projects", "test")).FullName, "s.jsonl");
+        var call = $$"""{"timestamp":{{time}},"type":"function_call","providerData":{"messageId":"m","stepSeq":1,"model":"hy4-flash-free","rawUsage":{"prompt_tokens":19412,"completion_tokens":113,"credit":0} } }""";
+        var reply = $$"""{"timestamp":{{time}},"type":"message","role":"assistant","providerData":{"messageId":"m","stepSeq":2,"model":"hy4-flash-free","rawUsage":{"prompt_tokens":19550,"completion_tokens":16,"prompt_cache_hit_tokens":19392} } }""";
+        File.WriteAllText(cbFile, call + "\n");
+        var craft = Directory.CreateDirectory(Path.Combine(root, "CodeBuddyExtension", "Data", "user", "CodeBuddyIDE", "user", "history", "project", "session")).FullName;
+        var message = Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(Path.Combine(craft, "messages"));
+        File.WriteAllText(Path.Combine(craft, "messages", message + ".json"), """{"extra":"{\"modelId\":\"deepseek-v4.1-flash\"}"}""");
+        var index = Path.Combine(craft, "index.json");
+        void WriteIndex(int output) => File.WriteAllText(index, JsonSerializer.Serialize(new
+        {
+            messages = new string('x', 66000),
+            requests = new[] { new { id = "r", startedAt = time, messages = new[] { message }, usage = new { inputTokens = 11607, outputTokens = output, cacheTokens = 0 } } }
+        }));
+        WriteIndex(199);
+        var first = reader.ReadCodeBuddy(cbHome, root, now);
+        File.AppendAllText(cbFile, call + "\n" + reply + "\n");
+        WriteIndex(1000);
+        var second = reader.ReadCodeBuddy(cbHome, root, now);
+        check("CodeBuddy includes tool steps once, reads Craft message metadata, and replaces rewritten indexes",
+            first.Entries.Count == 2 && first.Entries.Single(e => e.Model == "deepseek-v4.1-flash").Total == 11806
+            && second.Entries.Count == 3 && second.Entries.Sum(e => e.Total) == 39091 + 12607
+            && second.Entries.Single(e => e.Output == 16) is { Input: 158, CacheRead: 19392 });
+        foreach (var (provider, host) in new[] { (ProviderId.CodeBuddy, "www.codebuddy.ai"), (ProviderId.CodeBuddyCn, "www.codebuddy.cn") })
+        {
+            var edition = WorkBuddyUsage.For(provider);
+            using var http = new HttpClient(new Site(req => req.RequestUri!.Host != host ? (HttpStatusCode.BadRequest, "{}") : req.RequestUri.PathAndQuery switch
+            {
+                "/v2/plugin/auth/state?platform=cli" => (HttpStatusCode.OK, JsonSerializer.Serialize(new { code = 0, data = new { state = "s", authUrl = $"https://{host}/login?platform=cli&state=s" } })),
+                "/billing/meter/get-user-resource-summary" => (HttpStatusCode.OK, TrialSummary),
+                _ => (HttpStatusCode.OK, """{"code":0,"data":{"Accounts":[]}}""")
+            }));
+            var login = await WorkBuddyUsage.StartLoginAsync(http, edition, default);
+            var credits = await WorkBuddyUsage.ReadAsync(http, edition, new("test", "", "user", host), _ => { }, default);
+            check($"{host} sign-in and credit summary", login.State == "s" && credits.Metrics[0] is { Total: 500, Used: 80 });
+        }
+
         // Quota parsing, login URL pinning, Session round-trip, token renewal, reset/expiry computation, and International edition.
         using var doc = JsonDocument.Parse(TrialSummary);
         var reset = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.FromHours(8));
@@ -155,9 +193,13 @@ static class WorkBuddyUsageTests
         unavailable = false;
         var connected = await service.ConnectWorkBuddyAsync(cn.Id, _ => true, CancellationToken.None);
         var appended = await Read();
-        check("WorkBuddy separately authorized enterprise replaces the overlapping identity without removing personal or other enterprise quotas",
-            connected && appended.AccountQuotas.Count == 3 && appended.AccountQuotas.All(x => x.LiveQuota && !x.IsStale)
-            && WorkBuddyUsage.Sessions(store.Read(cn.SessionKey)).Count == 2);
+        check("WorkBuddy keeps one sign-in: a new one replaces the previous account and its columns",
+            connected && appended.AccountQuotas.Single() is { LiveQuota: true, IsStale: false }
+            && WorkBuddyUsage.Sessions(store.Read(cn.SessionKey)).Single().AccessToken == "separate"
+            && !store.Read(cn.SessionKey).TrimStart().StartsWith('['));
+        var saved = new[] { new WorkBuddyUsage.Session("older", "r", "a", "d"), new WorkBuddyUsage.Session("latest", "r", "b", "d") };
+        check("WorkBuddy reads only the latest of the sign-ins an earlier version kept",
+            WorkBuddyUsage.Sessions(System.Text.Json.JsonSerializer.Serialize(saved)).Single().AccessToken == "latest");
         service.DisconnectWorkBuddy(cn.Id);
         var enterprise = await WorkBuddyUsage.WaitForLoginAsync(http, cn, "s", CancellationToken.None, TimeSpan.Zero);
         store.Write(cn.SessionKey, enterprise!.Serialize());

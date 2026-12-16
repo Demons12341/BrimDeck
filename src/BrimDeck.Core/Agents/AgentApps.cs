@@ -20,6 +20,7 @@ public static class AgentApps
         ["trae-cn"] = ["ByteDance.TraeCN"],
         ["opencode"] = ["ai.opencode.desktop"],
         ["workbuddy"] = ["WorkBuddy.WorkBuddy"],
+        ["codebuddy"] = ["Tencent.CodeBuddy", "Tencent.CodeBuddyCN"],
         ["workbuddy-ai"] = ["WorkBuddy.WorkBuddyAI"],
         ["zcode"] = ["dev.zcode.app"],
         ["mimo"] = ["com.xiaomi.mimo.desktop"],

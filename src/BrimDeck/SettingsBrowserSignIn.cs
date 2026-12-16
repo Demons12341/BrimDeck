@@ -19,11 +19,13 @@ public sealed partial class SettingsWindow
     {
         var id = entry.QuotaSource;
         string name = ProviderCatalog.Name(id), host = new Uri(WorkBuddyUsage.For(id).Origin).Host;
-        string help = Loc.T($"在默认浏览器中打开 {name} 官网，登录并授权后，BrimDeck 获得自己的登录凭据，用它读取积分余额。凭据加密保存在本机，只发往 {host}。不读取 {name} 桌面版的登录。",
-            $"Opens the {name} website in the default browser. After you sign in and allow access, BrimDeck gets a sign-in of its own and reads the credits with it. The sign-in is stored encrypted on this PC and sent only to {host}. The {name} desktop app's sign-in is not read.");
-        help += Loc.T("\n个人和企业额度分栏显示。若企业需要单独授权，请再登录企业账号，已连接的其他账号会保留。",
-            "\nPersonal and enterprise quotas appear in separate columns. Sign in again with the enterprise identity if required. Other accounts stay connected.");
-        return BrowserSignInDetails(entry, "workbuddy", help, () => _app.Usage.WorkBuddyConnected(id), _app.Usage.ConnectWorkBuddyAsync, _app.Usage.DisconnectWorkBuddy,
+        string help = Loc.T($"在默认浏览器中打开 {name} 官网，登录并授权后，BrimDeck 获得自己的登录凭据，用它读取积分余额。凭据加密保存在本机，只发往 {host}。不读取 {name} 客户端的登录信息。",
+            $"Opens the {name} website in the default browser. After you sign in and allow access, BrimDeck gets a sign-in of its own and reads the credits with it. The sign-in is stored encrypted on this PC and sent only to {host}. BrimDeck does not read the {name} client's sign-in.");
+        help += Loc.T("\n账号所属的企业额度与个人额度分栏显示。重新登录会替换当前登录的账号。",
+            "\nThe account's enterprise quotas appear in columns beside its personal quota. Signing in again replaces the current account.");
+        if (id == ProviderId.CodeBuddyCn)
+            help += Loc.T("\n国内版 CodeBuddy 与 WorkBuddy 共享同一账号的积分。", "\nCodeBuddy CN and WorkBuddy share credits on the same China account.");
+        return BrowserSignInDetails(entry, id is ProviderId.CodeBuddy or ProviderId.CodeBuddyCn ? "codebuddy" : "workbuddy", help, () => _app.Usage.WorkBuddyConnected(id), _app.Usage.ConnectWorkBuddyAsync, _app.Usage.DisconnectWorkBuddy,
             ex => ex is WorkBuddyUsage.RejectedException, Loc.T("10 分钟内没有完成登录，请重试。", "The sign-in was not finished within 10 minutes. Try again."));
     }
 
@@ -113,10 +115,7 @@ public sealed partial class SettingsWindow
         {
             bool waiting = _browserLogins.ContainsKey(id), connected = isConnected();
             state.Text = waiting ? Loc.T("等待在浏览器中登录…", "Waiting for the sign-in in the browser…") : connected ? Loc.T("已登录", "Signed in") : Loc.T("未登录", "Not signed in");
-            bool multiple = id is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi;
-            signIn.Content = waiting ? Loc.T("取消", "Cancel") : !connected ? Loc.T("在浏览器中登录", "Sign in in the browser")
-                : multiple ? Loc.T("添加或重新登录", "Add or sign in again") : Loc.T("重新登录", "Sign in again");
-            if (multiple) signOut.Content = Loc.T("退出全部账号", "Sign out of all accounts");
+            signIn.Content = waiting ? Loc.T("取消", "Cancel") : !connected ? Loc.T("在浏览器中登录", "Sign in in the browser") : Loc.T("重新登录", "Sign in again");
             signOut.Visibility = connected && !waiting ? Visibility.Visible : Visibility.Collapsed;
             note.Visibility = note.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }

@@ -392,6 +392,8 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
                 ProviderId.CommandCode => _locations.CommandCodeHome, ProviderId.WorkBuddy => _locations.WorkBuddyHome, ProviderId.WorkBuddyAi => _locations.WorkBuddyAiHome,
                 ProviderId.Qoder => _locations.QoderHome, ProviderId.QoderCn => _locations.QoderCnHome, _ => _locations.ClaudeHome },
                 now, start.LocalDateTime) : new ProviderSnapshot(id) { UsageStart = start.LocalDateTime.Date };
+        if (id == ProviderId.CodeBuddy)
+            snapshot = _logs.GetOrAdd(id, _ => new()).ReadCodeBuddy(_locations.CodeBuddyHome, _locations.Local, now, start.LocalDateTime);
         var claudeAccount = id == ProviderId.Claude ? ReadClaudeProfile(snapshot) : ("", "");
         var wslRead = _includeWsl && id is ProviderId.Claude or ProviderId.Codex ? StartWsl(snapshot, now, start.LocalDateTime) : null;
         if (id == ProviderId.ZCode) ZCodeUsage.Read(snapshot, desktop, _locations.ZCodeHome, start, now, _sqliteCache, _locations.ZCodeSessionDatabase);
@@ -432,7 +434,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
                 case ProviderId.CommandCode:
                     await ReadCommandCodeAsync(snapshot, now, ct);
                     break;
-                case ProviderId.WorkBuddy or ProviderId.WorkBuddyAi:
+                case ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy or ProviderId.CodeBuddyCn:
                     await ReadWorkBuddyAsync(snapshot, WorkBuddyUsage.For(id), now, ct);
                     break;
                 case ProviderId.Pi:

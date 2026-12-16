@@ -53,6 +53,7 @@ The table lists default locations. For TRAE and Cursor, `--user-data-dir` change
 - OpenCode uses `OPENCODE_CONFIG_DIR\plugins` first, then `XDG_CONFIG_HOME\opencode\plugins`.
 - MiMo Code uses `MIMOCODE_HOME\config\plugins` first, then `XDG_CONFIG_HOME\mimocode\plugins`.
 - WorkBuddy and WorkBuddy AI support `WORKBUDDY_CONFIG_DIR`, followed by `CODEBUDDY_CONFIG_DIR`. BrimDeck identifies the edition from the app’s product snapshots in that directory. When the edition is unclear, each uses its own default directory. The same rules apply to session statistics and hooks.
+- One switch covers all three CodeBuddy clients. `CODEBUDDY_CONFIG_DIR` overrides the profile unless product snapshots identify it as WorkBuddy or WorkBuddy AI. In that case CodeBuddy uses its default folder.
 
 | Tool | Settings file | What the island can do |
 |---|---|---|
@@ -66,6 +67,9 @@ The table lists default locations. For TRAE and Cursor, `--user-data-dir` change
 | QwenWork CN (OpenCode engine) | `%USERPROFILE%\.qwenworkcn\settings.json` | State, completion and question notices. Answer in the app. |
 | WorkBuddy | `%USERPROFILE%\.workbuddy\settings.json` | State, finished notices, approvals (allow, deny; needs its switch) |
 | WorkBuddy AI | `%USERPROFILE%\.workbuddy-ai\settings.json` | State, finished notices, approvals (allow, deny; needs its switch); a reminder for a question |
+| CodeBuddy CLI | `%USERPROFILE%\.codebuddy\settings.json` | State and completion. Optional approvals on the island. Questions are notices only |
+| CodeBuddy IDE (Craft) | Same file | State and completion. Question notices only. Handle approvals in the IDE |
+| CodeBuddy CN IDE | Same file | State and completion. Handle approvals and questions in the IDE |
 | ZCode (its own agent) | `%USERPROFILE%\.zcode\cli\config.json` | State, finished notices, approvals, answering questions (needs its switch) |
 | OpenCode (CLI, desktop app) | Plugin `%USERPROFILE%\.config\opencode\plugins\brimdeck.js` | State, finished notices, approvals (once, always, reject); answering questions in 1.x, a reminder for a question in 2.x |
 | MiMo Code (CLI) | Plugin `%USERPROFILE%\.config\mimocode\plugins\brimdeck.js` | State, finished notices, approvals, answering questions |

@@ -145,8 +145,10 @@ public sealed record AgentPaths(string Home, string Roaming, string Local, Func<
     internal string MiMoConfig => DataLocations.AbsolutePath(Variable("MIMOCODE_HOME")) is { } home
         ? Path.Combine(home, "config") : Under("XDG_CONFIG_HOME", ".config", "mimocode");
 
+    internal string CodeBuddyConfig => WorkBuddyUsage.CodeBuddyConfig(Home, Variable);
+
     internal string WorkBuddyConfig(string folder) =>
-        WorkBuddyUsage.ConfigOverride(Variable, out var edition) is { } path && edition == folder ? path : Path.Combine(Home, folder);
+        WorkBuddyUsage.ConfigOverride(Home, Variable, out var edition) is { } path && edition == folder ? path : Path.Combine(Home, folder);
 
     // A program found in a folder of PATH.
     public IEnumerable<string> OnPath(string file) => (Variable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -317,6 +319,16 @@ public static class AgentHarnesses
         WorkBuddy("workbuddy", "WorkBuddy", () => Loc.T("桌面版（内置 CodeBuddy Code）", "Desktop app (with CodeBuddy Code)"), ".workbuddy"),
         WorkBuddy("workbuddy-ai", "WorkBuddy AI", () => Loc.T("桌面版（内置 CodeBuddy Code）", "Desktop app (with CodeBuddy Code)"), ".workbuddy-ai",
             [new(null, AgentAnswer.Choice, AgentAnswer.Notice)]),
+        // CLI 2.191.3 holds approvals. Craft 4.12.2 publishes questions via PostToolUse before
+        // the answer. The CN IDE (2.188.1) reports AskUserQuestion only after the user answers.
+        new("codebuddy", "CodeBuddy", AgentHookFormats.CodeBuddy, () => Loc.T("命令行、国际版 IDE、国内版 IDE", "CLI, IDE, CN IDE"),
+            p => Path.Combine(p.CodeBuddyConfig, "settings.json"),
+            p => [Path.Combine(p.CodeBuddyConfig, "settings.json"), .. p.OnPath("codebuddy.cmd"), .. p.OnPath("cbc.cmd"),
+                p.EditorData("CodeBuddy"), p.EditorData("CodeBuddy CN")],
+            HookFileShape.Nested, HookCommandStyle.Shell, CodeBuddyHooks, Approvals: true, Questions: false, Async: false,
+            Forms: [new(() => Loc.T("命令行", "CLI"), AgentAnswer.Choice, AgentAnswer.Notice),
+                new(() => Loc.T("国际版 IDE", "IDE"), AgentAnswer.None, AgentAnswer.Notice),
+                new(() => Loc.T("国内版 IDE", "CN IDE"), AgentAnswer.None, AgentAnswer.None)]),
         new("opencode", "OpenCode", AgentHookFormats.OpenCode, () => Loc.T("命令行、桌面版", "CLI, desktop app"),
             p => Path.Combine(p.OpenCodeConfig, "plugins", OpenCodePlugin.FileName),
             p => [p.OpenCodeConfig, OpenCodeUsage.Database(OpenCodeUsage.DataFolder(p.Home, p.Variable("XDG_DATA_HOME")), p.Variable("OPENCODE_DB")),
@@ -380,6 +392,7 @@ public static class AgentHarnesses
         {
             "trae" => TraeUsage.International.Folders.Any(name => runningData(name) is not null),
             "trae-cn" => TraeUsage.China.Folders.Any(name => runningData(name) is not null),
+            "codebuddy" => runningData("CodeBuddy") is not null || runningData("CodeBuddy CN") is not null,
             "cursor" => runningData("Cursor") is not null,
             _ => false
         };

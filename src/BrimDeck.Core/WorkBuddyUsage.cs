@@ -6,11 +6,8 @@ using System.Text.Json;
 
 namespace BrimDeck.Core;
 
-// WorkBuddy, China edition (www.workbuddy.cn, desktop app "WorkBuddy") and international edition (www.workbuddy.ai, desktop app
-// "WorkBuddy AI"). The two have their own accounts and answer the same requests, each at its own website (Edition). The desktop
-// apps encrypt their own sign-in, so BrimDeck signs in on its own: the user signs in on the WorkBuddy website in the default
-// browser, and the website hands BrimDeck a sign-in of its own (the login used by CodeBuddy plugins). Nothing of the desktop apps is
-// read for the quota.
+// WorkBuddy, WorkBuddy AI, CodeBuddy CN and CodeBuddy share the plugin sign-in and credit
+// APIs. BrimDeck signs in separately at each website, without reading client credentials.
 //
 // Sign-in: POST /v2/plugin/auth/state?platform=<Edition.Platform> returns {state, authUrl} (<website>/login?platform&state); the
 // browser opens authUrl, and GET /v2/plugin/auth/token?state= answers code 11217 until the user has signed in, then {accessToken,
@@ -25,15 +22,36 @@ namespace BrimDeck.Core;
 // (DeductionEndTime, milliseconds). Each kind of credits shows one of these times (KindTimesAsync).
 public static class WorkBuddyUsage
 {
-    // Both editions accept WORKBUDDY_CONFIG_DIR. They write their product configuration into
-    // the selected folder at startup. Require an unambiguous edition before targeting its
-    // settings.json, otherwise two harnesses would install over each other in the same file.
-    internal static string? ConfigOverride(Func<string, string?> variable, out string? edition)
+    // CodeBuddy Code and both IDEs share one profile. Never install into a WorkBuddy profile,
+    // even when WORKBUDDY_CONFIG_DIR independently overrides the other edition.
+    internal static string CodeBuddyConfig(string home, Func<string, string?> variable)
+    {
+        var folder = ProfilePath(variable("CODEBUDDY_CONFIG_DIR"));
+        if (folder is null || IsDefault(folder, home, ".workbuddy") || IsDefault(folder, home, ".workbuddy-ai")
+            || WorkBuddyEdition(folder) is not null) return Path.Combine(home, ".codebuddy");
+        return folder;
+    }
+
+    private static string? ProfilePath(string? value) => DataLocations.AbsolutePath(value?.Trim().Trim('"', '\'').Trim());
+
+    private static bool IsDefault(string folder, string home, string name) =>
+        Path.TrimEndingDirectorySeparator(folder).Equals(Path.Combine(home, name), StringComparison.OrdinalIgnoreCase);
+
+    // A shared override belongs to WorkBuddy only if the snapshots identify one edition.
+    // Reserve CodeBuddy's default location even when an override names that very folder.
+    internal static string? ConfigOverride(string home, Func<string, string?> variable, out string? edition)
     {
         edition = null;
         var value = variable("WORKBUDDY_CONFIG_DIR");
         if (string.IsNullOrWhiteSpace(value)) value = variable("CODEBUDDY_CONFIG_DIR");
-        if (DataLocations.AbsolutePath(value?.Trim().Trim('"', '\'').Trim()) is not { } folder) return null;
+        if (ProfilePath(value) is not { } folder || IsDefault(folder, home, ".codebuddy")) return null;
+        edition = WorkBuddyEdition(folder);
+        return edition is null ? null : folder;
+    }
+
+    private static string? WorkBuddyEdition(string folder)
+    {
+        string? edition = null;
         try
         {
             var snapshots = Path.Combine(folder, "product-snapshots");
@@ -45,19 +63,26 @@ public static class WorkBuddyUsage
                 if (name is not (".workbuddy" or ".workbuddy-ai") || edition is not null && name != edition) return null;
                 edition = name;
             }
-            return edition is null ? null : folder;
+            return edition;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
     // An edition's website, the id the secrets store keeps its sign-in under (apart from the keys of the rows entered by hand), which
     // kind of credits each of its packages is (KindsFor), and the platform its sign-in names. After signing in, the international
-    // website's page opens the client the platform names, and an app it does not know as vscode://; only "cli" opens nothing, so the
-    // international sign-in names it. The China website's page opens nothing by itself, and its sign-in names BrimDeck.
+    // website's page opens the client the platform names, and an app it does not know as vscode://; only "cli" opens nothing, so
+    // both CodeBuddy sites and WorkBuddy AI use it. WorkBuddy China accepts BrimDeck directly.
     public sealed record Edition(ProviderId Id, string Origin, Guid SessionKey, IReadOnlyDictionary<string, string> PackageKinds, string Platform);
     public static readonly Edition China = new(ProviderId.WorkBuddy, "https://www.workbuddy.cn", new("6b3f1d2e-8a4c-4f57-9c1e-2d7a5b0e4f81"), KindsFor(international: false), "brimdeck");
     public static readonly Edition International = new(ProviderId.WorkBuddyAi, "https://www.workbuddy.ai", new("c41e7a90-3d52-4b8f-a6e1-95f0b2d7c368"), KindsFor(international: true), "cli");
-    public static Edition For(ProviderId id) => id == ProviderId.WorkBuddyAi ? International : China;
+    public static readonly Edition CodeBuddy = new(ProviderId.CodeBuddy, "https://www.codebuddy.ai", new("44bb4b13-d96e-41d0-93a1-be4483060c3f"), KindsFor(international: true), "cli");
+    public static readonly Edition CodeBuddyCn = new(ProviderId.CodeBuddyCn, "https://www.codebuddy.cn", new("c4570e62-10aa-4faf-84de-8d7b4cea73f7"), KindsFor(international: false), "cli");
+    public static Edition For(ProviderId id) => id switch
+    {
+        ProviderId.WorkBuddyAi => International, ProviderId.WorkBuddy => China,
+        ProviderId.CodeBuddy => CodeBuddy, ProviderId.CodeBuddyCn => CodeBuddyCn,
+        _ => throw new ArgumentOutOfRangeException(nameof(id))
+    };
 
     public sealed record Account(string Uid, string EnterpriseId, string Name)
     {
@@ -81,10 +106,12 @@ public static class WorkBuddyUsage
         }
     }
 
+    // One sign-in per website, as with every other source; a new one replaces it. Earlier versions kept a list of sign-ins,
+    // appending each new one, so of a saved list only the latest counts.
     internal static List<Session> Sessions(string text)
     {
         if (!text.TrimStart().StartsWith('[')) return Session.Parse(text) is { } one ? [one] : [];
-        try { return JsonSerializer.Deserialize<List<Session>>(text) ?? []; }
+        try { return JsonSerializer.Deserialize<List<Session>>(text) is { Count: > 0 } all ? [all[^1]] : []; }
         catch (JsonException) { return []; }
     }
 
@@ -103,8 +130,8 @@ public static class WorkBuddyUsage
         using var doc = await SendAsync(http, request, ct);
         var data = doc.RootElement.Get("data");
         string state = data.Get("state").Text(), link = data.Get("authUrl").Text();
-        if (doc.RootElement.Get("code").Number() != 0 || state.Length == 0) throw new InvalidDataException(Loc.T("WorkBuddy 官网暂时无法创建登录请求", "The WorkBuddy website cannot start a sign-in right now"));
-        if (!LoginUrlMatches(edition, link, state)) throw new InvalidDataException(Loc.T("WorkBuddy 官网返回的登录地址无效", "The WorkBuddy website returned an invalid sign-in address"));
+        if (doc.RootElement.Get("code").Number() != 0 || state.Length == 0) throw new InvalidDataException(Loc.T($"{ProviderCatalog.Name(edition.Id)} 官网暂时无法创建登录请求", $"The {ProviderCatalog.Name(edition.Id)} website cannot start a sign-in right now"));
+        if (!LoginUrlMatches(edition, link, state)) throw new InvalidDataException(Loc.T($"{ProviderCatalog.Name(edition.Id)} 官网返回的登录地址无效", $"The {ProviderCatalog.Name(edition.Id)} website returned an invalid sign-in address"));
         return (state, link);
     }
 
@@ -129,10 +156,10 @@ public static class WorkBuddyUsage
             using (doc)
             {
                 if (doc.RootElement.Get("code").Number() == 11217) continue;
-                if (doc.RootElement.Get("code").Number() != 0) throw new InvalidDataException(Loc.T("WorkBuddy 登录请求已失效，请重新登录", "The WorkBuddy sign-in request has expired. Sign in again."));
+                if (doc.RootElement.Get("code").Number() != 0) throw new InvalidDataException(Loc.T($"{ProviderCatalog.Name(edition.Id)} 登录请求已失效，请重新登录", $"The {ProviderCatalog.Name(edition.Id)} sign-in request has expired. Sign in again."));
                 var auth = doc.RootElement.Get("data");
                 string token = auth.Get("accessToken").Text(), refresh = auth.Get("refreshToken").Text(), domain = auth.Get("domain").Text();
-                if (token.Length == 0) throw new InvalidDataException(Loc.T("WorkBuddy 官网没有返回登录凭据", "The WorkBuddy website returned no sign-in"));
+                if (token.Length == 0) throw new InvalidDataException(Loc.T($"{ProviderCatalog.Name(edition.Id)} 官网没有返回登录凭据", $"The {ProviderCatalog.Name(edition.Id)} website returned no sign-in"));
                 var accounts = await AccountsAsync(http, edition, token, domain, ct);
                 return new Session(token, refresh, accounts[0].Uid, domain) { Accounts = accounts };
             }
@@ -160,7 +187,7 @@ public static class WorkBuddyUsage
                 var current = currentEnterprise || row.Get("isCurrentOneIdPersonal").ValueKind == JsonValueKind.True;
                 accounts.Add((new(uid, enterprise, name), current ? 0 : row.Get("lastLogin").ValueKind == JsonValueKind.True ? 1 : 2));
             }
-        if (accounts.Count == 0) throw new InvalidDataException(Loc.T("WorkBuddy 没有返回可用账号，请在官网确认登录身份。", "WorkBuddy returned no usable accounts. Check the identity on the website."));
+        if (accounts.Count == 0) throw new InvalidDataException(Loc.T($"{ProviderCatalog.Name(edition.Id)} 没有返回可用账号，请在官网确认登录身份。", $"{ProviderCatalog.Name(edition.Id)} returned no usable accounts. Check the identity on the website."));
         return accounts.OrderBy(x => x.Priority).Select(x => x.Account).DistinctBy(x => (x.Uid, x.EnterpriseId)).ToArray();
     }
 
@@ -271,7 +298,7 @@ public static class WorkBuddyUsage
     {
         using var request = Authorized(edition, HttpMethod.Post, "/billing/meter/get-user-resource-summary", session.AccessToken, session.Uid, session.Domain, "{}");
         using var summary = await SendAsync(http, request, ct);
-        if (summary.RootElement.Get("code").Number() != 0) throw new InvalidDataException(Loc.T("WorkBuddy 没有返回积分", "WorkBuddy returned no credits"));
+        if (summary.RootElement.Get("code").Number() != 0) throw new InvalidDataException(Loc.T($"{ProviderCatalog.Name(edition.Id)} 没有返回积分", $"{ProviderCatalog.Name(edition.Id)} returned no credits"));
         var data = summary.RootElement.Get("data");
         var codes = data.Get("Packages").Items().Select(p => p.Get("PackageCode").Text()).Where(edition.PackageKinds.ContainsKey).Distinct().ToList();
         var times = new Dictionary<string, KindTime>();
@@ -397,7 +424,7 @@ public static class WorkBuddyUsage
         if (!response.IsSuccessStatusCode && !(allowBadRequest && response.StatusCode == HttpStatusCode.BadRequest))
             throw new HttpRequestException($"HTTP {(int)response.StatusCode}", null, response.StatusCode);
         var bytes = await response.Content.ReadAsByteArrayAsync(deadline.Token);
-        if (bytes.Length > 2 << 20) throw new InvalidDataException(Loc.T("WorkBuddy 返回的数据过大", "WorkBuddy returned too much data"));
+        if (bytes.Length > 2 << 20) throw new InvalidDataException(Loc.T("网站返回的数据过大", "The website returned too much data"));
         return JsonDocument.Parse(bytes);
     }
 }

@@ -24,6 +24,8 @@ AI 用量页的每一列可以在"设置 › 配额与统计"中分别配置：
 | Command Code | ✓ | ✓ | 在本机登录 Command Code（CLI 或桌面版） |
 | WorkBuddy | ✓ | ✓ | 配额：在设置中通过浏览器登录 WorkBuddy 官网。用量统计只需在本机使用 WorkBuddy 国内版桌面应用 |
 | WorkBuddy AI | ✓ | ✓ | 配额：在设置中通过浏览器登录 WorkBuddy 国际版官网。用量统计只需在本机使用 WorkBuddy AI 桌面应用 |
+| CodeBuddy | ✓ | ✓ | 国际版官网积分。统计合并命令行与两版 IDE 的本机会话 |
+| CodeBuddy CN | ✓ | — | 国内版官网积分。统计应用请选择 CodeBuddy |
 | Xiaomi MiMo 桌面订阅 | ✓ | ✓ | 配额：在设置中通过浏览器登录小米账号。用量统计只需在本机使用 MiMo Code CLI 或 Xiaomi MiMo 桌面版 |
 | Xiaomi MiMo | ✓ | | 在 Xiaomi MiMo 桌面版或 MiMo Code CLI 中关联开放平台 API 密钥或 Token Plan |
 | 千问、QwenCloud | ✓ | | 在设置中通过浏览器登录千问 AI 平台或 QwenCloud 账户 |
@@ -140,13 +142,19 @@ Command Code CLI 与桌面版共用同一个数据目录（`%USERPROFILE%\.comma
 - **登录**：使用 Command Code 保存的登录密钥（`auth.json`）。该密钥没有有效期，不需要续期。Command Code 拒绝该密钥时（例如已退出登录或删除了密钥），状态显示“登录已失效”，在 Command Code 中重新登录即可。
 - **Token 用量与费用**：读取本机 Command Code 的会话记录（`projects` 目录），包含 CLI 与桌面版。费用使用 Command Code 记录的金额，即按 Command Code 标价计算的金额。模型明细中的单价取自 Command Code 在本机缓存的模型目录（`cache\model-catalog`），即 Command Code 计算这些金额所用的单价。同一条消息出现在多个会话中（例如分叉的会话）时只计一次。Command Code 为会话生成标题等不写入会话记录的请求不计入，因此统计可能略少于 Command Code 账户中的用量。
 
+## CodeBuddy 与 CodeBuddy CN
+
+在设置中分别登录 CodeBuddy（www.codebuddy.ai）或 CodeBuddy CN（www.codebuddy.cn），即可查看个人积分和企业成员额度。每个来源只保存一个登录。同一国内账号在 CodeBuddy CN 与 WorkBuddy 共享积分，两处显示的余额请勿相加。
+
+统计应用统一选择 **CodeBuddy**。本机记录不能可靠区分账号站点。命令行和国内版 IDE 的会话来自 `%USERPROFILE%\.codebuddy\projects`，包含工具调用和子代理的模型用量。国际版 Craft 的请求用量来自 CodeBuddyExtension 的本地历史索引。费用按公开模型单价估算，缺少价格时仅显示 Token。
+
 ## WorkBuddy
 
 支持 WorkBuddy 国内版（www.workbuddy.cn）。WorkBuddy 桌面版把自己的登录加密保存，BrimDeck 不读取它，而是通过 WorkBuddy 官网单独登录一次。
 
 - **配额**：显示 WorkBuddy 账户的积分余额，按套餐积分、套餐赠送积分、购买积分与奖励积分分别显示，没有的种类不显示。名称旁显示套餐名称（例如体验版）。时间与 WorkBuddy 客户端的显示方式一致：套餐积分与套餐赠送积分显示本周期结束后的刷新时间；购买积分与奖励积分不按周期刷新，显示尚未过期的包中最早的过期时间，已过期的包不计入。国内版 WorkBuddy 与 CodeBuddy 同一账号的积分共享，所以这里的余额也包含在 CodeBuddy 中的消耗。
-- **登录**：在设置中展开 WorkBuddy 行，点击“在浏览器中登录”，在打开的 WorkBuddy 官网页面登录并授权即可，需在 10 分钟内完成。BrimDeck 获得自己的登录凭据，加密保存在本机，只发往 www.workbuddy.cn；过期时自动续期，续期失败时状态显示“登录已失效”，重新登录即可。点击“退出全部账号”会删除该版本在 BrimDeck 中保存的所有登录凭据。
-- **企业账号**：个人账号与各企业账号在配额面板中分栏显示。企业栏显示你在该企业的本周期用量、限额和重置时间。专属赠送积分单独列出，企业未设置成员限额时显示“无上限”。若缺少企业账号或需要单独授权，点击“添加或重新登录”，在官网选择对应企业身份。其他账号会保留。本机 Token 用量合并统计一次。
+- **登录**：在设置中展开 WorkBuddy 行，点击“在浏览器中登录”，在打开的 WorkBuddy 官网页面登录并授权即可，需在 10 分钟内完成。BrimDeck 获得自己的登录凭据，加密保存在本机，只发往 www.workbuddy.cn；过期时自动续期，续期失败时状态显示“登录已失效”，重新登录即可。点击“退出登录”会删除该版本在 BrimDeck 中保存的登录凭据。
+- **企业账号**：个人账号与各企业账号在配额面板中分栏显示。企业栏显示你在该企业的本周期用量、限额和重置时间。专属赠送积分单独列出，企业未设置成员限额时显示“无上限”。企业栏来自当前登录的账号在官网列出的企业身份。每个配额来源只保存一个登录，点击“重新登录”会替换当前账号。本机 Token 用量只统计一次。
 - **Token 用量与费用**：读取本机 WorkBuddy 国内版桌面应用的会话记录（`%USERPROFILE%\.workbuddy\projects`），统计每次模型回复的输入、缓存读取、缓存写入与输出 Token。费用按模型公开单价估算，不是 WorkBuddy 扣除的积分。WorkBuddy 记录的模型名带有通道后缀（例如 `hy4-free`），统计中按原样显示，查单价时使用记录中的模型名称（例如 Hy4，对应单价表中的 `tencent/hy4`）；单价表中没有的模型只统计 Token。同一次回复出现在多个会话中时只计一次。
 - WorkBuddy 的套餐积分只能在 WorkBuddy 与 CodeBuddy 中使用，没有可在其他工具中消耗积分的 API 密钥。
 - **国际版**：WorkBuddy 国际版（www.workbuddy.ai，桌面应用名为 WorkBuddy AI）是独立的账号体系，在“配额来源”与“统计应用”中单独选择 WorkBuddy AI，与国内版分别登录、分别显示。读取方式与国内版相同，会话记录读取 `%USERPROFILE%\.workbuddy-ai\projects`；凭据只发往 www.workbuddy.ai。积分归类与 WorkBuddy AI 客户端一致，例如体验类积分在国际版中计为奖励积分。默认颜色与国内版相同。
