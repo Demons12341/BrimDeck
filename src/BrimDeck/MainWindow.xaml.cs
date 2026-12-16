@@ -197,7 +197,8 @@ public partial class MainWindow : Window
             _context = context;
             bool close = !_preview && _detailPopup is null && _popupReturnArea is null && MediaSourceButton.ContextMenu?.IsOpen != true && !ToolbarMenuOpen && !ShelfHolds;
             ApplySettings(true);
-            if (close && _expanded) SetExpanded(false);
+            // A pinned panel stays open unless the new context hides it (MainWindow.Hotkeys.cs).
+            if (close && _expanded && (!_expandPinned || IsSuppressed)) SetExpanded(false);
         };
         // The app under the same context changed. Only the app rules' answer can differ, so only a changed answer is
         // re-applied: collapsed, the shape crosses to it with the same animation a context change uses; expanded, it is
@@ -262,7 +263,8 @@ public partial class MainWindow : Window
         AttachMusicGestures();
         // A right click in a text box gives its editing menu instead of the settings (OfferTextMenu).
         MouseRightButtonUp += (_, e) => { if (_moveArmed) { CancelMove(); e.Handled = true; return; } if (OfferTextMenu(e) || !_expanded || !Settings.RightClickSettings) return; _app.OpenSettings(); e.Handled = true; };
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { SetExpanded(false, keyboard: true); e.Handled = true; } };
+        // A pinned panel is not closed by Esc; Esc still ends what it ends inside the panel (a search, an edit).
+        PreviewKeyDown += (_, e) => { if (e.Key != Key.Escape) return; if (!_expandPinned) { SetExpanded(false, keyboard: true); e.Handled = true; } else if (ShelfEscape() || AgendaEscape() || NoticeSearchEscape()) e.Handled = true; };
         // A scale change moves the window to a rectangle Windows suggests; the island is centred again.
         // DpiChanged is a bubbling event: every Image raises it when its own DPI changes. Once the window has moved to a
         // monitor with another scale, each image the panel rebuilds while it is laid out reports a change, and laying out
@@ -1679,6 +1681,8 @@ public partial class MainWindow : Window
         {
             _hover.Stop();
             if (IslandFromLine && !_expanded) { StartPeekLeave(); return; }
+            // A pinned panel stays open: leaving it starts no closing (MainWindow.Hotkeys.cs).
+            if (_expanded && _expandPinned) return;
             if (_expanded && !_preview) WatchOutsidePress(true);
             if (!_expanded || _preview || _pageSwitchHold.IsEnabled || _detailPopup is not null || ToolbarMenuOpen || ShelfHolds) return;
             // A press outside closes the panel at once (MainWindow.OutsidePress.cs).
@@ -1691,7 +1695,7 @@ public partial class MainWindow : Window
     }
     internal void CheckPointerExit(Point screenPoint)
     {
-        if (IsHotkeyPinned || Resizing) { _leave.Stop(); return; }
+        if (IsHotkeyPinned || IsExpandPinned || Resizing) { _leave.Stop(); return; }
         if (_pointerInside || _preview || _pageSwitchHold.IsEnabled || _detailPopup is not null || MediaSourceButton.ContextMenu?.IsOpen == true || ToolbarMenuOpen || ShelfHolds) { _leave.Stop(); return; }
         // The pointer has been away from the capsule of the line: it turns back into the line.
         if (IslandFromLine && !_expanded) { _leave.Stop(); EndPeek(); return; }

@@ -604,6 +604,11 @@ public sealed class DeckSettings
     public string HoldClickThroughHotkey { get; set; } = "";
     // Frees memory now, as the tray menu's entry does (App.ReleaseMemoryNow).
     public string ReleaseMemoryHotkey { get; set; } = "";
+    // Opens the panel and keeps it open until pressed again (App.TogglePinnedExpand).
+    public string PinExpandHotkey { get; set; } = "";
+    // Turn the open panel to the next or previous shown page, wrapping round (App.TurnPageFromHotkey).
+    public string NextPageHotkey { get; set; } = "";
+    public string PreviousPageHotkey { get; set; } = "";
     public string Hotkey(HotkeyKind kind) => (kind switch
     {
         HotkeyKind.Hide => HideHotkey, HotkeyKind.Expand => ExpandHotkey, HotkeyKind.Resize => ResizeHotkey, HotkeyKind.Move => MoveHotkey,
@@ -613,7 +618,8 @@ public sealed class DeckSettings
         HotkeyKind.Page9 => Page9Hotkey, HotkeyKind.Page10 => Page10Hotkey, HotkeyKind.Refresh => RefreshHotkey,
         HotkeyKind.CycleStyle => CycleStyleHotkey, HotkeyKind.LineStyle => LineStyleHotkey, HotkeyKind.NextProfile => NextProfileHotkey,
         HotkeyKind.HoldClickThrough => HoldClickThroughHotkey,
-        HotkeyKind.Notices => NoticeHotkey, HotkeyKind.ReleaseMemory => ReleaseMemoryHotkey, _ => ""
+        HotkeyKind.Notices => NoticeHotkey, HotkeyKind.ReleaseMemory => ReleaseMemoryHotkey,
+        HotkeyKind.PinExpand => PinExpandHotkey, HotkeyKind.NextPage => NextPageHotkey, HotkeyKind.PreviousPage => PreviousPageHotkey, _ => ""
     }) ?? "";
     public void SetHotkey(HotkeyKind kind, string value)
     {
@@ -642,6 +648,9 @@ public sealed class DeckSettings
             case HotkeyKind.HoldClickThrough: HoldClickThroughHotkey = value; break;
             case HotkeyKind.Notices: NoticeHotkey = value; break;
             case HotkeyKind.ReleaseMemory: ReleaseMemoryHotkey = value; break;
+            case HotkeyKind.PinExpand: PinExpandHotkey = value; break;
+            case HotkeyKind.NextPage: NextPageHotkey = value; break;
+            case HotkeyKind.PreviousPage: PreviousPageHotkey = value; break;
         }
     }
     // Mouse pass-through: hovering does not open the panel and every click goes to the window beneath; only the shortcuts open
