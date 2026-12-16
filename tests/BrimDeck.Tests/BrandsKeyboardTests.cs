@@ -43,6 +43,72 @@ static class BrandsKeyboardTests
         SonixAndHuafenda(check);
         LofreeRkAndFa09(check);
         RapooAndOthers(check);
+        DareuFamily(check);
+    }
+
+    // DAREU's Togran firmware: the collection and report chosen, the requests, the battery and link answers (the replies
+    // myfinder-device-battery recorded on the A98 behind 260D:0037), and the collections nothing is sent to.
+    private static void DareuFamily(Action<string, bool> check)
+    {
+        var a98Receiver = Shape(0x260D, 0x0037, 0x000C, 0x0001, 3, input: 0, output: 0, feature: 65, featureIds: [0x00]);
+        var ek75Receiver = Shape(0x260D, 0x0042, 0x000C, 0x0001, 3, input: 0, output: 0, feature: 65);
+        var flexReceiver = Shape(0x260D, 0x0211, 0x000C, 0x0001, 1, input: 0, output: 0, feature: 65, featureIds: [0x0A]);
+        var a980Receiver = Shape(0x260D, 0x1131, 0x000C, 0x0001, 1, input: 0, output: 0, feature: 65, featureIds: [0x0A]);
+        var ek75ProCable = Shape(0x260D, 0x0046, 0x000C, 0x0001, 2, input: 0, output: 0, feature: 65, featureIds: [0x0A]);
+        var a98Cable = Shape(0x260D, 0x0051, 0x000C, 0x0001, 2, input: 0, output: 0, feature: 65, featureIds: [0x00]);
+        check("DAREU: the receivers' and cables' 65-byte consumer collections take the report they number (report 0 also where none is numbered)",
+            Names(BrandFamilies.Find(a98Receiver)).SequenceEqual(["dareu.tg.slot1"])
+            && Names(BrandFamilies.Find(ek75Receiver)).SequenceEqual(["dareu.tg.slot1"])
+            && Names(BrandFamilies.Find(flexReceiver)).SequenceEqual(["dareu.hs.slot1"])
+            && Names(BrandFamilies.Find(a980Receiver)).SequenceEqual(["dareu.hs.slot1"])
+            && Names(BrandFamilies.Find(ek75ProCable)).SequenceEqual(["dareu.hs"]) && Names(BrandFamilies.Find(a98Cable)).SequenceEqual(["dareu.tg"])
+            && BrandFamilies.Find(a98Receiver) is { Family.Brand: "DAREU" } f
+            && f.Family.Kind(a98Receiver) == DeviceKind.Keyboard && f.Family.Kind(a980Receiver) == DeviceKind.Mouse && f.Family.Kind(a98Cable) == DeviceKind.Keyboard
+            && f.Family.DisplayName(a98Cable) == "DAREU A98" && f.Family.DisplayName(a98Receiver) == "DAREU " + Devices.KindName(DeviceKind.Keyboard) && f.Family.Prefix == "dareu");
+        check("DAREU: nothing is sent to other collections, other products, a numbered report 0 elsewhere, or the A75 PRO's own cable",
+            BrandFamilies.Find(a98Receiver with { FeatureLength = 64 }) is null && BrandFamilies.Find(a98Receiver with { UsagePage = 0xFF00 }) is null
+            && BrandFamilies.Find(a98Receiver with { Usage = 0x0002 }) is null && BrandFamilies.Find(a98Receiver with { Product = 0x1074 }) is not { Family.Brand: "DAREU" }
+            && BrandFamilies.Find(a98Receiver with { Product = 0x0022 }) is null && BrandFamilies.Find(a98Receiver with { Product = 0x0078 }) is null
+            && BrandFamilies.Find(a98Receiver with { Vendor = 0x258A }) is null
+            && new[] { a98Receiver, ek75Receiver, flexReceiver, a980Receiver, ek75ProCable, a98Cable }.All(s => Dongles.Find(s.Vendor, s.Product, s.UsagePage, s.Name,
+                s.FeatureLength, s.Interface, s.Usage, s.InputLength, s.OutputLength, -1, s.OutputIds) is null)
+            && Names(BrandFamilies.Find(a98Receiver with { FeatureIds = new HashSet<byte> { 0x05 } })).Length == 0
+            && Names(BrandFamilies.Find(ek75Receiver with { FeatureIds = new HashSet<byte> { 0x0A } })).SequenceEqual(["dareu.hs.slot1"]));
+
+        var slot1 = BrandFamilies.Find(a98Receiver)!.Value.Ways[0];
+        var a75 = BrandFamilies.Find(a98Receiver with { Product = 0x0112 })!.Value.Ways[0];
+        var hsCable = BrandFamilies.Find(ek75ProCable)!.Value.Ways[0];
+        check("DAREU: the battery question (GET battery status), the A75 PRO's length 4, and the link question, 65 bytes each",
+            slot1.Request.Length == 65 && slot1.Request[..5].SequenceEqual(Hex("00 10 03 07 80")) && slot1.Request[5..].All(b => b == 0)
+            && a75.Request.Length == 65 && a75.Request[..5].SequenceEqual(Hex("00 10 04 07 80"))
+            && hsCable.Request.Length == 65 && hsCable.Request[..5].SequenceEqual(Hex("0A 00 03 07 80")) && hsCable.Gate is null && hsCable.RetryRefused
+            && slot1.Gate is { Length: 65 } gate && gate[..5].SequenceEqual(Hex("00 00 07 00 A0")) && slot1.Identify!.SequenceEqual(gate)
+            && slot1.Transport == WayTransport.Feature && slot1.FeatureLength == 65 && slot1.UnlistedFeature && slot1.RetryRefused
+            && slot1.Request.SequenceEqual(BrandFamilies.Find(a98Receiver)!.Value.Ways[0].Request));
+
+        check("DAREU: battery answers (myfinder's 12 04 07 80 .. 85 64 reply), charging, a maximum of 0, and what is not an answer",
+            Dareu.Battery(Padded(65, "00 12 04 07 80 00 00 00 55 64"), 0x00, 0x10) == new BatteryRead(85)
+            && Dareu.Battery(Padded(65, "0A 12 04 07 80 00 00 01 5F 64"), 0x0A, 0x10) == new BatteryRead(95, true)
+            && Dareu.Battery(Padded(65, "0A 02 04 07 80 00 00 02 64 00"), 0x0A, 0x00) == new BatteryRead(100, true)
+            && Dareu.Battery(Padded(65, "00 12 04 07 80 00 00 00 05 0A"), 0x00, 0x10) == new BatteryRead(50)
+            && Dareu.Battery(Padded(65, "00 11 03 07 80"), 0x00, 0x10) is null
+            && Dareu.Battery(slot1.Request, 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "00 22 04 07 80 00 00 00 55 64"), 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "00 12 04 00 A0 00 00 00 55 64"), 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "0A 12 04 07 80 00 00 00 55 64"), 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "00 12 04 07 80 00 00 00 65 64"), 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "00 12 04 07 80 00 00 00 00 00"), 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "00 12 04 07 80 00 00 00 50 C8"), 0x00, 0x10) is null);
+
+        var links = Padded(65, "00 02 07 00 A0 00 00 02 01 00 51 00 10 46");
+        check("DAREU: the link answer gates the slot (linked, off, no device listed) and names the model in it",
+            Dareu.Linked(links, 0x00, 1) == true && Dareu.Linked(links, 0x00, 2) == false
+            && Dareu.Linked(Padded(65, "00 02 07 00 A0 00 00 00"), 0x00, 1) == false && Dareu.Linked(Padded(65, "00 02 07 00 A0 00 00 01 00 00 51"), 0x00, 1) == false
+            && Dareu.Linked(Padded(65, "00 01 07 00 A0 00 00 01 01 00 51"), 0x00, 1) is null
+            && Dareu.Linked(Padded(65, "00 02 04 07 80 00 00 01 01 00 51"), 0x00, 1) is null
+            && Dareu.SlotModel(links, 0x00, 1) == "DAREU A98" && Dareu.SlotModel(links, 0x00, 2) == ""
+            && Dareu.SlotModel(Padded(65, "00 02 07 00 A0 00 00 01 01 12 34"), 0x00, 1) == ""
+            && slot1.Gated!(links) == true && slot1.Identity!(links) == "DAREU A98");
     }
 
     private static void NuPhy(Action<string, bool> check)

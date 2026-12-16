@@ -1480,7 +1480,8 @@ internal sealed class HidBatteries(Dispatcher dispatcher, Action<DeviceSource, I
             for (int attempt = 0; attempt < Math.Max(1, way.Attempts) && read is null; attempt++)
             {
                 if (attempt > 0) Thread.Sleep(way.GapMs);
-                read = Ask(way.Request, way.Parse);
+                try { read = Ask(way.Request, way.Parse); }
+                catch (IOException) when (way.RetryRefused && attempt + 1 < Math.Max(1, way.Attempts)) { }
             }
             // The charging question only once the level came, and never where nothing is to be sent.
             if (read is { Percent: not null } level && way.Then is { Length: > 0 } then && way.Charging is { } charging && way.Transport != WayTransport.Listen)
