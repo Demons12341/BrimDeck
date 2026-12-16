@@ -288,7 +288,7 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
     }
     // Some LRC files put a blank line wherever a line ends before the next one starts, often less than a second ahead of it.
     // A blank line the next line follows within Gap seconds is dropped, so the line before it stays shown through the pause.
-    private static List<LyricLine> WithoutShortGaps(List<LyricLine> lines)
+    internal static List<LyricLine> WithoutShortGaps(List<LyricLine> lines)
     {
         var kept = new List<LyricLine>(lines.Count);
         double? next = null;
@@ -420,7 +420,7 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
     // QQ Music, NetEase and KuGou give a song without words a lyric of only credits ("作曲 : Yiruma") and a notice such as
     // "纯音乐，请欣赏" or "此歌曲为没有填词的纯音乐，请您欣赏"; such a lyric is the song's mark as instrumental. A notice worded
     // otherwise is not recognised, and its lines are shown as a lyric.
-    private static bool InstrumentalNotice(IEnumerable<string> lines)
+    internal static bool InstrumentalNotice(IEnumerable<string> lines)
     {
         var texts = lines.Select(text => text.Trim()).Where(text => text.Length > 0).ToArray();
         static bool Notice(string text) => text.Contains("纯音乐", StringComparison.Ordinal) && text.Contains("欣赏", StringComparison.Ordinal);
@@ -489,9 +489,33 @@ public sealed partial class LyricsService : IDisposable
         // Redirects are followed by Get, only to HTTPS on the same host.
         _http = http ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
     }
+    public const string LocalSource = "本地歌词";
+    // The lyric folders the user added (Settings › Music › Local lyrics); none in tests that do not set it.
+    public LocalLyricsLibrary? Local { get; set; }
+    // Lyrics from the user's lyric folders for the track, read from their file. Untimed ones are returned too: the caller
+    // uses them only when no timed lyrics are found elsewhere.
+    public async Task<Lyrics?> FindLocalAsync(MediaTrack track, CancellationToken token)
+    {
+        if (Local?.Find(track) is not { } entry) return null;
+        try
+        {
+            var lyrics = await Task.Run(() => LocalLyricFiles.Load(entry.Path, track.Duration.TotalSeconds, LocalSource), token);
+            return lyrics is { } found && (found.Lines.Count > 0 || found.Instrumental) ? found : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
     public async Task<Lyrics> FindAsync(MediaTrack track, bool enabled, CancellationToken token)
     {
         if (!enabled) return Lyrics.Empty;
+        // Timed lyrics from the user's own folders come before everything else. Untimed ones wait for timed lyrics from
+        // elsewhere and are shown only when there are none.
+        var local = await FindLocalAsync(track, token);
+        if (local is { Synced: true } || local is { Instrumental: true }) return local;
+        var found = await FindElsewhereAsync(track, token);
+        return local is not null && found.Lines.Count == 0 && !found.Instrumental ? local : found;
+    }
+    private async Task<Lyrics> FindElsewhereAsync(MediaTrack track, CancellationToken token)
+    {
         // An exact NetEase ID also works while the player is still filling in the metadata used for searching.
         bool canSearch = !string.IsNullOrWhiteSpace(track.Title) && (!string.IsNullOrWhiteSpace(track.Artist) || track.Duration > TimeSpan.Zero);
         if (!canSearch && NeteaseSongId(track.SongId) == 0) return Lyrics.Empty;
@@ -748,12 +772,12 @@ public sealed partial class LyricsService : IDisposable
 
     private static string Normalize(string value) => NormalizeRegex().Replace(value, "").ToUpperInvariant();
     // Players and providers write one name in either script (李耀陽, 李耀阳); names are compared in simplified Chinese.
-    private static string MatchText(string value) => Normalize(Simplify(value));
+    internal static string MatchText(string value) => Normalize(Simplify(value));
 
     // How well a provider's song fits the track; a lower one fits better. Title 0: the same title; 1: the same title once a
     // note at the end of either is removed ("(Live)", "【DJ版】", "- Remastered 2011", "feat. …"), that is another version of
     // the song, taken only when no result has the title itself. Artists 0: all the track's artists; 1: some of them.
-    private readonly record struct Fit(int Title, int Artists, double Gap);
+    internal readonly record struct Fit(int Title, int Artists, double Gap);
     // A song whose title marks it as without words ("(伴奏)", "Instrumental") is not the sung track (measured: an accompaniment
     // lasts as long as the song to the second, so the length does not tell them apart).
     [GeneratedRegex(@"[\s\p{P}\p{S}]")] private static partial Regex NormalizeRegex();
@@ -763,7 +787,7 @@ public sealed partial class LyricsService : IDisposable
     [GeneratedRegex(@"\s[-–—]\s.*(?:remaster|live|version|edit|mix|mono|stereo|acoustic|版|现场|重制)[^-–—]*$", RegexOptions.IgnoreCase)] private static partial Regex VersionNoteRegex();
     [GeneratedRegex(@"\s*(?:[/、,，&;；]|\s(?:feat\.?|ft\.|featuring)\s)\s*", RegexOptions.IgnoreCase)] private static partial Regex ArtistSplitRegex();
     [GeneratedRegex(@"\A[0-9]{1,16}\z")] private static partial Regex NumericIdRegex();
-    private static string BareTitle(string title)
+    internal static string BareTitle(string title)
     {
         string text = title.Trim();
         while (true)
@@ -778,7 +802,7 @@ public sealed partial class LyricsService : IDisposable
         .Select(MatchText).Where(name => name.Length > 0).Distinct()];
     // seconds: the song's length at the provider. A track with no artist (some players report none) is told by its title and
     // length alone; FindAsync asks for none without a length.
-    private static Fit? FitOf(MediaTrack track, string title, string artist, double seconds)
+    internal static Fit? FitOf(MediaTrack track, string title, string artist, double seconds)
     {
         double gap = 0;
         if (track.Duration.TotalSeconds > 0 && (gap = Math.Abs(seconds - track.Duration.TotalSeconds)) > 2) return null;

@@ -158,6 +158,7 @@ public partial class MainWindow
         HoverZone.IsVisibleChanged += (_, _) => { UpdateMusicTimer(); UpdateVisibleClocks(); };
         _app.MediaChanged += MediaChanged;
         _app.Lyrics.AppleLyricsWritten += LocalLyricsWritten; _app.Lyrics.KugouLyricsWritten += LocalLyricsWritten;
+        if (_app.LocalLyrics is { } folders) folders.Changed += LyricFoldersChanged;
         DisplayPower.Changed += DisplayPowerChanged;
     }
     private void StartMusic()
@@ -308,7 +309,10 @@ public partial class MainWindow
         if (songChanged)
         { _lyrics = Lyrics.Empty; _lyricsTrack = null; _compactLyric = ""; _musicRenderKey = ""; }
         if (key.Length == 0 || requested is null) { SetLyricsState(MusicLyricsState.None); return; }
-        if (!requested.IsQqMusic && !string.IsNullOrWhiteSpace(requested.EmbeddedLyrics))
+        // The lyric file the user's folders hold for the song, if any, is what the lookup started from; a change in the folders
+        // that gives the song another file looks it up again (LyricFoldersChanged).
+        _localLyric = _app.LocalLyrics?.Find(requested);
+        if (_localLyric is null && !requested.IsQqMusic && !string.IsNullOrWhiteSpace(requested.EmbeddedLyrics))
         { ShowLyrics(Lyrics.Parse(requested.EmbeddedLyrics, null, requested.Duration.TotalSeconds, requested.Source), requested); return; }
         SetLyricsState(MusicLyricsState.Loading);
         var request = CancellationTokenSource.CreateLinkedTokenSource(_app.Lifetime.Token); _lyricsRequest = request;
@@ -329,8 +333,8 @@ public partial class MainWindow
             }
             if (request.IsCancellationRequested || _lyricsKey != key) return;
             bool hit = lyrics.Lines.Count > 0 || lyrics.Instrumental;
-            bool own = requested.IsAppleMusic ? lyrics.Source == LyricsService.AppleSource
-                : !requested.IsKugou || lyrics.Source == LyricsService.KugouLocalSource;
+            bool own = lyrics.Source == LyricsService.LocalSource || (requested.IsAppleMusic ? lyrics.Source == LyricsService.AppleSource
+                : !requested.IsKugou || lyrics.Source == LyricsService.KugouLocalSource);
             if (hit) ShowLyrics(lyrics, requested);
             else if (lyrics.Offline)
             {
@@ -396,6 +400,24 @@ public partial class MainWindow
     // lyrics build no new page; untimed lyrics are shown whole.
     private static object LyricsForm(Lyrics lyrics) => lyrics.Synced && lyrics.Lines.Count > 0 ? "timed" : lyrics;
     private void LocalLyricsWritten() => Dispatcher.BeginInvoke(() => _localLyricsWritten?.TrySetResult());
+    // The lyric file the last lookup found in the user's folders (null: none).
+    private LocalLyricEntry? _localLyric;
+    private bool _lyricFoldersQueued;
+    // The folders changed (read, a file added, edited or removed, another file chosen): a song whose file is now another, or
+    // changed, or gone, or that has one now, is looked up again. Reported often while a folder is read, so taken once a frame.
+    private void LyricFoldersChanged()
+    {
+        if (_lyricFoldersQueued) return;
+        _lyricFoldersQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _lyricFoldersQueued = false;
+            if (_lyricsKey.Length == 0 || _mediaTrack is not { } track) return;
+            if (Equals(_app.LocalLyrics?.Find(track), _localLyric)) return;
+            _lyricsKey = "";
+            UpdateLyrics();
+        });
+    }
     private void ToggleSourcePin(ContextMenu menu, MenuItem item, string id)
     {
         bool pin = !Equals(item.Tag, "pinned");
@@ -2549,6 +2571,7 @@ public partial class MainWindow
         _lyricsRequest?.Cancel(); _app.MediaChanged -= MediaChanged;
         if (_audioEventMedia is not null) { _audioEventMedia.AudioResumed -= OnAudioResumed; _audioEventMedia = null; }
         _app.Lyrics.AppleLyricsWritten -= LocalLyricsWritten; _app.Lyrics.KugouLyricsWritten -= LocalLyricsWritten;
+        if (_app.LocalLyrics is { } folders) folders.Changed -= LyricFoldersChanged;
         DisplayPower.Changed -= DisplayPowerChanged; ReleaseVolume(); _app.PresentMedia(this, false, false); _app.PresentMusicPage(this, false);
     }
 }

@@ -20,7 +20,7 @@ public sealed partial class LyricsService
     [GeneratedRegex(@"^\[total:(\d{1,9})\]", RegexOptions.Multiline)] private static partial Regex KrcTotalRegex();
     [GeneratedRegex(@"\A\[offset:[+-]?\d+\]\z", RegexOptions.IgnoreCase)] private static partial Regex KrcOffsetRegex();
     [GeneratedRegex(@"\A\[(\d{1,9}),(\d{1,9})\](.*)\z")] private static partial Regex KrcTimedRegex();
-    [GeneratedRegex(@"<\d+,\d+,\d+>")] private static partial Regex KrcWordTagRegex();
+    [GeneratedRegex(@"<\d{1,9},\d{1,9},\d+>")] private static partial Regex KrcWordTagRegex();
     private readonly Func<string?> _kugouLyricFolder;
     private FileSystemWatcher? _kugouWatcher;
     // Raised on a worker thread when KuGou writes a lyric file, which it may do after the song has started.
@@ -101,9 +101,11 @@ public sealed partial class LyricsService
         KrcTotalRegex().Match(krc) is { Success: true } total && long.Parse(total.Groups[1].Value, CultureInfo.InvariantCulture) is > 0 and var ms
             ? ms / 1000.0 : null;
 
-    // A KRC line is "[start,length]" in milliseconds, then its words, each after a "<offset,length,0>" tag. The panel shows whole
-    // lines, so the lyrics are given to Lyrics.Parse as LRC, with a blank line where a line ends before the next one starts (Parse
-    // keeps the blank only for a pause of Lyrics.Gap or longer). The [offset:] header is passed on to Parse as it is.
+    // A KRC line is "[start,length]" in milliseconds, then its words, each after a "<offset,length,0>" tag whose offset counts from
+    // the line's start. The lyrics are given to Lyrics.Parse as LRC with each word after its own <mm:ss.xxx> tag, so a line lights
+    // up word by word as it is sung (Karaoke); a word followed by a pause carries an empty tag where it ends. A blank line goes
+    // where a line ends before the next one starts (Parse keeps the blank only for a pause of Lyrics.Gap or longer). The
+    // [offset:] header is passed on to Parse as it is.
     internal static Lyrics ParseKrc(string krc, double duration)
     {
         var lines = new List<(long Start, long End, string Text)>();
@@ -115,9 +117,27 @@ public sealed partial class LyricsService
             var timed = KrcTimedRegex().Match(line);
             if (!timed.Success) continue;
             long start = long.Parse(timed.Groups[1].Value, CultureInfo.InvariantCulture), length = long.Parse(timed.Groups[2].Value, CultureInfo.InvariantCulture);
-            lines.Add((start, start + length, KrcWordTagRegex().Replace(timed.Groups[3].Value, "").Trim()));
+            lines.Add((start, start + length, Worded(start, timed.Groups[3].Value)));
         }
-        static string Stamp(long ms) => string.Create(CultureInfo.InvariantCulture, $"[{ms / 60000:00}:{ms / 1000 % 60:00}.{ms % 1000:000}]");
+        static string Stamp(long ms, char open = '[', char close = ']') => string.Create(CultureInfo.InvariantCulture, $"{open}{ms / 60000:00}:{ms / 1000 % 60:00}.{ms % 1000:000}{close}");
+        // The words with their tags on the song's clock; a line without tags is its text.
+        static string Worded(long start, string body)
+        {
+            var tags = KrcWordTagRegex().Matches(body);
+            if (tags.Count == 0) return body.Trim();
+            var text = new StringBuilder(body[..tags[0].Index]);
+            for (int i = 0; i < tags.Count; i++)
+            {
+                var parts = tags[i].Value[1..^1].Split(',');
+                long at = start + long.Parse(parts[0], CultureInfo.InvariantCulture), end = at + long.Parse(parts[1], CultureInfo.InvariantCulture);
+                int from = tags[i].Index + tags[i].Length, to = i + 1 < tags.Count ? tags[i + 1].Index : body.Length;
+                if (to <= from) continue;
+                text.Append(Stamp(at, '<', '>')).Append(body, from, to - from);
+                long next = i + 1 < tags.Count ? start + long.Parse(tags[i + 1].Value[1..^1].Split(',')[0], CultureInfo.InvariantCulture) : long.MaxValue;
+                if (end > at && end < next) text.Append(Stamp(end, '<', '>'));
+            }
+            return text.ToString().Trim();
+        }
         lines.Sort((a, b) => a.Start.CompareTo(b.Start));
         for (int i = 0; i < lines.Count; i++)
         {
