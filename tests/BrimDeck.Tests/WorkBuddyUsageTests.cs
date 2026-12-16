@@ -90,6 +90,19 @@ static class WorkBuddyUsageTests
             var credits = await WorkBuddyUsage.ReadAsync(http, edition, new("test", "", "user", host), _ => { }, default);
             check($"{host} sign-in and credit summary", login.State == "s" && credits.Metrics[0] is { Total: 500, Used: 80 });
         }
+        {
+            // CodeBuddy CN has no statistics of its own, so a refresh must read it for its quota rows alone.
+            using var http = new HttpClient(new Site(req => req.RequestUri!.Host != "www.codebuddy.cn" ? (HttpStatusCode.BadRequest, "{}")
+                : req.RequestUri.AbsolutePath == "/billing/meter/get-user-resource-summary" ? (HttpStatusCode.OK, TrialSummary) : (HttpStatusCode.OK, """{"code":0,"data":{"Accounts":[]}}""")));
+            var store = new Secrets();
+            store.Write(WorkBuddyUsage.CodeBuddyCn.SessionKey, new WorkBuddyUsage.Session("t", "", "user", "www.codebuddy.cn") { Accounts = [new("user", "", "")] }.Serialize());
+            var cnSettings = new DeckSettings { Apps = [new AppEntry { QuotaSource = ProviderId.CodeBuddyCn, UsageSource = ProviderId.CodeBuddy }] };
+            cnSettings.Normalize();
+            using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", ""), http, () => DateTimeOffset.Now, store);
+            var read = await service.RefreshAsync(cnSettings);
+            check("CodeBuddy CN quota is read on refresh though it has no statistics of its own",
+                read.SingleOrDefault(s => s.Id == ProviderId.CodeBuddyCn) is { LiveQuota: true } cn && cn.Metrics[0] is { Total: 500, Used: 80 });
+        }
 
         // Quota parsing, login URL pinning, Session round-trip, token renewal, reset/expiry computation, and International edition.
         using var doc = JsonDocument.Parse(TrialSummary);

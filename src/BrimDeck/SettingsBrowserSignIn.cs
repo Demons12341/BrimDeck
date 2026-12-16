@@ -19,12 +19,8 @@ public sealed partial class SettingsWindow
     {
         var id = entry.QuotaSource;
         string name = ProviderCatalog.Name(id), host = new Uri(WorkBuddyUsage.For(id).Origin).Host;
-        string help = Loc.T($"在默认浏览器中打开 {name} 官网，登录并授权后，BrimDeck 获得自己的登录凭据，用它读取积分余额。凭据加密保存在本机，只发往 {host}。不读取 {name} 客户端的登录信息。",
-            $"Opens the {name} website in the default browser. After you sign in and allow access, BrimDeck gets a sign-in of its own and reads the credits with it. The sign-in is stored encrypted on this PC and sent only to {host}. BrimDeck does not read the {name} client's sign-in.");
-        help += Loc.T("\n账号所属的企业额度与个人额度分栏显示。重新登录会替换当前登录的账号。",
-            "\nThe account's enterprise quotas appear in columns beside its personal quota. Signing in again replaces the current account.");
-        if (id == ProviderId.CodeBuddyCn)
-            help += Loc.T("\n国内版 CodeBuddy 与 WorkBuddy 共享同一账号的积分。", "\nCodeBuddy CN and WorkBuddy share credits on the same China account.");
+        string help = Loc.T($"在浏览器中登录 {name} 官网后读取积分。凭据加密保存在本机，只发往 {host}。",
+            $"Sign in on the {name} website in the browser to read the credits. The sign-in is stored encrypted on this PC and sent only to {host}.");
         return BrowserSignInDetails(entry, id is ProviderId.CodeBuddy or ProviderId.CodeBuddyCn ? "codebuddy" : "workbuddy", help, () => _app.Usage.WorkBuddyConnected(id), _app.Usage.ConnectWorkBuddyAsync, _app.Usage.DisconnectWorkBuddy,
             ex => ex is WorkBuddyUsage.RejectedException, Loc.T("10 分钟内没有完成登录，请重试。", "The sign-in was not finished within 10 minutes. Try again."));
     }

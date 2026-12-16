@@ -257,7 +257,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             // Xiaomi MiMo's linked keys have no records of their own: their statistics are MiMo's.
             if (required.Contains(ProviderId.MiMoLinked)) sources = sources.Append(ProviderId.MiMoLinked);
             // Quota-only built-in sources with browser sign-ins have no local usage records; they are read only for their quota rows.
-            sources = sources.Concat(new[] { ProviderId.Qianwen, ProviderId.QwenCloud, ProviderId.Doubao, ProviderId.Dola }.Where(required.Contains));
+            sources = sources.Concat(new[] { ProviderId.CodeBuddyCn, ProviderId.Qianwen, ProviderId.QwenCloud, ProviderId.Doubao, ProviderId.Dola }.Where(required.Contains));
             using var publisher = progress is not null && !_published ? new SnapshotPublisher(progress, ProgressInterval) : null;
             var finished = new Dictionary<string, ProviderSnapshot>();
             void Finished(string key, ProviderSnapshot snapshot)
