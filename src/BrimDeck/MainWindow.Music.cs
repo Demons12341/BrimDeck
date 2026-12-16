@@ -2333,7 +2333,7 @@ public partial class MainWindow
     // line stood at the left of the old room, the gap all on its right, and the surface seemed to draw in from the right alone.)
     // A longer line shows as much as the room holds, from its middle outwards, so it never runs under the parts beside it.
     // delta: the surface's change of width.
-    private void SlideCompactRow(double delta, int duration, Track track, IEasingFunction easing)
+    private void SlideCompactRow(double delta, int duration, Track track, IEasingFunction easing, CompactResize resize)
     {
         if (duration <= 0 || !double.IsFinite(delta) || Math.Abs(delta) < .5 || _compactMarquee is not { } title
             || CompactRings.Children.Count == 0 || CompactRings.Children[0] is not Grid grid) return;
@@ -2348,17 +2348,15 @@ public partial class MainWindow
             var own = part.RenderTransform;
             part.RenderTransform = own is null || own.Value.IsIdentity ? shift : new TransformGroup { Children = { own, shift } };
             var slideAnim = Timed(new DoubleAnimation { To = 0, EasingFunction = easing }, duration, track);
-            Timeline.SetDesiredFrameRate(slideAnim, 30);
-            shift.BeginAnimation(TranslateTransform.XProperty, slideAnim);
+            resize.Add(shift, TranslateTransform.XProperty, slideAnim);
         }
         if (delta <= 0 || !double.IsFinite(title.Width) || !double.IsFinite(title.Height)) return;
         double held = Math.Max(0, title.Width - delta);
         var room = new RectangleGeometry(new Rect((title.Width - held) / 2, 0, held, title.Height));
         title.Clip = room;
         var open = Timed(new RectAnimation { To = new Rect(0, 0, title.Width, title.Height), EasingFunction = easing }, duration, track);
-        Timeline.SetDesiredFrameRate(open, 30);
         open.Completed += (_, _) => { if (ReferenceEquals(title.Clip, room)) title.Clip = null; };
-        room.BeginAnimation(RectangleGeometry.RectProperty, open);
+        resize.Add(room, RectangleGeometry.RectProperty, open);
     }
     // One ring per application (QuotaRing.For), in the chosen style with the application's chosen quotas, every quota in the
     // tooltip, and the application's letter inside when the setting asks for it, so the rings are told apart by more than their color.

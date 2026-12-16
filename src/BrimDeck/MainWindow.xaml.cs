@@ -1377,15 +1377,17 @@ public partial class MainWindow : Window
         // of the other parity stood half a pixel off the middle all through the move and stepped a pixel on its last frame, to
         // the left or the right as the rounding fell: a lyric line a character or two longer or shorter ended with a nudge.
         double centred = resizing && !across && double.IsFinite(Compact.Width) && Compact.Width > 0 ? Compact.Width : pageWidth;
+        // Its pace follows the memory mode (CompactResize).
+        var resize = resizing ? CompactResize.For(duration) : null;
         if (duration == 0) SetImmediate(Island, WidthProperty, width);
         else if (!AtAnimationTarget(Island, WidthProperty, width))
         {
             var widthAnim = Timed(new SnappedWidthAnimation { To = width, Page = centred, Scale = dpi, EasingFunction = settle }, duration, surface);
-            if (resizing) Timeline.SetDesiredFrameRate(widthAnim, 30);
-            Island.BeginAnimation(WidthProperty, widthAnim, HandoffBehavior.SnapshotAndReplace);
+            if (resize is not null) resize.Add(Island, WidthProperty, widthAnim);
+            else Island.BeginAnimation(WidthProperty, widthAnim, HandoffBehavior.SnapshotAndReplace);
         }
         // The row built for the new width travels there with the surface's ends rather than standing there from the start.
-        if (resizing && !line && !across) SlideCompactRow(width - fromWidth, duration, surface, settle);
+        if (resize is not null && !line && !across) SlideCompactRow(width - fromWidth, duration, surface, settle, resize);
         Animate(Island, HeightProperty, height, duration, surface, settle);
         Animate(Island, IslandBorder.ShoulderRadiusProperty, expanded ? 0 : shape.Shoulder, duration, shoulderTrack, corners);
         // Compact notch and capsule hover over their full bounding box from the screen edge; the open panel uses its own outline.
@@ -1411,16 +1413,16 @@ public partial class MainWindow : Window
                 if (from != to)
                 {
                     var extAnim = Timed(new ThicknessAnimation { From = from, To = to, EasingFunction = settle }, duration, surface);
-                    if (resizing) Timeline.SetDesiredFrameRate(extAnim, 30);
-                    HoverExtension.BeginAnimation(MarginProperty, extAnim, HandoffBehavior.SnapshotAndReplace);
+                    if (resize is not null) resize.Add(HoverExtension, MarginProperty, extAnim);
+                    else HoverExtension.BeginAnimation(MarginProperty, extAnim, HandoffBehavior.SnapshotAndReplace);
                 }
             }
             // When width changes the snapped left edge follows its parity even at a fixed destination.
             if (fromWidth != width || !AtAnimationTarget(HoverZone, MarginProperty, new Thickness(left, 0, 0, 0)))
             {
                 var leftAnim = Timed(new SnappedLeftAnimation { To = left, FromWidth = fromWidth, ToWidth = width, Page = centred, Scale = dpi, EasingFunction = settle }, duration, surface);
-                if (resizing) Timeline.SetDesiredFrameRate(leftAnim, 30);
-                HoverZone.BeginAnimation(MarginProperty, leftAnim, HandoffBehavior.SnapshotAndReplace);
+                if (resize is not null) resize.Add(HoverZone, MarginProperty, leftAnim);
+                else HoverZone.BeginAnimation(MarginProperty, leftAnim, HandoffBehavior.SnapshotAndReplace);
             }
             var margin = new Thickness(0, gap, 0, 0);
             if (!AtAnimationTarget(Island, MarginProperty, margin))
@@ -1428,6 +1430,7 @@ public partial class MainWindow : Window
             if (!AtAnimationTarget(Island, Border.CornerRadiusProperty, radius))
                 Island.BeginAnimation(Border.CornerRadiusProperty, Timed(new CornerRadiusAnimation { To = radius, EasingFunction = morphing ? Soft.Out : corners }, duration, cornerTrack), HandoffBehavior.SnapshotAndReplace);
         }
+        resize?.Start();
         bool compactGone = expanded || line;
         // A surface at rest taking a new width leaves the content's fade alone: the content coming back after a notice
         // (SetIslandCovered) held at its faded opacity until late in the move and then came in all at once.

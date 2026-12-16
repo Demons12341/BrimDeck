@@ -76,6 +76,9 @@ public sealed record MemoryPlan
     // The glides: the scrolling title and lyric (MusicMarquee), the quota rings' and readings' carousels (GlideCarousel) and
     // the parts too wide for their room (CompactScroll). Not below 30: a scroll at fewer frames moves visibly in steps.
     public int GlideFrames { get; init; }
+    // How many frames a second the collapsed surface moves at while it takes its content's new width (CompactResize): 30 or 60
+    // on the row clock, or 0 for every frame of the display, as the panel's opening and page changes move, at most 120.
+    public int ResizeFrames { get; init; }
     // How many whole cycles the collapsed title and the parts too wide for their room scroll before they rest at their start
     // (MarqueeCycle.Done). Saver scrolls once, as fewer frames would make the scroll uneven.
     public int ScrollLaps { get; init; }
@@ -146,7 +149,7 @@ public sealed record MemoryPlan
         TrimWhenIdle = true, TrimAfter = TimeSpan.FromSeconds(45), TrimEvery = TimeSpan.FromMinutes(2), ReleaseAfter = TimeSpan.FromSeconds(30),
         ReadingsLinger = TimeSpan.FromSeconds(3), LingerExtras = false, KeepCaches = false, MediaLinger = TimeSpan.Zero, RecentCovers = 4,
         PointerFarMilliseconds = 320, WarmAtStart = false, CollapsedSeconds = 2,
-        RowKaraokeFrames = 15, PageKaraokeFrames = 30, RowBarsFrames = 15, PageBarsFrames = 15, GlideFrames = 30, ScrollLaps = 1,
+        RowKaraokeFrames = 15, PageKaraokeFrames = 30, RowBarsFrames = 15, PageBarsFrames = 15, GlideFrames = 30, ResizeFrames = 30, ScrollLaps = 1,
         CarouselGlides = false, AgentFrames = 15, Smoothing = CompactSmoothing.Off
     };
     public static readonly MemoryPlan Balanced = new()
@@ -154,7 +157,7 @@ public sealed record MemoryPlan
         TrimWhenIdle = true, TrimAfter = TimeSpan.FromMinutes(3), TrimEvery = TimeSpan.FromMinutes(5), ReleaseAfter = TimeSpan.FromMinutes(2),
         ReadingsLinger = TimeSpan.FromSeconds(10), LingerExtras = true, KeepCaches = false, MediaLinger = TimeSpan.FromSeconds(5), RecentCovers = 16,
         PointerFarMilliseconds = 160, WarmAtStart = false, CollapsedSeconds = 1,
-        RowKaraokeFrames = 30, PageKaraokeFrames = 60, RowBarsFrames = 15, PageBarsFrames = 30, GlideFrames = 30, ScrollLaps = 3,
+        RowKaraokeFrames = 30, PageKaraokeFrames = 60, RowBarsFrames = 15, PageBarsFrames = 30, GlideFrames = 30, ResizeFrames = 60, ScrollLaps = 3,
         CarouselGlides = true, AgentFrames = 30, Smoothing = CompactSmoothing.Ten
     };
     public static readonly MemoryPlan Smooth = new()
@@ -163,7 +166,7 @@ public sealed record MemoryPlan
         ReadingsLinger = TimeSpan.FromMinutes(1), LingerExtras = true, KeepReading = true, KeepCaches = true, MediaLinger = TimeSpan.FromSeconds(30), RecentCovers = 32,
         PointerFarMilliseconds = 160, WarmAtStart = true, TidyEvery = TimeSpan.FromMinutes(3),
         IdleRelease = TimeSpan.FromMinutes(10), CollapsedSeconds = 1,
-        RowKaraokeFrames = 60, PageKaraokeFrames = 60, RowBarsFrames = 30, PageBarsFrames = 60, GlideFrames = 60, ScrollLaps = 3,
+        RowKaraokeFrames = 60, PageKaraokeFrames = 60, RowBarsFrames = 30, PageBarsFrames = 60, GlideFrames = 60, ResizeFrames = 0, ScrollLaps = 3,
         CarouselGlides = true, AgentFrames = 60, Smoothing = CompactSmoothing.Thirty
     };
 
