@@ -41,6 +41,10 @@ try
     WslTranscriptWatchTests.Run(Check);
     AgentHookTests.Run(Check);
     AgentSpeedTests.Run(Check);
+    AgentSpeedSqliteTests.Run(root, Check);
+    AgentSpeedTraeTests.Run(root, Check);
+    AgentSpeedGroupATests.Run(root, Check);
+    AgentSpeedGroupCTests.Run(root, Check);
     DesktopAgentLogTests.Run(root, Check);
     WslAgentHarnessesTests.Run(Check);
     AgentConnectTests.Run(Check);

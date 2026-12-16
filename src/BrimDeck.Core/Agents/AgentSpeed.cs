@@ -18,14 +18,6 @@ public sealed record AgentSpeed(long Input, long CacheWrite, long CacheRead, lon
     public static string Rate(double perSecond)
         => (perSecond < 9.95 ? perSecond.ToString("0.0", CultureInfo.InvariantCulture) : Math.Round(perSecond).ToString("#,0", CultureInfo.InvariantCulture)) + " tok/s";
 
-    // The tools whose transcripts are read for it: Claude Code (and the Claude desktop app, which runs it) and Codex. Their
-    // records were checked on this PC (2026-12-16); other tools' are not read.
-    public static TranscriptSpeed.Form? FormOf(string harness) => harness switch
-    {
-        "claude" => TranscriptSpeed.Form.Claude,
-        "codex" => TranscriptSpeed.Form.Codex,
-        _ => null
-    };
 }
 
 // One model response a transcript timed: when it was requested, when it ended, and what it wrote.
@@ -42,7 +34,7 @@ public readonly record struct TimedResponse(DateTimeOffset Start, DateTimeOffset
 //   ending in "_output" or a message from the user, developer or system) and ends it with a token_usage_record carrying the
 //   response's usage; the output lines between them (reasoning, calls, the assistant's message) are its response. Older versions
 //   write the usage only in event_msg token_count lines (last_token_usage beside the running total).
-public sealed class TranscriptSpeed(TranscriptSpeed.Form form)
+public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
 {
     public enum Form { Claude, Codex }
 
@@ -208,7 +200,10 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form)
 
     // The speed of the responses requested from `from` on and ended by `to`, and after `after` (the end of the turn before): null
     // when there is none.
-    public AgentSpeed? Between(DateTimeOffset from, DateTimeOffset to, DateTimeOffset? after = null) => Of(Timed().Where(r => r.Start >= from && r.End <= to && (after is null || r.End > after)));
+    public AgentSpeed? Between(DateTimeOffset from, DateTimeOffset to, DateTimeOffset? after = null) => Between(Timed(), from, to, after);
+
+    public static AgentSpeed? Between(IEnumerable<TimedResponse> timed, DateTimeOffset from, DateTimeOffset to, DateTimeOffset? after = null)
+        => Of(timed.Where(r => r.Start >= from && r.End <= to && r.End >= r.Start && r.End - r.Start <= Longest && (after is null || r.End > after)));
 
     public static AgentSpeed? Of(IEnumerable<TimedResponse> responses)
     {

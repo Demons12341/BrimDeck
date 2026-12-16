@@ -93,8 +93,8 @@ internal static class AgentSpeedTests
 
         check("AgentSpeed: numbers read as 6.4, 95, 10 and 1,240 tok/s",
             AgentSpeed.Rate(6.44) == "6.4 tok/s" && AgentSpeed.Rate(95.4) == "95 tok/s" && AgentSpeed.Rate(9.96) == "10 tok/s" && AgentSpeed.Rate(1240.2) == "1,240 tok/s");
-        check("AgentSpeed: only Claude Code's and Codex's transcripts are read",
-            AgentSpeed.FormOf("claude") == TranscriptSpeed.Form.Claude && AgentSpeed.FormOf("codex") == TranscriptSpeed.Form.Codex && AgentSpeed.FormOf("cursor") is null && AgentSpeed.FormOf("codeagent") is null);
+        check("AgentSpeed: Claude Code's and Codex's records are read, an unknown tool's are not",
+            AgentSpeedFeeds.Supports("claude") && AgentSpeedFeeds.Supports("codex") && !AgentSpeedFeeds.Supports("no-such-tool"));
 
         // A turn's speed is kept with it: through its end, and in the saved sessions.
         var sessions = new AgentSessions();
