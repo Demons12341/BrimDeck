@@ -1269,9 +1269,7 @@ public partial class MainWindow : Window
         // Lay out in device-independent pixels. Column typography adapts to its available space.
         ContentCanvas.Width = _pageWidth;
         ContentCanvas.Height = pageHeight;
-        // The recent notices page is built while the panel is closed a while after what it shows changed (PrebuildNotices); what
-        // arrived since is not on it yet: it is built again before the panel opens, and the notice it puts in front counts as read
-        // as on a page switch, the notices hotkey's opening too.
+        // Prepare the focus before the first frame. The retained list waits for the height track to finish.
         if (expanded && !wasExpanded && !_preview && CurrentPage == DeckPage.Notices && _app.Notices is not null)
         {
             // Marking it read raises Changed; the page is drawn here once, not again at background priority mid-opening.
@@ -1395,7 +1393,7 @@ public partial class MainWindow : Window
         }
         // The row built for the new width travels there with the surface's ends rather than standing there from the start.
         if (resize is not null && !line && !across) SlideCompactRow(width - fromWidth, duration, surface, settle, resize);
-        Animate(Island, HeightProperty, height, duration, surface, settle);
+        Animate(Island, HeightProperty, height, duration, surface, settle, completed: _noticeOpening ? FinishNoticeOpening : null);
         Animate(Island, IslandBorder.ShoulderRadiusProperty, expanded ? 0 : shape.Shoulder, duration, shoulderTrack, corners);
         // Compact notch and capsule hover over their full bounding box from the screen edge; the open panel uses its own outline.
         Animate(HoverExtension, HeightProperty, double.IsFinite(box.Height) ? Math.Max(0, box.Height) : 0, duration, surface, settle);

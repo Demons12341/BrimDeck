@@ -22,7 +22,7 @@ public partial class MainWindow
     // clear of the first row's fill.
     private const double RailHeadLift = 3;
 
-    private FrameworkElement RailHead(NoticeCenter center)
+    private (Grid Head, TextBlock Number, TextBlock Word) RailHead(NoticeCenter center, bool moving = false)
     {
         // The number on the title's line (a little over it: RailHeadLift), the word smaller under it in the gap the header leaves over
         // the list (NoticeListGap), which the strip's list does without: the rows start where they do unfolded.
@@ -41,14 +41,20 @@ public partial class MainWindow
             // From a thousand on, 999+; the name says the whole count.
             count.Text = unread > RailCountMost ? RailCountMost.ToString(System.Globalization.CultureInfo.CurrentCulture) + "+" : unread.ToString(System.Globalization.CultureInfo.CurrentCulture);
             line.Visibility = unread > 0 ? Visibility.Visible : Visibility.Hidden;
+            if (moving) return;
             string name = unread > 0 ? Loc.T($"{unread} 条未读", $"{unread} unread") : Loc.T("没有未读", "Nothing unread");
             AutomationProperties.SetName(head, name);
         }
         Refresh();
+        if (moving)
+        {
+            ((BrowserLabel)count).Silent = ((BrowserLabel)word).Silent = true;
+            return (head, count, word);
+        }
         // Brought up to date with the header's "mark all read" (built, not shown), as a notice is read on the page.
         var allRead = _refreshAllRead;
         _refreshAllRead = () => { allRead?.Invoke(); Refresh(); };
-        return head;
+        return (head, count, word);
     }
 
     // A row of the strip: what Row does, without the words and the bin.

@@ -32,6 +32,7 @@ public partial class MainWindow
     private Border? _noticeSearchClear;
     private Border? _noticeFilter;
     private string _noticeFilterKey = "";
+    private IReadOnlyList<NoticeFamily> _toolbarFamilies = [];
 
     // The query while the search is open; empty otherwise.
     private string NoticeQuery => _noticeSearching ? _noticeQuery : "";
@@ -113,7 +114,7 @@ public partial class MainWindow
             return;
         }
         NoticeToolbar.Visibility = Visibility.Visible;
-        var families = ShownFamilies(center!);
+        var families = _toolbarFamilies = ShownFamilies(center!);
         _noticeFamily = NoticeFamilies.Settle(_noticeFamily, families);
         double width = ContentCanvas.Width;
         double clock = ClockTextWidth();

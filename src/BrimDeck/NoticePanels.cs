@@ -522,11 +522,22 @@ internal static class NoticeFade
 // left edge as far as the rows' fill and the column's padding do.
 internal sealed class NoticeListReveal : Decorator
 {
+    public NoticeHead Head { get; } = new();
+    public FrameworkElement? Summary { get; set; }
+    public required FrameworkElement Arrow { get; init; }
+    public int Unread { get; set; }
+
     private double _contentWidth = double.NaN;
     public double ContentWidth
     {
         get => _contentWidth;
-        set { if (_contentWidth.Equals(value)) return; _contentWidth = value; InvalidateMeasure(); }
+        set
+        {
+            if (_contentWidth.Equals(value)) return;
+            _contentWidth = value;
+            if (double.IsNaN(value)) Clip = null;
+            InvalidateMeasure();
+        }
     }
 
     protected override Size MeasureOverride(Size available)
@@ -540,9 +551,11 @@ internal sealed class NoticeListReveal : Decorator
     protected override Size ArrangeOverride(Size final)
     {
         if (Child is not { } child) return final;
-        if (double.IsNaN(_contentWidth)) { Clip = null; child.Arrange(new Rect(final)); return final; }
+        if (double.IsNaN(_contentWidth)) { child.Arrange(new Rect(final)); return final; }
         child.Arrange(new Rect(0, 0, _contentWidth, final.Height));
-        Clip = new RectangleGeometry(new Rect(-Reach, -Reach, final.Width + Reach, final.Height + 2 * Reach));
+        var cut = Clip as RectangleGeometry ?? new RectangleGeometry();
+        cut.Rect = new Rect(-Reach, -Reach, final.Width + Reach, final.Height + 2 * Reach);
+        if (Clip != cut) Clip = cut;
         return final;
     }
 

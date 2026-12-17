@@ -1,5 +1,10 @@
+using System.IO;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using BrimDeck.Core.Agents;
+using System.Windows.Media.Imaging;
 using BrimDeck;
 using BrimDeck.Core;
 using BrimDeck.Core.Notices;
@@ -52,7 +57,127 @@ internal sealed partial class Renderer
             await Settle();
             await Save(name + "-glow-stretched", 2);
         }
+        _settings.PanelTheme = PanelThemes.Dark; look.Invoke(null, [_settings, false, false]);
+        _settings.NoticeListCollapsed = false;
+        Refresh();
+        UseScale(1);
+        await FoldFrames(hub);
+        await Settle();
+        var failures = new List<string>();
+        void Check(bool good, string what)
+        {
+            Console.WriteLine((good ? "PASS " : "FAIL ") + what);
+            if (!good) failures.Add(what);
+        }
+        ScrollViewer List() => (ScrollViewer)Program.Field(_deck, "_pageScroll")!;
+        (Action<double> Draw, Action Finish) Begin()
+        {
+            _settings.Animations = true;
+            return ((Action<double>, Action))Program.Call(_deck, "BeginListMove", [])!;
+        }
+        _settings.NoticeListCollapsed = false;
+        Program.Call(_deck, "RenderNotices", [typeof(bool)], true);
+        await Settle();
+        var move = Begin();
+        move.Draw(70);
+        var host = (Grid)((FrameworkElement)Program.Field(_deck, "_listReveal")!).Parent;
+        var rail = (Grid)host.Children[0];
+        var copies = rail.Children.OfType<TextBlock>().Concat(rail.Children.OfType<StackPanel>().Single().Children.OfType<TextBlock>()).ToList();
+        Check(string.IsNullOrEmpty(AutomationProperties.GetName(rail)) && copies.Count == 3 && copies.All(t =>
+            string.IsNullOrEmpty(AutomationProperties.GetName(t)) && UIElementAutomationPeer.CreatePeerForElement(t)?.IsControlElement() != true),
+            "10 temporary header copies excluded from control view");
+        Program.Call(_deck, "PickNotice", [typeof(Notice)], hub.Notices[2]);
+        move.Draw(160);
+        Check(Program.Field(_deck, "_listMoving") is false && List().VerticalScrollBarVisibility == ScrollBarVisibility.Hidden,
+            "9 pick finishes fold before row replacement");
+        move.Finish();
+
+        foreach (bool folded in new[] { false, true })
+        {
+            _settings.Animations = false;
+            _settings.NoticeListCollapsed = !folded;
+            Program.Call(_deck, "RenderNotices", [typeof(bool)], true);
+            await Settle();
+            move = Begin();
+            move.Draw(80);
+            _deck.SetExpanded(false, true);
+            move.Finish();
+            Add("More", "More", "Arrival " + folded, "new", 0);
+            _settings.Animations = false;
+            _deck.SetExpanded(true, true);
+            await Settle();
+            Check(_settings.NoticeListCollapsed == folded && List().VerticalScrollBarVisibility == (folded ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto)
+                && NoticeElements().All(r => (r.Width == 40) == folded), $"3 close during move restores compact={folded}");
+        }
+
+        _settings.NoticeListCollapsed = false;
+        Program.Call(_deck, "RenderNotices", [typeof(bool)], true);
+        var session = new AgentSession("claude", "Claude", "one", AgentState.Working, "Project", "", "", _now, _now);
+        void Summary(params AgentSession[] items) => Program.Call(_deck, "RefreshSessionSummary", [typeof(ICollection<AgentSession>)], (object)items);
+        Summary(session);
+        Summary(session with { State = AgentState.Done });
+        await Settle();
+        var current = ((DockPanel)List().Parent).Children.OfType<WrapPanel>().Single();
+        move = Begin();
+        move.Draw(60);
+        bool fades = current.Opacity is > 0 and < 1 && current.OpacityMask != null;
+        Summary();
+        var reveal = Program.Field(_deck, "_listReveal")!;
+        Check(fades && reveal.GetType().GetProperty("Summary")!.GetValue(reveal) == null, "13 replaced session summary fades and clears");
+        move.Finish();
+        _settings.Animations = false;
+        if (failures.Count != 0) throw new InvalidOperationException(string.Join(", ", failures));
         _settings.NoticeListCollapsed = false;
         _settings.PanelTheme = wasTheme; look.Invoke(null, [_settings, false, false]); Refresh();
+    }
+
+    private async Task FoldFrames(NoticeHub hub)
+    {
+        var island = (FrameworkElement)Program.Field(_deck, "Island")!;
+        var clock = (TextBlock)Program.Field(_deck, "ClockLabel")!;
+        string time = clock.Text;
+        async Task Frame(string name)
+        {
+            clock.Text = time;
+            // BrowserLabel rechecks the glyph backdrop after layout has rested.
+            await Settle(); await Settle();
+            var image = Capture(1);
+            var at = island.TranslatePoint(new Point(), _stage);
+            var rect = new Int32Rect((int)Math.Round(at.X), (int)Math.Round(at.Y), 760, 350);
+            Write(new CroppedBitmap(image, rect), Path.Combine(output, $"notice-fold-motion-{name}.png"));
+            Console.WriteLine(name);
+        }
+        async Task Move(string name, params int[] times)
+        {
+            _settings.Animations = true;
+            var (draw, finish) = ((Action<double>, Action))Program.Call(_deck, "BeginListMove", [])!;
+            foreach (int ms in times)
+            {
+                draw(ms);
+                await Frame($"{name}-{ms}");
+            }
+            finish();
+            _settings.Animations = false;
+            await Settle();
+        }
+
+        void Build() => Program.Call(_deck, "RenderNotices", [typeof(bool)], true);
+        Build();
+        await Frame("unfolded");
+        await Move("fold", 0, 40, 80, 120, 180, 240);
+        Build();
+        await Frame("folded");
+        await Move("unfold", 0, 40, 100, 160, 240);
+        Program.SetField(_deck, "_noticeFocus", hub.Notices.First(n => n.Body.Contains("消息")).Id);
+        Program.SetField(_deck, "_noticeSearching", true);
+        Program.SetField(_deck, "_noticeQuery", "消息");
+        Build();
+        ((TextBox)Program.Field(_deck, "_noticeSearchBox")!).Text = "消息";
+        await Settle();
+        await Move("search", 0, 40, 100, 160, 240);
+        Program.SetField(_deck, "_noticeFocus", null);
+        Program.SetField(_deck, "_noticeSearching", false);
+        Program.SetField(_deck, "_noticeQuery", "");
+        ((TextBox)Program.Field(_deck, "_noticeSearchBox")!).Text = "";
     }
 }

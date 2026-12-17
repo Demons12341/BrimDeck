@@ -56,6 +56,7 @@ try
     NoticeCodeTests.Run(root, Check);
     NoticeWindowsAppTests.Run(Check);
     NoticeFocusTests.Run(Check);
+    NoticeRowOrderTests.Run(Check);
     NoticeFilterTests.Run(Check);
     NoticeFlashTests.Run(Check);
     NoticeDingTalkTests.Run(Check);

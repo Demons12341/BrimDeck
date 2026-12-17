@@ -15,8 +15,8 @@ namespace BrimDeck;
 // The coding agents' sessions on the notices page. A session takes one row, which changes in place as the session moves on
 // (working, waiting for the user, finished), in place of the notices its hooks send for each moment: those still show on the
 // island, and the page hides them while their session is known. "Agent" lists the sessions, the most urgent first; "全部" puts
-// each among the other notices by when it last changed. While the panel is open the rows keep their places; they are sorted
-// again when the page comes into view.
+// each among the other notices by when it last changed. A session keeps its time in the mixed list until the
+// page comes back into view, but follows its state in the ranked list.
 //
 // A session's row is a notice of the page's own, never in the hub (and never saved): its words and its revision follow the
 // session, so the list and the focus are built again by the page's usual comparison of rows. The focus of a session shows its
@@ -27,9 +27,8 @@ public partial class MainWindow
     private const string SessionKeyPrefix = "agent-session:";
     // The page's notice of each session, by the notice's key, with what it was last drawn from.
     private readonly Dictionary<string, (Notice Notice, string Look)> _sessionNotices = new(StringComparer.Ordinal);
-    // Where each session stands in the list while the panel is open: its rank (the most urgent first, for "Agent") and its time
-    // (for "全部"), as they were when it was first listed.
-    private readonly Dictionary<string, (int Rank, long Time)> _sessionPlaces = new(StringComparer.Ordinal);
+    // The mixed list holds each session at the time it was first listed.
+    private readonly Dictionary<string, long> _sessionPlaces = new(StringComparer.Ordinal);
     // The session whose turns the list shows in place of the notices, and the turn in the focus (0: the newest).
     private string? _turnsOf;
     private int _turnShown;
@@ -124,8 +123,8 @@ public partial class MainWindow
             if (filter.Family == NoticeFamily.Agents && !ShownRank(session)) continue;
             var notice = SessionNotice(session);
             if (terms.Count > 0 && !NoticeSearch.Matches(notice, terms, filter.CodesHidden)) continue;
-            if (!_sessionPlaces.TryGetValue(key, out var place)) _sessionPlaces[key] = place = (SessionRank(session), session.UpdatedAt.UtcTicks);
-            listed.Add((notice, place.Rank, session.Pinned, place.Time));
+            if (!_sessionPlaces.TryGetValue(key, out var place)) _sessionPlaces[key] = place = session.UpdatedAt.UtcTicks;
+            listed.Add((notice, SessionRank(session), session.Pinned, place));
         }
         if (filter.Family == NoticeFamily.Agents)
             return [.. listed.OrderBy(s => s.Rank).ThenByDescending(s => s.Pinned).ThenByDescending(s => s.Time).Select(s => s.Notice), .. StatesChosen ? [] : heads];
@@ -308,7 +307,6 @@ public partial class MainWindow
         if (!past && AskOf(session, center) is { } ask) return FocusColumn(ask, center, now, allWords, session);
 
         _focusScroll = null;
-        _focusWords.Clear();
         var column = new Grid { Margin = new Thickness(0, 4, 20, 0), ClipToBounds = false };
         var glow = new Border { Height = 300, Margin = new Thickness(-60, -64, 0, 0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false };
         PaintGlow(glow, notice);
@@ -430,7 +428,7 @@ public partial class MainWindow
         var button = PillButton(session.Pinned ? Loc.T("已置顶", "Pinned") : Loc.T("置顶", "Pin"), tip, () =>
         {
             _app.Agents?.SetPinned(session, !session.Pinned);
-            RenderNotices();
+            if (!UpdateNoticeRows()) RenderNotices();
         }, fill: session.Pinned ? UI.FillSelected : null);
         button.Margin = new Thickness(0);
         return button;
@@ -442,7 +440,7 @@ public partial class MainWindow
         var button = PillButton(session.Muted ? Loc.T("已静音", "Muted") : Loc.T("静音", "Mute"), tip, () =>
         {
             _app.Agents?.SetMuted(session, !session.Muted);
-            RenderNotices();
+            if (!UpdateNoticeRows()) RenderNotices();
         }, fill: session.Muted ? UI.FillSelected : null);
         button.Margin = new Thickness(0);
         return button;
@@ -481,7 +479,7 @@ public partial class MainWindow
         center.Delete(SessionHookNotices(session, center.Hub.Notices).ToList());
         _app.Agents?.Forget(session);
         _noticeFocus = null; _turnsOf = null; _turnShown = 0;
-        RenderNotices();
+        if (!UpdateNoticeRows()) RenderNotices();
     }
 
     // The notices of a session's moments that the hub keeps (its approvals, questions, starts and finished turns).
@@ -515,6 +513,20 @@ public partial class MainWindow
         return unread ? Loc.T($"没有未读的{text}会话", $"No unread {text.ToLowerInvariant()} sessions") : Loc.T($"没有{text}的会话", $"No {text.ToLowerInvariant()} sessions");
     }
 
+    private string _sessionCounts = "";
+
+    private static string SessionCounts(IEnumerable<AgentSession> sessions) =>
+        string.Join(',', sessions.GroupBy(SessionRank).OrderBy(g => g.Key).Select(g => (g.Key, g.Count())));
+
+    private void RefreshSessionSummary(ICollection<AgentSession> sessions)
+    {
+        if (_pageScroll?.Parent is not DockPanel column || _listReveal is not { } reveal || _sessionCounts == SessionCounts(sessions)) return;
+        if (reveal.Summary is { } old) column.Children.Remove(old);
+        reveal.Summary = sessions.Count > 0 ? SessionSummary(sessions) : null;
+        if (reveal.Summary != null) column.Children.Insert(column.Children.Count - 1, reveal.Summary);
+        else _sessionCounts = "";
+    }
+
     // Under the head of "Agent": how many sessions are in each state, in the states' colors; only states that have any, and the
     // one chosen. A click on a state lists only its sessions, a click on it again all of them; the chosen one keeps the selected
     // fill, as "未读" does. The words keep their place: each state's fill reaches 4 beyond them on each side.
@@ -523,6 +535,7 @@ public partial class MainWindow
         var line = new WrapPanel { Margin = new Thickness(-4, 2, 0, 0) };
         DockPanel.SetDock(line, System.Windows.Controls.Dock.Top);
         var all = sessions.ToList();
+        _sessionCounts = SessionCounts(all);
         var spoken = new List<string>();
         for (int rank = 0; rank <= 4; rank++)
         {

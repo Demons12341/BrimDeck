@@ -77,9 +77,12 @@ public partial class MainWindow
     // what lies beyond it). At rest it draws nothing over the hairline. Folded into the strip, the line is not dragged. Over its
     // middle sits the button that folds the list and unfolds it (NoticeListToggle), with a part around it where the line is not
     // dragged. The hairline and the lit line stop at the button, whose fill lets the panel show through.
-    private Grid NoticeListDivider()
+    private Grid NoticeListDivider() => NoticeListDivider(out _);
+
+    private Grid NoticeListDivider(out FrameworkElement arrow)
     {
         bool compact = ListCompact;
+        var toggle = NoticeListToggle(compact, out arrow);
         var (hairline, setHairline) = ToggleGapLine(1);
         hairline.Margin = new Thickness(-ListLead, 0, 0, 0);
         setHairline(UI.Brush(UI.Hairline));
@@ -90,7 +93,7 @@ public partial class MainWindow
             Width = DividerGrip, Margin = new Thickness(-(ListLead + DividerGrip / 2), 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
             Background = Brushes.Transparent, Cursor = compact ? null : Cursors.SizeWE, Child = line
         };
-        if (compact) return new Grid { Children = { hairline, grip, NoticeListToggle(compact) } };
+        if (compact) return new Grid { Children = { hairline, grip, toggle } };
         // Around the button the line is not taken: a still part over the grip, ToggleQuiet above and below the button, keeps the
         // arrow pointer there and the line unlit, so that coming to the button does not first turn the pointer into the drag's.
         var quiet = new Border
@@ -100,7 +103,7 @@ public partial class MainWindow
             Background = Brushes.Transparent, Cursor = Cursors.Arrow
         };
         quiet.MouseLeftButtonDown += (_, e) => e.Handled = true;
-        var divider = new Grid { Children = { hairline, grip, quiet, NoticeListToggle(compact) } };
+        var divider = new Grid { Children = { hairline, grip, quiet, toggle } };
         AutomationProperties.SetName(grip, Loc.T("两栏宽度", "Column widths"));
         void Show(bool lit) => setLine(_listShareDrag is not null ? UI.Brush(Look.Hex("accent")) : lit ? UI.Brush(Look.Hex("track")) : null);
         _listDivider = (grip, Show);
@@ -129,11 +132,12 @@ public partial class MainWindow
     // How far above and below the button the line cannot be dragged.
     private const double ToggleQuiet = 16;
 
-    private Button NoticeListToggle(bool compact)
+    private Button NoticeListToggle(bool compact, out FrameworkElement arrow)
     {
         string name = compact ? Loc.T("展开通知列表", "Show the notice list") : Loc.T("收起通知列表", "Fold the notice list");
         var mark = new Path { Data = compact ? UnfoldMark : FoldMark, Stroke = UI.Brush(UI.Primary), StrokeThickness = 2.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
         var icon = new Viewbox { Width = 10, Height = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = new Canvas { Width = 24, Height = 24, Children = { mark } } };
+        arrow = icon;
         // Drawn as the focus's buttons (PillButton): round, and square in a pixel theme (PanelTheme.Corner); the fill at rest, the
         // selected fill under the pointer, the pressed fill pressed, and no ring (the accent ring is the keyboard's alone). The fills
         // are see-through, as the other buttons', so that the panel's grain, glow and glass show through; the hairline stops at the
@@ -157,79 +161,245 @@ public partial class MainWindow
         return button;
     }
 
-    // While the list folds or unfolds: the content it lays out at the whole list's width (NoticeListReveal), and whether the move
-    // is under way, so that a second click waits for it to end.
     private NoticeListReveal? _listReveal;
     private bool _listMoving;
-    private const double ListMoveLength = 260;
+    private Action? _finishListMove;
+    private const double ListMoveLength = 240;
 
-    // Folds the list into the strip of icons, or unfolds it. The list column's width moves between the two while its content keeps
-    // its places, cut at the column's edge: folding, the whole list is cut down to its icons and the strip takes its place at the
-    // end; unfolding, the whole list takes the strip's place at once and is uncovered. Only the list column is built again (as a
-    // change of family builds it, ChangeNoticeList); without animations the change is made at once.
     private void ToggleNoticeList()
     {
-        if (_listMoving || _app.Notices is null) return;
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (BeginListMove() is not { } move) return;
+        var reveal = _listReveal;
+        var column = NoticesContent.ColumnDefinitions[1];
+        void Step(object? sender, EventArgs e)
+        {
+            double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (ms < ListMoveLength && reveal == _listReveal && NoticesContent.ColumnDefinitions.Count == 2 && NoticesContent.ColumnDefinitions[1] == column)
+            {
+                move.Draw(ms);
+                return;
+            }
+            CompositionTarget.Rendering -= Step;
+            move.Finish();
+        }
+        _finishListMove = () =>
+        {
+            CompositionTarget.Rendering -= Step;
+            move.Finish();
+        };
+        CompositionTarget.Rendering += Step;
+    }
+
+    // The offscreen renderer sets the elapsed time and can inspect the last frame before the strip takes over.
+    private (Action<double> Draw, Action Finish)? BeginListMove()
+    {
+        if (_listMoving || _app.Notices is not { } center) return null;
         bool fold = !Settings.NoticeListCollapsed || _turnsOf is not null;
         double total = NoticesContent.ActualWidth;
-        bool moves = Animates && total > 0 && NoticesContent.ColumnDefinitions.Count == 2 && NoticesContent.Children.Count == 2 && _listReveal is not null;
-        if (fold && _turnsOf is not null) { _turnsOf = null; _turnShown = 0; }
-        if (!moves)
+        if (_turnsOf is not null) { _turnsOf = null; _turnShown = 0; }
+        if (!Animates || total <= 0 || NoticesContent.ColumnDefinitions.Count != 2 || NoticesContent.Children.Count != 2 || _listReveal is null || _pageScroll is null)
         {
             SaveListFold(fold);
             ChangeNoticeList(FitListColumn);
-            return;
+            return null;
         }
-        var column = NoticesContent.ColumnDefinitions[1];
-        double from = column.ActualWidth;
-        if (fold)
-        {
-            // The list as it is, laid out at its own width while the column narrows; the strip comes in at the end.
-            _listReveal!.ContentWidth = _listReveal.ActualWidth;
-            // Kept at the end, or when the page is built again before it (a notice arriving), which built the list unfolded.
-            void Folded()
-            {
-                SaveListFold(true);
-                ChangeNoticeList(FitListColumn);
-            }
-            MoveListColumn(column, from, RailWidth, Folded, cut: Folded);
-        }
-        else
-        {
-            double to = UnfoldedListWidth(total);
-            SaveListFold(false);
-            // The whole list in the strip's place, its width held at the column's while the column is narrower than that.
-            column.Width = new GridLength(from); column.MinWidth = 0;
-            ChangeNoticeList(() => { });
-            column = NoticesContent.ColumnDefinitions.Count == 2 ? NoticesContent.ColumnDefinitions[1] : column;
-            column.Width = new GridLength(from); column.MinWidth = 0;
-            if (_listReveal is { } reveal) reveal.ContentWidth = to - ListLead;
-            MoveListColumn(column, from, to, () =>
-            {
-                if (_listReveal is { } shown) shown.ContentWidth = double.NaN;
-                FitListColumn();
-            });
-        }
-    }
 
-    // The list column's width eased from one width to another, a frame at a time; done once it has arrived. A page built again
-    // meanwhile (new columns) ends the move with cut in place of done: the new page has its own widths.
-    private void MoveListColumn(ColumnDefinition column, double from, double to, Action done, Action? cut = null)
-    {
         _listMoving = true;
-        long start = Environment.TickCount64;
-        void Step(object? sender, EventArgs e)
+        var column = NoticesContent.ColumnDefinitions[1];
+        double wide = fold ? column.ActualWidth : UnfoldedListWidth(total);
+        void Replace(bool collapsed)
         {
-            bool gone = NoticesContent.ColumnDefinitions.Count != 2 || !ReferenceEquals(NoticesContent.ColumnDefinitions[1], column);
-            double t = MotionCurve.Linear(Environment.TickCount64 - start, ListMoveLength);
-            if (!gone) column.Width = new GridLength(from + (to - from) * MotionCurve.Ease(t));
-            if (!gone && t < 1) return;
-            CompositionTarget.Rendering -= Step;
-            _listMoving = false;
-            if (!gone) done(); else cut?.Invoke();
+            double offset = _pageScroll?.VerticalOffset ?? 0;
+            SaveListFold(collapsed);
+            ChangeNoticeList(FitListColumn);
+            if (offset > 0) _pageScroll?.ScrollToVerticalOffset(offset);
+        }
+        if (!fold)
+        {
+            Replace(false);
+            if (_listReveal is null || _pageScroll is null || NoticesContent.ColumnDefinitions.Count != 2) { _listMoving = false; return null; }
+            column = NoticesContent.ColumnDefinitions[1];
+            column.Width = new GridLength(RailWidth);
         }
         column.MinWidth = 0;
-        CompositionTarget.Rendering += Step;
+        var reveal = _listReveal;
+        reveal.ContentWidth = wide - ListLead;
+        var turn = new RotateTransform(0, reveal.Arrow.Width / 2, reveal.Arrow.Height / 2);
+        reveal.Arrow.RenderTransform = turn;
+        var scroll = _pageScroll;
+        var (rail, number, word) = RailHead(center, moving: true);
+        var host = (Grid)reveal.Parent;
+        rail.VerticalAlignment = VerticalAlignment.Top;
+        rail.Margin = new Thickness(rail.Margin.Left, ((FrameworkElement)reveal.Child).Margin.Top, 0, 0);
+        rail.IsHitTestVisible = false;
+        host.Children.Insert(0, rail);
+        NoticesContent.UpdateLayout();
+        var head = reveal.Head;
+        var title = (TextBlock)head.Children[0];
+        var count = (TextBlock)head.Children[1];
+        var tools = head.Children[2];
+        var moveNumber = reveal.Unread > 0 ? MoveUnread(title, count, number, rail, reveal.Unread) : null;
+        var edge = new LinearGradientBrush(Colors.Black, Colors.Transparent, 0) { MappingMode = BrushMappingMode.Absolute };
+        var rows = MoveListRows(scroll, edge, wide);
+        var summary = reveal.Summary;
+        bool finished = false;
+        void Draw(double ms)
+        {
+            if (finished) return;
+            double q = MotionCurve.Ease(ms / ListMoveLength);
+            if (!fold) q = 1 - q;
+            double width = wide + (RailWidth - wide) * q;
+            column.Width = new GridLength(width);
+            turn.Angle = 180 * q;
+            double words = fold ? 1 - MotionCurve.Linear(ms, 110) : MotionCurve.Linear(ms - 30, 120);
+            double detail = fold ? 1 - MotionCurve.Linear(ms, 90) : MotionCurve.Linear(ms - 60, 120);
+            double heading = fold ? 1 - MotionCurve.Linear(ms, 60) : MotionCurve.Linear(ms - 120, 90);
+            double strip = fold ? MotionCurve.Linear(ms - 110, 110) : 1 - MotionCurve.Linear(ms, 70);
+            rail.Opacity = q == 0 ? 0 : 1;
+            // A long line reaches the shrinking fill before its fade has finished.
+            double lost = wide - width;
+            double end = Math.Max(30, width - ListLead - Math.Min(12, lost));
+            edge.StartPoint = new Point(Math.Max(28, end - Math.Min(28, lost)), 0);
+            edge.EndPoint = new Point(end, 0);
+            head.OpacityMask = q == 0 ? null : edge;
+            rows.Draw(q, words, fold ? MotionCurve.Linear(ms - 90, 150) : 1 - MotionCurve.Linear(ms, 90));
+            title.Opacity = fold && moveNumber == null ? detail : heading;
+            count.Opacity = tools.Opacity = detail;
+            if (summary != null) { summary.Opacity = detail; summary.OpacityMask = head.OpacityMask; }
+            word.Opacity = strip;
+            if (moveNumber == null) number.Opacity = strip;
+            else
+            {
+                double n = Curves.Bezier(.4, 0, .2, 1, ms / 220);
+                moveNumber(fold ? n : 1 - n);
+            }
+        }
+        void Finish()
+        {
+            if (finished) return;
+            finished = true;
+            _finishListMove = null;
+            rows.Clear();
+            host.Children.Remove(rail);
+            head.OpacityMask = null;
+            title.Opacity = count.Opacity = tools.Opacity = 1;
+            title.ClearValue(RenderTransformProperty);
+            count.Clip = null;
+            if (summary != null) { summary.Opacity = 1; summary.OpacityMask = null; }
+            reveal.Arrow.ClearValue(RenderTransformProperty);
+            reveal.ContentWidth = double.NaN;
+            if (fold) Replace(true);
+            else if (NoticesContent.ColumnDefinitions.Count == 2 && NoticesContent.ColumnDefinitions[1] == column) FitListColumn();
+            _listMoving = false;
+        }
+        _finishListMove = Finish;
+        Draw(0);
+        return (Draw, Finish);
+    }
+
+    // The count can wrap below the title. Only the leading digits on its first line leave it.
+    private Action<double> MoveUnread(TextBlock title, TextBlock count, TextBlock number, Grid rail, int unread)
+    {
+        double digits = TextWidth(unread.ToString(System.Globalization.CultureInfo.CurrentCulture), count.FontSize, count.FontWeight);
+        var cut = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(count.RenderSize)),
+            new RectangleGeometry(new Rect(0, 0, digits + 1, count.LineHeight)));
+        var start = count.TranslatePoint(new Point(0, count.LineHeight / 2), number);
+        // A wide title can still be visible when the number reaches its last letter.
+        var away = new TranslateTransform();
+        title.RenderTransform = away;
+        var shift = new MatrixTransform();
+        var dim = UI.Fixed(number.Text, 13, NoticeLines.HeadLine, UI.Tertiary, FontWeights.SemiBold);
+        ((BrowserLabel)dim).Silent = true;
+        dim.HorizontalAlignment = HorizontalAlignment.Center;
+        dim.VerticalAlignment = VerticalAlignment.Top;
+        dim.Margin = new Thickness(0, -RailHeadLift, 0, 0);
+        rail.Children.Insert(0, dim);
+        number.RenderTransform = dim.RenderTransform = shift;
+        return n =>
+        {
+            count.Clip = n == 0 ? null : cut;
+            if (title.Opacity > 0) away.X = Math.Min(0, NoticeLines.Gap - 2 - start.X * n);
+            double scale = (11.5 + 1.5 * n) / 13;
+            shift.Matrix = new Matrix(scale, 0, 0, scale, start.X * (1 - n), start.Y * (1 - n) + (n - scale) * NoticeLines.HeadLine / 2);
+            dim.Opacity = n is > 0 and < 1 ? 1 : 0;
+            number.Opacity = n;
+        };
+    }
+
+    private static (Action<double, double, double> Draw, Action Clear) MoveListRows(ScrollViewer scroll, Brush edge, double wide)
+    {
+        var list = (Panel)scroll.Content;
+        var bar = scroll.Template.FindName("PART_VerticalScrollBar", scroll) as FrameworkElement;
+        var slide = new TranslateTransform();
+        // A wrapped count, a session summary or a pixel of tool centring can lower the first row.
+        double lift = VisualTreeHelper.GetOffset(scroll).Y - NoticeLines.HeadLine - NoticeListGap;
+        var margin = scroll.Margin;
+        if (lift > 1)
+        {
+            scroll.Margin = new Thickness(margin.Left, margin.Top, margin.Right, margin.Bottom - lift);
+            scroll.UpdateLayout();
+        }
+        var shift = new TranslateTransform();
+        scroll.RenderTransform = shift;
+        var foot = new TranslateTransform();
+        if (bar != null) bar.RenderTransform = slide;
+        double top = scroll.VerticalOffset, bottom = top + scroll.ViewportHeight;
+        var rows = new List<(Border Row, DrawingBrush Paint, GeometryDrawing Fill, FrameworkElement Words, double Opacity, UIElement Bin)>();
+        foreach (FrameworkElement row in list.Children)
+        {
+            double y = VisualTreeHelper.GetOffset(row).Y;
+            if (y >= bottom) break;
+            if (y + row.ActualHeight <= top || row is not Border { Child: Grid grid } border || !RowParts.TryGetValue(row, out var parts)) continue;
+            double radius = border.CornerRadius.TopRight;
+            var fill = new RectangleGeometry { RadiusX = radius, RadiusY = radius };
+            // Changing UIElement.Clip invalidates arrange, even when only the geometry changes.
+            var shape = new GeometryDrawing(border.Background, null, fill);
+            var paint = new DrawingBrush(shape)
+            {
+                ViewboxUnits = BrushMappingMode.Absolute, ViewportUnits = BrushMappingMode.Absolute,
+                Viewbox = new Rect(row.RenderSize), Viewport = new Rect(row.RenderSize)
+            };
+            if (row.OpacityMask is LinearGradientBrush fade) fade.Transform = foot;
+            rows.Add((border, paint, shape, parts.Words, parts.Words.Opacity, grid.Children[^1]));
+        }
+        void Draw(double q, double opacity, double raised)
+        {
+            shift.Y = -lift * (lift > 1 ? raised : q);
+            foot.Y = -shift.Y - (lift > 1 ? lift : 0);
+            if (bar != null) { bar.Opacity = opacity; slide.X = (RailWidth - wide) * q; }
+            if (rows.Count == 0) list.Opacity = opacity;
+            foreach (var (row, paint, fill, words, rest, bin) in rows)
+            {
+                row.Child.OpacityMask = q > 0 && opacity > 0 ? edge : null;
+                if (row.Background != paint) fill.Brush = row.Background;
+                if (fill.Brush is not SolidColorBrush { Color.A: 0 })
+                {
+                    double width = row.ActualWidth + (RailRowWidth - row.ActualWidth) * q;
+                    var rect = (RectangleGeometry)fill.Geometry;
+                    rect.Rect = new Rect(-rect.RadiusX, 0, width + rect.RadiusX, row.ActualHeight);
+                    row.Background = q == 0 ? fill.Brush : paint;
+                }
+                words.Opacity = rest * opacity;
+                bin.Opacity = opacity;
+            }
+        }
+        void Clear()
+        {
+            if (bar != null) { bar.ClearValue(RenderTransformProperty); bar.Opacity = 1; }
+            scroll.ClearValue(RenderTransformProperty);
+            list.Opacity = 1;
+            scroll.Margin = margin;
+            foreach (var (row, paint, fill, words, rest, bin) in rows)
+            {
+                if (row.Background == paint) row.Background = fill.Brush;
+                if (row.OpacityMask is LinearGradientBrush fade) fade.ClearValue(Brush.TransformProperty);
+                row.Child.OpacityMask = null;
+                words.Opacity = rest;
+                bin.Opacity = 1;
+            }
+        }
+        return (Draw, Clear);
     }
 
     // The fold is kept with the panel's other settings, without building the page again (as the page chosen is, PanelSettingsEdited).

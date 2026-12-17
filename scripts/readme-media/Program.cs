@@ -281,6 +281,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
             // The clipboard page's "表情" and "符号" in their sizes and states; for checking.
             if (scenes.Contains("picker")) await PickerScene();
             if (scenes.Contains("page-toolbar")) await PageToolbarScene();
+            if (scenes.Contains("notice-row-motion")) await NoticeRowMotionScene();
             // The notices page refreshed while its list is at the top: the scroll bar keeps its length; for checking.
             if (scenes.Contains("notice-refresh")) await NoticeRefreshScene();
             // The collapsed count of unread notices on each form, and where it is set; for checking.
