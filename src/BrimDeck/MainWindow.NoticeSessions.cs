@@ -58,7 +58,7 @@ public partial class MainWindow
 
     private static bool IsSession(Notice notice) => notice.ReplaceKey is { } key && key.StartsWith(SessionKeyPrefix, StringComparison.Ordinal);
 
-    private static string SessionNoticeKey(AgentSession session) => SessionKeyPrefix + session.Harness + ":" + session.Id;
+    private static string SessionNoticeKey(AgentSession session) => SessionKeyPrefix + session.Key;
 
     // The sessions the page knows of, by their notices' keys.
     private Dictionary<string, AgentSession> PageSessions()
@@ -70,15 +70,22 @@ public partial class MainWindow
         return sessions;
     }
 
-    private AgentSession? SessionOf(Notice notice) => IsSession(notice) && _app.Agents is { } agents ? agents.All.FirstOrDefault(s => SessionNoticeKey(s) == notice.ReplaceKey) : null;
+    private AgentSession? SessionOf(Notice notice)
+        => IsSession(notice) && notice.ReplaceKey is { } rk && _app.Agents is { } agents
+            ? agents.Find(rk[SessionKeyPrefix.Length..])
+            : null;
 
     // The session a notice of an agent's hook belongs to (an approval, a question, a finished turn, a start), while the page knows
     // it; such a notice is not listed, its session's row stands for it. A test notice (an example sent from the settings) has none.
     private static AgentSession? SessionOfHook(Notice notice, Dictionary<string, AgentSession> sessions)
     {
         if (notice.Origin == NoticeOrigin.Test || sessions.Count == 0) return null;
+        if (!string.IsNullOrEmpty(notice.AgentSessionKey))
+            return sessions.GetValueOrDefault(SessionKeyPrefix + notice.AgentSessionKey);
         var owner = AgentKeys.Ask(notice.ReplaceKey) ?? AgentKeys.Done(notice.ReplaceKey) ?? AgentKeys.Started(notice.ReplaceKey);
-        return owner is var (harness, id) && sessions.TryGetValue(SessionKeyPrefix + harness + ":" + id, out var session) ? session : null;
+        if (owner is not var (harness, id)) return null;
+        string scoped = SessionKeyPrefix + AgentIdentity.FormatKey(harness, string.IsNullOrWhiteSpace(notice.Distro) ? BrimDeck.Protocol.AgentEnvironments.Windows : BrimDeck.Protocol.AgentEnvironments.Wsl, notice.Distro, id);
+        return sessions.GetValueOrDefault(scoped);
     }
 
     // The page's notice of a session, the same object for as long as the session is known, its revision moved on with each change.
@@ -86,12 +93,16 @@ public partial class MainWindow
     {
         string key = SessionNoticeKey(session);
         var state = session.State;
-        string look = string.Join('\u0001', session.Shown, session.Name, session.Project, state, session.UpdatedAt.UtcTicks, session.Since.UtcTicks, session.Prompt,
-            session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running, session.Icon);
+        string envBadge = session.Identity.EnvironmentBadge;
+        string hostLabel = BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp);
+        string contextText = string.Join(" · ", new[] { session.Project, envBadge, hostLabel, session.IsReadOnly ? Loc.T("只读", "Read-only") : "", session.Pinned ? Loc.T("置顶", "Pinned") : "" }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        string look = string.Join('\u0001', session.Shown, session.Name, contextText, state, session.UpdatedAt.UtcTicks, session.Since.UtcTicks, session.Prompt,
+            session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running, session.Icon,
+            session.PendingAskCount, session.HandedBack, session.Pinned, session.Muted, session.ActiveTool);
         if (_sessionNotices.TryGetValue(key, out var kept) && kept.Look == look) return kept.Notice;
         var notice = kept.Notice ?? new Notice { Id = key, ReplaceKey = key, InstanceKey = key, Origin = NoticeOrigin.Internal, Viewed = true, Category = NoticeCategory.Info };
-        notice.AppKey = "cli:" + session.Name; notice.AppName = session.Name; notice.AppId = session.Harness;
-        notice.Title = session.Shown; notice.Context = session.Project; notice.Body = "";
+        notice.AppKey = NoticeKeys.Cli(session.Distro, session.Name); notice.AppName = session.Name; notice.AppId = session.Harness;
+        notice.Title = session.Shown; notice.Context = contextText; notice.Body = "";
         notice.IconRef = session.Icon ?? AgentIcons.Ref(session.Harness);
         notice.CreatedAt = session.StartedAt; notice.ReceivedAt = notice.UpdatedAt = session.UpdatedAt;
         notice.Revision++;
@@ -105,7 +116,7 @@ public partial class MainWindow
     private List<Notice> WithSessions(List<Notice> heads, NoticeListFilter filter, IReadOnlyList<string> terms, Dictionary<string, AgentSession> sessions)
     {
         if (sessions.Count == 0 || filter.Family is not (NoticeFamily.All or NoticeFamily.Agents)) return heads;
-        var listed = new List<(Notice Notice, int Rank, long Time)>();
+        var listed = new List<(Notice Notice, int Rank, bool Pinned, long Time)>();
         foreach (var (key, session) in sessions)
         {
             if (filter.UnreadOnly && !_sessionsUnread.GetValueOrDefault(key).Listed) continue;
@@ -113,13 +124,13 @@ public partial class MainWindow
             var notice = SessionNotice(session);
             if (terms.Count > 0 && !NoticeSearch.Matches(notice, terms, filter.CodesHidden)) continue;
             if (!_sessionPlaces.TryGetValue(key, out var place)) _sessionPlaces[key] = place = (SessionRank(session), session.UpdatedAt.UtcTicks);
-            listed.Add((notice, place.Rank, place.Time));
+            listed.Add((notice, place.Rank, session.Pinned, place.Time));
         }
         if (filter.Family == NoticeFamily.Agents)
-            return [.. listed.OrderBy(s => s.Rank).ThenByDescending(s => s.Time).Select(s => s.Notice), .. StatesChosen ? [] : heads];
+            return [.. listed.OrderBy(s => s.Rank).ThenByDescending(s => s.Pinned).ThenByDescending(s => s.Time).Select(s => s.Notice), .. StatesChosen ? [] : heads];
         // Both are newest first: the sessions go in among the notices by time.
         var merged = new List<Notice>(heads.Count + listed.Count);
-        var queue = new Queue<(Notice Notice, int Rank, long Time)>(listed.OrderByDescending(s => s.Time));
+        var queue = new Queue<(Notice Notice, int Rank, bool Pinned, long Time)>(listed.OrderByDescending(s => s.Time));
         foreach (var head in heads)
         {
             while (queue.Count > 0 && queue.Peek().Time >= head.ReceivedAt.UtcTicks) merged.Add(queue.Dequeue().Notice);
@@ -129,29 +140,33 @@ public partial class MainWindow
         return merged;
     }
 
-    // The order of "Agent": waiting for the user, working, finished, idle, and history last (idle for a day: AgentSessions.
-    // RecordAfter), which the head's counts leave out.
     private static int SessionRank(AgentSession session) => session.State switch
     {
-        AgentState.Approval or AgentState.Question => 0, AgentState.Working => 1, AgentState.Done => 2, AgentState.Ended => 4, _ => 3
+        AgentState.Approval or AgentState.Question => 0,
+        AgentState.Failed => 1,
+        AgentState.Working => 2,
+        AgentState.Done => 3,
+        AgentState.Ended => 5,
+        _ => 4
     };
 
-    // The session's state in the words of the collapsed row (AgentStateName) and its color: waiting yellow, working blue,
-    // finished green, the rest grey.
-    private static (string Text, string Color) SessionWord(AgentSession session) => SessionWord(session.State);
+    private (string Text, string Color) SessionWord(AgentSession session) => session.HandedBack
+        ? (Loc.T($"已交回 {session.Name}", $"Handed back to {session.Name}"), WaitColor)
+        : SessionWord(session.State);
 
-    private static (string Text, string Color) SessionWord(AgentState state) => (AgentStateName(state), state switch
+    private (string Text, string Color) SessionWord(AgentState state) => (AgentStateName(state), state switch
     {
         AgentState.Approval or AgentState.Question => WaitColor,
+        AgentState.Failed => Look.Hex("danger"),
         AgentState.Working => WorkColor,
         AgentState.Done => CallColor,
         _ => UI.Tertiary
     });
 
-    // A turn's state: the running one the session's, a finished one green, a stopped one grey, one whose end no report told grey.
-    private static (string Text, string Color) TurnWord(AgentTurn turn, AgentSession session) => turn.End switch
+    private (string Text, string Color) TurnWord(AgentTurn turn, AgentSession session) => turn.End switch
     {
         AgentTurnEnd.Done => (AgentStateName(AgentState.Done), CallColor),
+        AgentTurnEnd.Failed => (Loc.T("出错停止", "Failed"), Look.Hex("danger")),
         AgentTurnEnd.Stopped => (Loc.T("已停止", "Stopped"), UI.Tertiary),
         AgentTurnEnd.Unknown => (Loc.T("结果未知", "Ending unknown"), UI.Tertiary),
         _ => SessionWord(session.State is AgentState.Done or AgentState.Idle or AgentState.Ended ? AgentState.Working : session.State)
@@ -185,9 +200,25 @@ public partial class MainWindow
         return local.ToString(local.Date == now.ToLocalTime().Date ? "HH:mm" : "MM-dd HH:mm", CultureInfo.InvariantCulture);
     }
 
-    // The session's approval or question that the hub holds, while it waits.
+    private static bool SameSessionDistro(string? a, string? b)
+        => string.Equals(string.IsNullOrWhiteSpace(a) ? null : a.Trim(), string.IsNullOrWhiteSpace(b) ? null : b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private static bool MatchesSession(Notice notice, AgentSession session)
+    {
+        if (!string.IsNullOrEmpty(notice.AgentSessionKey))
+            return string.Equals(notice.AgentSessionKey, session.Key, StringComparison.Ordinal);
+        return session.Environment is BrimDeck.Protocol.AgentEnvironments.Windows or BrimDeck.Protocol.AgentEnvironments.Wsl
+            && SameSessionDistro(notice.Distro, session.Distro)
+            && (AgentKeys.Done(notice.ReplaceKey) ?? AgentKeys.Started(notice.ReplaceKey) ?? AgentKeys.Ask(notice.ReplaceKey)) is var (harness, id)
+            && harness == session.Harness && id == session.Id;
+    }
+
+    // The session's active approval or question that the hub holds, while it waits and has not been handed back.
     private static Notice? AskOf(AgentSession session, NoticeCenter center)
-        => AgentStacks.Waits(session) ? center.Hub.Notices.FirstOrDefault(n => AgentKeys.Ask(n.ReplaceKey) is var (harness, id) && harness == session.Harness && id == session.Id) : null;
+        => AgentStacks.Waits(session) && !session.HandedBack && !session.IsReadOnly
+            ? center.Hub.Notices.FirstOrDefault(n => (n.Awaited || n.SourcePresent)
+                && AgentKeys.Ask(n.ReplaceKey) is not null && MatchesSession(n, session))
+            : null;
 
     // The session's turns, the newest first.
     private static List<AgentTurn> TurnsOf(AgentSession session) => [.. session.Turns.Reverse()];
@@ -230,19 +261,24 @@ public partial class MainWindow
             words.Children.Add(SelectableWords(text, 13, 21, UI.Primary, line: false));
         }
         var shown = turn ?? (turns.Count > 0 ? turns[0] : null);
+        if (session.HandedBack)
+            Words(Loc.T("等待原工具处理", "Waiting in tool"), Loc.T($"该审批已交回 {session.Name} 处理。", $"This request was handed back to {session.Name}."));
+        if (session.ActiveTool is { Length: > 0 } toolName && turn is null && session.State is AgentState.Working or AgentState.Approval or AgentState.Question)
+            Words(Loc.T("当前工具", "Active tool"), string.IsNullOrWhiteSpace(session.ToolSummary) ? toolName : session.ToolSummary, words.Children.Count > 0 ? 8 : 0);
         // The current turn's prompt: the session's last words from its tool may be what it asks ("需要你选择"), not the prompt.
         string prompt = shown?.Prompt is { Length: > 0 } asked ? asked : turn is null ? session.Prompt : "";
-        bool ended = turn is not null ? turn.End != AgentTurnEnd.Running : session.State is AgentState.Done or AgentState.Idle or AgentState.Ended;
-        string reply = shown?.Reply is { Length: > 0 } said ? said : turn is null && ended ? session.Message : "";
+        bool ended = turn is not null ? turn.End != AgentTurnEnd.Running : session.State is AgentState.Done or AgentState.Failed or AgentState.Idle or AgentState.Ended;
+        string reply = shown?.Reply is { Length: > 0 } said ? said : turn is null && ended ? (session.ErrorDetail ?? session.Message) : "";
         if (turn is null && session.State == AgentState.Started && prompt.Length == 0)
             words.Children.Add(SelectableWords(Loc.T("会话已开始，尚未收到指令。", "The session started; no prompt yet."), 13, 21, UI.Primary, line: false));
-        if (prompt.Length > 0) Words(Loc.T("指令", "Prompt"), prompt);
+        if (prompt.Length > 0) Words(Loc.T("指令", "Prompt"), prompt, words.Children.Count > 0 ? 10 : 0);
         if (ended)
         {
             bool stopped = shown?.End == AgentTurnEnd.Stopped;
-            string label = stopped ? Loc.T("停止前的回复", "Last reply before it stopped") : Loc.T("回复", "Reply");
+            bool failedTurn = shown?.End == AgentTurnEnd.Failed || session.State == AgentState.Failed;
+            string label = failedTurn ? Loc.T("错误信息", "Error") : stopped ? Loc.T("停止前的回复", "Last reply before it stopped") : Loc.T("回复", "Reply");
             Words(label, reply.Length > 0 ? reply : stopped ? Loc.T("这一轮在回复前被停止。", "The turn was stopped before any reply.")
-                : shown?.End == AgentTurnEnd.Unknown ? Loc.T("这一轮没有报告结束，结果未知。", "The turn never reported its end.") : Loc.T("这一轮没有回复。", "No reply in this turn."), prompt.Length > 0 ? 12 : 0);
+                : shown?.End == AgentTurnEnd.Unknown ? Loc.T("这一轮没有报告结束，结果未知。", "The turn never reported its end.") : Loc.T("这一轮没有回复。", "No reply in this turn."), prompt.Length > 0 || words.Children.Count > 0 ? 12 : 0);
         }
         var scroll = new ScrollViewer { Content = words, Margin = new Thickness(0, 14, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Focusable = false, PanningMode = PanningMode.VerticalOnly, Background = Brushes.Transparent };
@@ -302,13 +338,38 @@ public partial class MainWindow
         return hero;
     }
 
-    // The buttons of a session that does not wait, as every session's focus has them: delete first, as every notice's, then its turns.
     private NoticeButtons SessionButtons(AgentSession session, NoticeCenter center)
     {
         var row = new NoticeButtons { Margin = new Thickness(0, 12, 0, 0) };
         row.Children.Add(SessionDeleteButton(session, center));
         row.Children.Add(TurnsButton(session));
+        row.Children.Add(PinSessionButton(session));
+        row.Children.Add(MuteSessionButton(session));
         return row;
+    }
+
+    private Button PinSessionButton(AgentSession session)
+    {
+        string tip = session.Pinned ? Loc.T("取消置顶", "Unpin session") : Loc.T("置顶会话", "Pin session");
+        var button = PillButton(session.Pinned ? Loc.T("已置顶", "Pinned") : Loc.T("置顶", "Pin"), tip, () =>
+        {
+            _app.Agents?.SetPinned(session, !session.Pinned);
+            RenderNotices();
+        }, fill: session.Pinned ? UI.FillSelected : null);
+        button.Margin = new Thickness(0);
+        return button;
+    }
+
+    private Button MuteSessionButton(AgentSession session)
+    {
+        string tip = session.Muted ? Loc.T("取消静音", "Unmute session") : Loc.T("静音此会话", "Mute session");
+        var button = PillButton(session.Muted ? Loc.T("已静音", "Muted") : Loc.T("静音", "Mute"), tip, () =>
+        {
+            _app.Agents?.SetMuted(session, !session.Muted);
+            RenderNotices();
+        }, fill: session.Muted ? UI.FillSelected : null);
+        button.Margin = new Thickness(0);
+        return button;
     }
 
     // Delete, the same in every state of a session: it takes the session off the list with the notices of its moments (an
@@ -340,7 +401,7 @@ public partial class MainWindow
     private void ForgetSession(AgentSession session, NoticeCenter center)
     {
         // A hook that waits for the answer hears that it was dismissed, and the tool asks in its own window.
-        center.CloseAsk(AgentKeys.For(session.Harness, session.Id));
+        center.CloseAsk(AgentKeys.For(session.Harness, session.Id), distro: session.Distro, sessionKey: session.Key);
         center.Delete(SessionHookNotices(session, center.Hub.Notices).ToList());
         _app.Agents?.Forget(session);
         _noticeFocus = null; _turnsOf = null; _turnShown = 0;
@@ -349,8 +410,7 @@ public partial class MainWindow
 
     // The notices of a session's moments that the hub keeps (its approvals, questions, starts and finished turns).
     private static IEnumerable<Notice> SessionHookNotices(AgentSession session, IEnumerable<Notice> notices)
-        => notices.Where(notice => (AgentKeys.Done(notice.ReplaceKey) ?? AgentKeys.Started(notice.ReplaceKey) ?? AgentKeys.Ask(notice.ReplaceKey)) is var (harness, id)
-            && harness == session.Harness && id == session.Id);
+        => notices.Where(notice => MatchesSession(notice, session));
 
     // ----- The list's head and the turns -----
 
@@ -363,16 +423,17 @@ public partial class MainWindow
     private bool ShownRank(AgentSession session) => _sessionRank is not { } rank || SessionRank(session) == rank;
 
     // The states counted in the head, in their order (SessionRank) and colors.
-    private static (string Text, string Color) RankWord(int rank) => rank switch
+    private (string Text, string Color) RankWord(int rank) => rank switch
     {
         0 => (Loc.T("待处理", "waiting"), WaitColor),
-        1 => (AgentStateName(AgentState.Working), WorkColor),
-        2 => (AgentStateName(AgentState.Done), CallColor),
+        1 => (AgentStateName(AgentState.Failed), Look.Hex("danger")),
+        2 => (AgentStateName(AgentState.Working), WorkColor),
+        3 => (AgentStateName(AgentState.Done), CallColor),
         _ => (AgentStateName(AgentState.Idle), UI.Tertiary)
     };
 
     // What the list says when a chosen state has no session to list.
-    private static string NoSessionsIn(int rank, bool unread)
+    private string NoSessionsIn(int rank, bool unread)
     {
         string text = RankWord(rank).Text;
         return unread ? Loc.T($"没有未读的{text}会话", $"No unread {text.ToLowerInvariant()} sessions") : Loc.T($"没有{text}的会话", $"No {text.ToLowerInvariant()} sessions");
@@ -387,7 +448,7 @@ public partial class MainWindow
         DockPanel.SetDock(line, System.Windows.Controls.Dock.Top);
         var all = sessions.ToList();
         var spoken = new List<string>();
-        for (int rank = 0; rank <= 3; rank++)
+        for (int rank = 0; rank <= 4; rank++)
         {
             int count = all.Count(s => SessionRank(s) == rank);
             bool on = _sessionRank == rank;
@@ -400,7 +461,7 @@ public partial class MainWindow
             Feel(button, (over, down) => face.Background = down ? UI.Brush(Look.Hex("pressed")) : on ? UI.Brush(Look.FillSelected) : over ? UI.Brush(Look.Hex("hover")) : Brushes.Transparent);
             int chosen = rank;
             button.Click += (_, _) => { _shownFilter = null; ChangeNoticeList(() => _sessionRank = on ? null : chosen); };
-            if (rank == 3)
+            if (rank == 4)
                 button.ToolTip = Loc.T("已完成超过 10 分钟、运行中超过 30 分钟无响应，以及已停止或尚未收到指令的会话。超过 24 小时无响应后不再计入。",
                     "Finished over 10 minutes ago, silent for 30 minutes while working, stopped, or not prompted yet. After 24 hours of silence it is no longer counted.");
             AutomationProperties.SetName(button, words);

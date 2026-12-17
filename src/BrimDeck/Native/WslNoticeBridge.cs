@@ -321,20 +321,24 @@ internal sealed class WslNoticeAgent(string distribution, Task? previous = null)
         chmod 755 "$t"
         mv -f "$t" "$dir/brimdeck-agent"
         helper=$(wslpath -u "$2" 2>/dev/null || true)
-        printf '{"helper":"%s","version":"%s"}\n' "$helper" "$3" | put "$dir/bridge.json" 644
+        json_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+        printf '{"helper":"%s","version":"%s"}\n' "$(json_esc "$helper")" "$(json_esc "$3")" | put "$dir/bridge.json" 644
         mkdir -p "$bin"
         b="$bin/brim-notify"
         ours() { printf '%s\n' {{WrapperLines}} | cmp -s - "$1" || printf '%s\n' {{EarlierWrapperLines}} | cmp -s - "$1"; }
+        conflict=0
         if [ -L "$b" ] || { [ -e "$b" ] && ! ours "$b"; }; then
-          echo conflict
+          conflict=1
         else
           printf '%s\n' {{WrapperLines}} | put "$b" 755
-          echo ok
         fi
         c="$bin/brim"
-        if [ ! -L "$c" ] && { [ ! -e "$c" ] || printf '%s\n' {{BrimWrapperLines}} | cmp -s - "$c"; }; then
+        if [ -L "$c" ] || { [ -e "$c" ] && ! printf '%s\n' {{BrimWrapperLines}} | cmp -s - "$c"; }; then
+          conflict=1
+        else
           printf '%s\n' {{BrimWrapperLines}} | put "$c" 755
         fi
+        if [ "$conflict" -eq 1 ]; then echo conflict; else echo ok; fi
         printf '%s' "$3" | put "$dir/agent.version" 644
         """.ReplaceLineEndings("\n");
     // The installed stamp on the first line; then whether brim-notify is BrimDeck's current one ("ok"), an earlier one of

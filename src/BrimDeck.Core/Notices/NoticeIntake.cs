@@ -146,8 +146,25 @@ public static class NoticeIntake
         // Questions can only be answered while their sender waits.
         Questions = Waits(message) && origin == NoticeOrigin.Cli ? Questions(message) : [],
         Code = message.Code is { Length: > 0 } code ? NoticeText.Clean(code).Trim() : "",
-        Timeout = message.TimeoutMs is { } limit ? TimeSpan.FromMilliseconds(Math.Clamp(limit, NoticeProtocol.MinTimeoutMs, NoticeProtocol.MaxTimeoutMs)) : null
+        Timeout = message.TimeoutMs is { } limit ? TimeSpan.FromMilliseconds(Math.Clamp(limit, NoticeProtocol.MinTimeoutMs, NoticeProtocol.MaxTimeoutMs)) : null,
+        AgentSessionKey = ResolveAgentSessionKey(message, distro)
     };
+
+    private static string? ResolveAgentSessionKey(NoticeMessage message, string? distro)
+    {
+        string? replace = Blank(message.ReplaceId);
+        var parsed = AgentKeys.Ask(replace) ?? AgentKeys.Done(replace) ?? AgentKeys.Started(replace);
+        if (parsed is null) return null;
+        string harness = Blank(message.AppId) ?? parsed.Value.Harness;
+        string session = Blank(message.Session) ?? parsed.Value.Session;
+        string env = AgentEnvironments.Normalize(message.Env, distro);
+        string ns = env == AgentEnvironments.Wsl
+            ? (distro ?? "").Trim()
+            : env is AgentEnvironments.Ssh or AgentEnvironments.Container
+                ? (message.RemoteHost ?? distro ?? "").Trim()
+                : "";
+        return AgentIdentity.FormatKey(harness, env, ns, session);
+    }
 
     // Whether the sender waits for how its notice ends. Only a plain notice can be waited for: a timer, a stopwatch, an event
     // or a stop are answered at once.

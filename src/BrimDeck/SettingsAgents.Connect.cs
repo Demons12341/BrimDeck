@@ -225,8 +225,9 @@ public sealed partial class SettingsWindow
         string[] words =
         [
             Loc.T("会话开始", "The session starts"), Loc.T("开始处理一条指令", "It starts on a prompt"), Loc.T("等待审批", "It waits for your approval"),
-            Loc.T("等待回答", "It waits for your answer"), Loc.T("本轮完成", "The turn is finished"), Loc.T("空闲，等待下一条指令", "Idle, waiting for the next prompt"),
-            Loc.T("会话结束", "The session ends")
+            Loc.T("等待回答", "It waits for your answer"), Loc.T("会话已暂停", "The session is paused"), Loc.T("本轮完成", "The turn is finished"),
+            Loc.T("执行出错", "The turn failed"), Loc.T("用户中断本轮", "The turn was interrupted"), Loc.T("空闲，等待下一条指令", "Idle, waiting for the next prompt"),
+            Loc.T("连接已断开", "The connection was lost"), Loc.T("会话结束", "The session ends")
         ];
         for (int i = 0; i < AgentConnect.States.Count; i++)
         {

@@ -12,7 +12,8 @@ public sealed class WslTranscriptWatcher
 
     // What one report changed (ObserveTracked), so that a report BrimDeck refused can be taken back (Rollback): the session as
     // it was before, and the revision the report left it at.
-    public readonly record struct Observed(string Key, long Generation, long Revision, bool WasPresent, bool PrevBusy, bool PrevInterrupted, TranscriptTail? PrevTail, string? PrevTranscript);
+    public readonly record struct Observed(string Key, long Generation, long Revision, bool WasPresent, bool PrevBusy, bool PrevInterrupted,
+        TranscriptTail? PrevTail, string? PrevTranscript, long PrevGeneration, DateTimeOffset PrevUpdatedAt, string? PrevAppName, string? PrevContext);
 
     private sealed class SessionEntry
     {
@@ -66,6 +67,10 @@ public sealed class WslTranscriptWatcher
             bool interrupted = entry?.Interrupted ?? false;
             string? prevTranscript = entry?.Transcript;
             var prevTail = entry?.Tail;
+            long prevGeneration = entry?.Generation ?? 0;
+            var prevUpdatedAt = entry?.UpdatedAt ?? default;
+            string? prevAppName = entry?.AppName;
+            string? prevContext = entry?.Context;
             entry ??= new SessionEntry { AppId = harness, Session = id };
 
             if (!string.IsNullOrWhiteSpace(message.AppName)) entry.AppName = message.AppName;
@@ -102,7 +107,7 @@ public sealed class WslTranscriptWatcher
                 }
             }
 
-            var observed = new Observed(key, entry.Generation, entry.Revision, wasPresent, wasBusy, interrupted, prevTail, prevTranscript);
+            var observed = new Observed(key, entry.Generation, entry.Revision, wasPresent, wasBusy, interrupted, prevTail, prevTranscript, prevGeneration, prevUpdatedAt, prevAppName, prevContext);
             if (!wasPresent) _sessions[key] = entry;
             if (_sessions.Count > MaxSessions)
                 foreach (var oldKey in _sessions.OrderBy(p => p.Value.UpdatedAt).Take(_sessions.Count - MaxSessions).Select(p => p.Key).ToList())
@@ -129,6 +134,10 @@ public sealed class WslTranscriptWatcher
             entry.Interrupted = observed.PrevInterrupted;
             entry.Tail = observed.PrevTail;
             entry.Transcript = observed.PrevTranscript;
+            entry.Generation = observed.PrevGeneration;
+            entry.UpdatedAt = observed.PrevUpdatedAt;
+            entry.AppName = observed.PrevAppName;
+            entry.Context = observed.PrevContext;
             entry.Revision++;
         }
     }

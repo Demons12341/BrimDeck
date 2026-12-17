@@ -305,9 +305,18 @@ public static class DshPlugin
               const labels = (q.options || []).map((o) => o.label)
               if (labels.includes(given)) return { id: q.id, selected: [given] }
               if (q.multiSelect !== true) return { id: q.id, selected: [], custom: given }
-              const parts = given.split(", ")
-              const typed = parts.filter((part) => !labels.includes(part)).join(", ")
-              return { id: q.id, selected: parts.filter((part) => labels.includes(part)), ...(typed ? { custom: typed } : {}) }
+              // Match known labels longest-first so option labels containing ", " are never split apart (Minor #15).
+              const selected = []
+              let rest = given
+              const byLength = [...labels].filter(Boolean).sort((a, b) => b.length - a.length)
+              for (const label of byLength) {
+                if (rest === label) { selected.push(label); rest = ""; break }
+                if (rest.startsWith(label + ", ")) { selected.push(label); rest = rest.slice(label.length + 2) }
+                else if (rest.endsWith(", " + label)) { selected.push(label); rest = rest.slice(0, -(label.length + 2)) }
+                else if (rest.includes(", " + label + ", ")) { selected.push(label); rest = rest.replace(", " + label + ", ", ", ") }
+              }
+              const typed = rest.trim()
+              return { id: q.id, selected, ...(typed ? { custom: typed } : {}) }
             }) : []
             if (batch.length > 0 && batch.every(Boolean)) return { answers: batch }
             try {

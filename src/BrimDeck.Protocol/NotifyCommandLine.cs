@@ -13,7 +13,7 @@ public sealed record NotifyCommand(NotifyCommandKind Kind, NoticeMessage? Messag
 // "brim hook FORMAT [--name NAME] [--id ID] [--icon PATH]": the hook input on standard input is read in FORMAT (AgentHookFormats); its
 // sessions show as NAME and are told apart by ID (the tool's id in BrimDeck's settings), both the format's own when not given.
 // Icon: a local picture file every message of the hook carries, as brim agent report --icon gives it.
-public sealed record AgentHookCommand(string Format, string Name, string Id, string? Icon = null);
+public sealed record AgentHookCommand(string Format, string Name, string Id, string? Icon = null, string? Event = null);
 
 // The command line shared by the Windows sender (BrimDeck.Notify.exe) and the WSL agent's brim-notify.
 public static class NotifyCommandLine

@@ -27,6 +27,12 @@ public static class AgentAsks
 
     private static (NoticeInput Input, AgentWait? Wait) Intake(NoticeMessage message, Func<NoticeMessage, NoticeInput> read, DeckSettings settings, Func<string?, string?> icon)
     {
+        // Weak or read-only sources (LocalState, System) may never originate actionable island approvals/questions.
+        if (!AgentSourceAuthority.CanAuthorizeActions(message.SourceKind, message.ReadOnly == true))
+        {
+            if (message.Wait == true) Tell(message);
+            else { message.Holds = null; message.TimeoutMs = null; message.Actions = null; message.Questions = null; }
+        }
         var input = read(message);
         var wait = AgentShows.Wait(settings, message, settings.NoticeRule(input.AppKey));
         if (wait?.Kind == AgentWaitKind.Tell) { Tell(message); input = read(message); }

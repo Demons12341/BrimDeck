@@ -256,7 +256,7 @@ internal static class CompactStacks
         var body = new Grid { Width = whole, Height = whole, UseLayoutRounding = false };
         grid.Children.Add(body);
         bool waits = state is AgentState.Approval or AgentState.Question;
-        var color = look.ColorOf(waits ? "caution" : state == AgentState.Working ? "working" : "success");
+        var color = look.ColorOf(waits ? "caution" : state == AgentState.Failed ? "danger" : state == AgentState.Working ? "working" : "success");
         var brush = UI.Brush(color);
         var ring = RingShape(whole, stroke);
         DrivenMotion? motion = null;
@@ -340,7 +340,7 @@ internal static class CompactStacks
         // Drawn on a 10-unit square, so each mark sits in the middle of the badge whatever the font.
         var data = state switch
         {
-            AgentState.Approval => s_badgeApproval,
+            AgentState.Approval or AgentState.Failed => s_badgeApproval,
             AgentState.Question => s_badgeQuestion,
             _ => s_badgeDone
         };
