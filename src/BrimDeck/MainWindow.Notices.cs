@@ -394,6 +394,9 @@ public partial class MainWindow
         if (_musicWash is { } wash) Soft.Glide(wash, OpacityProperty, 0, false);
 
         image.Source = snap;
+        // The picture holds the row turned as the content is (CaptureCompactSnapshot), and it lies in that content: on the bottom
+        // edge it is turned back about the content's middle, or the row faded in and out upside down (issue 616).
+        image.RenderTransform = _frame.Edge == ScreenEdge.Bottom ? new ScaleTransform(1, -1, 0, IslandContent.ActualHeight / 2) : Transform.Identity;
         image.Visibility = Visibility.Visible;
         SetImmediate(image, OpacityProperty, from);
 
@@ -451,6 +454,8 @@ public partial class MainWindow
         }
     }
 
+    // A picture of the collapsed row. RenderTargetBitmap draws IslandContent with its own transform (the frame's Upright) but not
+    // Stage's: on the bottom edge the row in it is upside down, as it lies in the frame, and whoever shows it sets it upright.
     internal System.Windows.Media.Imaging.BitmapSource? CaptureCompactSnapshot(double dpi)
     {
         if (_expanded || _poweringOff || BootHoldsPointer || Collapsed.Style == CompactStyle.Line
