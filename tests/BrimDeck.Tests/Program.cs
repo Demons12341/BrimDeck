@@ -41,6 +41,7 @@ try
     WslTranscriptWatchTests.Run(Check);
     AgentHookTests.Run(Check);
     AgentSystemV2CoreTests.Run(Check);
+    AgentProtocolV2Tests.Run(Check);
     WslAgentHarnessesTests.Run(Check);
     AgentConnectTests.Run(Check);
     await MailTests.Run(Check);

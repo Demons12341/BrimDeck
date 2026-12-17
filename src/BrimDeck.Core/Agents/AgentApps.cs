@@ -26,6 +26,9 @@ public static class AgentApps
         ["commandcode"] = ["ai.commandcode.desktop", "electron.app.Command Code"],
         // Checked 2026-12-11 (0.2.2-rc.5).
         ["dsh"] = ["com.deepseek.dsh"],
+        ["copilot"] = ["Microsoft.VisualStudioCode", "Microsoft.VisualStudioCode.Insiders"],
+        ["windsurf"] = ["Codeium.Windsurf", "Windsurf.Windsurf"],
+        ["kiro"] = ["AWS.Kiro"],
     };
 
     private static readonly Dictionary<string, string> s_harnessOf = s_ids.SelectMany(pair => pair.Value.Select(id => (Id: id, Harness: pair.Key)))

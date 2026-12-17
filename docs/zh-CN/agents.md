@@ -40,7 +40,12 @@
 | Claude Code（CLI、桌面版、IDE 扩展） | `%USERPROFILE%\.claude\settings.json`（或 `CLAUDE_CONFIG_DIR`） | 显示状态、完成通知、审批（允许、拒绝，以及 Claude Code 提供的总是允许等选项）、回答提问 |
 | Codex（CLI、桌面版） | `%USERPROFILE%\.codex\hooks.json`（或 `CODEX_HOME`） | 显示状态、完成通知、审批（允许、拒绝；需打开开关）；计划模式提问时提醒 |
 | Antigravity（桌面版、IDE、CLI） | `%USERPROFILE%\.gemini\config\hooks.json` | 显示状态、完成通知；提问时提醒 |
-| Cursor（编辑器、CLI） | `%USERPROFILE%\.cursor\hooks.json` | 显示状态、完成通知 |
+| Cursor（编辑器、CLI） | `%USERPROFILE%\.cursor\hooks.json` | 显示状态、子代理活动、完成通知、审批（允许、拒绝；需打开开关） |
+| GitHub Copilot（VS Code Agent、Copilot CLI） | `%USERPROFILE%\.copilot\hooks\brimdeck.json`（或 `COPILOT_HOME`） | 显示状态、子代理活动、完成/出错通知、审批（允许、拒绝；需打开开关） |
+| Windsurf（Cascade） | `%USERPROFILE%\.codeium\windsurf\hooks.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
+| Gemini CLI | `%USERPROFILE%\.gemini\settings.json`（或 `GEMINI_CLI_HOME`） | 显示状态、完成通知、审批（允许、拒绝；需打开开关） |
+| Augment Code（IDE 扩展、CLI） | `%USERPROFILE%\.augment\settings.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
+| Kiro（编辑器、CLI） | 独立钩子文件 `%USERPROFILE%\.kiro\hooks\brimdeck.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
 | CodeAgent CLI | `%USERPROFILE%\.cac\settings.json`（或 `CODEAGENT3_CONFIG_DIR`） | 显示状态、完成通知、审批、回答提问（需打开开关） |
 | Qoder（CLI、桌面版、IDE） | `%USERPROFILE%\.qoder\settings.json` | 显示状态、完成通知、审批（IDE 需打开开关）、回答提问（桌面版需打开开关；IDE 提问时提醒） |
 | Qoder CN（CLI、桌面版、IDE） | `%USERPROFILE%\.qoder-cn\settings.json` | 显示状态、完成通知、审批（IDE 需打开开关）、回答提问（桌面版需打开开关；IDE 提问时提醒） |
@@ -62,7 +67,10 @@
 - **Claude Code** 的提问与审批一样经过审批钩子：Claude Code 自己的提问框照常显示，岛上也可以回答，先回答的一方生效。
 - **Codex** 只运行用户审阅过的钩子。安装后，在 Codex 中输入 `/hooks`（桌面版在“设置 › 钩子”中），审阅并信任 BrimDeck 的钩子后才会生效。钩子内容改变（例如“更新”之后）需要重新审阅。Codex 确认框中的“允许类似命令”不能由钩子选择；打开“在岛上审批”后，需要时点岛上的“在 Codex 中处理”，回到 Codex 中选择。Codex 选择“帮我批准”（自动审查）时，审批由 Codex 的自动审查处理，岛上不显示。Codex 桌面版每轮结束后自己发出的后台请求不会显示为会话。
 - **Antigravity** 的桌面版、IDE 与 CLI 读取同一个钩子文件，算作一个工具。它的钩子没有审批事件，审批仍在 Antigravity 中进行；提问时岛上显示一条提醒，在 Antigravity 中回答后自动收起。
-- **Cursor** 的钩子没有单独的审批事件，因此 Cursor 的审批仍在 Cursor 中进行。
+- **Cursor** 通过 `beforeShellExecution` 钩子支持命令允许/拒绝审批（需在设置中打开“仅在岛上审批”，交回或超时返回 `{"permission":"ask"}`），并通过 `postToolUse`、`afterFileEdit`、`afterShellExecution`、`afterMCPExecution`、`subagentStart`、`subagentStop` 上报执行与子代理活动。
+- **GitHub Copilot** 使用独立文件 `~/.copilot/hooks/brimdeck.json`（按官方 `type: "command"`、`powershell`/`bash`、`timeoutSec` 格式写入并附带 `--event <事件名>`），Copilot CLI 自动读取；在 VS Code 中需于 `chat.hookFilesLocations` 加入 `~/.copilot/hooks`。
+- **Windsurf、Augment Code、Kiro** 的执行前钩子通过退出码 `2` 拒绝操作（关闭或超时时采用 fail-closed 退出码 `2`，不会误放行）；**Gemini CLI** 严格通过 stdout JSON 返回 `{"decision":"allow|deny"}`。四者均默认“仅提醒”，勾选后在岛上审批。
+- **ACP 协议代理**（Zed、JetBrains Junie `--acp`、Goose 等）可通过 `brim hook acp` 接入标准 JSON-RPC 2.0 会话事件。
 - **Cursor** 默认还会运行 Claude Code 设置文件中的钩子。BrimDeck 只按 Cursor 自己的钩子显示它的会话，所以要显示 Cursor 的会话，需要安装 Cursor 一行的钩子。
 - **CodeAgent、Qoder、Qoder CN** 的钩子格式与 Claude Code 相同，BrimDeck 按 Claude Code 的格式安装和回复。Qoder 与 Qoder CN 的命令行在提问时，自己的提问框与岛上同时有效；桌面版与 CodeAgent 在岛上等待期间不显示提问框。
 - **Qoder IDE、Qoder CN IDE** 与桌面版读取同一个设置文件，但钩子行为不同：IDE 先等待钩子返回，再显示自己的审批卡片和提问，所以审批默认只在岛上提醒，打开“在岛上审批（Qoder IDE）”后在岛上审批；提问时岛上只提醒，在 IDE 中回答。IDE 每轮结束都会结束会话，岛上的会话保留为空闲。
@@ -74,7 +82,7 @@
 - **Kimi Code** 的钩子写在 `config.toml` 末尾的 `[[hooks]]` 表中，安装后需要重新启动 Kimi Code。它的钩子不能作出决定：需要审批或提问时，岛上显示一条留在岛上的提醒，在 Kimi Code 中处理后提醒自动收起。
 - **TRAE、TRAE CN** 各有自己的 `hooks.json`，分别安装。安装后，还需要在 TRAE 的“设置 › Hooks”中打开“已配置的 Hooks”，并把“Hooks 命令运行方式”从默认的“沙箱运行”改为“本地自动运行”：在沙箱中钩子不会运行，也没有任何提示。它的钩子不能回答 TRAE 自己的确认框：TRAE 等待审批或回答时，岛上显示一条留在岛上的提醒，在 TRAE 中处理后提醒自动收起。在 TRAE 中中断时没有任何钩子事件，会话会一直显示为运行中，30 分钟没有消息后移除。
 - **ZCode** 的配置文件钩子默认关闭。安装时 BrimDeck 在该文件的 `hooks` 中打开 `enabled`，卸载时只在其中没有其他钩子时一并移除。安装只作用于 ZCode 自带的代理；在 ZCode 中选用的 Claude Code、Codex 等内置代理使用各自的配置，不受影响。
-- Codex、Antigravity 与 Cursor 没有可由钩子回答的提问，它们的提问仍在工具中回答。
+- Codex、Antigravity、Cursor、GitHub Copilot、Windsurf、Gemini CLI、Augment Code 与 Kiro 没有可由钩子回答的提问，它们的提问仍在工具中回答。
 - Antigravity、Kimi Code 通过命令行运行钩子。BrimDeck 的安装路径带空格时，写入的是它的短路径（例如 `C:\PROGRA~1\BrimDeck\brim.exe`），这些工具才能正确运行。Codex 通过 PowerShell 运行钩子，路径带空格时写成 `& 'C:\Program Files\BrimDeck\brim.exe' hook codex`。
 
 以下工具暂不支持，查找时不会列出：
@@ -98,7 +106,7 @@
 
 ### 等待期间工具不显示确认框
 
-适用于 Codex、WorkBuddy、WorkBuddy AI、Qoder IDE、Qoder CN IDE 的审批，Command Code、DeepSeek Harness 的审批与提问，CodeAgent、Qoder 桌面版、Qoder CN 桌面版、ZCode 的提问。这些工具先等待钩子返回，再显示自己的确认框或提问框。
+适用于 Codex、Cursor、GitHub Copilot、Windsurf、Gemini CLI、Augment Code、Kiro、WorkBuddy、WorkBuddy AI、Qoder IDE、Qoder CN IDE 的审批，Command Code、DeepSeek Harness 的审批与提问，CodeAgent、Qoder 桌面版、Qoder CN 桌面版、ZCode 的提问。这些工具先等待钩子返回，再显示自己的确认框或提问框（或按钩子退出码决定放行/拒绝）。
 
 - 默认：岛上只提醒，不带按钮和选项；工具照常显示自己的确认框，在工具中处理后提醒自动收起。
 - 在 设置 › 通知 › Agent 的表格中，把该工具的“审批”或“提问”一项从“仅提醒”改为“仅在岛上审批”或“仅在岛上回答”后：改为在岛上回答，期间工具不显示自己的确认框。以下情况交回工具，按工具原来的方式确认：
@@ -167,11 +175,15 @@ brim agent report --tool "工具名称" --session 会话ID --state working --pro
 | `working` | 正在处理 |
 | `approval` | 等待审批 |
 | `question` | 等待回答 |
+| `paused` | 已暂停 |
 | `done` | 本轮完成 |
+| `failed` | 执行失败 |
+| `interrupted` | 已被中断 |
 | `idle` | 空闲，等待下一条指令 |
+| `disconnected` | 连接已断开 |
 | `ended` | 会话结束，从收起栏移除 |
 
-可选：`--title` 为当前任务，`--message` 为最后一条回复，`--icon` 为会话的图标。
+可选：`--title` 为当前任务，`--message` 为最后一条回复，`--icon` 为会话图标；扩展元数据支持 `--workspace`、`--host-app`、`--env`、`--remote-host`、`--tool-name`、`--parent-session`、`--model`、`--read-only`（详见 `brim --help`）。
 
 `--icon` 填本机磁盘上图片文件的路径，支持 PNG、ICO、JPEG 和 BMP，文件不超过 2 MB，每边不超过 1024 像素。不接受网址和网络共享上的文件。BrimDeck 收到后会把图片缩小到每边最多 128 像素，另存一份副本，之后只使用这份副本：原文件被移动或删除，会话的图标不变。同一会话以后的报告不带 `--icon` 时沿用原来的图标；在同一路径换了图片后，下一次带 `--icon` 的报告会更新图标；填 `none` 则去掉会话的图标。会话没有图标时显示工具名称的首字母。
 

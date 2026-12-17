@@ -48,6 +48,9 @@ internal static class AgentIcons
         ["commandcode"] = () => [.. Aumids("commandcode"), Brand("commandcode")],
         // Its CLI is run by Node, which carries no icon of its own.
         ["dsh"] = () => [.. Aumids("dsh"), Brand("dsh")],
+        ["copilot"] = () => [.. Aumids("copilot")],
+        ["windsurf"] = () => [.. Aumids("windsurf")],
+        ["kiro"] = () => [.. Aumids("kiro")],
     };
 
     // The tools whose icon is built in (Assets\Agents\<id>.png).
