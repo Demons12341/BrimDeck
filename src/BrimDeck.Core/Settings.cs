@@ -10,6 +10,9 @@ namespace BrimDeck.Core;
 public enum CompactStyle { Notch, Capsule, Line }
 // The screen edge the notch hangs from (DeckSettings.NotchEdge); see EdgeFrame.
 public enum ScreenEdge { Top, Bottom, Left, Right }
+// 开机自启动: Off; On, the Windows startup entry (Explorer runs those one at a time after sign-in); HighPriority, the startup service,
+// which starts BrimDeck as soon as the account signs in (BrimDeck.Startup).
+public enum StartupMode { Off, On, HighPriority }
 // What the notch or the line hangs from on its edge where a taskbar is: the screen's edge, over the taskbar, or the taskbar's inner
 // edge. Without a taskbar on that edge the two are the same line. See DeckSettings.Dock.
 public enum EdgeAnchor { Screen, Taskbar }
@@ -510,7 +513,11 @@ public sealed class DeckSettings
         _musicSwipeLeft = MusicGestureAction.PreviousTrack, _musicSwipeRight = MusicGestureAction.NextTrack;
     // Version of the BrimDeck that last saved settings.json; see SettingsMigrations. Empty in files saved before 0.1.0.
     public string AppVersion { get; set; } = "";
-    public bool LaunchAtStartup { get; set; }
+    // 开机自启动. The Windows startup entry and the startup service are what count (StartupRegistration); this follows them.
+    private StartupMode _startupMode;
+    public StartupMode StartupMode { get => _startupMode; set => _startupMode = Enum.IsDefined(value) ? value : StartupMode.Off; }
+    // The on/off switch StartupMode replaced (SettingsMigrations.StartupModeFromSwitch). Written to match the mode, for older versions.
+    public bool LaunchAtStartup => StartupMode != StartupMode.Off;
     // Off, the notification area has no BrimDeck icon. Starting BrimDeck again then shows the panels and the settings
     // (App.ShowFromRelaunch), and the settings window has its own exit button.
     public bool ShowTrayIcon { get; set; } = true;

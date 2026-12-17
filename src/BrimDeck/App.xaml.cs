@@ -119,6 +119,8 @@ public partial class App : Application
         Resources[SystemParameters.VerticalScrollBarWidthKey] = 7.0;
         var suffix = Environment.UserName;
         var eventName = "Local\\BrimDeck.Settings." + suffix;
+        // Started by the startup service (开机自启动 › 高优先级), which also starts BrimDeck in sessions where it may run already.
+        bool autostart = e.Args.Contains(BrimDeck.Startup.StartupKeys.AutostartSwitch);
         _mutex = new Mutex(true, "Local\\BrimDeck.Instance." + suffix, out var first);
         if (DataMover.StartupBlocked(out var error))
         {
@@ -135,6 +137,7 @@ public partial class App : Application
         }
         if (!first)
         {
+            if (autostart) { Shutdown(); return; }
             try { using var existing = EventWaitHandle.OpenExisting(eventName); existing.Set(); } catch (WaitHandleCannotBeOpenedException) { }
             Shutdown(); return;
         }
@@ -173,9 +176,8 @@ public partial class App : Application
         if (Store.IsFirstStart) FlushSettings();
         try
         {
-            Settings.LaunchAtStartup = StartupRegistration.IsEnabled();
-            // When moving from the old EXE to an installed copy, keep an enabled startup entry at the new stable path.
-            if (Settings.LaunchAtStartup) StartupRegistration.SetEnabled(true);
+            // When moving from the old EXE to an installed copy, the startup entry or the service's path follows to the new place.
+            Settings.StartupMode = StartupRegistration.Refresh();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
         Prices = new Pricing(folder);

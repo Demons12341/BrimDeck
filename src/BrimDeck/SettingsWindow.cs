@@ -426,12 +426,9 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     },16,16,color);
     private void General()
     {
-        SectionTitle(Loc.T("启动与资源占用", "Startup and resources")); Group(Toggle(Loc.T("开机自启动", "Start with Windows"),S.LaunchAtStartup,value =>
-        {
-            try { Native.StartupRegistration.SetEnabled(value); Change(s=>s.LaunchAtStartup=value, DeckRefresh.None); }
-            catch(Exception ex) when(ex is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException)
-            { SaveStatus(Loc.T("无法设置自启动：", "Could not change the startup setting: ")+ex.Message,true); ShowPage(0); }
-        }),
+        SectionTitle(Loc.T("启动与资源占用", "Startup and resources")); Group(Row(Loc.T("开机自启动", "Start with Windows"), SegmentBorder(StartupModes()), help: () => Loc.T(
+                "高优先级：在电脑上安装“BrimDeck 启动服务”。这个服务在开机时运行，登录后立即启动 BrimDeck。\n开启和关闭高优先级时，Windows 会请求管理员确认。选择高优先级后，任务管理器的“启动应用”中不再列出 BrimDeck。",
+                "High priority: installs the “BrimDeck Startup Service” on this PC. The service runs when the PC starts and starts BrimDeck as soon as you sign in.\nWindows asks for administrator approval when you turn high priority on or off. With high priority, BrimDeck no longer appears in Task Manager › Startup apps.")),
             Toggle(Loc.T("显示托盘图标", "Show tray icon"), S.ShowTrayIcon, value => Change(s => s.ShowTrayIcon = value, DeckRefresh.None),
                 help: Loc.T("关闭后，再次打开 BrimDeck 即可显示隐藏的面板并打开设置。",
                     "When off, open BrimDeck again to show hidden panels and open the settings.")),
@@ -689,7 +686,8 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         var defaults=new DeckSettings();
         if(_page==0)
         {
-            try { Native.StartupRegistration.SetEnabled(false); }
+            // High priority is left as it is: leaving it asks for an administrator's approval, which a reset does not.
+            try { if (Native.StartupRegistration.Mode() != StartupMode.HighPriority) Native.StartupRegistration.SetEnabled(false); }
             catch(Exception ex) when(ex is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {SaveStatus(Loc.T("无法恢复自启动设置：", "Could not restore the startup setting: ")+ex.Message,true);return;}
         }
@@ -697,7 +695,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         {
             switch(_page)
             {
-                case 0:s.LaunchAtStartup=false;s.ShowTrayIcon=defaults.ShowTrayIcon;s.MemoryMode=defaults.MemoryMode;s.Theme=defaults.Theme;s.Language=Loc.SystemLanguage();s.OpenDelay=defaults.OpenDelay;s.ClickToExpand=defaults.ClickToExpand;s.CloseDelay=defaults.CloseDelay;s.Animations=defaults.Animations;s.AnimationDuration=defaults.AnimationDuration;s.AlwaysOnTop=defaults.AlwaysOnTop;s.ForceTopmost=defaults.ForceTopmost;s.Maximized=defaults.Maximized;s.Borderless=defaults.Borderless;s.Exclusive=defaults.Exclusive;s.Occupied=defaults.Occupied;s.FullscreenRules=[];s.PanelScale=defaults.PanelScale;s.CompactSurfaceTransparency=defaults.CompactSurfaceTransparency;s.ExpandedSurfaceTransparency=defaults.ExpandedSurfaceTransparency;s.CompactRimTransparency=defaults.CompactRimTransparency;s.ExpandedRimTransparency=defaults.ExpandedRimTransparency;s.CompactContentTransparency=defaults.CompactContentTransparency;s.ExpandedContentTransparency=defaults.ExpandedContentTransparency;s.UiFont=defaults.UiFont;s.SettingsFollowsFont=defaults.SettingsFollowsFont;
+                case 0:s.StartupMode=Native.StartupRegistration.Mode();s.ShowTrayIcon=defaults.ShowTrayIcon;s.MemoryMode=defaults.MemoryMode;s.Theme=defaults.Theme;s.Language=Loc.SystemLanguage();s.OpenDelay=defaults.OpenDelay;s.ClickToExpand=defaults.ClickToExpand;s.CloseDelay=defaults.CloseDelay;s.Animations=defaults.Animations;s.AnimationDuration=defaults.AnimationDuration;s.AlwaysOnTop=defaults.AlwaysOnTop;s.ForceTopmost=defaults.ForceTopmost;s.Maximized=defaults.Maximized;s.Borderless=defaults.Borderless;s.Exclusive=defaults.Exclusive;s.Occupied=defaults.Occupied;s.FullscreenRules=[];s.PanelScale=defaults.PanelScale;s.CompactSurfaceTransparency=defaults.CompactSurfaceTransparency;s.ExpandedSurfaceTransparency=defaults.ExpandedSurfaceTransparency;s.CompactRimTransparency=defaults.CompactRimTransparency;s.ExpandedRimTransparency=defaults.ExpandedRimTransparency;s.CompactContentTransparency=defaults.CompactContentTransparency;s.ExpandedContentTransparency=defaults.ExpandedContentTransparency;s.UiFont=defaults.UiFont;s.SettingsFollowsFont=defaults.SettingsFollowsFont;
                     s.ClickThrough=defaults.ClickThrough;s.ClickThroughPanel=defaults.ClickThroughPanel;s.ClickThroughKeyboard=defaults.ClickThroughKeyboard;s.WindowCapture=defaults.WindowCapture;break;
                 case HotkeysPage:foreach(var kind in Enum.GetValues<HotkeyKind>())s.SetHotkey(kind,defaults.Hotkey(kind));break;
                 case 1:s.Style=defaults.Style;s.LineOpens=defaults.LineOpens;s.NotchSummary=defaults.NotchSummary;s.NotchMusic=defaults.NotchMusic;s.CapsuleSummary=defaults.CapsuleSummary;s.CapsuleMusic=defaults.CapsuleMusic;s.MusicIndicatorProgress=defaults.MusicIndicatorProgress;
@@ -1338,6 +1336,32 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     }
 
     // One line per setting: the label at the left, the control at the right, an optional description underneath the label.
+    // 开机自启动 (DeckSettings.StartupMode). Taking or leaving high priority waits for the administrator prompt; the choices are off
+    // meanwhile, and a refused or failed change shows the page again with the mode Windows still has.
+    private UniformGrid StartupModes()
+    {
+        var modes = new UniformGrid { Columns = 3, Width = 240 };
+        foreach (var mode in new[] { StartupMode.Off, StartupMode.On, StartupMode.HighPriority })
+        {
+            string name = mode switch { StartupMode.Off => Loc.T("关", "Off"), StartupMode.On => Loc.T("开", "On"), _ => Loc.T("高优先级", "High priority") };
+            var choice = new RadioButton { Style = (Style)FindResource("SettingsSegment"), Content = name, IsChecked = S.StartupMode == mode, GroupName = "StartupMode" };
+            AutomationProperties.SetName(choice, name);
+            choice.Checked += async (_, _) =>
+            {
+                modes.IsEnabled = false;
+                try { await Native.StartupRegistration.SetModeAsync(mode); Change(s => s.StartupMode = mode, DeckRefresh.None); }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException)
+                {
+                    Change(s => s.StartupMode = Native.StartupRegistration.Mode(), DeckRefresh.None);
+                    SaveStatus(Loc.T("无法设置自启动：", "Could not change the startup setting: ") + ex.Message, true); ShowPage(0);
+                }
+                finally { modes.IsEnabled = true; }
+            };
+            modes.Children.Add(choice);
+        }
+        return modes;
+    }
+
     // The three memory modes (DeckSettings.MemoryMode), from the least kept to the most.
     private UniformGrid MemoryModes()
     {

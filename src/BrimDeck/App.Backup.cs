@@ -115,10 +115,16 @@ public partial class App
         }
         if (package.Prices.Count > 0 && Prices.MergeManual(package.Prices) < 0)
             notes.Add(ConfigBackup.PricesNotWritten);
-        // Starting with Windows is the registry's to say (StartupRegistration); the file's choice is made there too.
-        try { if (prepared.LaunchAtStartup != StartupRegistration.IsEnabled()) StartupRegistration.SetEnabled(prepared.LaunchAtStartup); }
+        // Starting with Windows is Windows' to say (StartupRegistration); the file's choice between off and on is made there too. High
+        // priority, on either side, needs an administrator's approval and is left to the settings page.
+        try
+        {
+            var current = StartupRegistration.Mode();
+            if (prepared.StartupMode != current && prepared.StartupMode != StartupMode.HighPriority && current != StartupMode.HighPriority)
+                StartupRegistration.SetEnabled(prepared.StartupMode == StartupMode.On);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
-        try { prepared.LaunchAtStartup = StartupRegistration.IsEnabled(); }
+        try { prepared.StartupMode = StartupRegistration.Mode(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
 
         // A mailbox's code is in place before the settings start its connection (Mail.ApplySettings in UpdateSettings), which reads
