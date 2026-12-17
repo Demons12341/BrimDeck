@@ -13,8 +13,9 @@ namespace BrimDeck.Core;
 //                                                 played again after a stop
 //   "[I] mpv playing event=true" / "=false"      it plays, or stops playing (pause, stop, end, loading)
 //   "[I] home/exit [_HomePageState.appDestroy:223] start exit"   the player quits
-// A seek leaves no line at all (measured: a song dragged 46 seconds ahead logged nothing until the next song), so the position
-// is the time the song has played since it was loaded. The fields read are kept; the rest of the line is not.
+// A seek leaves no line at all (measured: a song dragged 46 seconds ahead logged nothing until the next song), so the log alone
+// gives the time the song has played since it was loaded; the player's progress bar corrects it (ApplySlider). The fields read
+// are kept; the rest of the line is not.
 public enum BodianLogKind { Start, Song, Playing, Stopped, Toggle, Exit }
 
 public sealed record BodianLogEvent(BodianLogKind Kind, DateTimeOffset At)
@@ -27,9 +28,21 @@ public sealed record BodianLogEvent(BodianLogKind Kind, DateTimeOffset At)
     public double DurationSeconds { get; init; }
 }
 
-// Played: how far into the song it was at At, the time it has played since it was loaded; while it plays it runs on from there.
+// Played: how far into the song it was at At; while it plays it runs on from there. Loaded: when the song was loaded.
 public sealed record BodianLogTrack(string SongId, string Title, string Artist, string Album, string CoverUrl, TimeSpan Duration,
-    bool Playing, TimeSpan Played, DateTimeOffset At);
+    bool Playing, TimeSpan Played, DateTimeOffset At, DateTimeOffset Loaded)
+{
+    public TimeSpan PositionAt(DateTimeOffset at)
+    {
+        var position = Played + (Playing && at > At ? at - At : TimeSpan.Zero);
+        return Duration > TimeSpan.Zero && position > Duration ? Duration : position;
+    }
+}
+
+// The player's progress bar as its accessibility tree gives it: the share of the song played in whole percent, rounded (measured
+// 2026-12-17: from a song's start the bar showed 1%, 2% and 3% at 1.34, 3.60 and 5.80 seconds into a 224-second song, the rounded
+// times 1.12, 3.36 and 5.60 plus the 0.2 seconds the player takes to start sounding), and when it last changed.
+public sealed record BodianSlider(int Percent, DateTimeOffset At);
 
 public sealed record BodianLogState
 {
@@ -37,6 +50,48 @@ public sealed record BodianLogState
     // Lines of the player's handling of a play or pause key, and songs loaded: a command sent to it waits for one of them.
     public long Toggles { get; init; }
     public long Songs { get; init; }
+    public BodianSlider? Slider { get; init; }
+
+    // How long after the song reaches a value the bar's change reaches BrimDeck while it plays: a step came 0.2 seconds after the
+    // rounded time counted from the play line (measured on three steps, BodianSlider), and lyrics set by the step without it were
+    // heard a little ahead of the words shown (the user's report, 2026-12-17).
+    internal static readonly TimeSpan SliderDelay = TimeSpan.FromSeconds(0.2);
+    // When BrimDeck itself last moved the bar (Seek), and how long after that the bar's report of the move only confirms it.
+    public DateTimeOffset? Sought { get; init; }
+    internal static readonly TimeSpan SeekSettle = TimeSpan.FromSeconds(2);
+
+    // BrimDeck moved the bar to position at the time at: the position is known exactly, and the bar's next value only rounds it.
+    public BodianLogState Seek(TimeSpan position, DateTimeOffset at) => Track is not { } track ? this : this with
+    {
+        Track = track with { Played = position < TimeSpan.Zero ? TimeSpan.Zero : track.Duration > TimeSpan.Zero && position > track.Duration ? track.Duration : position, At = at },
+        Sought = at
+    };
+
+    // The progress bar moved to percent at the time at. A step of one while the song plays happens the moment the song reaches the
+    // middle between the two percents, which puts the position there exactly (SliderDelay ago); any other change (a seek, the first
+    // value read) only says the position is within half a percent of it, so a position already within that keeps running, and one
+    // outside it moves to the percent itself until the next step puts it exactly.
+    public BodianLogState ApplySlider(int percent, DateTimeOffset at)
+    {
+        var previous = Slider;
+        var next = this with { Slider = new(percent, at) };
+        if (Track is not { } track || track.Duration <= TimeSpan.Zero || at < track.Loaded || percent is < 0 or > 100) return next;
+        double length = track.Duration.TotalSeconds, step = length / 100;
+        // The bar's first value after BrimDeck's own seek reports it, though it may look like a step from the value before.
+        if (Sought is { } sought && !(previous?.At >= sought) && at >= sought && at - sought < SeekSettle && Math.Abs(track.PositionAt(at).TotalSeconds - percent * step) <= step) return next;
+        bool stepped = previous is { } before && before.At >= track.Loaded && percent == before.Percent + 1
+            && (track.Playing || (at - before.At).TotalSeconds is var gap && gap > step / 2 && gap < step * 1.5);
+        // A paused song stays where the bar says; a playing one has moved on since.
+        double late = stepped || track.Playing ? SliderDelay.TotalSeconds : 0, position;
+        if (stepped) position = (percent - 0.5) * step + late;
+        else
+        {
+            double predicted = track.PositionAt(at).TotalSeconds;
+            if (predicted >= (percent - 0.5) * step + late && predicted <= (percent + 0.5) * step + late) return next;
+            position = percent * step + late;
+        }
+        return next with { Track = track with { Played = TimeSpan.FromSeconds(Math.Clamp(position, 0, length)), At = at } };
+    }
 
     public BodianLogState Apply(BodianLogEvent e)
     {
@@ -49,16 +104,15 @@ public sealed record BodianLogState
                 return this with
                 {
                     Songs = Songs + 1,
-                    Track = new(e.SongId, e.Title, e.Artist, e.Album, e.CoverUrl, TimeSpan.FromSeconds(e.DurationSeconds), false, TimeSpan.Zero, e.At)
+                    Track = new(e.SongId, e.Title, e.Artist, e.Album, e.CoverUrl, TimeSpan.FromSeconds(e.DurationSeconds), false, TimeSpan.Zero, e.At, e.At)
                 };
             case BodianLogKind.Toggle:
                 return this with { Toggles = Toggles + 1 };
+            // A position the progress bar set after this line was written (the log is read a moment late) stands.
             case BodianLogKind.Playing when Track is { Playing: false } paused:
-                return this with { Track = paused with { Playing = true, At = e.At } };
+                return this with { Track = paused with { Playing = true, At = e.At > paused.At ? e.At : paused.At } };
             case BodianLogKind.Stopped when Track is { Playing: true } playing:
-                var played = playing.Played + (e.At > playing.At ? e.At - playing.At : TimeSpan.Zero);
-                if (playing.Duration > TimeSpan.Zero && played > playing.Duration) played = playing.Duration;
-                return this with { Track = playing with { Playing = false, Played = played, At = e.At } };
+                return this with { Track = playing with { Playing = false, Played = playing.PositionAt(e.At), At = e.At > playing.At ? e.At : playing.At } };
             default:
                 return this;
         }

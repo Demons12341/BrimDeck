@@ -627,6 +627,7 @@ public partial class MainWindow
         bool logMode = track?.IsNeteaseLog == true;
         bool appleEntry = track is { IsAppleMusic: true } && _media?.AppleMusicFullControl == false;
         bool cloudyEntry = track?.Source == "Cloudy" && _media?.CloudyFullControl == false;
+        bool bodianEntry = track?.Source == LyricsService.BodianSource && _media?.BodianFullControl == false;
         bool kugouEntry = track is { IsKugou: true } && (_media?.CanEnableKugouFullControl == true || _media?.RestartingKugou == true);
         bool showSmtcHint = logMode && track is { CanToggle: false, CanPrevious: false, CanNext: false }
             && _media?.RestartingNetease != true && _media?.Error is null;
@@ -636,7 +637,7 @@ public partial class MainWindow
         var modes = track is null ? [] : MusicPlaybackModes.Supported(track);
         // While the timeline is held (MusicTimelineHold) the bar stays in its place, empty and without times.
         bool timeline = track?.HasTimeline == true || track is not null && _timelineHold.Holds(DateTimeOffset.UtcNow);
-        var layout = MusicLayout.Calculate(w, h, lyricsArea, timeline, message.Length > 0, logMode || appleEntry || cloudyEntry || kugouEntry, transport: !showSmtcHint,
+        var layout = MusicLayout.Calculate(w, h, lyricsArea, timeline, message.Length > 0, logMode || appleEntry || cloudyEntry || bodianEntry || kugouEntry, transport: !showSmtcHint,
             lyricsExpected: Settings.LyricsEnabled);
         var c = layout.Metrics;
         ApplyPageHeader(PanelHeader.Music(c));
@@ -649,7 +650,7 @@ public partial class MainWindow
         bool splitLyrics = Settings.MusicLyricsLayout == MusicLyricsLayout.Columns && !bare;
         bool lyricColumn = splitLyrics && (lyricsArea || message.Length > 0);
         bool albumPending = (splitLyrics || bare) && track is not null && AlbumPending(track);
-        string key = $"{track?.Id}|{albumPending}|{track?.SongCacheKey}|{logMode}|{appleEntry}|{cloudyEntry}|{kugouEntry}|{_media?.RestartingNetease}|{_media?.RestartingKugou}|{track?.State}|{track?.CanToggle}|{track?.CanPrevious}|{track?.CanNext}|{track?.CanSeek}|{track?.CanRepeat}|{track?.CanShuffle}|{track?.Shuffle}|{track?.Repeat}|{track?.CanLike}|{track?.Liked}|{track?.HasTimeline}|{timeline}|{playerLyrics}|{hasPlayerLyric}|{_lyricsState}|{w}|{h}|{LyricsForm(_lyrics).GetHashCode()}|{(track is null ? false : LyricsAwaitTimeline(track))}|{_mediaCover?.GetHashCode()}|{_media?.Error}|{_media?.KugouError}|{Settings.LyricsEnabled}|{Settings.MusicPageCover}|{Settings.MusicLyricsLayout}|{Settings.MusicLyricsAlign}|{Settings.MusicCaptionOrder}|{Settings.EqualizerColor}|{Settings.EqualizerCustomColor}|{Settings.MusicLyricColor}|{Settings.MusicLyricCustomColor}|{Settings.MusicEqualizerBars}|{Settings.UiFont}|{Loc.Language}|{animate}";
+        string key = $"{track?.Id}|{albumPending}|{track?.SongCacheKey}|{logMode}|{appleEntry}|{cloudyEntry}|{bodianEntry}|{kugouEntry}|{_media?.RestartingNetease}|{_media?.RestartingKugou}|{track?.State}|{track?.CanToggle}|{track?.CanPrevious}|{track?.CanNext}|{track?.CanSeek}|{track?.CanRepeat}|{track?.CanShuffle}|{track?.Shuffle}|{track?.Repeat}|{track?.CanLike}|{track?.Liked}|{track?.HasTimeline}|{timeline}|{playerLyrics}|{hasPlayerLyric}|{_lyricsState}|{w}|{h}|{LyricsForm(_lyrics).GetHashCode()}|{(track is null ? false : LyricsAwaitTimeline(track))}|{_mediaCover?.GetHashCode()}|{_media?.Error}|{_media?.KugouError}|{Settings.LyricsEnabled}|{Settings.MusicPageCover}|{Settings.MusicLyricsLayout}|{Settings.MusicLyricsAlign}|{Settings.MusicCaptionOrder}|{Settings.EqualizerColor}|{Settings.EqualizerCustomColor}|{Settings.MusicLyricColor}|{Settings.MusicLyricCustomColor}|{Settings.MusicEqualizerBars}|{Settings.UiFont}|{Loc.Language}|{animate}";
         // The page is otherwise the same, but the player's volume moves while the page is folded, where its notices only keep
         // the state: the speaker and its lever are brought up to it here, as this is where the page comes back into view.
         if (_musicRenderKey == key)
@@ -1055,6 +1056,11 @@ public partial class MainWindow
                     else if (_mediaTrack?.Source == "Cloudy")
                     {
                         var settings = Settings.Copy(); settings.CloudyFullControl = true;
+                        _app.UpdateSettingsFor(Profile, settings);
+                    }
+                    else if (_mediaTrack?.Source == LyricsService.BodianSource)
+                    {
+                        var settings = Settings.Copy(); settings.BodianFullControl = true;
                         _app.UpdateSettingsFor(Profile, settings);
                     }
                     else if (_mediaTrack?.IsKugou == true) await EnableKugouControl();

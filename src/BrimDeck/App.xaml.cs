@@ -603,12 +603,12 @@ public partial class App : Application
         else if (!wanted && Media is not null)
         {
             Media.Changed -= RaiseMediaChanged; Media.SetPresentationActive(false, false);
-            Media.CloudyFullControl = false; Media.NeteaseAutoFullControl = false; Media.NeteaseFileControlWanted = false; Media.KugouFullControlWanted = false;
+            Media.CloudyFullControl = false; Media.BodianFullControl = false; Media.NeteaseAutoFullControl = false; Media.NeteaseFileControlWanted = false; Media.KugouFullControlWanted = false;
             _restingMedia = Media; Media = null; RaiseMediaChanged();
         }
         // Switching the setting off leaves full control on until BrimDeck restarts.
         if (Settings.AppleMusicFullControl && Media is { AppleMusicFullControl: false } media) media.EnableAppleMusicFullControl();
-        if (Media is not null) { Media.CloudyFullControl = Settings.CloudyFullControl; Media.Ignored = Settings.IgnoredMediaApps; Media.NeteaseAutoFullControl = Settings.NeteaseAutoFullControl; Media.NeteaseFileControlWanted = Settings.NeteaseFullControl; Media.KugouFullControlWanted = Settings.KugouFullControl; Media.SystemStandIn = ShownSettings.Any(settings => settings.EqualizerAlwaysShown); }
+        if (Media is not null) { Media.CloudyFullControl = Settings.CloudyFullControl; Media.BodianFullControl = Settings.BodianFullControl; Media.Ignored = Settings.IgnoredMediaApps; Media.NeteaseAutoFullControl = Settings.NeteaseAutoFullControl; Media.NeteaseFileControlWanted = Settings.NeteaseFullControl; Media.KugouFullControlWanted = Settings.KugouFullControl; Media.SystemStandIn = ShownSettings.Any(settings => settings.EqualizerAlwaysShown); }
     }
     private void RaiseMediaChanged() => MediaChanged?.Invoke();
     // Audio levels are read while any panel shows music: the player's while it shows a song's bars, the whole system's while

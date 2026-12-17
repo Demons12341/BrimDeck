@@ -39,6 +39,38 @@ internal static class BodianTests
         check("Bodian's play time never runs past the song's length",
             new BodianLogState().Apply(song).Apply(At(BodianLogKind.Playing, 0)).Apply(At(BodianLogKind.Stopped, 500)).Track?.Played.TotalSeconds == 212);
 
+        // The progress bar, on a 100-second song: a percent is a second, and the bar shows the rounded share.
+        var hundred = song with { DurationSeconds = 100 };
+        var playing = new BodianLogState().Apply(hundred).Apply(At(BodianLogKind.Playing, 0)).ApplySlider(0, t0);
+        var stepped = playing.ApplySlider(1, t0.AddSeconds(0.7));
+        check("A step of the bar while playing puts the position at the middle between the two percents, 0.2 seconds on",
+            playing.Track is { Played.TotalSeconds: 0 } && playing.Track.At == t0
+            && stepped.Track is { Playing: true, Played.TotalSeconds: .7 } && stepped.Track.At == t0.AddSeconds(0.7));
+        var sought = stepped.ApplySlider(60, t0.AddSeconds(10));
+        check("A jump of the bar (a seek) moves the position to the percent, and the next step puts it exactly",
+            sought.Track is { Played.TotalSeconds: 60.2 } && sought.Track.At == t0.AddSeconds(10)
+            && sought.ApplySlider(61, t0.AddSeconds(10.8)).Track is { Played.TotalSeconds: 60.7 });
+        check("A value within half a percent of the running position leaves it running",
+            stepped.ApplySlider(5, t0.AddSeconds(5.2)).Track is { Played.TotalSeconds: .7 } kept && kept.At == t0.AddSeconds(0.7));
+        var paused = stepped.Apply(At(BodianLogKind.Stopped, 2)).ApplySlider(30, t0.AddSeconds(4));
+        check("A seek while paused moves the position and leaves the song paused",
+            paused.Track is { Playing: false, Played.TotalSeconds: 30 });
+        var late = paused.Apply(At(BodianLogKind.Playing, 3.5));
+        check("A play line read after the bar moved keeps the bar's position and time",
+            late.Track is { Playing: true, Played.TotalSeconds: 30 } && late.Track.At == t0.AddSeconds(4)
+            && late.Apply(At(BodianLogKind.Stopped, 6)).Track is { Playing: false, Played.TotalSeconds: 32 });
+        var own = stepped.Seek(TimeSpan.FromSeconds(1.6), t0.AddSeconds(1));
+        check("BrimDeck's own seek sets the position exactly, and the bar's report of it, a step in look, keeps it",
+            own.Track is { Played.TotalSeconds: 1.6 } && own.Track.At == t0.AddSeconds(1)
+            && own.ApplySlider(2, t0.AddSeconds(1.05)).Track is { Played.TotalSeconds: 1.6 } confirmed && confirmed.At == t0.AddSeconds(1));
+        var far = stepped.Seek(TimeSpan.FromSeconds(60.3), t0.AddSeconds(10)).ApplySlider(60, t0.AddSeconds(10.1));
+        check("After BrimDeck's own seek the bar's next step puts the position exactly again",
+            far.Track is { Played.TotalSeconds: 60.3 } && far.ApplySlider(61, t0.AddSeconds(10.9)).Track is { Played.TotalSeconds: 60.7 });
+        check("A seek past the song's end stops at its length",
+            stepped.Seek(TimeSpan.FromSeconds(500), t0.AddSeconds(2)).Track is { Played.TotalSeconds: 100 });
+        check("A bar value from before the song loaded is not the song's",
+            new BodianLogState().ApplySlider(40, t0.AddSeconds(-1)).Apply(hundred).ApplySlider(40, t0.AddSeconds(-1)).Track is { Played.TotalSeconds: 0 });
+
         check("Bodian's song IDs give the Kuwo ID; other players' do not",
             BodianLog.KuwoId("bodian:51387397") == "51387397" && BodianLog.KuwoId("netease:51387397") == "" && BodianLog.KuwoId("bodian:") == "" && BodianLog.KuwoId("bodian:1a") == "");
         check("Kuwo's WebP album picture is asked for as JPEG",

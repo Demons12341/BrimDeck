@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -15,7 +16,9 @@ namespace BrimDeck.Native;
 // to the previous one, 5 to 8 did nothing). A number the plugin no longer holds does nothing, so turning the setting off and on in
 // the player, which registers the keys again under the next four numbers, is followed by trying the next four (Command).
 // An instance started with administrator rights (as by its installer) refuses the message (ERROR_ACCESS_DENIED); it is still read.
-// The log is opened for each poll only, so the player can always replace it.
+// The log is opened for each poll only, so the player can always replace it. A seek is not logged: with full control on
+// (FullControl, the setting BodianFullControl), the player's progress bar (BodianProgress) puts the position right and takes the
+// seeks of the panel; without it a seek in the player is not followed and the panel cannot seek.
 internal sealed class BodianConnection : IMediaPlayerConnection
 {
     private const string Executable = "bodian_pc.exe";
@@ -42,6 +45,10 @@ internal sealed class BodianConnection : IMediaPlayerConnection
     private DesktopMediaSnapshot? _snapshot;
     // The number of the first of the four keys in the player that runs now.
     private int _first = 1;
+    private BodianProgress? _progress;
+    private volatile bool _fullControl;
+    // Values of the progress bar, and the panel's seeks, not yet applied, in the order they came.
+    private readonly ConcurrentQueue<(int Percent, TimeSpan? Seek, DateTimeOffset At)> _bar = new();
 
     public BodianConnection(string? path = null) => _path = path ?? BodianLog.DefaultPath();
 
@@ -50,6 +57,11 @@ internal sealed class BodianConnection : IMediaPlayerConnection
     public int? ProcessId => _pid;
     internal string Identity => $"bodian:{_pid}";
     public string? Error { get; private set; }
+    public bool FullControl
+    {
+        get => _fullControl;
+        set { if (_fullControl == value) return; _fullControl = value; _wake.Writer.TryWrite(true); }
+    }
 
     public Task StartAsync() { _worker ??= Task.Run(RunAsync); return Task.CompletedTask; }
 
@@ -62,11 +74,13 @@ internal sealed class BodianConnection : IMediaPlayerConnection
             {
                 if (Find() is { } pid)
                 {
-                    if (pid != _pid) { _pid = pid; _first = 1; Error = null; _offset = -1; }
+                    if (pid != _pid) { _pid = pid; _first = 1; Error = null; _offset = -1; Follow(pid); }
+                    else if ((_progress is null) == _fullControl) { Follow(pid); Apply(Volatile.Read(ref _state) with { Slider = null }); }
                     await ReadAsync(_stop.Token).ConfigureAwait(false);
+                    if (!_bar.IsEmpty) Apply(Volatile.Read(ref _state));
                     delay = Volatile.Read(ref _state).Track?.Playing == true ? ActivePoll : IdlePoll;
                 }
-                else if (_pid is not null) { _pid = null; _offset = -1; _state = new(); Error = null; Publish(null); }
+                else if (_pid is not null) { _pid = null; _offset = -1; _state = new(); Error = null; Follow(null); Publish(null); }
             }
             catch (OperationCanceledException) when (_stop.IsCancellationRequested) { break; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _offset = -1; }
@@ -77,6 +91,14 @@ internal sealed class BodianConnection : IMediaPlayerConnection
             catch (OperationCanceledException) when (!_stop.IsCancellationRequested) { }
             catch (OperationCanceledException) { break; }
         }
+    }
+
+    private void Follow(int? pid)
+    {
+        _progress?.Dispose(); _progress = null;
+        _bar.Clear();
+        if (pid is { } id && _fullControl && !_stop.IsCancellationRequested)
+            _progress = new(id, (percent, at) => { _bar.Enqueue((percent, null, at)); _wake.Writer.TryWrite(true); });
     }
 
     // The player's process in this session; the cheap shared snapshot says first whether one runs at all.
@@ -112,7 +134,12 @@ internal sealed class BodianConnection : IMediaPlayerConnection
             {
                 long start = Math.Max(0, length - window);
                 var (state, started, next) = await BodianLog.ReadLinesAsync(stream, start, length, true, new() { Toggles = _state.Toggles, Songs = _state.Songs }, token).ConfigureAwait(false);
-                if (state.Track is not null || started || start == 0 || window >= MaxReplayBytes) { _offset = next; Apply(state); break; }
+                if (state.Track is not null || started || start == 0 || window >= MaxReplayBytes)
+                {
+                    // The bar's last value puts the position read again from the log right, as it did before.
+                    if (_state.Slider is { } bar) state = state.ApplySlider(bar.Percent, bar.At);
+                    _offset = next; Apply(state); break;
+                }
             }
         }
         else
@@ -124,11 +151,12 @@ internal sealed class BodianConnection : IMediaPlayerConnection
 
     private void Apply(BodianLogState state)
     {
+        while (_bar.TryDequeue(out var bar)) state = bar.Seek is { } seek ? state.Seek(seek, bar.At) : state.ApplySlider(bar.Percent, bar.At);
         Volatile.Write(ref _state, state);
         if (_pid is null || state.Track is not { } track) { Publish(null); return; }
         bool control = Error is null;
         Publish(new(track.Title, track.Artist, track.Album, track.Played, track.Duration > TimeSpan.Zero ? track.Duration : null,
-            track.Playing ? MediaState.Playing : MediaState.Paused, control, control, control, false,
+            track.Playing ? MediaState.Playing : MediaState.Paused, control, control, control, control && _progress is not null && track.Duration > TimeSpan.Zero,
             SongId: track.SongId, CoverUrl: track.CoverUrl.Length > 0 ? BodianLog.JpegCover(track.CoverUrl) : null, PositionAt: track.At));
     }
 
@@ -194,10 +222,17 @@ internal sealed class BodianConnection : IMediaPlayerConnection
         return found != 0 ? found : null;
     }
 
-    // Bodian has no key for a position.
-    public Task<DesktopCommandResult> SeekAsync(TimeSpan position) => Task.FromResult(DesktopCommandResult.Unavailable);
+    // Bodian has no key for a position: with full control its progress bar is clicked where the position is (BodianProgress).
+    public async Task<DesktopCommandResult> SeekAsync(TimeSpan position)
+    {
+        if (_progress is not { } progress || Volatile.Read(ref _state).Track is not { Duration.Ticks: > 0 } track) return DesktopCommandResult.Unavailable;
+        if (!await progress.SeekAsync(position / track.Duration).ConfigureAwait(false)) return DesktopCommandResult.Unavailable;
+        _bar.Enqueue((0, position, DateTimeOffset.UtcNow));
+        _wake.Writer.TryWrite(true);
+        return DesktopCommandResult.Sent;
+    }
 
-    public void Dispose() => _stop.Cancel();
+    public void Dispose() { _stop.Cancel(); _progress?.Dispose(); }
 
     private delegate bool EnumWindowsProc(nint window, nint parameter);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, nint parameter);

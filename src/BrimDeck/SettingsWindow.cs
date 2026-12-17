@@ -725,7 +725,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
                     s.MusicLyricColor=defaults.MusicLyricColor;s.MusicLyricCustomColor=defaults.MusicLyricCustomColor;break;
                 case MusicGesturesPage:s.MusicDragLeft=defaults.MusicDragLeft;s.MusicDragRight=defaults.MusicDragRight;s.MusicDragUp=defaults.MusicDragUp;s.MusicDragDown=defaults.MusicDragDown;
                     s.MusicSwipeLeft=defaults.MusicSwipeLeft;s.MusicSwipeRight=defaults.MusicSwipeRight;break;
-                case 6:s.NeteaseAutoFullControl=defaults.NeteaseAutoFullControl;s.CloudyFullControl=defaults.CloudyFullControl;s.AppleMusicFullControl=defaults.AppleMusicFullControl;break;
+                case 6:s.NeteaseAutoFullControl=defaults.NeteaseAutoFullControl;s.CloudyFullControl=defaults.CloudyFullControl;s.AppleMusicFullControl=defaults.AppleMusicFullControl;s.BodianFullControl=defaults.BodianFullControl;break;
                 // The default theme, with its own colors and suggested clock, the clock reset as the collapsed page resets it; the
                 // other themes keep what was saved for them.
                 case ThemePage:{ChooseTheme(s,defaults.PanelTheme);var palette=PanelThemes.Resolve(PanelTheme.Find(defaults.PanelTheme));

@@ -64,6 +64,9 @@ internal sealed class MediaSessions : IDisposable
     private (int Pid, string AppId) _cloudyOwner;
     public bool CloudyFullControl { get => Cloudy.Enabled; set => Cloudy.Enabled = value; }
     public bool CloudyControlsWanted { set => Cloudy.ControlsWanted = value; }
+    private readonly BodianConnection _bodian = new();
+    // Bodian Music's progress bar is read and clicked (BodianProgress) only with its full control on.
+    public bool BodianFullControl { get => _bodian.FullControl; set => _bodian.FullControl = value; }
     private readonly AppleMusicControls _appleMusic;
     // Each attempt bounds itself (CoverAttempt); this only has to outlast one.
     private readonly HttpClient _coverHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
@@ -217,7 +220,7 @@ internal sealed class MediaSessions : IDisposable
     {
         _dispatcher = dispatcher;
         Netease = new NeteaseSource(); Kugou = new KugouCdpConnection();
-        _connections = [Netease, new QqMediaConnection(), Kugou, Cloudy, new BodianConnection()];
+        _connections = [Netease, new QqMediaConnection(), Kugou, Cloudy, _bodian];
         _debounce = new PromptTimer(dispatcher, async () => { _debounce!.Stop(); await RefreshAsync(); }) { Interval = TimeSpan.FromMilliseconds(100) };
         _poll = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background,
             async (_, _) => await RefreshAsync(), dispatcher);

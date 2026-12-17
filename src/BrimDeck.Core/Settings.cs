@@ -790,6 +790,8 @@ public sealed class DeckSettings
     // Enables Apple Music's full control when BrimDeck starts, without the entry and its explanation.
     public bool AppleMusicFullControl { get; set; }
     public bool CloudyFullControl { get; set; }
+    // Bodian Music's full control: its progress bar is read, so a seek in the player is followed, and clicked for the panel's seeks.
+    public bool BodianFullControl { get; set; }
     // Applications whose playback is not shown: their songs stay off the panel and out of the source menu.
     public List<IgnoredMediaApp> IgnoredMediaApps { get; set; } = [];
     public DefaultDeckPage DefaultPage { get; set; }
