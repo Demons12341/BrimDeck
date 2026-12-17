@@ -350,7 +350,9 @@ internal sealed partial class NoticeCenter : IDisposable
     }
 
     // The panels that show an arriving notice: each one whose profile shows notices (NoticesOn) and that can show one now. A
-    // panel hidden at the moment (by a full-screen rule, or by the user) does not show it later; the notice stays in the list.
+    // panel hidden at the moment (by a full-screen rule, or by the user) does not show it later; the notice stays in the list. A
+    // hidden panel whose profile asks notices to break through (NoticeWhileHidden) shows it all the same, as its collapsed island.
+    // A panel shown as the indicator keeps showing it, as it always has.
     private IReadOnlyList<string> Lanes() =>
         _app.Decks.Where(deck => deck.ShowsNewNotices && deck.CanShowNotices).Select(deck => deck.NoticeLane).Distinct(StringComparer.Ordinal).ToList();
 
@@ -754,7 +756,9 @@ internal sealed partial class NoticeCenter : IDisposable
             if (change.Ended is { } ended) deck.AttentionEnded(ended);
             // Shown is not seen: a notice counts as viewed only once its details open, the pointer rests on it or its page
             // lists it (the user may be away while it shows).
-            if (change.Started is { } started) { deck.AttentionStarted(started); if (!started.Persistent) PlayOnce(started); }
+            // A notice the panel could not show (hidden with its switch off, or a rule that started meanwhile) keeps quiet: the
+            // sound is for a notice that shows, not for one that only reaches the history.
+            if (change.Started is { } started) { if (deck.AttentionStarted(started) && !started.Persistent) PlayOnce(started); }
             if (change.Updated is { } updated) deck.AttentionUpdated(updated);
         }
         SyncLoop();

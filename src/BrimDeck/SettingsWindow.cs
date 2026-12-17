@@ -695,7 +695,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             switch(_page)
             {
                 case 0:s.LaunchAtStartup=false;s.ShowTrayIcon=defaults.ShowTrayIcon;s.MemoryMode=defaults.MemoryMode;s.Theme=defaults.Theme;s.Language=Loc.SystemLanguage();s.OpenDelay=defaults.OpenDelay;s.ClickToExpand=defaults.ClickToExpand;s.CloseDelay=defaults.CloseDelay;s.Animations=defaults.Animations;s.AnimationDuration=defaults.AnimationDuration;s.AlwaysOnTop=defaults.AlwaysOnTop;s.ForceTopmost=defaults.ForceTopmost;s.Maximized=defaults.Maximized;s.Borderless=defaults.Borderless;s.Exclusive=defaults.Exclusive;s.Occupied=defaults.Occupied;s.FullscreenRules=[];s.PanelScale=defaults.PanelScale;s.CompactSurfaceTransparency=defaults.CompactSurfaceTransparency;s.ExpandedSurfaceTransparency=defaults.ExpandedSurfaceTransparency;s.CompactRimTransparency=defaults.CompactRimTransparency;s.ExpandedRimTransparency=defaults.ExpandedRimTransparency;s.CompactContentTransparency=defaults.CompactContentTransparency;s.ExpandedContentTransparency=defaults.ExpandedContentTransparency;s.UiFont=defaults.UiFont;s.SettingsFollowsFont=defaults.SettingsFollowsFont;
-                    s.ClickThrough=defaults.ClickThrough;s.ClickThroughPanel=defaults.ClickThroughPanel;s.ClickThroughKeyboard=defaults.ClickThroughKeyboard;s.WindowCapture=defaults.WindowCapture;break;
+                    s.ClickThrough=defaults.ClickThrough;s.ClickThroughPanel=defaults.ClickThroughPanel;s.ClickThroughKeyboard=defaults.ClickThroughKeyboard;s.WindowCapture=defaults.WindowCapture;s.NoticeWhileIndicator=defaults.NoticeWhileIndicator;s.NoticeWhileHidden=defaults.NoticeWhileHidden;break;
                 case HotkeysPage:foreach(var kind in Enum.GetValues<HotkeyKind>())s.SetHotkey(kind,defaults.Hotkey(kind));break;
                 case 1:s.Style=defaults.Style;s.LineOpens=defaults.LineOpens;s.NotchSummary=defaults.NotchSummary;s.NotchMusic=defaults.NotchMusic;s.CapsuleSummary=defaults.CapsuleSummary;s.CapsuleMusic=defaults.CapsuleMusic;s.MusicIndicatorProgress=defaults.MusicIndicatorProgress;
                     s.QuotaRingNames=defaults.QuotaRingNames;s.QuotaRingLabels=defaults.QuotaRingLabels;s.QuotaRingFigures=defaults.QuotaRingFigures;s.QuotaRingResets=defaults.QuotaRingResets;
@@ -796,6 +796,10 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             BehaviorRow(Loc.T("有窗口与 BrimDeck 重叠时", "When a window overlaps BrimDeck"), S.Occupied, value => RuleChanged(s => s.Occupied = value),
                 Loc.T("BrimDeck 收起时，有窗口移到它所在的位置就生效，移开后恢复。最大化和全屏窗口按上面的规则处理。",
                     "Applies when a window is moved onto the collapsed BrimDeck, and ends when it is moved away. Maximized and full-screen windows follow the rules above.")),
+            Toggle(Loc.T("显示为指示条时，收到通知后暂时显示刘海或胶囊", "When shown as the indicator, a notice shows the notch or capsule for a while"),
+                S.NoticeWhileIndicator, value => Change(s => s.NoticeWhileIndicator = value)),
+            Toggle(Loc.T("隐藏时，收到通知后暂时显示刘海或胶囊", "While hidden, a notice shows the notch or capsule for a while"),
+                S.NoticeWhileHidden, value => Change(s => s.NoticeWhileHidden = value)),
             Toggle(Loc.T("同时检测后方窗口", "Also check windows behind"), S.BackgroundWindows, value => Change(s => s.BackgroundWindows = value, DeckRefresh.None),
                 help: Loc.T("开启后，正在使用的窗口后方有窗口最大化、无边框全屏或与收起的 BrimDeck 重叠时，也按上面对应的规则处理。关闭后只检测正在使用的窗口。",
                     "When on, a window behind the window you are using that is maximized, in borderless full screen or overlapping the collapsed BrimDeck also follows the matching rule above. When off, only the window you are using is checked.")),

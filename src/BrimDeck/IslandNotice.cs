@@ -514,13 +514,14 @@ internal sealed partial class IslandNotice : Window
     {
         // A track change's title is not a notice: the panel opens as it does from the island itself.
         if (Track is not null) { _deck.OpenFromHotkey(byKey: byKey); return; }
-        if (ClipboardNotices.Owns(Notice)) { _deck.OpenClipboardPage(byKey); return; }
-        if (WeatherNotices.Owns(Notice)) { _deck.OpenWeatherWarningPage(byKey, Notice!); return; }
+        if (ClipboardNotices.Owns(Notice)) { _deck.OpenClipboardPage(byKey, fromNotice: !byKey); return; }
+        if (WeatherNotices.Owns(Notice)) { _deck.OpenWeatherWarningPage(byKey, Notice!, fromNotice: !byKey); return; }
         // A release of memory's notice is in no list and has no page: a click ends it.
         if (MemoryNotice.Owns(Notice)) { Center.Dismiss(_deck, reportToSource: false); return; }
         if (acted && _item is { Persistent: true } && !DeckPages.Shown(Settings, DeckPage.Notices)) { Center.Dismiss(_deck, reportToSource: false); return; }
         string? id = Notice?.Id;
-        _deck.OpenNoticesPage(byKey, id);
+        // A click or the resting pointer opens the page; the notices hotkey (byKey) does not: it stays under the hidden rule.
+        _deck.OpenNoticesPage(byKey, id, fromNotice: !byKey);
     }
 
     // ----- Pointer -----

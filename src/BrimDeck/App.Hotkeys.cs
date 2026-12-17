@@ -70,7 +70,18 @@ public partial class App
     }
 
     // Hides every panel, or shows them again. An open panel closes first.
-    public void ToggleHidden() => SetUserHidden(!UserHidden);
+    public void ToggleHidden()
+    {
+        // A notice that keeps a hidden panel on screen (MainWindow.Notices: _noticePeek) ends with the hotkey: the panels go back
+        // to hidden, as hiding them would do, rather than coming back because they already count as hidden.
+        if (UserHidden)
+        {
+            bool ended = false;
+            foreach (var deck in Decks.ToList()) ended |= deck.EndNoticePeekForHide();
+            if (ended) return;
+        }
+        SetUserHidden(!UserHidden);
+    }
     public void SetUserHidden(bool hidden)
     {
         if (UserHidden == hidden) return;

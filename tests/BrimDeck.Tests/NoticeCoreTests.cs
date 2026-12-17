@@ -16,6 +16,7 @@ internal static class NoticeCoreTests
         NoticeAttentionTests.Run(check);
         History(root, check);
         Switches(check);
+        Breakthrough(check);
         SwitchesRestart(root, check);
         AgentSources(check);
         Intake(check);
@@ -228,6 +229,18 @@ internal static class NoticeCoreTests
         check("Migration: NoticesWithoutIslandSwitch turns on NoticesPage where NoticeIsland was on and drops the old member",
             island.NoticesPage && Profiles.For(island, b) is { NoticesPage: false } && Profiles.For(island, c) is { NoticesPage: true }
             && island.Profiles.All(profile => profile.Values?.ContainsKey("NoticeIsland") != true));
+    }
+
+    // A notice that breaks through a hidden panel or the indicator takes the collapsed style: the profile's own, and the notch
+    // where the profile itself is the indicator (the line has no room for words).
+    private static void Breakthrough(Action<string, bool> check)
+    {
+        check("Breakthrough: a notice takes the profile's notch or capsule",
+            NoticeBreakthrough.Style(CompactStyle.Notch) == CompactStyle.Notch && NoticeBreakthrough.Style(CompactStyle.Capsule) == CompactStyle.Capsule);
+        check("Breakthrough: an indicator profile shows the notice as the notch", NoticeBreakthrough.Style(CompactStyle.Line) == CompactStyle.Notch);
+        check("Breakthrough: hidden off for a new user, the indicator on, each profile has its own switches",
+            !new DeckSettings().NoticeWhileHidden && new DeckSettings().NoticeWhileIndicator
+            && Profiles.IsProfileKey(nameof(DeckSettings.NoticeWhileHidden)) && Profiles.IsProfileKey(nameof(DeckSettings.NoticeWhileIndicator)));
     }
 
     private static void SwitchesRestart(string root, Action<string, bool> check)

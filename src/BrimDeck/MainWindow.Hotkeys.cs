@@ -31,21 +31,27 @@ public partial class MainWindow
 
     // page: the page to open on (a page hotkey), in place of the page chosen for opening (ApplyDefaultMusicPage). byKey: the
     // hotkey itself; false when a click asked for the same opening ("View all" on a notice), which leaves the keyboard where it is.
-    internal void OpenFromHotkey(DeckPage? page = null, bool byKey = true)
+    // fromNotice: the notice's own "open" on a panel a hidden rule keeps hidden, which may open this once.
+    internal void OpenFromHotkey(DeckPage? page = null, bool byKey = true, bool fromNotice = false)
     {
         if (_expanded) return;
         _hotkeyPage = page;
-        try { OpenPanel(byKey); } finally { _hotkeyPage = null; }
+        try { OpenPanel(byKey, fromNotice); } finally { _hotkeyPage = null; }
     }
 
     private DeckPage? _hotkeyPage;
 
-    private void OpenPanel(bool byKey)
+    private void OpenPanel(bool byKey, bool fromNotice = false)
     {
         // A collapsed preview of the settings ends as hovering would end it; a preview of the open panel is left alone.
         if (_preview) { if (_previewExpanded) return; _app.EndPreviewFromDeck(); }
-        // The full-screen rule hides the panel; the hotkey does not override it.
-        if (Settings.Behavior(_context, _host.App.Name, _host.App.Path, _host.BackgroundKind) == WindowBehavior.Hide) return;
+        // The full-screen rule hides the panel; the hotkey does not override it. The notice's own "open" does: the user clicked
+        // the button on it, so the panel opens once, and closing the page returns it to hidden. The peek may already have ended
+        // with the notice it showed (a reminder that withdraws itself as it opens), so the open does not ask for it.
+        if (Settings.Behavior(_context, _host.App.Name, _host.App.Path, _host.BackgroundKind) == WindowBehavior.Hide && !fromNotice) return;
+        // The notice's own open on a panel a rule or the user hides: kept until the panel closes, so the hide hotkey closes it even
+        // after the peek it came with has ended (EndNoticePeekForHide, _noticeOpenedHidden).
+        if (fromNotice && HiddenByRules) _noticeOpenedHidden = true;
         if (_app.UserHidden && !_hotkeyOpened) { _hotkeyOpened = true; ApplySettings(); }
         _hover.Stop(); _leave.Stop();
         _hotkeyPinned = true;
@@ -93,6 +99,8 @@ public partial class MainWindow
     {
         ReleaseKeyboard(giveBack: true);
         _hotkeyPinned = false;
+        // The panel is closed: an open the notice's button made is over, whatever had set it.
+        _noticeOpenedHidden = false;
         if (!_hotkeyOpened) return;
         _hotkeyOpened = false;
         if (!_app.UserHidden) return;
@@ -106,10 +114,14 @@ public partial class MainWindow
     internal void UserHiddenChanged()
     {
         _hotkeyOpened = false; _hotkeyPinned = false;
+        // Shown by the user (or hidden by them): the panel no longer stands for a notice the user opened from one.
+        _noticeOpenedHidden = false;
         ReleaseKeyboard(giveBack: true);
         if (_app.UserHidden || _app.RuleHidesAll && _lead is null)
         {
             _hover.Stop(); _leave.Stop(); _pointerInside = false; _cursorInCompact = false;
+            // The user hides the panels: a notice that was keeping a hidden one on screen ends with them.
+            _noticePeek = false;
         }
         // Hiding and showing again are immediate (MainWindow.ApplySettings).
         ApplySettings(true);
