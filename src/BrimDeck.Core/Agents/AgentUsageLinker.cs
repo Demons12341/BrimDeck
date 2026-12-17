@@ -145,3 +145,31 @@ public static class AgentUsageLinker
     private static long ReadLong(JsonElement obj, string key)
         => obj.TryGetProperty(key, out var val) && val.ValueKind == JsonValueKind.Number && val.TryGetInt64(out long n) && n > 0 ? n : 0;
 }
+
+// Monotonic per-session read-token gate for async usage enrichment: tokens never reset or reuse after
+// Forget/Clear, so a suspended pre-Forget read can never overwrite a recreated session sharing the same key.
+public sealed class AgentUsageGate
+{
+    private long _nextToken;
+    private readonly Dictionary<string, long> _active = new(StringComparer.Ordinal);
+
+    public long Begin(string sessionKey)
+    {
+        long token = ++_nextToken;
+        _active[sessionKey] = token;
+        return token;
+    }
+
+    public bool TryAccept(string sessionKey, long token)
+        => token > 0 && _active.TryGetValue(sessionKey, out long current) && current == token;
+
+    public void Invalidate(string sessionKey) => _active.Remove(sessionKey);
+
+    public void Prune(Func<string, bool> exists)
+    {
+        foreach (var key in _active.Keys.Where(k => !exists(k)).ToList())
+            _active.Remove(key);
+    }
+
+    public void Clear() => _active.Clear();
+}

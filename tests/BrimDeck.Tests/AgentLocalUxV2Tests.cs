@@ -219,7 +219,33 @@ internal static class AgentLocalUxV2Tests
                 && !AgentPrivacy.TitleMatchesWorkspace("app-test - Visual Studio Code", "app", @"D:\work\app")
                 && !AgentPrivacy.TitleMatchesWorkspace("myapp - Visual Studio Code", "app", @"D:\work\app");
 
-            check("AgentV2 PR621 regressions: full transcript & final msg usage, quota LocalQuota alignment, >64 dirs, lock retry, null JSON, local idempotency, privacy & window token match",
+            // Round-2 follow-ups: (a) monotonic usage gate rejects pre-Forget token after same-key recreation;
+            // (b) extension update without HostHwnd preserves inferred HostHwndSourceKind instead of promoting it.
+            var usageGate = new AgentUsageGate();
+            long preForgetTok = usageGate.Begin("claude\u0001s-reuse");
+            usageGate.Invalidate("claude\u0001s-reuse");
+            long recreatedTok = usageGate.Begin("claude\u0001s-reuse");
+            bool gateMonotonicOk = recreatedTok > preForgetTok
+                && usageGate.TryAccept("claude\u0001s-reuse", recreatedTok)
+                && !usageGate.TryAccept("claude\u0001s-reuse", preForgetTok);
+
+            var hwndSessions = new AgentSessions();
+            hwndSessions.Apply(new NoticeMessage
+            {
+                Type = NoticeTypes.Agent, AppId = "claude", AppName = "Claude Code", Session = "s-hwnd",
+                State = AgentSessionStates.Working, HostApp = "vscode", HostPid = 4200, HostHwnd = 98765,
+                Workspace = @"D:\work\app", SourceKind = AgentSourceKinds.Hook
+            }, T0);
+            hwndSessions.Apply(new NoticeMessage
+            {
+                Type = NoticeTypes.Agent, AppId = "claude", AppName = "Claude Code", Session = "s-hwnd",
+                State = AgentSessionStates.Idle, HostApp = "vscode", Workspace = @"D:\work\app",
+                SourceKind = AgentSourceKinds.Extension, ReadOnly = true
+            }, T0.AddSeconds(2));
+            var hwndSession = hwndSessions.Find("claude", "s-hwnd");
+            bool hwndProvenanceOk = hwndSession is { HostHwnd: 98765, HostSourceKind: AgentSourceKinds.Extension, HostHwndSourceKind: AgentSourceKinds.Hook };
+
+            check("AgentV2 PR621 regressions: full transcript & final msg usage, quota LocalQuota alignment, >64 dirs, lock retry, null JSON, local idempotency, privacy, monotonic usage gate & hwnd provenance",
                 bigUsage is { Model: "claude-opus-4", TokenInput: 700, TokenOutput: 100 }
                 && remNoLocal is null
                 && remOnlineRow is null
@@ -231,7 +257,9 @@ internal static class AgentLocalUxV2Tests
                 && s3 is { Turns.Count: 1 } && s3.Since == s1.Since && s3.TokenOutput == 240
                 && s4 is { State: AgentState.Idle }
                 && privacyTitleOk
-                && windowMatchOk);
+                && windowMatchOk
+                && gateMonotonicOk
+                && hwndProvenanceOk);
         }
         finally
         {

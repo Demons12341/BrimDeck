@@ -24,7 +24,7 @@ internal static class AgentWindowActivator
         if (string.IsNullOrEmpty(targetLabel)) targetLabel = session.Name;
 
         bool hasWorkspaceHint = !string.IsNullOrWhiteSpace(session.Project) || !string.IsNullOrWhiteSpace(session.WorkspacePath);
-        bool hwndAuthoritative = string.Equals(session.HostSourceKind, AgentSourceKinds.Extension, StringComparison.Ordinal);
+        bool hwndAuthoritative = string.Equals(session.HostHwndSourceKind, AgentSourceKinds.Extension, StringComparison.Ordinal);
 
         // 1. Verified HWND (check alive + PID ownership when HostPid is known to prevent HWND reuse hijacking;
         //    for inferred hook/process-ancestry handles, also verify workspace match when workspace hints exist so

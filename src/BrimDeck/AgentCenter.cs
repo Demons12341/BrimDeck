@@ -21,7 +21,7 @@ internal sealed class AgentCenter
     private readonly DispatcherTimer _localWatch = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly LocalAgentStateReader _localReader = new();
     private readonly Dictionary<string, LocalAgentObservation> _localApplied = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, long> _usageGen = new(StringComparer.Ordinal);
+    private readonly AgentUsageGate _usageGate = new();
     private bool _localScanning;
     // Where each session's transcript was read up to, by the session's canonical key.
     private readonly Dictionary<string, TranscriptTail> _tails = new(StringComparer.Ordinal);
@@ -340,12 +340,11 @@ internal sealed class AgentCenter
     {
         if (!IsLocalDrivePath(session.Transcript)) return;
         string key = session.Key;
-        long gen = _usageGen.GetValueOrDefault(key) + 1;
-        _usageGen[key] = gen;
+        long token = _usageGate.Begin(key);
         try
         {
             var usage = await Task.Run(() => AgentUsageLinker.ReadTranscriptUsage(session));
-            if (_usageGen.GetValueOrDefault(key) != gen) return;
+            if (!_usageGate.TryAccept(key, token)) return;
             if (usage is not null && _sessions.UpdateUsage(key, usage.Model, usage.TokenInput, usage.TokenOutput, usage.CostUsd, null))
                 Changed?.Invoke();
         }
@@ -491,7 +490,7 @@ internal sealed class AgentCenter
         _asks.CloseSession(session.Key, AgentAskStatus.Dismissed, DateTimeOffset.UtcNow);
         _tails.Remove(session.Key);
         _pendingTails.Remove(session.Key);
-        _usageGen.Remove(session.Key);
+        _usageGate.Invalidate(session.Key);
         _localApplied.Remove(session.Harness + "|" + session.Id);
         UpdateTimers();
         Changed?.Invoke();
@@ -590,13 +589,12 @@ internal sealed class AgentCenter
         _starting.RemoveWhere(key => _sessions.Find(key) is null);
         foreach (var key in _promptRead.Keys.ToList())
             if (_sessions.Find(key) is null) _promptRead.Remove(key);
-        foreach (var key in _usageGen.Keys.ToList())
-            if (_sessions.Find(key) is null) _usageGen.Remove(key);
+        _usageGate.Prune(key => _sessions.Find(key) is not null);
         if (watch && !_watch.IsEnabled) _watch.Start(); else if (!watch) _watch.Stop();
         bool wantLocal = _notices.Settings.AgentLocalStateWatch;
         if (wantLocal && !_localWatch.IsEnabled) { _localWatch.Start(); FireAndForget(PollLocalStateAsync()); }
         else if (!wantLocal && _localWatch.IsEnabled) _localWatch.Stop();
     }
 
-    public void Clear() { _sessions.Clear(); _asks.Clear(); _tails.Clear(); _pendingTails.Clear(); _starting.Clear(); _usageGen.Clear(); _localApplied.Clear(); UpdateTimers(); Changed?.Invoke(); }
+    public void Clear() { _sessions.Clear(); _asks.Clear(); _tails.Clear(); _pendingTails.Clear(); _starting.Clear(); _usageGate.Clear(); _localApplied.Clear(); UpdateTimers(); Changed?.Invoke(); }
 }
