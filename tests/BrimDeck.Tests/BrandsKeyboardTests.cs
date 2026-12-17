@@ -42,6 +42,7 @@ static class BrandsKeyboardTests
         Rongyuan(check);
         SonixAndHuafenda(check);
         LofreeRkAndFa09(check);
+        RkFamily(check);
         RapooAndOthers(check);
         DareuFamily(check);
     }
@@ -279,9 +280,9 @@ static class BrandsKeyboardTests
             && BrimDeck.Core.Lofree.Battery(LofreeReply(0x04, 57, 1)) == new BatteryRead(57, true)
             && BrimDeck.Core.Lofree.Battery(LofreeReply(0x04, 0, 0)) is null
             && BrimDeck.Core.Lofree.Online(LofreeReply(0x03, 1, 0)) == true && BrimDeck.Core.Lofree.Online(LofreeReply(0x03, 0, 0)) == false
-            && BrandFamilies.Find(rk) is { Family.Brand: "RK", Ways: [{ Name: "rk.r98pro", Gate: not null }] }
-            && RkKeyboard.IsR98ProV2(Summed(20, "13 05 01 00 06 0A 00 00 00 00 46")) == true
-            && RkKeyboard.IsR98ProV2(Summed(20, "13 05 01 00 06 0B 00 00 00 00 46")) is null
+            && BrandFamilies.Find(rk) is { Family.Brand: "RK", Ways: [{ Name: "rk.13", Gate: not null, Identify: not null }] }
+            && RkKeyboard.IsRk(Summed(20, "13 05 01 00 06 0A 00 00 00 00 46")) == true
+            && RkKeyboard.IsRk(Summed(20, "13 05 01 00 06 0B 00 00 00 00 46")) is null
             && RkKeyboard.Level(Summed(20, "13 4A 01 00 02 55")) == new BatteryRead(85) && RkKeyboard.Level(RkKeyboard.Request(0x4A)) is null
             && Dongles.Find(0x3554, 0xFA09, 0xFF02, "", 0, 1, 2, 20, 20, -1, new HashSet<byte> { 0x13 }) == Dongles.Protocol.Aula
             && Dongles.Find(0x3554, 0xFA09, 0xFF02, "", 0, 1, 2, 20, 20, -1, new HashSet<byte> { 0x08 }) is null
@@ -289,6 +290,61 @@ static class BrandsKeyboardTests
             && Dongles.AulaModel(Fa09(0x13, 0x05, 0x01, 0x00, 0x0A, 0x03, 0x00, 0x00, 0x00, 0x09, 0x99)) is null
             && Dongles.AulaBattery(Fa09(0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x64, 0x01), "MCHOSE G75 Pro") == new BatteryRead(100)
             && Dongles.AulaBattery(Fa09(0x13, 0x4A, 0x01, 0x00, 0x02, 0x65, 0x00), "MCHOSE G75 Pro") is null);
+    }
+
+    // RK: the identities RK's driver lists (the R98Pro and the M100 on 01BB, an M70 on 3554:FA09, an A70 on 258A:0150), the
+    // receivers and cables taken, the charging flags, and what is left alone.
+    private static void RkFamily(Action<string, bool> check)
+    {
+        static byte[] Identity(string code) => Summed(20, "13 05 01 00 06 " + code);
+        var fa09 = Summed(20, "13 05 01 00 0A 03 00 00 00 03 52");
+        var rkReceiver = Shape(0x258A, 0x01BB, 0xFF02, 2, 1, 20, 20, outputIds: [0x13]);
+        check("RK: every model's identity, its name, the receivers and cables",
+            RkKeyboard.Model(Identity("0A 00 00 00 00 22")) == "RK R98Pro" && RkKeyboard.Model(Identity("0A 00 00 00 00 46")) == "RK R98Pro V2"
+            && RkKeyboard.Model(Identity("06 00 00 00 00 60")) == "RK M100" && RkKeyboard.Model(Identity("03 00 00 00 00 53")) == "RK R98 RGB"
+            && RkKeyboard.Model(Identity("03 00 00 00 03 52 01")) == "RK M70"
+            // A wired-only model's code (Wired=1) and one no model lists are not RK's; the request read back and a frame
+            // whose sum is wrong are no answer.
+            && RkKeyboard.Model(Identity("03 00 00 00 04 04")) is null && RkKeyboard.Model(Identity("0A 00 00 00 00 99")) is null
+            && RkKeyboard.Model(RkKeyboard.Request(RkKeyboard.Identity)) is null
+            && RkKeyboard.Model(Summed(20, "13 05 01 00 04 0A 00 00 00 00 22")) is null
+            && RkKeyboard.Model(Padded(20, "13 05 01 00 06 0A 00 00 00 00 22 00 00 00 00 00 00 00 00 00")) is null
+            && RkKeyboard.Identities.Select(i => (i.Family, i.Number)).Distinct().Count() == RkKeyboard.Identities.Length
+            && !RkKeyboard.Identities.Any(i => Dongles.AulaModels.Any(a => a.Code.AsSpan().SequenceEqual(new byte[] { i.Family, 0, 0, 0, (byte)(i.Number >> 8), (byte)i.Number })))
+            && RkKeyboard.Level(Summed(20, "13 4A 01 00 02 40 10")) == new BatteryRead(64, true)
+            && RkKeyboard.Level(Summed(20, "13 4A 01 00 02 00 00")) is null && RkKeyboard.Level(Summed(20, "13 4A 01 00 02 65 00")) is null
+            && Dongles.AulaModel(fa09) == "RK M70"
+            && BrandFamilies.Find(Shape(0x258A, 0x0233, 0xFF02, 2, 1, 20, 20, outputIds: [0x13])) is { Family.Brand: "RK", Ways: [{ Name: "rk.13" }] }
+            && BrandFamilies.Find(Shape(0x258A, 0x0148, 0xFF02, 2, 1, 20, 20, outputIds: [0x13])) is { Family.Brand: "RK", Ways: [{ Name: "rk.13" }] }
+            && BrandFamilies.Find(Shape(0x258A, 0x0208, 0xFF02, 2, 1, 20, 20, outputIds: [0x13])) is { Family.Brand: "RK", Ways: [{ Name: "rk.13" }] }
+            && BrandFamilies.Find(Shape(0x05AC, 0x024F, 0xFF02, 2, 1, 20, 20, outputIds: [0x13])) is { Family.Brand: "RK", Ways: [{ Name: "rk.13" }] }
+            && BrandFamilies.Find(Shape(0x258A, 0x01BB, 0xFF02, 2, 1, 20, 20, outputIds: [0x08])) is not { Family.Brand: "RK" }
+            && BrandFamilies.Find(rkReceiver) is { Ways: [{ Identity: { } rkName }] } && rkName(Identity("0A 00 00 00 00 46")) == "RK R98Pro V2"
+            && rkName(RkKeyboard.Request(RkKeyboard.Identity)) is null && rkName(Identity("0A 00 00 00 00 99")) is null
+            && BrandFamilies.Find(Shape(0x05AC, 0x024F, 0xFF02, 2, 1, 20, 20, outputIds: [0x08])) is not { Family.Brand: "RK" }
+            && BrandFamilies.Find(Shape(0x258A, 0x0150, 0xFF02, 2, 1, 20, 20, outputIds: [0x13])) is { Family.Brand: "Bytech 916 receiver", Ways: [{ Identify: not null, Identity: { } oneKName }] }
+            // The receiver's request read back and other reports are not the answer; an answer from another maker's keyboard names none.
+            && oneKName(RkKeyboard.Request(RkKeyboard.Identity)) is null && oneKName(Summed(20, "13 4A 01 00 02 55")) is null
+            && oneKName(Identity("0A 00 00 00 00 99")) == "" && oneKName(Identity("06 00 00 00 00 56")) == "RK A70"
+            && BrandFamilies.Find(Shape(0x258A, 0x02B8, 0xFF02, 1, 2, 64, 64, feature: 520, featureIds: [0x06])) is { Family.Brand: "RK cable", Ways: [{ Name: "rk.cable", Request: [0x06, 0x87, ..] }] }
+            && BrandFamilies.Find(Shape(0x258A, 0x020C, 0xFF00, 1, 2, 64, 64, feature: 520, featureIds: [0x06])) is { Family.Brand: "RK cable" }
+            && RkKeyboard.CableName(0x020C) == "RK R98Pro"
+            // The 84 2.0 (02A6) is wired-only; a short feature report is not the 916 one.
+            && BrandFamilies.Find(Shape(0x258A, 0x02A6, 0xFF00, 1, 2, 64, 64, feature: 520, featureIds: [0x06])) is not { Family.Brand: "RK cable" }
+            && BrandFamilies.Find(Shape(0x258A, 0x020C, 0xFF00, 1, 2, 64, 64, feature: 64, featureIds: [0x06])) is not { Family.Brand: "RK cable" }
+            && BrandFamilies.Find(Shape(0x258A, 0x020C, 0xFF00, 1, 2, 64, 64, feature: 520, featureIds: [0x05, 0x06])) is not { Family.Brand: "RK cable" });
+        // RK's G-COME keyboards: taken from NuPhy's reader, asked only the first function table's level (0x20).
+        var gcome = Shape(0x19F5, 0x8F0B, 0x0001, 0x0000, 1, input: 65, output: 65, outputIds: [0x00], name: "2.4G Receiver");
+        check("RK G-COME: receivers and cables read at 0x20 only, NuPhy leaves them, upgraders untouched",
+            BrandFamilies.Find(gcome) is { Family.Brand: "RK G-COME", Ways: [{ Name: "rk.gcome" } way] }
+            && way.Request.AsSpan(1, 7).SequenceEqual(new byte[] { 0x55, 0x05, 0x00, 0x21, 0x01, 0x20, 0x00 })
+            && way.Parse(GcomeReply(0x05, 0x01, 0x0020, 0x3C)) == new BatteryRead(60)
+            && way.Parse(GcomeReply(0x05, 0x01, 0x0020, 0xBC)) == new BatteryRead(60, true)
+            && way.Parse(GcomeReply(0x05, 0x01, 0x0060, 0x3C)) is null
+            && BrandFamilies.Find(gcome with { Product = 0xA042 }) is { Family: var gt } && gt.Brand == "RK G-COME" && gt.DisplayName(gcome with { Product = 0xA042 }) == "RK R98Pro GT"
+            && BrimDeck.Core.NuPhy.IsExcluded(0x8F0B) && BrimDeck.Core.NuPhy.IsExcluded(0xA042) && !BrimDeck.Core.NuPhy.IsExcluded(0x8F01)
+            && BrandFamilies.Find(gcome with { Product = 0x8A3D, UsagePage = 0xFF00, Usage = 0x0001 }) is null
+            && BrandFamilies.Find(gcome with { Product = 0xFE00 }) is null);
     }
 
     private static void RapooAndOthers(Action<string, bool> check)

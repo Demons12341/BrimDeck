@@ -453,6 +453,8 @@ public static class Dongles
         if (!AulaChecked(r) || r[1] != 0x05 || r[2] != 0x01 || r[3] != 0x00 || r.AsSpan(0, 20).SequenceEqual(AulaRequest(0x05))) return null;
         foreach (var (code, name) in AulaModels)
             if (r.AsSpan(5, 6).SequenceEqual(code)) return (name, true);
+        // RK's keyboards on this receiver (its M70, for one): the identities RK's own driver lists.
+        if (RkKeyboard.Model(r) is { } rk) return (rk, true);
         return (null, false);
     }
     // The keyboard an answer to 13 05 names; null for another report or a code not known.

@@ -62,8 +62,10 @@ public static class NuPhy
 
     public static bool IsWh80(int product) => product is 0x8F01 or 0xA011 or 0x6139;
 
-    // 19F5 is not NuPhy's alone: GravaStar's G-COME devices are on it too (GravaStar.OnGcomeVendor), and are not read here.
+    // 19F5 is not NuPhy's alone: GravaStar's G-COME devices are on it too (GravaStar.OnGcomeVendor), and RK's (RkKeyboard.Gcome);
+    // they are not read here.
     public static bool IsExcluded(int product, string? name = "") => WiredOnly.Contains(product) || GravaStar.OnGcomeVendor.Contains(product)
+        || RkKeyboard.IsGcome(product)
         || product is (>= 0x0700 and <= 0x07FF) or 0x1020 or (>= 0x6F00 and <= 0x6FFF) or 0x8A04 or 0xAF0F or 0xFE00 or 0xFF02 or 0xFF20 or 0xFF5A
         || (!string.IsNullOrEmpty(name) && (name.Contains("Upgrader", StringComparison.OrdinalIgnoreCase)
             || name.Contains("Boot", StringComparison.OrdinalIgnoreCase)
