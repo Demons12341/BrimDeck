@@ -750,8 +750,14 @@ internal static class TomlHooks
             if (lines[i].Trim() != "[[hooks]]") continue;
             int end = i + 1;
             bool ours = false;
-            for (; end < lines.Length && Key(lines[end]) is { } key && Keys.Contains(key); end++)
+            for (; end < lines.Length; end++)
+            {
+                string trimmed = lines[end].Trim();
+                if (trimmed.Length == 0 || trimmed.StartsWith('#')) continue;
+                if (Key(lines[end]) is not { } key || !Keys.Contains(key)) break;
                 if (key == "command" && AgentHarnesses.Ours(Value(lines[end]))) ours = true;
+            }
+            while (end > i + 1 && string.IsNullOrWhiteSpace(lines[end - 1])) end--;
             if (ours) found.Add((i, end));
             i = end - 1;
         }

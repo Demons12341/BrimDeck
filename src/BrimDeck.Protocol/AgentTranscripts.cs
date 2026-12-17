@@ -102,8 +102,9 @@ public static class AgentTranscripts
 public static class QoderTranscripts
 {
     // How far back a parent is looked for: transcripts written in the last day, the latest first, read from the end.
+    // Bounded to 8 candidates and 512 KB tail per check to prevent synchronous hook I/O amplification (Major #8).
     private static readonly TimeSpan Recent = TimeSpan.FromDays(1);
-    private const int Candidates = 16, Head = 64 << 10, Tail = 8 << 20;
+    private const int Candidates = 8, Head = 64 << 10, Tail = 512 << 10;
 
     // The parent of the subagent whose transcript this is: its session id and transcript; null when the transcript is a
     // session's own, cannot be read, or no session in its folder has a subagent at work.
@@ -118,8 +119,15 @@ public static class QoderTranscripts
             var files = folder.EnumerateFiles("*.jsonl")
                 .Where(f => f.LastWriteTimeUtc >= since && !string.Equals(f.FullName, Path.GetFullPath(transcript), StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(f => f.LastWriteTimeUtc).Take(Candidates);
+            (string Session, string Transcript)? matched = null;
             foreach (var file in files)
-                if (Begins(file.FullName) == Start.Session && Working(file.FullName)) return (Path.GetFileNameWithoutExtension(file.Name), file.FullName);
+            {
+                if (Begins(file.FullName) != Start.Session || !Working(file.FullName)) continue;
+                // Ambiguous: multiple concurrent parent sessions in the same folder have open Agent calls; preserve uncertainty.
+                if (matched is not null) return null;
+                matched = (Path.GetFileNameWithoutExtension(file.Name), file.FullName);
+            }
+            return matched;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException) { }
         return null;

@@ -46,6 +46,7 @@ try
     AgentSpeedGroupATests.Run(root, Check);
     AgentSpeedGroupCTests.Run(root, Check);
     DesktopAgentLogTests.Run(root, Check);
+    AgentSystemV2CoreTests.Run(Check);
     WslAgentHarnessesTests.Run(Check);
     AgentConnectTests.Run(Check);
     await MailTests.Run(Check);

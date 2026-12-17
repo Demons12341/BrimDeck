@@ -118,7 +118,14 @@ internal static partial class AgentHookTests
             && CodeBuddy("""{"session_id":"s","hook_event_name":"Notification","notification_type":"permission_prompt","message":"needs your permission to use AskUserQuestion"}""") is { Notice.AppName: "CodeBuddy", Report.State: "question", Ask: null }
             && CodeBuddy("""{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"ask_followup_question","tool_input":{"questions":[{"question":"A?"}]}}""") is { Report.State: "question", Ask: null }
             && CodeBuddy("""{"session_id":"s","hook_event_name":"Stop","stop_reason":"cancelled"}""") is { Report.State: "idle", Notice: null }
-            && CodeBuddy("""{"session_id":"s","hook_event_name":"SubagentStop","agent_id":"agent-1"}""") is { Report: null, Notice: null });
+            && CodeBuddy("""{"session_id":"s","hook_event_name":"SubagentStop","agent_id":"agent-1"}""") is { Notice: null });
+        // A subagent that ends after its session's turn did leaves the turn finished.
+        var buddyTurn = new AgentSessions();
+        buddyTurn.Apply(CodeBuddy("""{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"go"}""").Report!, T0);
+        buddyTurn.Apply(CodeBuddy("""{"session_id":"s","hook_event_name":"Stop","last_assistant_message":"done"}""").Report!, T0.AddSeconds(5));
+        buddyTurn.Apply(CodeBuddy("""{"session_id":"s","hook_event_name":"SubagentStop","agent_id":"agent-1"}""").Report!, T0.AddSeconds(30));
+        check("CodeBuddy: a subagent stop after the turn finished does not start it again",
+            buddyTurn.Find("codebuddy", "s") is { State: AgentState.Done });
         var buddy = AgentHarnesses.Find("workbuddy")!;
         var buddyAi = AgentHarnesses.Find("workbuddy-ai")!;
         var buddyHooks = JsonNode.Parse(AgentHarnesses.Installed(buddy, null, brim)!)!["hooks"]!;
@@ -320,7 +327,7 @@ internal static partial class AgentHookTests
             Claude("""{"hook_event_name":"SessionStart","session_id":"s1","cwd":"D:\\Projects\\BrimDeck","source":"startup"}""").Report is { Type: NoticeTypes.Agent, State: "started", Session: "s1", AppId: "claude", Context: "BrimDeck" }
             && Claude("""{"hook_event_name":"UserPromptSubmit","session_id":"s1","prompt":"fix\nthe build"}""").Report is { State: "working", Title: "fix the build" }
             && stop is { Report: { State: "done", Body: "All tests pass.", Context: "app" }, Notice: { Category: "success", ReplaceId: "agent-done:claude:s1" }, Ask: null }
-            && Claude("""{"hook_event_name":"StopFailure","session_id":"s","error":"rate_limit","last_assistant_message":"Rate limit"}""") is { Report.State: "done", Notice: { Category: "error", Body: "Rate limit" } }
+            && Claude("""{"hook_event_name":"StopFailure","session_id":"s","error":"rate_limit","last_assistant_message":"Rate limit"}""") is { Report.State: "failed", Notice: { Category: "error", Body: "Rate limit" } }
             && Claude("""{"hook_event_name":"Notification","session_id":"s","notification_type":"idle_prompt"}""").Report?.State == "idle"
             && Claude("""{"hook_event_name":"Notification","session_id":"s","notification_type":"permission_prompt"}""").Report is null
             && Claude("""{"hook_event_name":"SessionEnd","session_id":"s1"}""").Report?.State == "ended"

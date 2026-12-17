@@ -397,6 +397,8 @@ internal sealed partial class NoticeCenter : IDisposable
             if (!input.Awaited || outcome is not { Notice: { } notice, Receipt: NoticeReceipt.Accepted or NoticeReceipt.Updated }) return new(reply);
             reply.Waiting = true;
             var wait = WaitAsPlanned(notice, agentWait);
+            if (AgentKeys.Ask(notice.ReplaceKey) is not null)
+                AskStarted?.Invoke(notice, message, agentWait is { Kind: AgentWaitKind.Answer } planned ? planned.For : TimeSpan.FromMilliseconds(NoticeProtocol.MaxTimeoutMs));
             return new NoticePipeServer.Answer(reply, wait.Task, () => _dispatcher.BeginInvoke(() => Abandon(notice.Id, wait)));
         });
     }
@@ -508,13 +510,31 @@ internal sealed partial class NoticeCenter : IDisposable
     public event Action<Notice, string?>? Answered;
     // The sender of a notice that waited went away before any answer here.
     public event Action<Notice>? Abandoned;
+    // A coding agent ask (approval/question) began waiting for a decision on the island.
+    public event Action<Notice, NoticeMessage, TimeSpan>? AskStarted;
 
-    // Closes the notices of a coding agent's approval or question (key: AgentKeys.For), waited for or only told, once its
-    // session moved on: as their sender's own close would. A hook that still waits hears that its notice was dismissed, and
-    // prints nothing.
-    public void CloseAsk(string key)
+    private static bool SameDistro(string? a, string? b)
+        => string.Equals(string.IsNullOrWhiteSpace(a) ? null : a.Trim(), string.IsNullOrWhiteSpace(b) ? null : b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    // Closes the notices of a coding agent's approval or question (key: AgentKeys.For, or exact "agent:h:s#req"),
+    // waited for or only told, once its session moved on. Scoped by canonical sessionKey (falling back to distro
+    // for legacy notices without AgentSessionKey) so Windows, WSL, SSH and Container sessions never collide.
+    public void CloseAsk(string key, bool exact = false, string? distro = null, string? sessionKey = null)
     {
-        foreach (var notice in Hub.Notices.Where(notice => notice.ReplaceKey == key && notice.SourcePresent && notice.Timing is null).ToList())
+        string prefix = key + "#";
+        bool legacyAllowed = string.IsNullOrEmpty(sessionKey)
+            || (AgentIdentity.TryParseKey(sessionKey, out var sid) && sid.Environment is AgentEnvironments.Windows or AgentEnvironments.Wsl);
+        foreach (var notice in Hub.Notices.Where(notice =>
+        {
+            if (!notice.SourcePresent || notice.Timing is not null || notice.ReplaceKey is not { } rk) return false;
+            bool sameScope = !string.IsNullOrEmpty(sessionKey) && !string.IsNullOrEmpty(notice.AgentSessionKey)
+                ? string.Equals(notice.AgentSessionKey, sessionKey, StringComparison.Ordinal)
+                : legacyAllowed && SameDistro(notice.Distro, distro);
+            if (!sameScope) return false;
+            if (exact) return rk == key;
+            return rk == key || rk.StartsWith(prefix, StringComparison.Ordinal)
+                || (!string.IsNullOrEmpty(sessionKey) && string.Equals(notice.AgentSessionKey, sessionKey, StringComparison.Ordinal) && AgentKeys.Ask(rk) is not null);
+        }).ToList())
         {
             EndWait(notice.Id, NoticeWaits.Dismissed);
             Hub.SourceRemoved(notice.InstanceKey);
@@ -643,6 +663,12 @@ internal sealed partial class NoticeCenter : IDisposable
                     break;
                 }
                 var (input, agentWait) = AgentAsks.FromAgent(message, distro, server, Settings, AgentNoticeIcon);
+                // Reject over-cap WSL waits before Receive so no orphaned awaiting notice stays on the island.
+                if (input.Awaited && message.Origin == "cli" && message.EventId is { } overCapId && _agentWaits.Count >= NoticePipeServer.Waiters)
+                {
+                    _wsl.Send(distro, NoticeProtocol.Reply(NoticeResults.Rejected, "too-many-waiting", overCapId));
+                    break;
+                }
                 var outcome = Receive(input);
                 // brim-notify inside the distribution waits for this reply through the agent.
                 if (message.Origin == "cli" && message.EventId is { } id)
@@ -654,6 +680,8 @@ internal sealed partial class NoticeCenter : IDisposable
                     {
                         reply.Waiting = true;
                         var wait = WaitAsPlanned(notice, agentWait);
+                        if (AgentKeys.Ask(notice.ReplaceKey) is not null)
+                            AskStarted?.Invoke(notice, message, agentWait is { Kind: AgentWaitKind.Answer } planned ? planned.For : TimeSpan.FromMilliseconds(NoticeProtocol.MaxTimeoutMs));
                         string key = distro + "\n" + id;
                         _agentWaits[key] = (notice.Id, wait);
                         _ = wait.Task.ContinueWith(done => _dispatcher.BeginInvoke(() =>
@@ -1085,14 +1113,24 @@ internal sealed partial class NoticeCenter : IDisposable
     // the prompt, under a key of the session's own and waited for by nobody. The session's notice of its prompt before goes
     // first, so that the same words sent again ("继续") show again, as an update with the same words would not. With the
     // moment not shown, nothing is posted at all.
-    public void PostAgentPrompt(string harness, string session, string name, string project, string prompt, bool first)
+    public void PostAgentPrompt(string harness, string session, string name, string project, string prompt, bool first, string? distro = null, string? sessionKey = null)
     {
         if (!_enabled || _disposed || Settings.AgentStyleFor(harness).Start.Show == AgentShow.None) return;
-        string key = AgentKeys.Start(harness, session), app = NoticeKeys.Cli(null, name);
-        if (Hub.Notices.FirstOrDefault(notice => notice.AppKey == app && notice.ReplaceKey == key) is { } earlier) Delete(earlier);
+        string key = AgentKeys.Start(harness, session), app = NoticeKeys.Cli(distro, name);
+        string resolvedKey = string.IsNullOrWhiteSpace(sessionKey)
+            ? AgentIdentity.FormatKey(harness, string.IsNullOrWhiteSpace(distro) ? AgentEnvironments.Windows : AgentEnvironments.Wsl, distro, session)
+            : sessionKey;
+        if (Hub.Notices.FirstOrDefault(notice => notice.AppKey == app && notice.ReplaceKey == key
+            && (string.IsNullOrEmpty(notice.AgentSessionKey) || string.Equals(notice.AgentSessionKey, resolvedKey, StringComparison.Ordinal))) is { } earlier)
+            Delete(earlier);
+        string instanceSuffix = resolvedKey.Contains(':') ? ":" + resolvedKey : "";
         Receive(new NoticeInput
         {
-            Origin = NoticeOrigin.Cli, AppKey = app, AppName = name, InstanceKey = "cli::" + name + ":" + key, ReplaceKey = key, IconRef = AgentIcon(harness, session),
+            Origin = string.IsNullOrWhiteSpace(distro) ? NoticeOrigin.Cli : NoticeOrigin.Wsl,
+            Distro = string.IsNullOrWhiteSpace(distro) ? null : distro,
+            AppKey = app, AppName = name, AppId = harness,
+            InstanceKey = (string.IsNullOrWhiteSpace(distro) ? "cli::" : "cli:" + distro + ":") + name + ":" + key + instanceSuffix,
+            ReplaceKey = key, AgentSessionKey = resolvedKey, IconRef = AgentIcon(harness, session),
             Title = first ? Loc.T("会话开始", "Session started") : Loc.T("开始处理指令", "Working on a prompt"), Body = prompt, Context = project, Category = NoticeCategory.Info
         });
     }

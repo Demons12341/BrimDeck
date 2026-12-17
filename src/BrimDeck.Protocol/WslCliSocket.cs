@@ -12,8 +12,9 @@ public static class WslCliSocket
     // Serves the connection until the sender closes it, sends nothing for a while, or waits for how its notice ends: then
     // waitResult(id, timeoutMs) keeps the connection for that result, and nothing more is read.
     public static async Task ServeAsync(Stream stream, Func<NoticeMessage, Task<NoticeMessage>> relay, Func<string> status,
-        Func<string, long?, Task> waitResult, CancellationToken token)
+        Func<string, long?, Task> waitResult, CancellationToken token, Func<string, Task>? cancelWait = null)
     {
+        string? pendingWaitId = null;
         try
         {
             using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -24,10 +25,20 @@ public static class WslCliSocket
                 if (message.Type == NoticeTypes.Status) reply = NoticeProtocol.Reply(NoticeResults.Accepted, status());
                 else if (!Relays(message.Type)) reply = NoticeProtocol.Reply(NoticeResults.Rejected, "unknown-type");
                 else reply = await relay(message);
+                if (reply.Waiting == true && message.EventId is { } waitId) pendingWaitId = waitId;
                 await NoticeFrames.WriteAsync(stream, reply, idle.Token);
-                if (reply.Waiting == true && message.EventId is { } id) { await waitResult(id, message.TimeoutMs); return; }
+                if (pendingWaitId is { } id)
+                {
+                    pendingWaitId = null;
+                    await waitResult(id, message.TimeoutMs);
+                    return;
+                }
             }
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or OperationCanceledException or System.Net.Sockets.SocketException) { }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or OperationCanceledException or System.Net.Sockets.SocketException)
+        {
+            if (pendingWaitId is { } orphan && cancelWait is not null)
+                try { await cancelWait(orphan); } catch { }
+        }
     }
 }

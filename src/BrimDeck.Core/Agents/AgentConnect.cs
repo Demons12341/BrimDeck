@@ -27,7 +27,8 @@ public static class AgentConnect
     public static IReadOnlyList<string> States { get; } =
     [
         AgentSessionStates.Started, AgentSessionStates.Working, AgentSessionStates.Approval, AgentSessionStates.Question,
-        AgentSessionStates.Done, AgentSessionStates.Idle, AgentSessionStates.Ended
+        AgentSessionStates.Paused, AgentSessionStates.Done, AgentSessionStates.Failed, AgentSessionStates.Interrupted,
+        AgentSessionStates.Idle, AgentSessionStates.Disconnected, AgentSessionStates.Ended
     ];
 
     // A tool run as one that hands its hooks' command lines to Git Bash, or to PowerShell where Git Bash is missing, as the tools
