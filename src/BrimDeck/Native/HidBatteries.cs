@@ -1124,6 +1124,7 @@ internal sealed class HidBatteries(Dispatcher dispatcher, Action<DeviceSource, I
             Dongles.Protocol.AtkSerial => AtkSerial,
             Dongles.Protocol.EposSerial => EposSerial,
             Dongles.Protocol.CompxSplit => CompxSplit,
+            Dongles.Protocol.Yzw => Yzw,
             _ => null
         };
 
@@ -1234,6 +1235,23 @@ internal sealed class HidBatteries(Dispatcher dispatcher, Action<DeviceSource, I
         if (battery is not { } level) return [];
         claimed.Add(info.Path);
         return [Mouse("aula", info, "Compx 2.4G keyboard", level, DeviceKind.Keyboard, AulaNames.TryGetValue(info.Path, out var name) ? name : null)];
+    }
+
+    // The YZW keyboard receiver (Dongles.YzwBattery): FD, then FB, each set and got back 10 ms later as Akko's web driver does,
+    // on the keyboard collection opened without access. No answer to FD of a keyboard on 2.4 GHz: nothing more is sent.
+    private static IEnumerable<DeviceBattery> Yzw(HidInfo info, HashSet<string> claimed)
+    {
+        using var device = new HidDevice(info, readWrite: false);
+        byte[]? Ask(byte command)
+        {
+            if (!device.SetFeature(Dongles.YzwRequest(command))) return null;
+            Thread.Sleep(10);
+            return device.GetFeature(0, Math.Max(65, device.FeatureLength));
+        }
+        if (Ask(Dongles.YzwMode) is not { } mode || !Dongles.YzwOn24G(mode)) return [];
+        if (Ask(Dongles.YzwStatus) is not { } status || Dongles.YzwBattery(status) is not { } battery) return [];
+        claimed.Add(info.Path);
+        return [Mouse("yzw", info, "2.4G keyboard", battery, DeviceKind.Keyboard)];
     }
 
     // The feature-report brands: set the request, wait, get the reply.

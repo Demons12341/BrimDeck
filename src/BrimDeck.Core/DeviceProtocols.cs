@@ -852,6 +852,31 @@ public static class Dongles
     // The answer to 0x03: whether the mouse is online; null for another report.
     public static bool? CompxSplitOnline(byte[] r) => CompxSplitFrame(r, 0x03) && r[2] == 0 ? r[6] == 1 : null;
 
+    // ----- The YZW 2.4 GHz keyboard receiver -----
+
+    // 25A7:2420 ("2.4G Wireless Keyboard"), the receiver of the keyboards on Rongyuan's older YZW firmware: Akko's, and
+    // Darmoshark's K7 PRO, K980, SK63, SK66 and older K9 PRO and KT75 (Darmoshark's driver lists them on it). The read is
+    // Akko's web driver's (web.akkogear.com, its device filter "DeviceYZW", 9639/9248, usage page 1, usage 6, interface 0, and
+    // its class ZF): on the keyboard collection's 64-byte feature report 0, set FD and get it back 10 ms later: AA 55 says a
+    // keyboard is on 2.4 GHz; then set FB and get back <1 can read> <percent> <0 online> <1 can write> (after the report id).
+    // Darmoshark's iot_driver.exe (yzw_vender.rs) keeps the same four fields as its Status24 (is_ready_read, battery,
+    // is_online, is_write_finish). No charging state; while the keyboard is away the receiver keeps its last percent and the
+    // online byte says so (asleep). The keyboard collection is opened without access, as Windows keeps it for itself. Battery
+    // Hub's table.js (MIT; issue #456) reads it the same way. Not measured by us.
+    public const int YzwVendor = 0x25A7, YzwReceiver = 0x2420;
+    public const byte YzwMode = 0xFD, YzwStatus = 0xFB;
+    public static bool YzwCollection(int usagePage, int usage, int iface, int featureLength) => usagePage == 0x0001 && usage == 0x0006 && iface is 0 or -1 && featureLength >= 65;
+    public static byte[] YzwRequest(byte command) => BrandFamilies.Frame(65, 0x00, command);
+    // The answer to FD, report id first: a keyboard on 2.4 GHz.
+    public static bool YzwOn24G(byte[] r) => r.Length >= 3 && r[0] == 0x00 && r[1] == 0xAA && r[2] == 0x55;
+    // The answer to FB, report id first; null for the request read back or anything else.
+    public static BatteryRead? YzwBattery(byte[] r)
+    {
+        if (r.Length < 5 || r[0] != 0x00 || r[1] > 1 || r[4] > 1) return null;
+        if (r[3] != 0) return new(null, Asleep: true);
+        return r[2] is > 0 and <= 100 ? new(r[2]) : null;
+    }
+
     // ----- The 0x83 feature exchange (WLmouse, G-Wolves, LAMZU, MCHOSE A5 Pro Max, Darmoshark M3 4K) -----
 
     // One firmware family's exchange, on a vendor collection with a 64-byte feature report and no report id (FeatureLength 65
@@ -1739,7 +1764,7 @@ public static class Dongles
     public enum Protocol
     {
         BitMouse, Compx, Vgn, Endgame, Vaxee, Inphic, Mchose, Ajazz, CompxFramed, F83, Nordic, MchoseRealtek, Gmouse, Lingbao, Nzxt, Cherry, Hecate,
-        Asus, SteelSeries, RapooGen1, Aula, MchoseKeyboard, CompxSplit, AtkSerial, RapooQuery, EposSerial
+        Asus, SteelSeries, RapooGen1, Aula, MchoseKeyboard, CompxSplit, AtkSerial, RapooQuery, EposSerial, Yzw
     }
 
     // The Compx receivers atkctl documents (the ATK A9 Ultra), by vendor, product and usage page.
@@ -1761,6 +1786,7 @@ public static class Dongles
         int inputLength = 0, int outputLength = 0, int collection = -1, IReadOnlySet<byte>? outputIds = null)
     {
         if (IsAjazz(vendor, product)) return AjazzCollection(iface, usagePage, usage, inputLength, outputLength) ? Protocol.Ajazz : null;
+        if (vendor == YzwVendor && product == YzwReceiver) return YzwCollection(usagePage, usage, iface, featureLength) ? Protocol.Yzw : null;
         if (vendor == AulaVendor && product == AulaF87Pro)
             return usagePage == 0xFF02 && usage == 0x0002 && inputLength == 20 && outputLength == 20 && featureLength == 0 && (outputIds is null || outputIds.Contains(0x13)) ? Protocol.Aula : null;
         if (IsCompxFramed(vendor, product)) return CompxFramedCollection(usagePage, usage, inputLength, outputLength) ? Protocol.CompxFramed : null;

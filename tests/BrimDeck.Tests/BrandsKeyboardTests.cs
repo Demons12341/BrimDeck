@@ -295,6 +295,14 @@ static class BrandsKeyboardTests
             && Dongles.AulaModel(Fa09(0x13, 0x05, 0x01, 0x00, 0x0A, 0x03, 0x00, 0x00, 0x00, 0x00, 0x11)) == "RK R87RGB"
             && Dongles.AulaLevelRequest().SequenceEqual(Fa09(0x13, 0x4A)) && Dongles.AulaLevelRequest()[2] == 0x00
             && Dongles.AulaBattery(Fa09(0x13, 0x4A, 0x01, 0x00, 0x02, 0x3C, 0x00), "Darmoshark SK88") == new BatteryRead(60)
+            && Dongles.Find(0x25A7, 0x2420, 0x0001, "2.4G Wireless Keyboard", 65, 0, 0x0006, 8, 0) == Dongles.Protocol.Yzw
+            && Dongles.Find(0x25A7, 0x2420, 0x0001, "", 65, 1, 0x0006, 8, 0) is null && Dongles.Find(0x25A7, 0x2420, 0xFFFF, "", 65, 0, 0x0001) is null
+            && Dongles.Find(0x25A7, 0x2420, 0x0001, "", 0, 0, 0x0006, 8, 0) is null
+            && Dongles.YzwRequest(0xFB).Length == 65 && Dongles.YzwRequest(0xFB)[1] == 0xFB && Dongles.YzwRequest(0xFD).Skip(2).All(b => b == 0)
+            && Dongles.YzwOn24G(Fa09(0x00, 0xAA, 0x55)) && !Dongles.YzwOn24G(Dongles.YzwRequest(0xFD))
+            && Dongles.YzwBattery(Fa09(0x00, 0x01, 0x4B, 0x00, 0x01)) == new BatteryRead(75)
+            && Dongles.YzwBattery(Fa09(0x00, 0x00, 0x4B, 0x01, 0x00)) == new BatteryRead(null, Asleep: true)
+            && Dongles.YzwBattery(Dongles.YzwRequest(0xFB)) is null && Dongles.YzwBattery(Fa09(0x00, 0x01, 0x00, 0x00, 0x01)) is null
             && Dongles.AulaBattery(Fa09(0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x64, 0x01), "MCHOSE G75 Pro") == new BatteryRead(100)
             && Dongles.AulaBattery(Fa09(0x13, 0x4A, 0x01, 0x00, 0x02, 0x65, 0x00), "MCHOSE G75 Pro") is null);
     }
