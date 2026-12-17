@@ -515,3 +515,36 @@ internal static class NoticeFade
         Fit();
     }
 }
+
+// The list column's content while the column folds into the strip of icons or unfolds from it (MainWindow.NoticeColumns.cs): laid
+// out at the width of the whole list (ContentWidth) and cut at the column's edge, so that the rows keep their places and are not
+// laid out again at every width of the move. NaN (at rest): laid out at the column's own width, uncut. The cut reaches out of the
+// left edge as far as the rows' fill and the column's padding do.
+internal sealed class NoticeListReveal : Decorator
+{
+    private double _contentWidth = double.NaN;
+    public double ContentWidth
+    {
+        get => _contentWidth;
+        set { if (_contentWidth.Equals(value)) return; _contentWidth = value; InvalidateMeasure(); }
+    }
+
+    protected override Size MeasureOverride(Size available)
+    {
+        if (Child is not { } child) return default;
+        if (double.IsNaN(_contentWidth)) { child.Measure(available); return child.DesiredSize; }
+        child.Measure(new Size(_contentWidth, available.Height));
+        return new Size(Math.Min(child.DesiredSize.Width, available.Width), child.DesiredSize.Height);
+    }
+
+    protected override Size ArrangeOverride(Size final)
+    {
+        if (Child is not { } child) return final;
+        if (double.IsNaN(_contentWidth)) { Clip = null; child.Arrange(new Rect(final)); return final; }
+        child.Arrange(new Rect(0, 0, _contentWidth, final.Height));
+        Clip = new RectangleGeometry(new Rect(-Reach, -Reach, final.Width + Reach, final.Height + 2 * Reach));
+        return final;
+    }
+
+    private const double Reach = 40;
+}

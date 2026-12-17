@@ -1221,6 +1221,8 @@ public partial class MainWindow
         Grid.SetColumn(right, 1);
         if (covered) right.Visibility = Visibility.Hidden;
         NoticesContent.Children.Add(right);
+        // Building the list may have closed a session's turns, which unfold a folded list while shown.
+        FitListColumn();
         if (offset > 0 && _pageScroll is { } scroll) { scroll.UpdateLayout(); scroll.ScrollToVerticalOffset(offset); }
         if (refocus is not null && _pageRows.FirstOrDefault(r => r.Notice.Id == refocus).Row is { } focused)
             Dispatcher.BeginInvoke(() => focused.Focus(), System.Windows.Threading.DispatcherPriority.Input);
@@ -1306,6 +1308,7 @@ public partial class MainWindow
             Height = 300, Margin = new Thickness(-60, -64, 0, 0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false
         };
         PaintGlow(glow, notice);
+        FitGlow(column, glow);
         _focusGlow = (glow, notice);
         column.Children.Add(glow);
         var stack = new DockPanel { LastChildFill = true };
@@ -1968,15 +1971,18 @@ public partial class MainWindow
         // The turns of the session in the focus, in place of the notices (its clock button).
         if (_turnsOf is { } turnsOf)
         {
-            if (IsSession(focus) && focus.ReplaceKey == turnsOf && SessionOf(focus) is { } shownSession) { _pageListed = []; return TurnsColumn(shownSession, now); }
+            if (IsSession(focus) && focus.ReplaceKey == turnsOf && SessionOf(focus) is { } shownSession) { _pageListed = []; _listReveal = null; return TurnsColumn(shownSession, now); }
             _turnsOf = null; _turnShown = 0;
         }
+        // Folded, the list is a strip of the rows' icons (CompactRow) under how many of them are unread.
+        bool compact = ListCompact;
         var column = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
-        // The hairline on its left can be dragged (NoticeListDivider).
-        var border = new Border { BorderBrush = UI.Brush(UI.Hairline), BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(ListPadding, 0, 0, 0), Child = new Grid { Children = { column, NoticeListDivider() } } };
+        var reveal = _listReveal = new NoticeListReveal { Child = column };
+        // The hairline on its left can be dragged, and holds the button that folds the list (NoticeListDivider).
+        var border = new Border { BorderBrush = UI.Brush(UI.Hairline), BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(ListPadding, 0, 0, 0), Child = new Grid { Children = { reveal, NoticeListDivider() } } };
         // The title, its count and the tools on one line; when the column is too narrow for that the count goes under them (NoticeHead).
         var head = new NoticeHead();
-        DockPanel.SetDock(head, System.Windows.Controls.Dock.Top); column.Children.Add(head);
+        if (!compact) { DockPanel.SetDock(head, System.Windows.Controls.Dock.Top); column.Children.Add(head); }
         var family = _noticeFamily;
         // "Agent" lists the sessions: its head says how many, and under it how many are in each state.
         bool sessionsHead = family == NoticeFamily.Agents;
@@ -2008,7 +2014,8 @@ public partial class MainWindow
         countText.TextWrapping = TextWrapping.Wrap; countText.LineHeight = NoticeLines.CountLine; countText.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
         head.Children.Add(countText);
         head.Children.Add(HeadTools(center, sessionsHead));
-        if (sessionsHead && sessions.Count > 0) column.Children.Add(SessionSummary(sessions.Values));
+        if (compact) { var railHead = RailHead(center); DockPanel.SetDock(railHead, System.Windows.Controls.Dock.Top); column.Children.Add(railHead); }
+        else if (sessionsHead && sessions.Count > 0) column.Children.Add(SessionSummary(sessions.Values));
 
         // The rows out of view are not laid out again for every width of a drag (ViewportStack).
         var list = new ViewportStack { Margin = new Thickness(0, 0, 0, FadeHeight) };
@@ -2039,7 +2046,7 @@ public partial class MainWindow
         _noticeBatches = batches;
         batches.Start(first);
         if (holdHeight > 0 && batches.Pending) list.MinHeight = holdHeight;
-        if (listed.Count == 0)
+        if (listed.Count == 0 && !compact)
         {
             string nothing = searching ? NothingFound(family, label) : family == NoticeFamily.Agents && _sessionRank is { } rank ? NoSessionsIn(rank, NoticeUnread)
                 : NoticeUnread ? (family == NoticeFamily.Agents ? Loc.T("没有未读的会话", "No unread sessions") : Loc.T("没有未读的通知", "No unread notices")) : NothingListed(family);
@@ -2064,7 +2071,9 @@ public partial class MainWindow
         // out, not the list in it: the viewer clips what lies beyond its bounds, and cut the rows' rounded left edge flush to their icons.
         // The space under the header lies outside the viewer too: inside it, the space scrolled away with the rows, and a scrolled
         // list was cut flush to the header.
-        var scroll = new ScrollViewer { Content = list, Margin = new Thickness(-8, sessionsHead ? 5 : NoticeListGap, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, PanningMode = PanningMode.VerticalOnly };
+        var scroll = new ScrollViewer { Content = list, Margin = new Thickness(-8, sessionsHead && !compact ? 5 : NoticeListGap, 0, 0),
+            // The strip has no room for a scroll bar beside its icons, which it would cut: the wheel scrolls it all the same.
+            VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, PanningMode = PanningMode.VerticalOnly };
         // With rows enough to scroll the list keeps the wheel; a short or empty list lets it through to the panel (PassWheel).
         _pageScroll = PassWheel(scroll);
         // Scrolled to within a view's height of the end, the list adds its next page (ShowMoreNotices).
@@ -2219,6 +2228,7 @@ public partial class MainWindow
     // Returns the row and what gives it the selected fill or takes it away.
     private (FrameworkElement Row, Action<bool> Select, Action<DateTimeOffset> Retime) Row(Notice notice, DateTimeOffset now, bool selected)
     {
+        if (ListCompact) return CompactRow(notice, now, selected);
         var row = new Border { CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Padding = new Thickness(8, 7, 8, 7), Background = UI.Brush(selected ? UI.FillSelected : "Transparent"), Cursor = Cursors.Hand };
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2395,6 +2405,20 @@ public partial class MainWindow
 
     // The focus column's glow and its notice: an avatar or icon that arrives after the page was drawn gives the glow its color.
     private (Border Glow, Notice Notice)? _focusGlow;
+
+    // The glow is as wide as the column with the list unfolded, and no wider with the list folded into its strip (or folding):
+    // wider, it reached its full strength over a longer stretch of the page's top edge, where it is cut, and drew a line there.
+    private void FitGlow(Grid column, Border glow)
+    {
+        column.SizeChanged += (_, _) =>
+        {
+            double total = NoticesContent.ActualWidth;
+            if (total <= 0) return;
+            double unfolded = Math.Max(FocusMinimum, total - UnfoldedListWidth(total)) - column.Margin.Right;
+            glow.Width = Math.Min(column.ActualWidth, unfolded) - glow.Margin.Left;
+            glow.HorizontalAlignment = HorizontalAlignment.Left;
+        };
+    }
 
     private void PaintGlow(Border glow, Notice notice)
     {

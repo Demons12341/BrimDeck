@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using BrimDeck.Core;
 
 namespace BrimDeck;
@@ -22,13 +23,33 @@ public partial class MainWindow
 
     private double ListShare => _listShareDrag ?? Settings.NoticeListShare;
 
+    // The list folded into a strip of icons (DeckSettings.NoticeListCollapsed). A session's turns, shown in the list's place, unfold it
+    // while they are shown.
+    private bool ListCompact => Settings.NoticeListCollapsed && _turnsOf is null;
+
+    // The strip's width: its hairline, the column's padding, and the rows' icons with as much room on their right as on their left
+    // (the rows' fill reaches 8 out of the padding, and the icon sits 8 into the fill).
+    private const double RailWidth = 1 + ListPadding - 8 + 8 + 24 + ListPadding;
+
     // The list's width on a page of this inner width, as the columns' star widths and least widths give it.
-    private double NoticeListWidth(double total) => Math.Max(ListMinimum, Math.Min(total - FocusMinimum, total * ListShare / 100));
+    private double NoticeListWidth(double total) => ListCompact ? RailWidth : UnfoldedListWidth(total);
+    private double UnfoldedListWidth(double total) => Math.Max(ListMinimum, Math.Min(total - FocusMinimum, total * ListShare / 100));
 
     private void AddNoticeColumns()
     {
-        NoticesContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100 - ListShare, GridUnitType.Star), MinWidth = FocusMinimum });
-        NoticesContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ListShare, GridUnitType.Star), MinWidth = ListMinimum });
+        NoticesContent.ColumnDefinitions.Add(new ColumnDefinition { MinWidth = FocusMinimum });
+        NoticesContent.ColumnDefinitions.Add(new ColumnDefinition());
+        FitListColumn();
+    }
+
+    // The columns' widths for the list as it is now: shared by proportion, or the strip at its own width.
+    private void FitListColumn()
+    {
+        if (NoticesContent.ColumnDefinitions.Count != 2) return;
+        var (focus, list) = (NoticesContent.ColumnDefinitions[0], NoticesContent.ColumnDefinitions[1]);
+        focus.Width = ListCompact ? new GridLength(1, GridUnitType.Star) : new GridLength(100 - ListShare, GridUnitType.Star);
+        list.Width = ListCompact ? new GridLength(RailWidth) : new GridLength(ListShare, GridUnitType.Star);
+        list.MinWidth = ListCompact ? 0 : ListMinimum;
     }
 
     // The list column's padding inside its hairline (ListColumn, TurnsColumn).
@@ -36,15 +57,19 @@ public partial class MainWindow
 
     // Laid in the list column, over its own hairline: the part that takes the pointer is 12 DIP wide, from 6 left of the hairline
     // to where the rows' fill begins, reaching out of the column's padding (a grid does not clip what lies beyond it). At rest it
-    // draws nothing over the hairline.
-    private Border NoticeListDivider()
+    // draws nothing over the hairline. Folded into the strip, the line is not dragged. Over its middle sits the button that folds
+    // the list and unfolds it (NoticeListToggle).
+    private Grid NoticeListDivider()
     {
+        bool compact = ListCompact;
         var line = new Border { Width = 2, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(DividerGrip / 2, 0, 0, 0), IsHitTestVisible = false };
         var grip = new Border
         {
             Width = DividerGrip, Margin = new Thickness(-(ListPadding + 1 + DividerGrip / 2), 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
-            Background = Brushes.Transparent, Cursor = Cursors.SizeWE, Child = line
+            Background = Brushes.Transparent, Cursor = compact ? null : Cursors.SizeWE, Child = line
         };
+        var divider = new Grid { Children = { grip, NoticeListToggle(compact) } };
+        if (compact) return divider;
         AutomationProperties.SetName(grip, Loc.T("两栏宽度", "Column widths"));
         void Show(bool lit) => line.Background = _listShareDrag is not null ? UI.Brush(Look.Hex("accent")) : lit ? UI.Brush(Look.Hex("track")) : null;
         _listDivider = (grip, Show);
@@ -53,6 +78,7 @@ public partial class MainWindow
         grip.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
+            if (_listMoving) return;
             if (e.ClickCount == 2) { _listShareDrag = null; SaveListShare(NoticeColumns.DefaultShare); return; }
             WatchListShareDrag();
             _listShareGrab = e.GetPosition(grip).X - DividerGrip / 2;
@@ -62,7 +88,120 @@ public partial class MainWindow
             // new line would not have it.
             NoticesContent.CaptureMouse();
         };
-        return grip;
+        return divider;
+    }
+
+    // The round button on the hairline's middle: an arrow toward the side the line moves to, right to fold the list into the strip,
+    // left to unfold it.
+    private static readonly Geometry FoldMark = FrozenGeometry("M 9,5 L 16,12 L 9,19"), UnfoldMark = FrozenGeometry("M 15,5 L 8,12 L 15,19");
+    private const double ToggleSize = 22;
+
+    private Button NoticeListToggle(bool compact)
+    {
+        string name = compact ? Loc.T("展开通知列表", "Show the notice list") : Loc.T("收起通知列表", "Fold the notice list");
+        var mark = new Path { Data = compact ? UnfoldMark : FoldMark, Stroke = UI.Brush(UI.Primary), StrokeThickness = 2.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+        var icon = new Viewbox { Width = 10, Height = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = new Canvas { Width = 24, Height = 24, Children = { mark } } };
+        // Drawn as the focus's round buttons (PillButton): the fill at rest, the selected fill under the pointer, the pressed fill
+        // pressed, and no ring (the accent ring is the keyboard's alone). Opaque, so that the hairline and a row's fill do not show
+        // through it. No tip: the arrow says it.
+        var face = new Border { Width = ToggleSize, Height = ToggleSize, CornerRadius = new CornerRadius(ToggleSize / 2), Child = icon };
+        var button = new Button
+        {
+            Content = face, Cursor = Cursors.Hand, Template = NoticeButtonTemplate, FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            // Centered on the hairline, which lies ListPadding and its own width left of the column's content.
+            Margin = new Thickness(-(ListPadding + .5 + ToggleSize / 2), 0, 0, 0)
+        };
+        void Paint(bool over, bool down)
+        {
+            face.Background = UI.Brush(RowGround(down ? "pressed" : over ? "fillSelected" : "fill"));
+        }
+        Paint(false, false);
+        Feel(button, Paint);
+        AutomationProperties.SetName(button, name);
+        button.Click += (_, _) => ToggleNoticeList();
+        return button;
+    }
+
+    // While the list folds or unfolds: the content it lays out at the whole list's width (NoticeListReveal), and whether the move
+    // is under way, so that a second click waits for it to end.
+    private NoticeListReveal? _listReveal;
+    private bool _listMoving;
+    private const double ListMoveLength = 260;
+
+    // Folds the list into the strip of icons, or unfolds it. The list column's width moves between the two while its content keeps
+    // its places, cut at the column's edge: folding, the whole list is cut down to its icons and the strip takes its place at the
+    // end; unfolding, the whole list takes the strip's place at once and is uncovered. Only the list column is built again (as a
+    // change of family builds it, ChangeNoticeList); without animations the change is made at once.
+    private void ToggleNoticeList()
+    {
+        if (_listMoving || _app.Notices is null) return;
+        bool fold = !Settings.NoticeListCollapsed || _turnsOf is not null;
+        double total = NoticesContent.ActualWidth;
+        bool moves = Animates && total > 0 && NoticesContent.ColumnDefinitions.Count == 2 && NoticesContent.Children.Count == 2 && _listReveal is not null;
+        if (fold && _turnsOf is not null) { _turnsOf = null; _turnShown = 0; }
+        if (!moves)
+        {
+            SaveListFold(fold);
+            ChangeNoticeList(FitListColumn);
+            return;
+        }
+        var column = NoticesContent.ColumnDefinitions[1];
+        double from = column.ActualWidth;
+        if (fold)
+        {
+            // The list as it is, laid out at its own width while the column narrows; the strip comes in at the end.
+            _listReveal!.ContentWidth = _listReveal.ActualWidth;
+            MoveListColumn(column, from, RailWidth, () =>
+            {
+                SaveListFold(true);
+                ChangeNoticeList(FitListColumn);
+            });
+        }
+        else
+        {
+            double to = UnfoldedListWidth(total);
+            SaveListFold(false);
+            // The whole list in the strip's place, its width held at the column's while the column is narrower than that.
+            column.Width = new GridLength(from); column.MinWidth = 0;
+            ChangeNoticeList(() => { });
+            column = NoticesContent.ColumnDefinitions.Count == 2 ? NoticesContent.ColumnDefinitions[1] : column;
+            column.Width = new GridLength(from); column.MinWidth = 0;
+            if (_listReveal is { } reveal) reveal.ContentWidth = to - 1 - ListPadding;
+            MoveListColumn(column, from, to, () =>
+            {
+                if (_listReveal is { } shown) shown.ContentWidth = double.NaN;
+                FitListColumn();
+            });
+        }
+    }
+
+    // The list column's width eased from one width to another, a frame at a time; done once it has arrived. A page built again
+    // meanwhile (new columns) ends the move without done: the new page has its own widths.
+    private void MoveListColumn(ColumnDefinition column, double from, double to, Action done)
+    {
+        _listMoving = true;
+        long start = Environment.TickCount64;
+        void Step(object? sender, EventArgs e)
+        {
+            bool gone = NoticesContent.ColumnDefinitions.Count != 2 || !ReferenceEquals(NoticesContent.ColumnDefinitions[1], column);
+            double t = MotionCurve.Linear(Environment.TickCount64 - start, ListMoveLength);
+            if (!gone) column.Width = new GridLength(from + (to - from) * MotionCurve.Ease(t));
+            if (!gone && t < 1) return;
+            CompositionTarget.Rendering -= Step;
+            _listMoving = false;
+            if (!gone) done();
+        }
+        column.MinWidth = 0;
+        CompositionTarget.Rendering += Step;
+    }
+
+    // The fold is kept with the panel's other settings, without building the page again (as the page chosen is, PanelSettingsEdited).
+    private void SaveListFold(bool fold)
+    {
+        if (Settings.NoticeListCollapsed == fold) return;
+        Settings.NoticeListCollapsed = fold;
+        _app.PanelSettingsEdited(this);
     }
 
     private void WatchListShareDrag()

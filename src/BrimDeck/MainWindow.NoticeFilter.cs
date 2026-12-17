@@ -437,6 +437,7 @@ public partial class MainWindow
         Grid.SetColumn(list, 1);
         NoticesContent.Children.RemoveAt(1);
         NoticesContent.Children.Insert(1, list);
+        FitListColumn();
         _pageKey = NoticePageKey(center);
         WatchPageLive();
     }
