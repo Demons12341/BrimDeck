@@ -880,17 +880,14 @@ public static class AgentHook
                 // Parallel Copilot preToolUse calls may omit native call IDs; mint a unique wait ID so sibling asks never replace each other.
                 string reqId = RequestIdOf(input) ?? "cop-" + Guid.NewGuid().ToString("N")[..12];
                 string? call = CallStamp(scope, input, toolName, args);
-                // Gemini CLI's BeforeTool hook "allow" passes the hook without overriding native ASK_USER policy checks.
                 var ask = new NoticeMessage
                 {
                     AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
-                    Category = "warning", Title = title,
-                    Body = T("通过钩子后，若 Gemini CLI 策略要求确认，终端仍会再次询问；拒绝会立即拦截。", "Passing the hook lets Gemini CLI continue; its terminal may still confirm if required by policy. Deny blocks immediately."),
-                    Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = toolName, Call = call,
+                    Category = "warning", Title = title, Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = toolName, Call = call,
                     Wait = true, Holds = true,
                     Actions =
                     [
-                        new() { Key = Allow, Label = T("通过钩子", "Pass hook"), Style = NoticeActionTypes.Primary },
+                        new() { Key = Allow, Label = T("允许", "Allow"), Style = NoticeActionTypes.Primary },
                         new() { Key = Deny, Label = T("拒绝", "Deny") },
                         new() { Key = Terminal, Label = T($"在 {scope.Name} 中处理", $"Handle in {scope.Name}") }
                     ]

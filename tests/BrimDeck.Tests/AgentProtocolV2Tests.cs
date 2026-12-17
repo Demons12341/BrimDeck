@@ -203,6 +203,8 @@ internal static class AgentProtocolV2Tests
             && copNoId1.Report?.RequestId == copNoId1.Ask.RequestId
             && copNoId1.Answered?.RequestId == copNoId1.Ask.RequestId
             && copToolCallId.Ask?.ReplaceId == "agent:copilot:c-par#tc-42"
+            && copToolCallId.Ask?.Actions?.FirstOrDefault(a => a.Key == AgentHook.Allow)?.Label == "Allow"
+            && string.IsNullOrEmpty(copToolCallId.Ask?.Body)
             && copPostToolCallId.Report?.RequestId == "tc-42"
             && augPrompt.Report is { State: AgentSessionStates.Working, Title: "fix mcp matcher" }
             && augHooksOk
