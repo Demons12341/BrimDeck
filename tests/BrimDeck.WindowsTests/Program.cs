@@ -65,6 +65,8 @@ internal static class Program
             // Starts cmd.exe through the shell (hidden) to write a file in the given folder; not part of the full run.
             if (args is ["--only", "shelllaunch", var folder]) { ShellLaunchChecks.Run(Check, folder); return Finish(); }
             if (args is ["--only", "profiles"]) { CheckProfiles(); return Finish(); }
+            // Registers and deletes a Task Scheduler task of its own name (never the user's 优先启动 task).
+            if (args is ["--only", "startup"]) { StartupChecks.Run(Check, scheduler: true); return Finish(); }
             bool hosted = args is ["--hosted"];
             Console.WriteLine($"Windows native smoke tests{(hosted ? " (hosted subset)" : "")}: {Environment.OSVersion.Version}");
             CheckProfiles();
@@ -127,6 +129,8 @@ internal static class Program
                 DeviceChecks.Run(Check);
                 PowerChecks.Run(Check);
             }
+            if (hosted) Console.WriteLine("EXCLUDED on a hosted runner: registering a Task Scheduler task.");
+            StartupChecks.Run(Check, scheduler: !hosted);
             CpuProviderChecks.Run(Check);
             SensorGuardChecks.Run(Check);
             FontFollowTests.Run(Check);

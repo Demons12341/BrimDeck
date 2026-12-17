@@ -19,6 +19,8 @@
     <PackageReference Include="System.Management" Version="10.0.0" />
     <Compile Include="..\..\src\BrimDeck\Native\DesktopDataDirectories.cs" Link="DesktopDataDirectories.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\PdhQuery.cs" Link="PdhQuery.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\StartupRegistration.cs" Link="StartupRegistration.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\ProcessSpeed.cs" Link="ProcessSpeed.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\CpuProvider.cs" Link="CpuProvider.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\MonitorLog.cs" Link="MonitorLog.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\TemperatureSensors.cs" Link="TemperatureSensors.cs" />

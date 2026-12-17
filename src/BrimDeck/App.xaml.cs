@@ -119,6 +119,10 @@ public partial class App : Application
         Resources[SystemParameters.VerticalScrollBarWidthKey] = 7.0;
         var suffix = Environment.UserName;
         var eventName = "Local\\BrimDeck.Settings." + suffix;
+        // Started with Windows (StartupRegistration): by the logon task and the Run value both, and by neither once the setting is off
+        // here or in Task Manager › Startup apps.
+        bool autostart = e.Args.Contains(StartupRegistration.AutostartSwitch);
+        if (autostart && !StartupRegistration.IsEnabled()) { Shutdown(); return; }
         _mutex = new Mutex(true, "Local\\BrimDeck.Instance." + suffix, out var first);
         if (DataMover.StartupBlocked(out var error))
         {
@@ -135,10 +139,13 @@ public partial class App : Application
         }
         if (!first)
         {
+            // The later of the two starts with Windows ends quietly; any other start shows the running BrimDeck.
+            if (autostart) { Shutdown(); return; }
             try { using var existing = EventWaitHandle.OpenExisting(eventName); existing.Set(); } catch (WaitHandleCannotBeOpenedException) { }
             Shutdown(); return;
         }
         SetCurrentProcessExplicitAppUserModelID("BrimDeck.Desktop");
+        ProcessSpeed.UseAboveNormalPriority();
         // Where the data is (About › 数据存储). A data folder that cannot be reached is asked about before anything is read, so
         // that no empty data is started somewhere else.
         if (!DataStartup.Load()) { Shutdown(); return; }
@@ -174,10 +181,12 @@ public partial class App : Application
         try
         {
             Settings.LaunchAtStartup = StartupRegistration.IsEnabled();
-            // When moving from the old EXE to an installed copy, keep an enabled startup entry at the new stable path.
-            if (Settings.LaunchAtStartup) StartupRegistration.SetEnabled(true);
+            // When moving from the old EXE to an installed copy, keep an enabled startup entry at the new stable path; the logon
+            // task follows in the background.
+            StartupRegistration.Refresh();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        ProcessSpeed.UseFullSpeed(Settings.FullSpeed);
         Prices = new Pricing(folder);
         Updates = new AppUpdates(BrimDeck.Updates.GitHubUpdates.Create(DataHome.Folder(DataPart.Updates)), folder);
         MiMo = new MiMoAccount(folder);
@@ -417,6 +426,7 @@ public partial class App : Application
         // A panel whose collapsed style changes morphs its surface into the new form (MainWindow.MorphShape).
         var styles = Decks.ToDictionary(deck => deck, deck => deck.PanelSettings.Style);
         bool memoryChanged = settings.MemoryMode != Settings.MemoryMode;
+        if (settings.FullSpeed != Settings.FullSpeed) ProcessSpeed.UseFullSpeed(settings.FullSpeed);
         bool profileChanged = settings.CurrentProfile != Settings.CurrentProfile || settings.ReturnProfile != Settings.ReturnProfile || !settings.Profiles.Select(p => (p.Id, p.Name)).SequenceEqual(Settings.Profiles.Select(p => (p.Id, p.Name)));
         settings.Normalize(); Profiles.Keep(settings);
         // A device's reading turned on again may be tried afresh, what went wrong on it forgotten (DeviceReadBook.Resume).

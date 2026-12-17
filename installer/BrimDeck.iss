@@ -868,13 +868,18 @@ begin
     Result := ConfirmUninstall;
 end;
 
+// The Run value, and the Task Scheduler task of Settings › 优先启动, which the app removes itself: only when it starts this copy.
 procedure RemoveStartupEntry;
 var
   Command: String;
+  ResultCode: Integer;
 begin
   if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#RunValue}', Command) and
     (Pos(Lowercase(AddBackslash(ExpandConstant('{app}'))), Lowercase(Command)) > 0) then
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#RunValue}');
+  if FileExists(ExpandConstant('{app}\{#MainExe}')) and not (Exec(ExpandConstant('{app}\{#MainExe}'), '--remove-startup-task "' + ExpandConstant('{app}') + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0)) then
+    Log('The startup task could not be checked or removed (code ' + IntToStr(ResultCode) + ').');
 end;
 
 // Dynamic notices can turn off other applications' Windows banners (NoticeBanners). BrimDeck gives them back when it exits;
