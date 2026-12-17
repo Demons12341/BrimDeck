@@ -33,6 +33,8 @@ public partial class MainWindow
     private string? _turnsOf;
     private int _turnShown;
     private bool _sessionsSubscribed;
+    // Last jump failure feedback for the focused session, shown inline when target window is no longer available.
+    private (string SessionKey, string Message)? _jumpFeedback;
 
     private void SubscribeSessions()
     {
@@ -93,16 +95,18 @@ public partial class MainWindow
     {
         string key = SessionNoticeKey(session);
         var state = session.State;
+        bool privacy = Settings.AgentPrivacyMode;
+        string shownTitle = AgentPrivacy.MaskIfPrivate(session.Shown, privacy, session.Project.Length > 0 ? session.Project : session.Name);
         string envBadge = session.Identity.EnvironmentBadge;
         string hostLabel = BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp);
         string contextText = string.Join(" · ", new[] { session.Project, envBadge, hostLabel, session.IsReadOnly ? Loc.T("只读", "Read-only") : "", session.Pinned ? Loc.T("置顶", "Pinned") : "" }.Where(x => !string.IsNullOrWhiteSpace(x)));
-        string look = string.Join('\u0001', session.Shown, session.Name, contextText, state, session.UpdatedAt.UtcTicks, session.Since.UtcTicks, session.Prompt,
-            session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running, session.Icon,
-            session.PendingAskCount, session.HandedBack, session.Pinned, session.Muted, session.ActiveTool);
+        string look = string.Join('\u0001', shownTitle, session.Name, contextText, state, session.UpdatedAt.UtcTicks, session.Since.UtcTicks,
+            session.Prompt, session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running,
+            session.Icon, session.PendingAskCount, session.HandedBack, session.Pinned, session.Muted, session.ActiveTool, session.TokenInput, session.TokenOutput, session.CostUsd, privacy);
         if (_sessionNotices.TryGetValue(key, out var kept) && kept.Look == look) return kept.Notice;
         var notice = kept.Notice ?? new Notice { Id = key, ReplaceKey = key, InstanceKey = key, Origin = NoticeOrigin.Internal, Viewed = true, Category = NoticeCategory.Info };
         notice.AppKey = NoticeKeys.Cli(session.Distro, session.Name); notice.AppName = session.Name; notice.AppId = session.Harness;
-        notice.Title = session.Shown; notice.Context = contextText; notice.Body = "";
+        notice.Title = shownTitle; notice.Context = contextText; notice.Body = "";
         notice.IconRef = session.Icon ?? AgentIcons.Ref(session.Harness);
         notice.CreatedAt = session.StartedAt; notice.ReceivedAt = notice.UpdatedAt = session.UpdatedAt;
         notice.Revision++;
@@ -261,14 +265,27 @@ public partial class MainWindow
             words.Children.Add(SelectableWords(text, 13, 21, UI.Primary, line: false));
         }
         var shown = turn ?? (turns.Count > 0 ? turns[0] : null);
+        bool privacy = Settings.AgentPrivacyMode;
+        if (_jumpFeedback is { } fb && fb.SessionKey == session.Key)
+            Words(Loc.T("窗口跳转", "Window jump"), fb.Message);
         if (session.HandedBack)
-            Words(Loc.T("等待原工具处理", "Waiting in tool"), Loc.T($"该审批已交回 {session.Name} 处理。", $"This request was handed back to {session.Name}."));
+            Words(Loc.T("等待原工具处理", "Waiting in tool"), Loc.T($"该审批已交回 {session.Name} 处理，可点击下方按钮切回原窗口。", $"This request was handed back to {session.Name}. Use the jump button below to return to its window."));
+        if (session.IsReadOnly && AgentStacks.Waits(session))
+            Words(Loc.T("只读观测", "Read-only"), Loc.T($"当前来源为只读扩展状态，请在 {session.Name} 窗口内确认操作。", $"Observed via read-only local state. Confirm this action directly in {session.Name}."));
         if (session.ActiveTool is { Length: > 0 } toolName && turn is null && session.State is AgentState.Working or AgentState.Approval or AgentState.Question)
-            Words(Loc.T("当前工具", "Active tool"), string.IsNullOrWhiteSpace(session.ToolSummary) ? toolName : session.ToolSummary, words.Children.Count > 0 ? 8 : 0);
+        {
+            string summary = AgentPrivacy.MaskIfPrivate(session.ToolSummary, privacy, toolName);
+            Words(Loc.T("当前工具", "Active tool"), summary);
+        }
+        var metaChips = BuildTelemetrySummary(session);
+        if (metaChips.Length > 0 && turn is null)
+            Words(Loc.T("用量与关联", "Telemetry"), metaChips, words.Children.Count > 0 ? 8 : 0);
         // The current turn's prompt: the session's last words from its tool may be what it asks ("需要你选择"), not the prompt.
-        string prompt = shown?.Prompt is { Length: > 0 } asked ? asked : turn is null ? session.Prompt : "";
+        string rawPrompt = shown?.Prompt is { Length: > 0 } asked ? asked : turn is null ? session.Prompt : "";
+        string prompt = AgentPrivacy.MaskIfPrivate(rawPrompt, privacy, rawPrompt.Length > 0 ? Loc.T("（已开启隐私脱敏）", "(Redacted by privacy mode)") : "");
         bool ended = turn is not null ? turn.End != AgentTurnEnd.Running : session.State is AgentState.Done or AgentState.Failed or AgentState.Idle or AgentState.Ended;
-        string reply = shown?.Reply is { Length: > 0 } said ? said : turn is null && ended ? (session.ErrorDetail ?? session.Message) : "";
+        string rawReply = shown?.Reply is { Length: > 0 } said ? said : turn is null && ended ? (session.ErrorDetail ?? session.Message) : "";
+        string reply = AgentPrivacy.MaskIfPrivate(rawReply, privacy, rawReply.Length > 0 ? Loc.T("（已开启隐私脱敏）", "(Redacted by privacy mode)") : "");
         if (turn is null && session.State == AgentState.Started && prompt.Length == 0)
             words.Children.Add(SelectableWords(Loc.T("会话已开始，尚未收到指令。", "The session started; no prompt yet."), 13, 21, UI.Primary, line: false));
         if (prompt.Length > 0) Words(Loc.T("指令", "Prompt"), prompt, words.Children.Count > 0 ? 10 : 0);
@@ -324,7 +341,8 @@ public partial class MainWindow
         var who = new StackPanel { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(who, 1); hero.Children.Add(who);
         who.Children.Add(TrimmedLine(SelectableWords(session.Name + (session.Project.Length > 0 ? " · " + session.Project : ""), 12, 17, UI.Secondary, line: true)));
-        var title = SelectableWords(session.Shown, 19, 25, UI.Primary, line: true, FontWeights.SemiBold);
+        string heroTitle = AgentPrivacy.MaskIfPrivate(session.Shown, Settings.AgentPrivacyMode, session.Project.Length > 0 ? session.Project : session.Name);
+        var title = SelectableWords(heroTitle, 19, 25, UI.Primary, line: true, FontWeights.SemiBold);
         title.Margin = new Thickness(0, 2, 0, 0);
         who.Children.Add(TrimmedLine(title));
         if (asks is { Length: > 0 }) { var line = SelectableWords(asks, 12, 17, UI.Tertiary, line: true); line.Margin = new Thickness(0, 2, 0, 0); who.Children.Add(TrimmedLine(line)); }
@@ -338,6 +356,29 @@ public partial class MainWindow
         return hero;
     }
 
+    private string BuildTelemetrySummary(AgentSession session)
+    {
+        var parts = new List<string>();
+        string env = session.Identity.EnvironmentBadge;
+        if (env.Length > 0) parts.Add(env);
+        string host = BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp);
+        if (host.Length > 0) parts.Add(host);
+        if (session.Model is { Length: > 0 } model) parts.Add(model);
+        string tok = AgentUsageLinker.FormatTokens(session.TokenInput, session.TokenOutput);
+        if (tok.Length > 0) parts.Add(tok);
+        if (session.CostUsd is > 0 and var cost) parts.Add($"${cost:0.000}");
+        var (rem, qLabel) = AgentUsageLinker.MatchProviderQuota(session, Snapshots);
+        if (rem is { } pct)
+            parts.Add(string.IsNullOrWhiteSpace(qLabel) ? Loc.T($"配额余 {pct:0}%", $"Quota {pct:0}% left") : $"{qLabel} {pct:0}%");
+        if (_app.Agents is { } agents)
+        {
+            int children = agents.ChildrenOf(session.Key).Count;
+            if (children > 0) parts.Add(Loc.T($"{children} 个子任务", $"{children} subagents"));
+        }
+        return string.Join(" · ", parts);
+    }
+
+    // The buttons of a session: delete, turns, pin, mute, and accurate jump-to-source window/IDE.
     private NoticeButtons SessionButtons(AgentSession session, NoticeCenter center)
     {
         var row = new NoticeButtons { Margin = new Thickness(0, 12, 0, 0) };
@@ -345,6 +386,8 @@ public partial class MainWindow
         row.Children.Add(TurnsButton(session));
         row.Children.Add(PinSessionButton(session));
         row.Children.Add(MuteSessionButton(session));
+        if (session.HostHwnd is > 0 || session.HostPid is > 0 || !string.IsNullOrWhiteSpace(session.HostApp) || !string.IsNullOrWhiteSpace(session.WorkspacePath))
+            row.Children.Add(JumpSessionButton(session));
         return row;
     }
 
@@ -368,6 +411,20 @@ public partial class MainWindow
             _app.Agents?.SetMuted(session, !session.Muted);
             RenderNotices();
         }, fill: session.Muted ? UI.FillSelected : null);
+        button.Margin = new Thickness(0);
+        return button;
+    }
+
+    private Button JumpSessionButton(AgentSession session)
+    {
+        string host = BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp);
+        string label = host.Length > 0 ? Loc.T($"切回 {host}", $"Focus {host}") : Loc.T("切回原窗口", "Focus window");
+        var button = PillButton(label, label, () =>
+        {
+            var res = BrimDeck.Native.AgentWindowActivator.TryJump(session);
+            _jumpFeedback = res.Activated ? null : (session.Key, res.FailureReason ?? Loc.T("无法定位目标窗口。", "Could not focus target window."));
+            RenderNotices();
+        }, primary: session.HandedBack || session.IsReadOnly);
         button.Margin = new Thickness(0);
         return button;
     }
@@ -455,7 +512,7 @@ public partial class MainWindow
             if (count == 0 && !on) continue;
             var (text, color) = RankWord(rank);
             string words = $"{count} {text}";
-            var item = DotWords(words, 11, 16, color, on ? Look.Primary : UI.Secondary, 4);
+            var item = DotWords(words, 11, 16, color, on ? Look.Primary : Look.Secondary, 4);
             var face = new Border { CornerRadius = new CornerRadius(5), Padding = new Thickness(4, 1, 4, 1), Background = on ? UI.Brush(Look.FillSelected) : Brushes.Transparent, Child = item };
             var button = new Button { Content = face, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 2, 0), FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"), Template = NoticeButtonTemplate };
             Feel(button, (over, down) => face.Background = down ? UI.Brush(Look.Hex("pressed")) : on ? UI.Brush(Look.FillSelected) : over ? UI.Brush(Look.Hex("hover")) : Brushes.Transparent);
@@ -514,16 +571,19 @@ public partial class MainWindow
     private FrameworkElement TurnRow(AgentTurn turn, AgentSession session, int index, DateTimeOffset now)
     {
         bool selected = index == _turnShown;
-        var row = new Border { CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Padding = new Thickness(8, 7, 8, 7), Cursor = Cursors.Hand };
+        var row = new Border { CornerRadius = new CornerRadius(Look.Corner(10)), Padding = new Thickness(8, 7, 8, 7), Cursor = Cursors.Hand };
         var texts = new NoticeRowTexts();
         row.Child = texts;
-        var prompt = UI.Fixed(turn.Prompt.Length > 0 ? turn.Prompt : Loc.T("（没有收到指令）", "(no prompt received)"), 12.5, NoticeLines.RowTitleLine, UI.Primary, FontWeights.SemiBold);
+        string displayPrompt = turn.Prompt.Length > 0
+            ? AgentPrivacy.MaskIfPrivate(turn.Prompt, Settings.AgentPrivacyMode, Loc.T("（已开启隐私脱敏）", "(Redacted by privacy mode)"))
+            : Loc.T("（没有收到指令）", "(no prompt received)");
+        var prompt = UI.Fixed(displayPrompt, 12.5, NoticeLines.RowTitleLine, Look.Primary, FontWeights.SemiBold);
         prompt.TextTrimming = TextTrimming.CharacterEllipsis;
         texts.Children.Add(prompt);
-        var when = UI.Fixed(Clock(turn.StartedAt, now), 11, NoticeLines.RowTitleLine, UI.Tertiary);
+        var when = UI.Fixed(Clock(turn.StartedAt, now), 11, NoticeLines.RowTitleLine, Look.Tertiary);
         texts.Children.Add(when);
         var (word, color) = TurnWord(turn, session);
-        var second = new BrowserLabel { FontFamily = UI.PanelFont, FontSize = 12, LineHeight = NoticeLines.RowPreviewLine, Foreground = UI.Brush(UI.Secondary), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+        var second = new BrowserLabel { FontFamily = UI.PanelFont, FontSize = 12, LineHeight = NoticeLines.RowPreviewLine, Foreground = UI.Brush(Look.Secondary), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         second.Inlines.Add(new System.Windows.Documents.Run(word) { Foreground = UI.Brush(color) });
         second.Inlines.Add(new System.Windows.Documents.Run(" · " + TurnTime(turn, now)));
         texts.Children.Add(second);
@@ -531,8 +591,8 @@ public partial class MainWindow
         void Paint()
         {
             string? fill = down ? "pressed" : selected ? "fillSelected" : over ? "hover" : null;
-            row.Background = UI.Brush(fill is null ? "Transparent" : PanelTheme.Hex(fill));
-            when.Foreground = UI.Brush(fill is null ? UI.Tertiary : UI.Secondary);
+            row.Background = UI.Brush(fill is null ? "Transparent" : Look.Hex(fill));
+            when.Foreground = UI.Brush(fill is null ? Look.Tertiary : Look.Secondary);
             BrowserLabel.RefreshBackground(texts);
         }
         Paint();
@@ -544,7 +604,7 @@ public partial class MainWindow
         row.Focusable = true;
         row.FocusVisualStyle = (Style)Application.Current.FindResource("PanelRowKeyboardFocus");
         row.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space && e.OriginalSource == row) { Pick(); e.Handled = true; } };
-        AutomationProperties.SetName(row, turn.Prompt + ", " + word + ", " + TurnTime(turn, now));
+        AutomationProperties.SetName(row, displayPrompt + ", " + word + ", " + TurnTime(turn, now));
         return row;
     }
 }

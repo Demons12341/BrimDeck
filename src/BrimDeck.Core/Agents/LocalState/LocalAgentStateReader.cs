@@ -1,0 +1,381 @@
+using System.Text;
+using System.Text.Json;
+using BrimDeck.Protocol;
+
+namespace BrimDeck.Core.Agents.LocalState;
+
+// Strictly read-only observation snapshot parsed from local state files of extensions/tools that lack live hooks
+// (Cline, Roo Code, Kilo Code, Continue, Aider). NEVER originates actionable approvals or writes to third-party state.
+public sealed record LocalAgentObservation(
+    string Harness,
+    string Name,
+    string SessionId,
+    string State,
+    string HostApp,
+    string? WorkspacePath,
+    string? Prompt,
+    string? Message,
+    string? ActiveTool,
+    string? ToolSummary,
+    long? TokenInput,
+    long? TokenOutput,
+    double? CostUsd,
+    DateTimeOffset UpdatedAt)
+{
+    public NoticeMessage ToNoticeMessage() => new()
+    {
+        Type = NoticeTypes.Agent,
+        AppId = Harness,
+        AppName = Name,
+        Session = SessionId,
+        State = State,
+        HostApp = HostApp,
+        Workspace = WorkspacePath,
+        Context = WorkspacePath is { Length: > 0 } ws ? Path.GetFileName(ws.TrimEnd('/', '\\')) : null,
+        Title = Prompt,
+        Body = Message,
+        ActiveTool = ActiveTool,
+        ToolSummary = ToolSummary,
+        TokenInput = TokenInput,
+        TokenOutput = TokenOutput,
+        CostUsd = CostUsd,
+        SourceKind = AgentSourceKinds.LocalState,
+        ReadOnly = true,
+        CreatedAt = UpdatedAt
+    };
+}
+
+// Incremental, atomic-replace/truncation/partial-write-safe, bounded read-only reader for VS Code family globalStorage
+// task stores (Cline, Roo Code, Kilo Code) and local Continue/Aider session files.
+public sealed class LocalAgentStateReader
+{
+    private const int MaxTasksPerExtension = 6;
+    private const long MaxFullReadBytes = 4L * 1024 * 1024;
+    private const int MaxTaskDirsExamined = 64;
+    private static readonly TimeSpan RecentWindow = TimeSpan.FromHours(24);
+
+    public sealed record ExtensionTarget(string Harness, string Name, string ExtensionId);
+
+    public static readonly IReadOnlyList<ExtensionTarget> ClineFamily =
+    [
+        new("cline", "Cline", "saoudrizwan.claude-dev"),
+        new("roo-code", "Roo Code", "rooveterinaryinc.roo-cline"),
+        new("kilo-code", "Kilo Code", "kilocode.kilo-code")
+    ];
+
+    public static readonly IReadOnlyList<(string Folder, string HostApp)> VsCodeFamilyFolders =
+    [
+        ("Code", "vscode"),
+        ("Code - Insiders", "vscode-insiders"),
+        ("VSCodium", "vscodium"),
+        ("Cursor", "cursor"),
+        ("Windsurf", "windsurf"),
+        ("Antigravity", "antigravity"),
+        ("Trae", "trae"),
+        ("Trae CN", "trae-cn"),
+        ("Positron", "positron")
+    ];
+
+    // (FilePath -> (Length, LastWriteUtcTicks, LastObservation)) cache so unchanged files cost zero JSON parsing.
+    private readonly Dictionary<string, (long Length, long Ticks, LocalAgentObservation? Obs)> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private (string Path, long Length, long Ticks, List<LocalAgentObservation> Obs)? _continueCache;
+
+    public List<LocalAgentObservation> Scan(string roamingAppData, string userHome, DateTimeOffset now)
+    {
+        var results = new List<LocalAgentObservation>();
+        var cutoff = now - RecentWindow;
+        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // 1. Cline / Roo Code / Kilo Code across VS Code-family IDEs
+        foreach (var (editorFolder, hostApp) in VsCodeFamilyFolders)
+        {
+            string storageRoot = Path.Combine(roamingAppData, editorFolder, "User", "globalStorage");
+            if (!Directory.Exists(storageRoot)) continue;
+            foreach (var ext in ClineFamily)
+            {
+                string tasksDir = Path.Combine(storageRoot, ext.ExtensionId, "tasks");
+                if (!Directory.Exists(tasksDir)) continue;
+                List<(string TaskId, FileInfo UiFile)> recentFiles;
+                try
+                {
+                    // Check ui_messages.json mtime directly because NTFS does not bump parent directory mtime on file overwrite.
+                    recentFiles = new DirectoryInfo(tasksDir)
+                        .EnumerateDirectories()
+                        .OrderByDescending(d => d.LastWriteTimeUtc)
+                        .Take(MaxTaskDirsExamined)
+                        .Select(d => (TaskId: d.Name, UiFile: new FileInfo(Path.Combine(d.FullName, "ui_messages.json"))))
+                        .Where(x => x.UiFile.Exists && x.UiFile.LastWriteTimeUtc >= cutoff.UtcDateTime)
+                        .OrderByDescending(x => x.UiFile.LastWriteTimeUtc)
+                        .Take(MaxTasksPerExtension)
+                        .ToList();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+
+                foreach (var (taskId, uiFile) in recentFiles)
+                {
+                    seenFiles.Add(uiFile.FullName);
+                    if (ReadClineTaskCached(ext, hostApp, taskId, uiFile, now) is { } obs)
+                        results.Add(obs);
+                }
+            }
+        }
+
+        // 2. Continue (~/.continue/sessions/sessions.json) read-only index
+        string continueSessions = Path.Combine(userHome, ".continue", "sessions", "sessions.json");
+        if (File.Exists(continueSessions))
+        {
+            seenFiles.Add(continueSessions);
+            results.AddRange(ReadContinueSessionsCached(continueSessions, cutoff));
+        }
+
+        // Evict stale cache entries for removed files.
+        foreach (var key in _cache.Keys.Where(k => !seenFiles.Contains(k)).ToList())
+            _cache.Remove(key);
+
+        return results;
+    }
+
+    private LocalAgentObservation? ReadClineTaskCached(ExtensionTarget ext, string hostApp, string taskId, FileInfo info, DateTimeOffset now)
+    {
+        if (!info.Exists || info.Length == 0) return null;
+        string uiFile = info.FullName;
+        long len = info.Length, ticks = info.LastWriteTimeUtc.Ticks;
+        if (_cache.TryGetValue(uiFile, out var cached) && cached.Length == len && cached.Ticks == ticks)
+        {
+            if (cached.Obs is { } hit && hit.State is AgentSessionStates.Working or AgentSessionStates.Approval or AgentSessionStates.Question
+                && now - hit.UpdatedAt > AgentSessions.WorkingSilence)
+            {
+                var quiet = hit with { State = AgentSessionStates.Idle };
+                _cache[uiFile] = (len, ticks, quiet);
+                return quiet;
+            }
+            return cached.Obs;
+        }
+
+        var obs = ParseClineUiMessages(ext, hostApp, taskId, uiFile, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero), now);
+        _cache[uiFile] = (len, ticks, obs);
+        return obs;
+    }
+
+    private List<LocalAgentObservation> ReadContinueSessionsCached(string file, DateTimeOffset cutoff)
+    {
+        try
+        {
+            var info = new FileInfo(file);
+            if (!info.Exists || info.Length == 0) return [];
+            long len = info.Length, ticks = info.LastWriteTimeUtc.Ticks;
+            if (_continueCache is { } cached && string.Equals(cached.Path, file, StringComparison.OrdinalIgnoreCase)
+                && cached.Length == len && cached.Ticks == ticks)
+            {
+                return [.. cached.Obs.Where(o => o.UpdatedAt >= cutoff)];
+            }
+            var parsed = ReadContinueSessions(file, DateTimeOffset.MinValue);
+            _continueCache = (file, len, ticks, parsed);
+            return [.. parsed.Where(o => o.UpdatedAt >= cutoff)];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    // Pure parser testable directly against real temp files (including partial writes, truncation, and oversized files).
+    public static LocalAgentObservation? ParseClineUiMessages(
+        ExtensionTarget ext, string hostApp, string taskId, string uiFile, DateTimeOffset fileTime, DateTimeOffset now)
+    {
+        string? jsonText = ReadSafeBounded(uiFile);
+        if (string.IsNullOrWhiteSpace(jsonText)) return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(jsonText);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0) return null;
+            return ExtractClineState(ext, hostApp, taskId, doc.RootElement, fileTime, now);
+        }
+        catch (JsonException)
+        {
+            // Mid-write or oversized tail truncation: never crash or fabricate state; preserve uncertainty.
+            return null;
+        }
+    }
+
+    private static LocalAgentObservation? ExtractClineState(
+        ExtensionTarget ext, string hostApp, string taskId, JsonElement array, DateTimeOffset fileTime, DateTimeOffset now)
+    {
+        string? firstPrompt = null, lastText = null, activeTool = null, toolSummary = null;
+        string state = AgentSessionStates.Idle;
+        long totalIn = 0, totalOut = 0;
+        double totalCost = 0;
+        bool hasUsage = false;
+        DateTimeOffset latest = fileTime;
+
+        foreach (var item in array.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            if (item.TryGetProperty("ts", out var tsProp) && tsProp.ValueKind == JsonValueKind.Number && tsProp.TryGetInt64(out long ms) && TryFromUnixMs(ms, out var t))
+            {
+                if (t > latest) latest = t;
+            }
+            string? type = Str(item, "type");
+            string? say = Str(item, "say");
+            string? ask = Str(item, "ask");
+            string? text = Str(item, "text");
+            bool partial = item.TryGetProperty("partial", out var p) && p.ValueKind == JsonValueKind.True;
+
+            if (type == "say" && say == "task" && string.IsNullOrEmpty(firstPrompt) && !string.IsNullOrWhiteSpace(text))
+                firstPrompt = ClipLine(text, 200);
+
+            if (type == "say" && say == "api_req_started" && !string.IsNullOrWhiteSpace(text))
+            {
+                TryAccumulateClineApiReq(text, ref totalIn, ref totalOut, ref totalCost, ref hasUsage);
+                state = AgentSessionStates.Working;
+            }
+            else if (type == "say")
+            {
+                if (say == "completion_result") { state = AgentSessionStates.Done; if (!string.IsNullOrWhiteSpace(text)) lastText = ClipLine(text, 300); }
+                else if (say == "error") { state = AgentSessionStates.Failed; if (!string.IsNullOrWhiteSpace(text)) lastText = ClipLine(text, 300); }
+                else if (say == "tool") { state = AgentSessionStates.Working; activeTool = "Tool"; toolSummary = ClipLine(text ?? "", 160); }
+                else if (say is "text" or "reasoning")
+                {
+                    state = partial ? AgentSessionStates.Working : state;
+                    if (!string.IsNullOrWhiteSpace(text)) lastText = ClipLine(text, 300);
+                }
+            }
+            else if (type == "ask")
+            {
+                if (ask is "tool" or "command" or "browser_action_launch" or "use_mcp_server")
+                {
+                    state = AgentSessionStates.Approval;
+                    activeTool = ask == "command" ? "Command" : "Tool";
+                    toolSummary = ClipLine(text ?? "", 160);
+                }
+                else if (ask == "followup")
+                {
+                    state = AgentSessionStates.Question;
+                    if (!string.IsNullOrWhiteSpace(text)) lastText = ClipLine(text, 300);
+                }
+                else if (ask == "completion_result")
+                {
+                    state = AgentSessionStates.Done;
+                }
+                else if (ask == "api_req_failed")
+                {
+                    state = AgentSessionStates.Failed;
+                    if (!string.IsNullOrWhiteSpace(text)) lastText = ClipLine(text, 300);
+                }
+            }
+        }
+
+        // If the file hasn't moved for >30 min and was left mid-work, downgrade honestly to Idle.
+        if (state is AgentSessionStates.Working or AgentSessionStates.Approval or AgentSessionStates.Question
+            && now - latest > AgentSessions.WorkingSilence)
+            state = AgentSessionStates.Idle;
+
+        return new LocalAgentObservation(
+            ext.Harness, ext.Name, hostApp + ":" + taskId, state, hostApp, null,
+            firstPrompt, lastText, activeTool, toolSummary,
+            hasUsage ? totalIn : null, hasUsage ? totalOut : null, hasUsage && totalCost > 0 ? totalCost : null, latest);
+    }
+
+    private static void TryAccumulateClineApiReq(string text, ref long totalIn, ref long totalOut, ref double totalCost, ref bool hasUsage)
+    {
+        if (!text.StartsWith('{')) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("tokensIn", out var tin) && tin.TryGetInt64(out long i) && i >= 0) { totalIn += i; hasUsage = true; }
+            if (root.TryGetProperty("tokensOut", out var tout) && tout.TryGetInt64(out long o) && o >= 0) { totalOut += o; hasUsage = true; }
+            if (root.TryGetProperty("cost", out var c) && c.TryGetDouble(out double cost) && double.IsFinite(cost) && cost >= 0) { totalCost += cost; hasUsage = true; }
+        }
+        catch (JsonException) { }
+    }
+
+    public static List<LocalAgentObservation> ReadContinueSessions(string file, DateTimeOffset cutoff)
+    {
+        var results = new List<LocalAgentObservation>();
+        string? text = ReadSafeBounded(file);
+        if (string.IsNullOrWhiteSpace(text)) return results;
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return results;
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                string? id = Str(item, "sessionId");
+                if (string.IsNullOrEmpty(id)) continue;
+                string? title = Str(item, "title");
+                string? workspace = Str(item, "workspaceDirectory");
+                var fileTime = File.Exists(file) ? new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero) : DateTimeOffset.UtcNow;
+                var updated = fileTime;
+                if (item.TryGetProperty("dateCreated", out var dc))
+                {
+                    if (dc.ValueKind == JsonValueKind.String && long.TryParse(dc.GetString(), out long ms) && TryFromUnixMs(ms, out var dt1))
+                        updated = dt1;
+                    else if (dc.ValueKind == JsonValueKind.Number && dc.TryGetInt64(out long ms2) && TryFromUnixMs(ms2, out var dt2))
+                        updated = dt2;
+                    else
+                        continue;
+                }
+                if (updated < cutoff) continue;
+                results.Add(new LocalAgentObservation(
+                    "continue", "Continue", id, AgentSessionStates.Idle, "vscode", workspace,
+                    title is not null ? ClipLine(title, 200) : null, null, null, null, null, null, null, updated));
+            }
+        }
+        catch (JsonException) { }
+        return [.. results.OrderByDescending(r => r.UpdatedAt).Take(MaxTasksPerExtension)];
+    }
+
+    private static bool TryFromUnixMs(long ms, out DateTimeOffset value)
+    {
+        if (ms is <= 0 or > 4_102_444_800_000L) { value = default; return false; }
+        value = DateTimeOffset.FromUnixTimeMilliseconds(ms);
+        return true;
+    }
+
+    // Parses Aider's .aider.chat.history.md for a workspace (opt-in read-only).
+    public static LocalAgentObservation? ReadAiderHistory(string workspaceDir, DateTimeOffset cutoff)
+    {
+        string file = Path.Combine(workspaceDir, ".aider.chat.history.md");
+        try
+        {
+            var info = new FileInfo(file);
+            if (!info.Exists || info.Length == 0) return null;
+            var updated = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
+            if (updated < cutoff) return null;
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            long from = Math.Max(0, stream.Length - 16384);
+            stream.Seek(from, SeekOrigin.Begin);
+            var buf = new byte[stream.Length - from];
+            int n = stream.Read(buf, 0, buf.Length);
+            string tail = Encoding.UTF8.GetString(buf, 0, n);
+            string? lastPrompt = tail.Split('\n').LastOrDefault(l => l.StartsWith("#### ", StringComparison.Ordinal))?[5..].Trim();
+            string id = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(workspaceDir.ToLowerInvariant())))[..12];
+            return new LocalAgentObservation("aider", "Aider", id, AgentSessionStates.Idle, "terminal", workspaceDir,
+                lastPrompt is { Length: > 0 } ? ClipLine(lastPrompt, 200) : null, null, null, null, null, null, null, updated);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static string? ReadSafeBounded(string file)
+    {
+        try
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length <= 0 || stream.Length > MaxFullReadBytes) return null;
+            var buf = new byte[stream.Length];
+            int read = 0;
+            while (read < buf.Length && stream.Read(buf, read, buf.Length - read) is > 0 and var n) read += n;
+            return Encoding.UTF8.GetString(buf, 0, read);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static string? Str(JsonElement obj, string name)
+        => obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static string ClipLine(string text, int max)
+    {
+        string clean = NoticeProtocol.Clean(text, singleLine: true).Trim();
+        return clean.Length <= max ? clean : clean[..(max - 1)] + "…";
+    }
+}
