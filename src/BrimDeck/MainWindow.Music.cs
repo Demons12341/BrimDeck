@@ -977,7 +977,8 @@ public partial class MainWindow
         else if (modes.Count > 0)
         {
             var mode = MusicPlaybackModes.Current(track);
-            Add(MediaCommand.Repeat, Loc.T("播放模式 · ", "Playback mode · ") + MusicPlaybackModes.Label(mode), mode == MusicPlaybackMode.Shuffle ? "shuffle" : mode == MusicPlaybackMode.Order ? "sequential" : "repeat",
+            Add(MediaCommand.Repeat, Loc.T("播放模式 · ", "Playback mode · ") + MusicPlaybackModes.Label(mode),
+                mode switch { MusicPlaybackMode.Shuffle => "shuffle", MusicPlaybackMode.Order => "sequential", MusicPlaybackMode.Heartbeat => "heartbeat", _ => "repeat" },
                 c.Mode, layout.ModeX, true, () => CyclePlaybackMode(track), true, mode == MusicPlaybackMode.Track);
         }
         // The full-control entry never moves the transport. It shortens its label step by step to the room it is given.

@@ -803,12 +803,12 @@ internal sealed class MediaSessions : IDisposable
     {
         Title = snapshot.Title, Artist = snapshot.Artist, Album = snapshot.Album, State = snapshot.State ?? MediaState.Unknown,
         PositionKnown = snapshot.Position is { } position && snapshot.Duration is { } duration && duration > TimeSpan.Zero && position >= TimeSpan.Zero && position <= duration,
-        TimelinePending = snapshot.TimelinePending, Rate = snapshot.Rate, IsNeteaseLog = snapshot.IsNeteaseLog, PreviousRestricted = snapshot.PreviousRestricted,
+        TimelinePending = snapshot.TimelinePending, Rate = snapshot.Rate, IsNeteaseLog = snapshot.IsNeteaseLog,
         End = snapshot.Duration ?? TimeSpan.Zero, ReportedPosition = snapshot.Position ?? TimeSpan.Zero, PositionAt = snapshot.PositionAt ?? DateTimeOffset.UtcNow,
         SongId = snapshot.SongId ?? "", EmbeddedLyrics = snapshot.SyncedLyrics ?? "", CurrentLyric = snapshot.CurrentLyric, CurrentLyricStart = snapshot.CurrentLyricStart,
         CanToggle = snapshot.CanToggle, CanPrevious = snapshot.CanPrevious, CanNext = snapshot.CanNext, CanSeek = snapshot.CanSeek,
         CanShuffle = snapshot.CanShuffle, CanRepeat = snapshot.CanRepeat, Shuffle = snapshot.Shuffle == true, Repeat = snapshot.Repeat ?? MediaRepeat.None,
-        CanLike = snapshot.CanLike, Liked = snapshot.CanLike && snapshot.Liked
+        Heartbeat = snapshot.Heartbeat, CanLike = snapshot.CanLike, Liked = snapshot.CanLike && snapshot.Liked
     };
     // The size every cover is decoded at, and asked for from NetEase's image CDN. It also caps the artwork of the other
     // players and of SMTC sessions, so it stays large enough for the music page's biggest cover at the common scales.
