@@ -69,7 +69,7 @@ Notes:
 - **Antigravity**'s desktop app, IDE and CLI read one hooks file, so they count as one tool. Its hooks have no approval event, so approvals stay in Antigravity; for a question the island shows a reminder, which closes once you answered in Antigravity.
 - **Cursor** supports shell allow/deny approvals via `beforeShellExecution` (switchable to "Island only"; handback/timeout returns `{"permission":"ask"}`) and reports `postToolUse`, `afterFileEdit`, `afterShellExecution`, `afterMCPExecution`, `subagentStart`, and `subagentStop`.
 - **GitHub Copilot** uses a dedicated `~/.copilot/hooks/brimdeck.json` manifest written in the official `type: "command"`, `powershell`/`bash`, `timeoutSec` schema with `--event <Event>` (loaded automatically by Copilot CLI; add `~/.copilot/hooks` to `chat.hookFilesLocations` in VS Code).
-- **Windsurf, Augment Code, and Kiro** block denied pre-tool hooks with exit code `2` (fail-closed exit code `2` on dismiss/timeout so unapproved actions are never silently allowed); **Gemini CLI** emits strict JSON `{"decision":"allow|deny"}` on stdout. All four default to "Notice only" until switched to "Island only".
+- **Windsurf, Augment Code, and Kiro** block denied pre-tool hooks with exit code `2` (fail-closed exit code `2` on dismiss/timeout so unapproved actions are never silently allowed, with no "Handle in tool" hand-back button); **Gemini CLI** emits strict JSON `{"decision":"allow|deny"}` on stdout (denying blocks immediately, while passing the hook does not override Gemini CLI's own `ASK_USER` terminal confirmation policy). All four default to "Notice only" until switched to "Island only".
 - **ACP agents** (Zed, JetBrains Junie `--acp`, Goose, etc.) can feed JSON-RPC 2.0 session events through `brim hook acp`.
 - **Cursor** also runs the hooks in Claude Code's settings file by default. BrimDeck shows a Cursor session only from Cursor's own hooks, so install the hooks of the Cursor row to see its sessions.
 - **CodeAgent, Qoder and Qoder CN** use Claude Code's hook format; BrimDeck installs and answers in that format. When the Qoder and Qoder CN CLIs ask a question, their own prompt and the island both work; the desktop apps and CodeAgent show no question of their own while the island waits.
@@ -114,6 +114,8 @@ This covers the approvals of Codex, Cursor, GitHub Copilot, Windsurf, Gemini CLI
   - The moment is set to "None" in the notice styles. The tool then shows its own prompt at once.
   - You close the notice, or choose "Handle in <tool>" or "Answer in <tool>", such as "Handle in Codex". Codex's "Allow similar commands" and Command Code's "Allow in this session / project" cannot be chosen by a hook; use this button to pick them in the tool.
   - BrimDeck is not running. The hook then ends at once, and the tool does not wait.
+  - Exception for **Windsurf, Augment Code, and Kiro** (exit-code-2 fail-closed hooks): dismissing the notice or timing out returns exit code `2` and blocks the action rather than handing back to a native prompt, and no "Handle in <tool>" button is shown.
+  - Note for **Gemini CLI**: clicking "Pass hook" returns `{"decision":"allow"}` to the hook; if Gemini CLI's own policy requires user confirmation (`ASK_USER`), its terminal will still prompt. Clicking "Deny" blocks immediately.
 
 For WorkBuddy and WorkBuddy AI this comes from reading their code; it has not been checked in a real session yet.
 

@@ -229,8 +229,8 @@ public static class AgentHarnesses
 
     private static readonly HookEntry[] AugmentHooks =
     [
-        new("SessionStart", null, false), new("UserPromptSubmit", null, false),
-        new("PreToolUse", "*", true), new("PostToolUse", "*", false),
+        new("SessionStart", null, false), new("PromptSubmit", null, false),
+        new("PreToolUse", ".*", true), new("PostToolUse", ".*", false),
         new("Stop", null, false), new("SessionEnd", null, false)
     ];
 
@@ -369,8 +369,8 @@ public static class AgentHarnesses
             p => [Path.Combine(p.Home, ".augment"), .. p.OnPath("auggie.cmd"), .. p.OnPath("auggie.exe")],
             HookFileShape.Nested, HookCommandStyle.Shell, AugmentHooks, Approvals: true, Questions: false, Async: false, TimeoutInMilliseconds: true),
         new("kiro", "Kiro", AgentHookFormats.Kiro, () => Loc.T("编辑器、命令行", "Editor, CLI"),
-            p => Path.Combine(p.Home, ".kiro", "hooks", "brimdeck.json"),
-            p => [Path.Combine(p.Home, ".kiro"), Path.Combine(p.EditorData("Kiro"), "User", "globalStorage", "state.vscdb"), .. p.OnPath("kiro.cmd"), .. p.OnPath("kiro.exe")],
+            p => Path.Combine(p.Under("KIRO_HOME", ".kiro"), "hooks", "brimdeck.json"),
+            p => [p.Under("KIRO_HOME", ".kiro"), Path.Combine(p.EditorData("Kiro"), "User", "globalStorage", "state.vscdb"), .. p.OnPath("kiro.cmd"), .. p.OnPath("kiro.exe")],
             HookFileShape.PluginFile, HookCommandStyle.Cmd, [], Approvals: true, Questions: false, Plugin: KiroPlugin),
         ClaudeLike("codeagent", "CodeAgent", () => Loc.T("命令行", "CLI"), ".cac", "CODEAGENT3_CONFIG_DIR",
             p => [Path.Combine(p.Under("CODEAGENT3_CONFIG_DIR", ".cac"), "settings.json"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CodeAgentCLI"), .. p.OnPath("codeagent.exe")]),

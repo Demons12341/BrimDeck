@@ -150,8 +150,65 @@ internal static class AgentProtocolV2Tests
         var acpNested = AgentHook.Plan(AgentHookFormats.Acp, "acp", "Junie ACP",
             Json("""{"jsonrpc":"2.0","id":9,"method":"session/requestPermission","params":{"sessionId":"s9","toolCall":{"toolCallId":"tc9","title":"Run tests","kind":"execute","rawInput":{"command":"cargo test"}}}}"""),
             chinese: false);
-        check("AgentV2 ACP: parses nested params.toolCall title/kind/toolCallId/rawInput",
-            acpNested.Report is { State: AgentSessionStates.Approval, ActiveTool: "Run tests" }
-            && acpNested.Notice is { ReplaceId: "agent:acp:s9#tc9", Code: "cargo test" });
+        var acpSiblingInProgress = AgentHook.Plan(AgentHookFormats.Acp, "acp", "Junie ACP",
+            Json("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s9","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc10","status":"in_progress","title":"Read"}}}"""),
+            chinese: false);
+        var acpGenericUpdate = AgentHook.Plan(AgentHookFormats.Acp, "acp", "Junie ACP",
+            Json("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s9","update":{"sessionUpdate":"agent_message_chunk","content":"thinking"}}}"""),
+            chinese: false);
+        var acpCompleted = AgentHook.Plan(AgentHookFormats.Acp, "acp", "Junie ACP",
+            Json("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s9","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc9","status":"completed","title":"Run tests"}}}"""),
+            chinese: false);
+        check("AgentV2 ACP: parses nested params.toolCall and settles only terminal tool_call_update by toolCallId without clearing sibling approvals",
+            acpNested.Report is { State: AgentSessionStates.Approval, ActiveTool: "Run tests", RequestId: "tc9" }
+            && acpNested.Notice is { ReplaceId: "agent:acp:s9#tc9", Code: "cargo test" }
+            && acpSiblingInProgress.Report is null
+            && acpGenericUpdate.Report is null
+            && acpCompleted.Report is { State: AgentSessionStates.Working, RequestId: "tc9" });
+
+        // PR #620 CodeRabbit regressions: Copilot parallel IDs + toolCallId, Augment PromptSubmit + .* matcher, Kiro KIRO_HOME, Gemini prompt_response + pass-hook clarity
+        var copNoId1 = AgentHook.Plan(AgentHookFormats.Copilot, "copilot", "GitHub Copilot",
+            Json("""{"hook_event_name":"preToolUse","session_id":"c-par","toolName":"bash","toolArgs":{"command":"git status"}}"""), chinese: false);
+        var copNoId2 = AgentHook.Plan(AgentHookFormats.Copilot, "copilot", "GitHub Copilot",
+            Json("""{"hook_event_name":"preToolUse","session_id":"c-par","toolName":"bash","toolArgs":{"command":"git status"}}"""), chinese: false);
+        var copToolCallId = AgentHook.Plan(AgentHookFormats.Copilot, "copilot", "GitHub Copilot",
+            Json("""{"hook_event_name":"preToolUse","session_id":"c-par","toolCallId":"tc-42","toolName":"bash","toolArgs":{"command":"npm test"}}"""), chinese: false);
+        var copPostToolCallId = AgentHook.Plan(AgentHookFormats.Copilot, "copilot", "GitHub Copilot",
+            Json("""{"hook_event_name":"postToolUse","session_id":"c-par","toolCallId":"tc-42","toolName":"bash","toolArgs":{"command":"npm test"}}"""), chinese: false);
+
+        var augPrompt = AgentHook.Plan(AgentHookFormats.Augment, "augment", "Augment Code",
+            Json("""{"hook_event_name":"PromptSubmit","session_id":"a2","user_prompt":"fix mcp matcher"}"""), chinese: false);
+        bool augHooksOk = augment.Hooks.Any(h => h.Event == "PromptSubmit")
+            && augment.Hooks.All(h => h.Event != "UserPromptSubmit")
+            && augment.Hooks.Where(h => h.Event is "PreToolUse" or "PostToolUse").All(h => h.Matcher == ".*");
+
+        var kiro = AgentHarnesses.Find("kiro")!;
+        var kiroEnvPaths = new AgentPaths(@"C:\Users\u", @"C:\Users\u\AppData\Roaming", @"C:\Users\u\AppData\Local",
+            v => v == "KIRO_HOME" ? @"D:\custom-kiro" : null);
+        var kiroRelPaths = new AgentPaths(@"C:\Users\u", @"C:\Users\u\AppData\Roaming", @"C:\Users\u\AppData\Local",
+            v => v == "KIRO_HOME" ? "relative-path" : null);
+        bool kiroHomeOk = kiro.SettingsFile(kiroEnvPaths) == @"D:\custom-kiro\hooks\brimdeck.json"
+            && kiro.Evidence(kiroEnvPaths).Contains(@"D:\custom-kiro")
+            && kiro.SettingsFile(kiroRelPaths) == @"C:\Users\u\.kiro\hooks\brimdeck.json";
+
+        var gemAfter = AgentHook.Plan(AgentHookFormats.GeminiCli, "gemini-cli", "Gemini CLI",
+            Json("""{"hook_event_name":"AfterAgent","session_id":"g1","prompt_response":"Completed."}"""), chinese: false);
+        var gemBefore = AgentHook.Plan(AgentHookFormats.GeminiCli, "gemini-cli", "Gemini CLI",
+            Json("""{"hook_event_name":"BeforeTool","session_id":"g1","tool_name":"run_shell_command","tool_input":{"command":"ls"}}"""), chinese: false);
+
+        check("AgentV2 PR620 regressions: Copilot parallel IDs & toolCallId, Augment PromptSubmit & .* matcher, Kiro KIRO_HOME, Gemini prompt_response & pass-hook copy",
+            !string.IsNullOrEmpty(copNoId1.Ask?.RequestId)
+            && !string.IsNullOrEmpty(copNoId2.Ask?.RequestId)
+            && copNoId1.Ask!.ReplaceId != copNoId2.Ask!.ReplaceId
+            && copNoId1.Report?.RequestId == copNoId1.Ask.RequestId
+            && copNoId1.Answered?.RequestId == copNoId1.Ask.RequestId
+            && copToolCallId.Ask?.ReplaceId == "agent:copilot:c-par#tc-42"
+            && copPostToolCallId.Report?.RequestId == "tc-42"
+            && augPrompt.Report is { State: AgentSessionStates.Working, Title: "fix mcp matcher" }
+            && augHooksOk
+            && kiroHomeOk
+            && gemAfter.Report is { State: AgentSessionStates.Done, Body: "Completed." }
+            && (gemBefore.Ask?.Actions?.FirstOrDefault(a => a.Key == AgentHook.Allow)?.Label == "Pass hook")
+            && (gemBefore.Ask?.Body?.Contains("policy", StringComparison.OrdinalIgnoreCase) ?? false));
     }
 }

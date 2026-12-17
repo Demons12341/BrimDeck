@@ -791,7 +791,10 @@ public static class AgentHook
     }
 
     private static string? RequestIdOf(JsonElement input)
-        => Text(input, "request_id") ?? Text(input, "requestId") ?? Text(input, "tool_use_id") ?? Text(input, "toolUseId") ?? Text(input, "call_id");
+        => Text(input, "request_id") ?? Text(input, "requestId")
+            ?? Text(input, "tool_use_id") ?? Text(input, "toolUseId")
+            ?? Text(input, "tool_call_id") ?? Text(input, "toolCallId")
+            ?? Text(input, "call_id");
 
     private static string? ToolPreview(string? tool, JsonElement args)
     {
@@ -864,7 +867,7 @@ public static class AgentHook
             case "subagentstop":
                 return new() { Report = scope.State(AgentSessionStates.Working, subagentId: Text(input, "subagentId") ?? Text(input, "agent_id")) };
             case "posttooluse" or "onposttooluse":
-                return new() { Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args), activeTool: tool, toolSummary: ToolPreview(tool, args)) };
+                return new() { Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args), activeTool: tool, toolSummary: ToolPreview(tool, args), requestId: RequestIdOf(input)) };
             case "agentstop" or "stop":
                 return scope.Finished(false, Text(input, "lastMessage") ?? Text(input, "last_assistant_message") ?? Text(input, "reason"));
             case "erroroccurred":
@@ -874,16 +877,20 @@ public static class AgentHook
                 string toolName = tool ?? "Tool";
                 string code = Text(args, "command") ?? Text(args, "path") ?? Text(args, "filePath") ?? Text(args, "file_path") ?? toolName;
                 string title = T($"请求使用 {toolName}", $"Wants to use {toolName}");
-                string? reqId = RequestIdOf(input);
+                // Parallel Copilot preToolUse calls may omit native call IDs; mint a unique wait ID so sibling asks never replace each other.
+                string reqId = RequestIdOf(input) ?? "cop-" + Guid.NewGuid().ToString("N")[..12];
                 string? call = CallStamp(scope, input, toolName, args);
+                // Gemini CLI's BeforeTool hook "allow" passes the hook without overriding native ASK_USER policy checks.
                 var ask = new NoticeMessage
                 {
                     AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
-                    Category = "warning", Title = title, Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = toolName, Call = call,
+                    Category = "warning", Title = title,
+                    Body = T("通过钩子后，若 Gemini CLI 策略要求确认，终端仍会再次询问；拒绝会立即拦截。", "Passing the hook lets Gemini CLI continue; its terminal may still confirm if required by policy. Deny blocks immediately."),
+                    Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = toolName, Call = call,
                     Wait = true, Holds = true,
                     Actions =
                     [
-                        new() { Key = Allow, Label = T("允许", "Allow"), Style = NoticeActionTypes.Primary },
+                        new() { Key = Allow, Label = T("通过钩子", "Pass hook"), Style = NoticeActionTypes.Primary },
                         new() { Key = Deny, Label = T("拒绝", "Deny") },
                         new() { Key = Terminal, Label = T($"在 {scope.Name} 中处理", $"Handle in {scope.Name}") }
                     ]
@@ -954,7 +961,7 @@ public static class AgentHook
             case "aftertool":
                 return new() { Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args), activeTool: tool, toolSummary: ToolPreview(tool, args)) };
             case "afteragent":
-                return scope.Finished(false, Text(input, "response") ?? Text(input, "last_assistant_message"));
+                return scope.Finished(false, Text(input, "prompt_response") ?? Text(input, "response") ?? Text(input, "last_assistant_message"));
             case "notification":
             {
                 string? msg = Text(input, "message") ?? Text(input, "details");
@@ -970,14 +977,17 @@ public static class AgentHook
                 string title = T($"请求使用 {toolName}", $"Wants to use {toolName}");
                 string? reqId = RequestIdOf(input);
                 string? call = CallStamp(scope, input, toolName, args);
+                // Gemini CLI's BeforeTool hook "allow" passes the hook without overriding native ASK_USER policy checks.
                 var ask = new NoticeMessage
                 {
                     AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
-                    Category = "warning", Title = title, Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = toolName, Call = call,
+                    Category = "warning", Title = title,
+                    Body = T("通过钩子后，若 Gemini CLI 策略要求确认，终端仍会再次询问；拒绝会立即拦截。", "Passing the hook lets Gemini CLI continue; its terminal may still confirm if required by policy. Deny blocks immediately."),
+                    Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = toolName, Call = call,
                     Wait = true, Holds = true,
                     Actions =
                     [
-                        new() { Key = Allow, Label = T("允许", "Allow"), Style = NoticeActionTypes.Primary },
+                        new() { Key = Allow, Label = T("通过钩子", "Pass hook"), Style = NoticeActionTypes.Primary },
                         new() { Key = Deny, Label = T("拒绝", "Deny") },
                         new() { Key = Terminal, Label = T($"在 {scope.Name} 中处理", $"Handle in {scope.Name}") }
                     ]
@@ -1008,7 +1018,8 @@ public static class AgentHook
         {
             case "sessionstart": return new() { Report = scope.State(AgentSessionStates.Started) };
             case "sessionend": return new() { Report = scope.State(AgentSessionStates.Ended) };
-            case "userpromptsubmit": return new() { Report = scope.State(AgentSessionStates.Working, OneLine(Text(input, "prompt") ?? "", 200)) };
+            case "userpromptsubmit" or "promptsubmit":
+                return new() { Report = scope.State(AgentSessionStates.Working, OneLine(Text(input, "user_prompt") ?? Text(input, "prompt") ?? "", 200)) };
             case "posttooluse" or "posttoolusefailure":
                 return new() { Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args), activeTool: tool, toolSummary: ToolPreview(tool, args)) };
             case "stop":
@@ -1080,12 +1091,21 @@ public static class AgentHook
         {
             if (updateKind is "toolcall" or "toolcallupdate")
             {
-                string tool = payload.TryGetProperty("update", out var upd) && upd.ValueKind == JsonValueKind.Object ? Text(upd, "title") ?? Text(upd, "kind") ?? "Tool" : "Tool";
-                return new() { Report = scope.State(AgentSessionStates.Working, activeTool: tool, toolSummary: tool) };
+                var upd = payload.TryGetProperty("update", out var updObj) && updObj.ValueKind == JsonValueKind.Object ? updObj : payload;
+                string? toolCallId = Text(upd, "toolCallId") ?? Text(payload, "toolCallId");
+                string status = Normalize(Text(upd, "status") ?? Text(payload, "status") ?? "");
+                // Only settle the specific tool call when ACP reports a terminal tool_call_update with its toolCallId;
+                // sibling in_progress updates must never clear an unrelated pending session/requestPermission approval.
+                if (updateKind == "toolcallupdate" && !string.IsNullOrEmpty(toolCallId) && status is "completed" or "failed" or "cancelled" or "canceled")
+                {
+                    string tool = Text(upd, "title") ?? Text(upd, "kind") ?? "Tool";
+                    return new() { Report = scope.State(AgentSessionStates.Working, activeTool: tool, toolSummary: tool, requestId: toolCallId) };
+                }
+                return new();
             }
             if (updateKind is "error") return scope.Finished(true, Text(payload, "message") ?? T("ACP 会话错误", "ACP session error"));
             if (updateKind is "completed" or "done" or "endturn") return scope.Finished(false, Text(payload, "message"));
-            return new() { Report = scope.State(AgentSessionStates.Working) };
+            return new();
         }
         if (method is "sessionend" or "sessionclose") return new() { Report = scope.State(AgentSessionStates.Ended) };
         return new();

@@ -69,7 +69,7 @@
 - **Antigravity** 的桌面版、IDE 与 CLI 读取同一个钩子文件，算作一个工具。它的钩子没有审批事件，审批仍在 Antigravity 中进行；提问时岛上显示一条提醒，在 Antigravity 中回答后自动收起。
 - **Cursor** 通过 `beforeShellExecution` 钩子支持命令允许/拒绝审批（需在设置中打开“仅在岛上审批”，交回或超时返回 `{"permission":"ask"}`），并通过 `postToolUse`、`afterFileEdit`、`afterShellExecution`、`afterMCPExecution`、`subagentStart`、`subagentStop` 上报执行与子代理活动。
 - **GitHub Copilot** 使用独立文件 `~/.copilot/hooks/brimdeck.json`（按官方 `type: "command"`、`powershell`/`bash`、`timeoutSec` 格式写入并附带 `--event <事件名>`），Copilot CLI 自动读取；在 VS Code 中需于 `chat.hookFilesLocations` 加入 `~/.copilot/hooks`。
-- **Windsurf、Augment Code、Kiro** 的执行前钩子通过退出码 `2` 拒绝操作（关闭或超时时采用 fail-closed 退出码 `2`，不会误放行）；**Gemini CLI** 严格通过 stdout JSON 返回 `{"decision":"allow|deny"}`。四者均默认“仅提醒”，勾选后在岛上审批。
+- **Windsurf、Augment Code、Kiro** 的执行前钩子通过退出码 `2` 拒绝操作（关闭或超时时采用 fail-closed 退出码 `2` 直接拦截，不会误放行，也不提供“在工具中处理”交回按钮）；**Gemini CLI** 严格通过 stdout JSON 返回 `{"decision":"allow|deny"}`（拒绝会立即拦截，通过钩子不覆盖 Gemini CLI 原生 `ASK_USER` 终端确认策略）。四者均默认“仅提醒”，勾选后在岛上审批。
 - **ACP 协议代理**（Zed、JetBrains Junie `--acp`、Goose 等）可通过 `brim hook acp` 接入标准 JSON-RPC 2.0 会话事件。
 - **Cursor** 默认还会运行 Claude Code 设置文件中的钩子。BrimDeck 只按 Cursor 自己的钩子显示它的会话，所以要显示 Cursor 的会话，需要安装 Cursor 一行的钩子。
 - **CodeAgent、Qoder、Qoder CN** 的钩子格式与 Claude Code 相同，BrimDeck 按 Claude Code 的格式安装和回复。Qoder 与 Qoder CN 的命令行在提问时，自己的提问框与岛上同时有效；桌面版与 CodeAgent 在岛上等待期间不显示提问框。
@@ -114,6 +114,8 @@
   - 这个时刻在提示样式中设为“不提示”。此时工具直接显示自己的确认框。
   - 关闭这条通知，或点“在 <工具名> 中处理”“在 <工具名> 中回答”，例如“在 Codex 中处理”。Codex 的“允许类似命令”、Command Code 的“在此会话 / 此项目中允许”等选项钩子不能选择，需要时用这个按钮回到工具中选择。
   - BrimDeck 没有运行。此时钩子立即结束，工具不会等待。
+  - **Windsurf、Augment Code、Kiro 例外**：三者采用退出码 `2` fail-closed 机制，不提供“在 <工具名> 中处理”交回按钮；关闭通知或等待超时会返回退出码 `2` 直接拒绝该操作，不会交回原生确认框。
+  - **Gemini CLI 说明**：点击“通过钩子”仅向钩子返回 `{"decision":"allow"}`，若 Gemini CLI 自身策略仍要求确认（`ASK_USER`），终端仍会再次询问；点击“拒绝”会立即拦截。
 
 WorkBuddy 与 WorkBuddy AI 的这一行为来自对程序代码的核对，尚未在真实会话中验证。
 
