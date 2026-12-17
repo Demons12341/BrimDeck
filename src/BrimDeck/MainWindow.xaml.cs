@@ -648,10 +648,15 @@ public partial class MainWindow : Window
     // inside the window. Only the surface and the nearly
     // transparent hover strip are drawn; the rest of the layered window stays fully transparent and lets clicks through.
     // _windowOffset and the centring are along the edge, in the edge's frame; the frame gives the window's place on the screen.
+    // The centring uses the window's full width even while it is cut down to the collapsed surface (ShrinkWindowForCompact), so a
+    // cut-down window keeps its place when a page change on another display reaches it (App.PageChosen). Centred by its cut-down
+    // width it moved sideways, and Windows showed its last picture at the new place for a frame before WPF drew the island
+    // again: the island on the other display jumped aside and back on every page switch (2026-12-17).
     private void Place(Rect bounds, double scale)
     {
         double centre = Collapsed.Surface.X + Collapsed.Surface.Width / 2;
-        _windowOffset = Math.Clamp(centre - FrameWidth / 2, 0, Math.Max(0, MonitorBoundsDip.Width - FrameWidth));
+        double full = _fullFrameWidth > 0 ? _fullFrameWidth : FrameWidth;
+        _windowOffset = Math.Clamp(centre - full / 2, 0, Math.Max(0, MonitorBoundsDip.Width - full));
         var place = _frame.ToScreen(new DipRect(_windowOffset, 0, FrameWidth, FrameHeight));
         if (PresentationSource.FromVisual(this) is not null && VisualTreeHelper.GetDpi(this).DpiScaleX is var old && old != scale)
             WindowsHost.MoveTo(this, (int)Math.Round(bounds.Left + place.X * scale), (int)Math.Round(bounds.Top + place.Y * scale));
