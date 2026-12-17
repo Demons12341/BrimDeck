@@ -1203,7 +1203,8 @@ internal sealed class HidBatteries(Dispatcher dispatcher, Action<DeviceSource, I
     // until it sends something again, so a sleeping keyboard goes back to one request and one wait a pass. The keyboard is
     // the only device behind the receiver, so no target goes in the frame. The answer to 0x05 names the keyboard
     // (Dongles.AulaModel; several brands share the receiver): the name is kept for the receiver, and the receiver's own
-    // product string stands where no known keyboard answered.
+    // product string stands where no known keyboard answered. A keyboard that answered 0x05 but sent no charge is then asked
+    // the level outright once (Dongles.AulaLevelRequest, 0x4A), as Darmoshark's web driver asks it on the same receiver.
     private const int AulaAsks = 3, AulaWaitMs = 500;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> AulaNames = new(StringComparer.OrdinalIgnoreCase);
     // When each receiver was first asked and sent nothing (Environment.TickCount64), until it sends something.
@@ -1212,20 +1213,21 @@ internal sealed class HidBatteries(Dispatcher dispatcher, Action<DeviceSource, I
     {
         using var device = new HidDevice(info);
         BatteryRead? battery = null;
-        bool heard = false;
+        bool heard = false, named = false;
         int asks = AulaQuiet.TryGetValue(info.Path, out long since) && Environment.TickCount64 - since >= SilentAsleepMs ? 1 : AulaAsks;
         device.Flush();
-        for (int ask = 0; ask < asks && battery is null; ask++)
+        for (int ask = 0; ask < asks + 1 && battery is null; ask++)
         {
-            device.Write(Dongles.AulaRequest(0x05));
+            if (ask == asks && !named) break;
+            device.Write(ask < asks ? Dongles.AulaRequest(0x05) : Dongles.AulaLevelRequest());
             long deadline = Environment.TickCount64 + AulaWaitMs;
             while (battery is null)
             {
                 long left = deadline - Environment.TickCount64;
                 if (left <= 0 || Hid.ReadAny([device], (int)left, out var report) is null || report is null) break;
                 heard = true;
-                if (Dongles.AulaModel(report) is { } model) AulaNames[info.Path] = model;
-                battery = Dongles.AulaBattery(report, AulaNames.TryGetValue(info.Path, out var named) ? named : null);
+                if (Dongles.AulaIdentity(report) is { } identity) { named = true; if (identity.Name is { } model) AulaNames[info.Path] = model; }
+                battery = Dongles.AulaBattery(report, AulaNames.TryGetValue(info.Path, out var known) ? known : null);
             }
         }
         if (heard) AulaQuiet.TryRemove(info.Path, out _); else AulaQuiet.TryAdd(info.Path, Environment.TickCount64);

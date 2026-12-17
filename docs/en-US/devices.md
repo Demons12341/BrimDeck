@@ -23,6 +23,8 @@ AJAZZ mice that use the AHUB web driver (vendor ID `363C`) report their battery 
 
 A tri-mode FL·ESPORTS MK870 connected by USB appears in the device list. BrimDeck shows the percentage when available and displays “Charging” whenever the keyboard reports that it is charging, even without a percentage. If neither is available, it displays “No battery reported”. Several keyboards share its USB ID, so the model name comes from the device. MK870 keyboards with USB ID `05AC:024F` also appear under their USB product name. On this variant, battery level has only been confirmed on the keyboard’s own lights.
 
+Darmoshark mice are read over the 2.4 GHz receiver or the USB cable. Supported models are those listed by the official web driver, including the M3, N3, M3S, M3 Pro, M3 Pro Max, M3S Pro, M3S Max, M3XS and M3XS Pro, M3 Micro series, M3 Ultra, M3 8K, M3 V2, M2 series, M4, M5 series, M6, M9, N3 Pro, N5, N7, N7 Max, AIR28 and M3 4K. Over a receiver, the mouse's model is shown. The 8K receiver shared with Motospeed also names the Motospeed X5 and X6. Darmoshark keyboards TOP87, K6, K9 PRO, SK88 and SK88 PRO are read over the 2.4G receiver and named. Keyboards such as the K7 PRO, which use the older Rongyuan receiver (USB ID `25A7:2420`), are not supported yet. Support follows the official drivers and has not been verified on hardware.
+
 ## Supported brands
 
 "Whole brand" means devices are recognized by the brand's protocol, not only known models; the others are known models.
@@ -33,7 +35,7 @@ A tri-mode FL·ESPORTS MK870 connected by USB appears in the device list. BrimDe
 | --- | --- |
 | Logitech, MCHOSE, ATK, Endgame Gear, VAXEE, Rapoo, Keychron, Finalmouse, LAMZU, XIBERIA (CROCIRIS, X7, X7 Pro Max, X7 Ultra Max, X7S Ultra Max, Z7, M7, EX02 and EX included), AULA (X5, X6, X7, X9, L5, L9, V3, V5, V9, M9 Pro, SC800, SC880, SC900 V2 and GT series included) | Whole brand |
 | Razer, ASUS ROG, SteelSeries, Corsair, HyperX | Known wireless models |
-| VXE, VGN, Pulsar, G-Wolves, WLmouse, Ninjutso, LINGBAO, NZXT, HECATE, Dareu, Inphic, AJAZZ, Attack Shark, DELUX, Glorious, Darmoshark, EWEADN, Thunderobot ML903, Metaphyuni Metapanda P1, Scyrox, Cougar, Redragon, Hitscan, iRocks, Vancer, Incott, Ryunix, JD Jingzao JZM5, RIDLAG, Motospeed X6, GravaStar (Mercury series, S1 Pro and R1 included), IQUNIX Q101 | Known models |
+| VXE, VGN, Pulsar, G-Wolves, WLmouse, Ninjutso, LINGBAO, NZXT, HECATE, Dareu, Inphic, AJAZZ, Attack Shark, DELUX, Glorious, Darmoshark, EWEADN, Thunderobot ML903, Metaphyuni Metapanda P1, Scyrox, Cougar, Redragon, Hitscan, iRocks, Vancer, Incott, Ryunix, JD Jingzao JZM5, RIDLAG, Motospeed X5, X6, GravaStar (Mercury series, S1 Pro and R1 included), IQUNIX Q101 | Known models |
 
 **Keyboards**
 

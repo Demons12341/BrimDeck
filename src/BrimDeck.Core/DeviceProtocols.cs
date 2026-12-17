@@ -394,6 +394,16 @@ public static class Dongles
     // command (0x05), percent, ...]. Only that answer is a reading.
     public const int AulaVendor = 0x3554;
     public const int AulaF87Pro = 0xFA09;
+    // The level asked outright, as Darmoshark's web driver for this receiver asks it (darmoshark.hubx.pro, its wireless class:
+    // 4A 00 00 00 after report 0x13, checksummed the same way); answered 13 4A 01 00 02 <percent> <flags> (AulaBattery).
+    public static byte[] AulaLevelRequest()
+    {
+        var frame = new byte[20];
+        frame[0] = 0x13; frame[1] = 0x4A;
+        int sum = 0; for (int i = 0; i < 19; i++) sum += frame[i];
+        frame[19] = (byte)sum;
+        return frame;
+    }
     public static byte[] AulaRequest(byte command)
     {
         var frame = new byte[20];
@@ -439,6 +449,11 @@ public static class Dongles
         ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x09], "MCHOSE Z75S"), ([0x03, 0x00, 0x00, 0x00, 0x01, 0x74], "MCHOSE GX87"),
         ([0x03, 0x00, 0x00, 0x00, 0x01, 0xED], "MCHOSE GX87 V2"), ([0x03, 0x00, 0x00, 0x00, 0x01, 0x35], "MCHOSE K87"),
         ([0x03, 0x00, 0x00, 0x00, 0x03, 0x35], "MCHOSE G75 V2"), ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x34], "MCHOSE G87 V2"),
+        // Darmoshark's keyboards behind this receiver: each model's Psd in its driver's KB.ini (darmoshark.cn, TOP87, K6, K3PRO,
+        // K9 PRO, K2PRO, SK88 packages; names only). The TOP87 and the K6 share a code; the K3PRO's (00 11) is RK's R87RGB's and
+        // the K2PRO's (01 35) MCHOSE's K87's, so those two keep the names already given.
+        ([0x03, 0x00, 0x00, 0x00, 0x00, 0x06], "Darmoshark TOP87 / K6"), ([0x03, 0x00, 0x00, 0x00, 0x00, 0x0F], "Darmoshark K9 PRO"),
+        ([0x03, 0x00, 0x00, 0x00, 0x03, 0xBE], "Darmoshark SK88"), ([0x03, 0x00, 0x00, 0x00, 0x03, 0xE5], "Darmoshark SK88 PRO"),
     ];
     private static bool AulaChecked(byte[] r)
     {
@@ -837,7 +852,7 @@ public static class Dongles
     // The answer to 0x03: whether the mouse is online; null for another report.
     public static bool? CompxSplitOnline(byte[] r) => CompxSplitFrame(r, 0x03) && r[2] == 0 ? r[6] == 1 : null;
 
-    // ----- The 0x83 feature exchange (WLmouse, G-Wolves, LAMZU, MCHOSE A5 Pro Max) -----
+    // ----- The 0x83 feature exchange (WLmouse, G-Wolves, LAMZU, MCHOSE A5 Pro Max, Darmoshark M3 4K) -----
 
     // One firmware family's exchange, on a vendor collection with a 64-byte feature report and no report id (FeatureLength 65
     // with the id byte): set feature report 0 to 00 00 02 02 00 83 (marker, route 2, length 2, page 0, command 0x83) and read
@@ -888,6 +903,12 @@ public static class Dongles
             new(0x2023, 0xF017, "MCHOSE A5 Pro", true, Clamp: true, Interface: 2), new(0x2023, 0xF022, "MCHOSE AX5 Pro Max", true, Clamp: true, Interface: 2),
             new(0x2023, 0xF024, "MCHOSE AX5 Pro", false, Clamp: true, Interface: 2),
             new(0x2023, 0xF026, "MCHOSE AX5 Pro", true, Clamp: true, Interface: 2, Receiver: 0xF024),
+            // Darmoshark's M3 4K on the same vendor id: its 4K receiver F006, 1K receiver F00A and cable F008, interface 2, by its driver's
+            // model table (darmoshark.cn, DriverCore 2023-07-10, Config/xvi_models.xlsx); the driver's GetBattery sends this exchange
+            // (feature report 0, 65 bytes, 00 00 00 02 02 00 83) and reads the charging state at 7 and the percent at 8. Its bootloader
+            // ids (F005, F007) are left out. Not measured by us.
+            new(0x2023, 0xF006, "Darmoshark M3 4K", false, Clamp: true, Interface: 2), new(0x2023, 0xF00A, "Darmoshark M3 4K", false, Clamp: true, Interface: 2),
+            new(0x2023, 0xF008, "Darmoshark M3 4K", true, Clamp: true, Interface: 2, Receiver: 0xF006),
             // The shared 8K receiver does not say which mouse is behind it.
             new(GwolvesVendor, 0x3854, "G-Wolves", false, Strict: true),
         };
@@ -1422,6 +1443,7 @@ public static class Dongles
         void Pair(int vendor, int receiver, int cable) => twins.Add((Devices.Hardware(vendor, receiver), Devices.Hardware(vendor, cable)));
         foreach (var cable in F83Models.Where(model => model.Receiver >= 0)) Pair(cable.Vendor, cable.Receiver, cable.Product);
         Pair(0x2023, 0xF013, 0xF019); Pair(0x2023, 0xF015, 0xF019);
+        Pair(0x2023, 0xF00A, 0xF008);
         foreach (int receiver in new[] { 0xAE1C, 0xAE8A, 0xAE8C })
             foreach (int cable in new[] { 0xAE11, 0xAE12, 0xAE13, 0xAE14, 0xAE15, 0xAE16 })
                 Pair(NordicVendor, receiver, cable);

@@ -22,6 +22,10 @@ public static class NuPhy
         // Wired-only G-COME magnetic HE keyboards listed by drive.nuphy.io (including alternate product IDs).
         0x6100, 0x6112, 0x6113, 0x6120, 0x6130, 0x6131, 0x6132, 0x6135, 0x6136, 0x6138,
         0xFE70, 0xFE71, 0xFEE0,
+        // Darmoshark's G-COME magnetic keyboards and their upgrade ids (its magnetic web driver darmoshark.keybord.net.cn and the
+        // MFC drivers of the KT65 MAX, KT68 MAX and K6 MAX): its drivers read no battery from them, and most are sold as wired.
+        0x904D, 0x9042, 0x9052, 0x904A, 0xFEBD, 0x9041, 0x9040, 0xFD70, 0xFD20, 0xFB89,
+        0xAF2E, 0xA00C, 0xAF36, 0xAF17, 0xFF90, 0xA00B, 0xFF72, 0xFF36, 0xFF23, 0xAF6F,
     ];
 
     // Known 2.4 GHz receivers and wireless-capable keyboards; U1 (0x2620) and unlisted wireless IDs fall back to the USB name.

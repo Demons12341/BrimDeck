@@ -23,6 +23,8 @@ BrimDeck 只读取电量：不配对、不断开，也不改动任何设备与 W
 
 三模腹灵 MK870 使用 USB 线连接时，BrimDeck 会列出键盘。键盘通过 USB 报告百分比时显示电量，报告正在充电时显示“充电中”。即使没有百分比，也可以单独显示充电状态。两项都读不到时显示“未报告电量”。多款键盘共用同一个硬件 ID，具体型号以设备上报的名称为准。使用 `05AC:024F` 的 MK870 也会按 USB 产品名称列出。这个版本目前只确认可以通过键盘灯光查看电量。
 
+达摩鲨鼠标可通过 2.4 GHz 接收器或 USB 数据线读取电量，范围为官方网页驱动列出的型号，包括 M3、N3、M3S、M3 Pro、M3 Pro Max、M3S Pro、M3S Max、M3XS 与 M3XS Pro、M3 Micro 系列、M3 Ultra、M3 8K、M3 V2、M2 系列、M4、M5 系列、M6、M9、N3 Pro、N5、N7、N7 Max、AIR28，以及 M3 4K。经接收器连接时显示鼠标的具体型号。与摩豹共用的 8K 接收器也会显示摩豹 X5、X6 的型号。达摩鲨键盘 TOP87、K6、K9 PRO、SK88、SK88 PRO 经 2.4G 接收器读取并显示型号。使用旧款容园接收器（硬件 ID `25A7:2420`）的 K7 PRO 等键盘暂不支持。这些适配依据官方驱动实现，尚待实物验证。
+
 ## 支持的品牌
 
 “整个品牌”表示按品牌的协议识别，不限于已知型号；其余为已知型号。
@@ -33,7 +35,7 @@ BrimDeck 只读取电量：不配对、不断开，也不改动任何设备与 W
 | --- | --- |
 | 罗技、迈从（MCHOSE）、ATK、Endgame Gear、VAXEE、雷柏（Rapoo）、Keychron、Finalmouse、LAMZU、西伯利亚（XIBERIA / CROCIRIS，含 X7、X7 Pro Max、X7 Ultra Max、X7S Ultra Max、Z7、M7、EX02、EX）、狼蛛（AULA，含 X5、X6、X7、X9、L5、L9、V3、V5、V9、M9 Pro、SC800、SC880、SC900 V2、GT 系列） | 整个品牌 |
 | 雷蛇、华硕 ROG、赛睿（SteelSeries）、海盗船（Corsair）、HyperX | 已知的无线型号 |
-| VXE、VGN、Pulsar、G-Wolves、WLmouse、Ninjutso、LINGBAO、NZXT、HECATE、达尔优（Dareu）、英菲克（Inphic）、黑爵（AJAZZ）、Attack Shark、多彩（DELUX）、Glorious、Darmoshark、前行者（EWEADN）、雷神 ML903、玄派 玄熊猫 P1、Scyrox、Cougar、红龙（Redragon）、Hitscan、iRocks、Vancer、Incott、Ryunix、京东京造 JZM5、RIDLAG、摩豹（Motospeed）X6、重力星球（GravaStar，含 Mercury 系列与 S1 Pro、R1）、IQUNIX Q101 | 已知型号 |
+| VXE、VGN、Pulsar、G-Wolves、WLmouse、Ninjutso、LINGBAO、NZXT、HECATE、达尔优（Dareu）、英菲克（Inphic）、黑爵（AJAZZ）、Attack Shark、多彩（DELUX）、Glorious、达摩鲨（Darmoshark）、前行者（EWEADN）、雷神 ML903、玄派 玄熊猫 P1、Scyrox、Cougar、红龙（Redragon）、Hitscan、iRocks、Vancer、Incott、Ryunix、京东京造 JZM5、RIDLAG、摩豹（Motospeed）X5、X6、重力星球（GravaStar，含 Mercury 系列与 S1 Pro、R1）、IQUNIX Q101 | 已知型号 |
 
 **键盘**
 
