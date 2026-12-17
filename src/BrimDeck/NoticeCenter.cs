@@ -372,6 +372,10 @@ internal sealed partial class NoticeCenter : IDisposable
         // the icon the report names (AgentCenter), so that what the hook sends next shows with it.
         if (message.Type == NoticeTypes.Agent)
         {
+            // A report that names a distribution came from it through the Windows helper (its agent not running): it is that
+            // distribution's, as one through the agent is (NoticeIntake.FromDistro). What runs in a distribution can start Windows
+            // programs, so this keeps an honest sender's sessions apart rather than guarding against a dishonest one.
+            if (!string.IsNullOrWhiteSpace(message.Distro)) message.Env = NoticeIntake.FromDistro(message.Env, message.Distro.Trim());
             var reported = await _dispatcher.InvokeAsync(() =>
                 _disposed ? Task.FromResult(NoticeProtocol.Reply(NoticeResults.Rejected, "shutting-down", message.EventId))
                 : AgentReport is not { } report ? Task.FromResult(NoticeProtocol.Reply(NoticeResults.Rejected, "unknown-type", message.EventId))
@@ -1101,7 +1105,9 @@ internal sealed partial class NoticeCenter : IDisposable
     {
         if (!_enabled || _disposed) return;
         var (input, _) = AgentAsks.FromPipe(message, Settings, AgentNoticeIcon);
-        if (Hub.Notices.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == input.ReplaceKey) is { } previous)
+        // Only this PC's session's notice goes: one of the same tool and session reported from elsewhere stays (PostAgentPrompt).
+        if (Hub.Notices.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == input.ReplaceKey
+            && (string.IsNullOrEmpty(n.AgentSessionKey) || string.IsNullOrEmpty(input.AgentSessionKey) || n.AgentSessionKey == input.AgentSessionKey)) is { } previous)
             Delete(previous);
         Receive(input);
     }

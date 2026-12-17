@@ -51,6 +51,10 @@ public sealed class AgentAskRegistry
 
     private static string CompositeKey(string sessionKey, string replaceKey) => sessionKey + "\u0002" + replaceKey;
 
+    // An ask still open in the tool: waiting for an answer here, or handed back to the tool ("在 … 中处理"), which then asks in its
+    // own window until the call's end (or the session's leaving the wait) closes it.
+    private static bool Open(AgentPendingAsk ask) => ask.IsPending || ask.Status == AgentAskStatus.HandedBack;
+
     public AgentPendingAsk Register(
         string sessionKey,
         string replaceKey,
@@ -109,7 +113,7 @@ public sealed class AgentAskRegistry
         {
             foreach (var (key, ask) in _entries.ToList())
             {
-                if (!ask.IsPending
+                if (!Open(ask)
                     || !string.Equals(ask.SessionKey, sessionKey, StringComparison.Ordinal)
                     || !string.Equals(ask.RequestId, reqId, StringComparison.Ordinal))
                     continue;
@@ -132,7 +136,7 @@ public sealed class AgentAskRegistry
             List<(string Key, AgentPendingAsk Ask)> matches = [];
             foreach (var (key, ask) in _entries)
             {
-                if (!ask.IsPending || !string.Equals(ask.SessionKey, sessionKey, StringComparison.Ordinal)) continue;
+                if (!Open(ask) || !string.Equals(ask.SessionKey, sessionKey, StringComparison.Ordinal)) continue;
                 if (!string.IsNullOrEmpty(ask.CallStamp) && string.Equals(ask.CallStamp, callStamp, StringComparison.Ordinal))
                     matches.Add((key, ask));
             }
@@ -156,7 +160,7 @@ public sealed class AgentAskRegistry
         {
             foreach (var (key, ask) in _entries.ToList())
             {
-                if (!ask.IsPending || !string.Equals(ask.SessionKey, sessionKey, StringComparison.Ordinal)) continue;
+                if (!Open(ask) || !string.Equals(ask.SessionKey, sessionKey, StringComparison.Ordinal)) continue;
                 if (!string.IsNullOrEmpty(callStamp)
                     && (string.IsNullOrEmpty(ask.CallStamp) || !string.Equals(ask.CallStamp, callStamp, StringComparison.Ordinal)))
                     continue;
@@ -205,6 +209,13 @@ public sealed class AgentAskRegistry
             return [.. _entries.Values.Where(a => a.IsPending).OrderBy(a => a.CreatedAt)];
     }
 
+    // The session's asks handed back to the tool and not ended yet (Open).
+    public int HandedBackCount(string sessionKey)
+    {
+        lock (_gate)
+            return _entries.Values.Count(a => a.Status == AgentAskStatus.HandedBack && string.Equals(a.SessionKey, sessionKey, StringComparison.Ordinal));
+    }
+
     public int PendingCount(string sessionKey)
     {
         lock (_gate)
@@ -233,7 +244,7 @@ public sealed class AgentAskRegistry
         while (_settledOrder.Count > MaxSettledHistory)
         {
             var old = _settledOrder.Dequeue();
-            if (_entries.TryGetValue(old, out var ask) && !ask.IsPending) _entries.Remove(old);
+            if (_entries.TryGetValue(old, out var ask) && !Open(ask)) _entries.Remove(old);
         }
     }
 }

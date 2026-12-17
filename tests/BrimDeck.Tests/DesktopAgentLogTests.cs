@@ -75,7 +75,7 @@ internal static class DesktopAgentLogTests
                 check("Xiaomi MiMo follows in-place updates, questions and errors without replay",
                     plans is [{ Report.State: "working" }, { Report.State: "question", Notice.Level: "persistent" },
                         { Report.State: "working" }, { Report.State: "done", Notice.Category: "success" },
-                        { Report.State: "working" }, { Notice.Category: "error" }]);
+                        { Report.State: "working" }, { Report.State: "failed", Notice.Category: "error" }]);
                 plans.Clear();
                 // A desktop GLM turn writes one assistant row for each tool and one for the reply.
                 void Step(string id, string? finish, string asking) =>

@@ -274,7 +274,7 @@ public static class AgentHook
                 if (tool != QuestionTool) return BypassedAsk(scope, input) || AutoReviewed(scope, input) ? new() : Approval(scope, input, tool ?? "", args);
                 // The Qoder IDE shows its question only once this hook returned, and how it would read answers is not known: the
                 // island tells of the question, and the IDE asks it at once.
-                if (scope.Ide) return scope.Told(AgentSessionStates.Question, Header(args) ?? T("需要你选择", "Needs your choice"), FirstQuestion(args), null, Stamp(tool, args));
+                if (scope.Ide) return scope.Told(AgentSessionStates.Question, Header(args) ?? T("需要你选择", "Needs your choice"), FirstQuestion(args), null, Stamp(tool, args), requestId: RequestIdOf(input));
                 return QuestionsAt(format, id).Permission ? Question(scope, input, args, atPermission: true) : new();
             // The Qoder IDE runs the question's PreToolUse after the user answered it.
             case "pretooluse" when scope.Ide: return new();
@@ -283,7 +283,7 @@ public static class AgentHook
             // Codex asks its question (request_user_input, in plan mode) once PreToolUse returned, and no hook can answer it
             // (Codex fails a hook that rewrites the input): the island tells of it, and the call's result closes it.
             case "pretooluse" when format == AgentHookFormats.Codex && tool == CodexQuestionTool:
-                return scope.Told(AgentSessionStates.Question, Header(args) ?? T("需要你选择", "Needs your choice"), FirstQuestion(args), null, Stamp(tool, args));
+                return scope.Told(AgentSessionStates.Question, Header(args) ?? T("需要你选择", "Needs your choice"), FirstQuestion(args), null, Stamp(tool, args), requestId: RequestIdOf(input));
             default: return new();
         }
     }
@@ -811,8 +811,10 @@ public static class AgentHook
         return cut >= 0 ? trimmed[(cut + 1)..] : trimmed;
     }
 
+    // The call's id as every message of the call carries it (AgentKeysWire.Request): the report, the notice's key and the report
+    // of the call's end name it alike.
     private static string? RequestIdOf(JsonElement input)
-        => Text(input, "request_id") ?? Text(input, "requestId") ?? Text(input, "tool_use_id") ?? Text(input, "toolUseId") ?? Text(input, "call_id");
+        => AgentKeysWire.Request(Text(input, "request_id") ?? Text(input, "requestId") ?? Text(input, "tool_use_id") ?? Text(input, "toolUseId") ?? Text(input, "call_id"));
 
     private static string? ToolPreview(string? tool, JsonElement args)
     {
@@ -853,6 +855,16 @@ public static class AgentKeysWire
         int keep = NoticeProtocol.MaxField - prefix.Length - 1 - sessionHash.Length - 1 - reqHashShort.Length;
         if (keep > 0) return prefix + session[..Math.Min(session.Length, keep)] + "~" + sessionHash + "#" + reqHashShort;
         return "agent:" + ShortHash(harness, 16) + ":" + sessionHash + "#" + reqHashShort;
+    }
+
+    // A call's id as the messages carry it: trimmed, none when blank, and one longer than the protocol keeps (NoticeProtocol clips
+    // RequestId to 64) as a digest of it, so that the notice's key, made from the id, and the report of the call's end still match.
+    public const int RequestLimit = 64;
+    public static string? Request(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        string trimmed = id.Trim();
+        return trimmed.Length <= RequestLimit ? trimmed : "h:" + ShortHash(trimmed, 16);
     }
 
     // The key of a session's finished turn, which replaces its last one.

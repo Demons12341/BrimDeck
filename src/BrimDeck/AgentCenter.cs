@@ -77,13 +77,14 @@ internal sealed class AgentCenter
     private readonly Dictionary<string, CancellationTokenSource> _logs = new();
     private HashSet<string> _desktopOn = new(StringComparer.Ordinal);
 
-    // Follows the desktop clients' switches (DeckSettings.AgentDesktopOn): a client turned off has its working sessions rest, and
-    // the readers of the records of those turned on run, the others stop.
+    // Follows the desktop clients' switches (DeckSettings.AgentDesktopOn): a client turned off has its working sessions on this PC
+    // rest (one of the same tool reported from WSL, over SSH or from a container is not the client's), and the readers of the
+    // records of those turned on run, the others stop.
     public void ApplyDesktopSettings()
     {
         var on = _notices.Settings.AgentDesktopOn.ToHashSet(StringComparer.Ordinal);
         foreach (string id in _desktopOn.Except(on))
-            foreach (var session in _sessions.All.Where(s => DesktopAgents.Owner(s.Harness) == id && Busy(s)).ToList())
+            foreach (var session in _sessions.All.Where(s => DesktopAgents.Owner(s.Harness) == id && s.Identity.IsDefaultLocal && Busy(s)).ToList())
                 Report(new NoticeMessage { Type = NoticeTypes.Agent, AppId = session.Harness, Session = session.Id, State = AgentSessionStates.Idle });
         _desktopOn = on;
         ApplyDoubaoLogs();
@@ -214,11 +215,11 @@ internal sealed class AgentCenter
     }
 
     // The plugin's notice of a finished turn goes with its report: held with it, or let go unheard while Doubao is off, as its
-    // reports are (ReportAsync). Returns whether the notice is kept from the notices.
+    // reports are (ReportAsync). Only this PC's: the clients run here. Returns whether the notice is kept from the notices.
     private bool HoldNotice(NoticeMessage message)
     {
         if ((AgentKeys.Done(message.ReplaceId) ?? AgentKeys.Ask(message.ReplaceId)) is not var (harness, session)
-            || DesktopAgents.Owner(harness) is not { } owner) return false;
+            || DesktopAgents.Owner(harness) is not { } owner || !AgentIdentity.From(message).IsDefaultLocal) return false;
         if (!_desktopOn.Contains(owner)) return true;
         if (_doubao.GetValueOrDefault(SessionKey(harness, session)) is not { Report: not null, Notice: null } turn) return false;
         turn.Notice = message;
@@ -333,8 +334,11 @@ internal sealed class AgentCenter
         var now = DateTimeOffset.UtcNow;
         string sessionKey = ResolveSessionKey(notice, harness, sessionId);
         _asks.TrySettle(sessionKey, rk, status, actionKey, now, out _);
-        int remaining = _asks.PendingCount(sessionKey);
-        if (_sessions.AnsweredByKey(sessionKey, now, remaining)) Changed?.Invoke();
+        // Asks handed back to the tool still wait there: the session waits until they end too.
+        int remaining = _asks.PendingCount(sessionKey), inTool = _asks.HandedBackCount(sessionKey);
+        bool changed = _sessions.AnsweredByKey(sessionKey, now, remaining + inTool);
+        if (remaining == 0 && inTool > 0) changed |= _sessions.SetHandedBack(sessionKey, true);
+        if (changed) Changed?.Invoke();
     }
 
     // ----- The sessions' icons (AgentIconCopies) -----
@@ -355,8 +359,8 @@ internal sealed class AgentCenter
         string key = identity.CanonicalKey;
         // A client whose plugin lives in the user's account (Doubao) keeps reporting once its switch is off here: the plugin stays
         // in the account, and the user removes it in the client. Its reports are let go unheard.
-        if (DesktopAgents.Owner(identity.Harness) is { } owner && !_desktopOn.Contains(owner)) return NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId);
-        if (HoldDoubao(key, message)) return NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId);
+        if (identity.IsDefaultLocal && DesktopAgents.Owner(identity.Harness) is { } owner && !_desktopOn.Contains(owner)) return NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId);
+        if (identity.IsDefaultLocal && HoldDoubao(key, message)) return NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId);
         string? path = message.Icon is { Length: > 0 } named && message.HideIcon != true && AgentSessions.Parse(message.State) != AgentState.Ended ? named.Trim() : null;
         message.Icon = null;
         if (path is null && !_taking.ContainsKey(key)) return Report(message);
@@ -422,25 +426,8 @@ internal sealed class AgentCenter
             return NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId);
         }
 
-        // Avoid split state when NoticesEnabled=false: do not leave unactionable island approval spinners stuck when
-        // notifications are disabled.
-        if (!_notices.Enabled && AgentSessions.Parse(message.State) is AgentState.Approval or AgentState.Question && message.ReadOnly != true)
-        {
-            message = new NoticeMessage
-            {
-                Version = message.Version, Type = message.Type, EventId = message.EventId, AppId = message.AppId,
-                AppName = message.AppName, Session = message.Session, Distro = message.Distro, Env = message.Env,
-                RemoteHost = message.RemoteHost, HostApp = message.HostApp, HostPid = message.HostPid, HostHwnd = message.HostHwnd,
-                Workspace = message.Workspace, Context = message.Context, Title = message.Title, Body = message.Body,
-                State = AgentSessionStates.Working, Call = message.Call, Transcript = message.Transcript, Icon = message.Icon,
-                HideIcon = message.HideIcon, ActiveTool = message.ActiveTool, ToolSummary = message.ToolSummary,
-                ParentSession = message.ParentSession, SubagentId = message.SubagentId, SubagentType = message.SubagentType,
-                SourceKind = message.SourceKind, Seq = message.Seq, CreatedAt = message.CreatedAt, TurnId = message.TurnId,
-                Model = message.Model, TokenInput = message.TokenInput, TokenOutput = message.TokenOutput, CostUsd = message.CostUsd,
-                ContextPercent = message.ContextPercent
-            };
-        }
-
+        // With notices off an approval or question still shows as waiting: the tool asks in its own window, and the collapsed
+        // row is where the user sees that it waits (the hook gets no answer here and leaves it to the tool).
         if (_sessions.Apply(message, now, out bool stateAccepted)) { DropNotices(); Changed?.Invoke(); }
         var session = _sessions.Find(key);
         if (id.Length > 0 && AgentSessions.Parse(message.State) is not null) Seen(harness, message.Distro);
@@ -467,10 +454,12 @@ internal sealed class AgentCenter
             }
             else if (AgentSessions.Parse(message.State) == AgentState.Working)
             {
-                if (message.RequestId is { Length: > 0 } completedReq)
+                if (AgentKeysWire.Request(message.RequestId) is { } completedReq)
                 {
                     if (_asks.TrySettleByRequestId(key, completedReq, AgentAskStatus.NativeHandled, now, out var settled) && settled is not null)
                         _notices.CloseAsk(settled.ReplaceKey, exact: true, distro: askDistro, sessionKey: key);
+                    // An ask only told on the island (handled in the tool's window) was never registered: its notice goes by its key.
+                    else _notices.CloseAsk(AgentKeys.For(harness, id, completedReq), exact: true, distro: askDistro, sessionKey: key);
                 }
                 else if (message.Call is { Length: > 0 } completedCall)
                 {

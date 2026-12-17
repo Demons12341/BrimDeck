@@ -14,8 +14,9 @@ namespace BrimDeck;
 internal sealed class AgentSpeedWatch
 {
     public static readonly TimeSpan Settle = TimeSpan.FromSeconds(15), Lead = TimeSpan.FromSeconds(30);
-    // How long a session whose records were not found waits before they are looked for again.
-    private static readonly TimeSpan Retry = TimeSpan.FromSeconds(30);
+    // How long a session whose records were not found waits before they are looked for again: a transcript its hooks named is
+    // only a file to open, which the tool may create a moment after the turn began; records searched for take longer to find.
+    private static readonly TimeSpan Retry = TimeSpan.FromSeconds(30), RetryNamed = TimeSpan.FromSeconds(3);
 
     private readonly object _gate = new();
     // Each session's feed, with the transcript its hooks named when it was opened.
@@ -23,9 +24,10 @@ internal sealed class AgentSpeedWatch
     private readonly Dictionary<string, (string? Transcript, DateTimeOffset At)> _missing = new(StringComparer.Ordinal);
     private SpeedPlaces? _places;
 
-    // Whether the session's records are read now.
+    // Whether the session's records are read now. Only this PC's own sessions: the records are looked for in its folders (a
+    // session of the same tool and id in WSL, over SSH or in a container would read this PC's).
     public static bool Wanted(AgentSession session, DateTimeOffset now)
-        => AgentSpeedFeeds.Supports(session.Harness) && session.Turns.Count > 0
+        => session.Identity.IsDefaultLocal && AgentSpeedFeeds.Supports(session.Harness) && session.Turns.Count > 0
             && (session.State is AgentState.Working or AgentState.Approval or AgentState.Question || session.Turns[^1].EndedAt is { } ended && now - ended < Settle);
 
     // Reads what was added to the sessions' records, off the interface's thread, and gives each session's last turn (by when it
@@ -58,7 +60,8 @@ internal sealed class AgentSpeedWatch
     private ISpeedFeed? FeedOf(AgentSession session, DateTimeOffset now)
     {
         if (_feeds.TryGetValue(session.Key, out var known) && known.Transcript == session.Transcript) return known.Feed;
-        if (_missing.TryGetValue(session.Key, out var at) && at.Transcript == session.Transcript && now - at.At < Retry) return null;
+        if (_missing.TryGetValue(session.Key, out var at) && at.Transcript == session.Transcript
+            && now - at.At < (string.IsNullOrEmpty(session.Transcript) ? Retry : RetryNamed)) return null;
         var target = new SpeedTarget(session.Harness, session.Id, session.Transcript, session.Turns[^1].StartedAt);
         ISpeedFeed? feed;
         try { feed = AgentSpeedFeeds.Open(target, _places!, now); }

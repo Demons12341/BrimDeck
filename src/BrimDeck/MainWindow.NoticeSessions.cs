@@ -347,7 +347,8 @@ public partial class MainWindow
         if (ended)
         {
             bool stopped = shown?.End == AgentTurnEnd.Stopped;
-            bool failedTurn = shown?.End == AgentTurnEnd.Failed || session.State == AgentState.Failed;
+            // A turn picked from the session's history is judged by its own end; the current one by the session's state too.
+            bool failedTurn = turn is not null ? turn.End == AgentTurnEnd.Failed : shown?.End == AgentTurnEnd.Failed || session.State == AgentState.Failed;
             string label = failedTurn ? Loc.T("错误信息", "Error") : stopped ? Loc.T("停止前的回复", "Last reply before it stopped") : Loc.T("回复", "Reply");
             Words(label, reply.Length > 0 ? reply : stopped ? Loc.T("这一轮在回复前被停止。", "The turn was stopped before any reply.")
                 : shown?.End == AgentTurnEnd.Unknown ? Loc.T("这一轮没有报告结束，结果未知。", "The turn never reported its end.") : Loc.T("这一轮没有回复。", "No reply in this turn."), prompt.Length > 0 || words.Children.Count > 0 ? 12 : 0);

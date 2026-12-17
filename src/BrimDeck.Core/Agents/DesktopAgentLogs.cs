@@ -147,7 +147,7 @@ internal sealed class DesktopAgentTurns(DesktopAgentLog tool)
         if (stopped) return new() { Report = Report(active.Session, AgentSessionStates.Idle) };
         return new()
         {
-            Report = Report(active.Session, AgentSessionStates.Done),
+            Report = Report(active.Session, failed ? AgentSessionStates.Failed : AgentSessionStates.Done),
             Notice = new NoticeMessage
             {
                 AppName = tool.Name, Context = Label(active.Session), ReplaceId = AgentKeysWire.Done(tool.Id, active.Session),

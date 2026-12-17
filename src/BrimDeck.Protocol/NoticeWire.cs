@@ -499,7 +499,7 @@ public static class NoticeProtocol
         message.SubagentType = Clip(message.SubagentType, 64);
         message.ActiveTool = Clip(message.ActiveTool, 64);
         message.ToolSummary = Clip(message.ToolSummary, MaxField);
-        message.RequestId = Clip(message.RequestId, 64);
+        message.RequestId = Clip(message.RequestId, AgentKeysWire.RequestLimit);
         message.TurnId = Clip(message.TurnId, 64);
         message.SourceKind = Clip(message.SourceKind, 32);
         message.Model = Clip(message.Model, 128);

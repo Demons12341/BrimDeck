@@ -215,6 +215,40 @@ internal static partial class AgentHookTests
                 && afterDone.Report?.Session == "c1" && QoderTranscripts.Parent(parentFile) is null && QoderTranscripts.Parent(otherFile) is null
                 && QoderTranscripts.Parent(missing) is null && QoderTranscripts.Parent(null) is null);
 
+            // A parent that wrote more than a block after its Agent call (here 2 MB of progress records), behind more subagent
+            // transcripts written since than sessions are looked at, is still found; once the call has its result it is not.
+            string busy = Path.Combine(folder, "qoder-busy"); Directory.CreateDirectory(busy);
+            string bigParent = Path.Combine(busy, "p2.jsonl");
+            var filler = new System.Text.StringBuilder();
+            string progress = "{\"type\":\"progress\",\"data\":{\"hookEvent\":\"PostToolUse\",\"note\":\"" + new string('x', 1000) + "\"}}";
+            while (filler.Length < 2 << 20) filler.Append(progress).Append('\n');
+            File.WriteAllText(bigParent, meta + "\n" + agentCall + "\n" + filler);
+            File.SetLastWriteTimeUtc(bigParent, DateTime.UtcNow.AddMinutes(-5));
+            string bigChild = "";
+            for (int i = 0; i < 12; i++)
+            {
+                bigChild = Path.Combine(busy, "c" + i + ".jsonl");
+                File.WriteAllText(bigChild, """{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"call_b","name":"Bash","input":{}}]}}""" + "\n");
+            }
+            var farFound = QoderTranscripts.Parent(bigChild);
+            File.AppendAllText(bigParent, agentDone + "\n");
+            check("Qoder IDE transcript: the parent is found far behind its Agent call and behind many subagents, and not once the call ended",
+                farFound is { Session: "p2" } && QoderTranscripts.Parent(bigChild) is null);
+
+            // A later Agent call that ended does not hide an earlier one of the same turn still at work; a call of a turn the next
+            // prompt followed (stopped before its result) is no longer at work.
+            string overlap = Path.Combine(folder, "qoder-overlap"); Directory.CreateDirectory(overlap);
+            string twoCalls = Path.Combine(overlap, "p3.jsonl"), oneChild = Path.Combine(overlap, "c3.jsonl");
+            string callB = agentCall.Replace("call_a", "call_b2"), doneB = agentDone.Replace("call_a", "call_b2");
+            const string prompt = """{"type":"user","message":{"role":"user","content":"next"}}""";
+            File.WriteAllText(twoCalls, meta + "\n" + agentCall + "\n" + callB + "\n" + doneB + "\n");
+            File.SetLastWriteTimeUtc(twoCalls, DateTime.UtcNow.AddMinutes(-2));
+            File.WriteAllText(oneChild, """{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"call_x","name":"Bash","input":{}}]}}""" + "\n");
+            var overlapFound = QoderTranscripts.Parent(oneChild);
+            File.AppendAllText(twoCalls, prompt + "\n");
+            check("Qoder IDE transcript: an earlier Agent call still at work is found past a later one that ended, and not once a new prompt began",
+                overlapFound is { Session: "p3" } && QoderTranscripts.Parent(oneChild) is null);
+
             (int Code, List<NoticeMessage> Sent, string Printed) Wait(string added)
             {
                 string transcript = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".jsonl");

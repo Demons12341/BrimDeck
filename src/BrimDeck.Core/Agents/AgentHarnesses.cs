@@ -757,7 +757,8 @@ internal static class TomlHooks
                 if (Key(lines[end]) is not { } key || !Keys.Contains(key)) break;
                 if (key == "command" && AgentHarnesses.Ours(Value(lines[end]))) ours = true;
             }
-            while (end > i + 1 && string.IsNullOrWhiteSpace(lines[end - 1])) end--;
+            // Blank lines and comments after the table's last key belong to what follows (the user's note before their own table).
+            while (end > i + 1 && (string.IsNullOrWhiteSpace(lines[end - 1]) || lines[end - 1].TrimStart().StartsWith('#'))) end--;
             if (ours) found.Add((i, end));
             i = end - 1;
         }
