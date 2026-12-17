@@ -58,7 +58,7 @@ public partial class MainWindow
     // Laid in the list column, over its own hairline: the part that takes the pointer is 12 DIP wide, from 6 left of the hairline
     // to where the rows' fill begins, reaching out of the column's padding (a grid does not clip what lies beyond it). At rest it
     // draws nothing over the hairline. Folded into the strip, the line is not dragged. Over its middle sits the button that folds
-    // the list and unfolds it (NoticeListToggle).
+    // the list and unfolds it (NoticeListToggle), with a part around it where the line is not dragged.
     private Grid NoticeListDivider()
     {
         bool compact = ListCompact;
@@ -68,8 +68,17 @@ public partial class MainWindow
             Width = DividerGrip, Margin = new Thickness(-(ListPadding + 1 + DividerGrip / 2), 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
             Background = Brushes.Transparent, Cursor = compact ? null : Cursors.SizeWE, Child = line
         };
-        var divider = new Grid { Children = { grip, NoticeListToggle(compact) } };
-        if (compact) return divider;
+        if (compact) return new Grid { Children = { grip, NoticeListToggle(compact) } };
+        // Around the button the line is not taken: a still part over the grip, ToggleQuiet above and below the button, keeps the
+        // arrow pointer there and the line unlit, so that coming to the button does not first turn the pointer into the drag's.
+        var quiet = new Border
+        {
+            Width = DividerGrip, Height = ToggleSize + 2 * ToggleQuiet, Margin = grip.Margin,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent, Cursor = Cursors.Arrow
+        };
+        quiet.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        var divider = new Grid { Children = { grip, quiet, NoticeListToggle(compact) } };
         AutomationProperties.SetName(grip, Loc.T("两栏宽度", "Column widths"));
         void Show(bool lit) => line.Background = _listShareDrag is not null ? UI.Brush(Look.Hex("accent")) : lit ? UI.Brush(Look.Hex("track")) : null;
         _listDivider = (grip, Show);
@@ -95,6 +104,8 @@ public partial class MainWindow
     // left to unfold it.
     private static readonly Geometry FoldMark = FrozenGeometry("M 9,5 L 16,12 L 9,19"), UnfoldMark = FrozenGeometry("M 15,5 L 8,12 L 15,19");
     private const double ToggleSize = 22;
+    // How far above and below the button the line cannot be dragged.
+    private const double ToggleQuiet = 16;
 
     private Button NoticeListToggle(bool compact)
     {
