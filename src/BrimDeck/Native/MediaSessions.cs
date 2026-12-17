@@ -217,7 +217,7 @@ internal sealed class MediaSessions : IDisposable
     {
         _dispatcher = dispatcher;
         Netease = new NeteaseSource(); Kugou = new KugouCdpConnection();
-        _connections = [Netease, new QqMediaConnection(), Kugou, Cloudy];
+        _connections = [Netease, new QqMediaConnection(), Kugou, Cloudy, new BodianConnection()];
         _debounce = new PromptTimer(dispatcher, async () => { _debounce!.Stop(); await RefreshAsync(); }) { Interval = TimeSpan.FromMilliseconds(100) };
         _poll = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background,
             async (_, _) => await RefreshAsync(), dispatcher);
@@ -570,7 +570,7 @@ internal sealed class MediaSessions : IDisposable
         {
             if (connection.ProcessId is not { } pid || connection.Snapshot is not { } snapshot) continue;
             bool netease = connection is NeteaseSource;
-            string name = connection switch { NeteaseSource => "cloudmusic", KugouCdpConnection => "kugou", CloudyMediaConnection => "Cloudy", _ => "QQMusic" };
+            string name = connection switch { NeteaseSource => "cloudmusic", KugouCdpConnection => "kugou", CloudyMediaConnection => "Cloudy", BodianConnection => "bodian_pc", _ => "QQMusic" };
             var systems = _sessions.Values.Where(s => connection == Cloudy ? IsCloudySession(s.App) : MediaAppTarget.SessionOf(s.App, name)).ToArray();
             SystemSource? system;
             if (connection == Cloudy)
@@ -583,7 +583,7 @@ internal sealed class MediaSessions : IDisposable
                 if (connection is QqMediaConnection { Ready: false } && system is not null) continue;
                 consumed.UnionWith(systems);
             }
-            string identity = connection switch { NeteaseSource ns => ns.Identity, KugouCdpConnection kugou => kugou.Identity, CloudyMediaConnection => $"cloudy:{pid}", _ => ((QqMediaConnection)connection).Identity };
+            string identity = connection switch { NeteaseSource ns => ns.Identity, KugouCdpConnection kugou => kugou.Identity, CloudyMediaConnection => $"cloudy:{pid}", BodianConnection bodian => bodian.Identity, _ => ((QqMediaConnection)connection).Identity };
             routes.Add(new(identity, name, system, connection, netease && snapshot.IsNeteaseLog));
         }
         foreach (var source in _sessions.Values.Where(s => !consumed.Contains(s)))

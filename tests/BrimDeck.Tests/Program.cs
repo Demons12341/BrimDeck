@@ -76,6 +76,7 @@ try
     LocalLyricFilesTests.Run(root, Check);
     await LocalLyricsLibraryTests.Run(root, Check);
     await SodaMusicLyricsTests.Run(root, Check);
+    await BodianTests.Run(Check);
     await KugouTests.Run(Check);
     EqualizerModeTests.Run(root, Check);
     ColorMathTests.Run(Check);

@@ -396,7 +396,8 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
                 var fields = tail[(position + 1)..tokenEnd].Split(',');
                 if (fields.Length < 2 || !Milliseconds(fields[0], out double at)) break;
                 Milliseconds(fields[1], out double sung);
-                int next = tail.IndexOf('(', tokenEnd + 1);
+                // The next word starts at the next whole token: a word may hold a "(" of its own ("Crying(Live)").
+                int next = YrcTokenRegex().Match(tail, tokenEnd + 1) is { Success: true } token ? token.Index : -1;
                 string fragment = next < 0 ? tail[(tokenEnd + 1)..] : tail[(tokenEnd + 1)..next];
                 position = next < 0 ? tail.Length : next;
                 if (fragment.Length == 0) continue;
@@ -434,6 +435,7 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
         return end - start;
     }
     [GeneratedRegex(@"\[offset:([+-]?\d+)\]", RegexOptions.IgnoreCase)] private static partial Regex OffsetRegex();
+    [GeneratedRegex(@"\(\d{1,10},\d{1,10},-?\d{1,10}\)")] private static partial Regex YrcTokenRegex();
     [GeneratedRegex(@"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")] private static partial Regex StampRegex();
     [GeneratedRegex(@"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")] private static partial Regex WordTagRegex();
     [GeneratedRegex(@"\A[^:：]{1,16}[:：]")] private static partial Regex CreditRegex();
@@ -544,7 +546,7 @@ public sealed partial class LyricsService : IDisposable
                 lock (_cacheGate) { _order.Remove(cacheKey); _order.AddLast(cacheKey); }
                 return cached!;
             }
-            // First the player's own lyrics: Apple Music's cache, and the lyrics KuGou, NetEase, QQ Music and Soda Music keep for the
+            // First the player's own lyrics: Apple Music's cache, and the lyrics KuGou, NetEase, QQ Music, Soda Music and Bodian Music keep for the
             // song. A player without an ID (or without its own lyrics) has none of these.
             bool kugou = false, qq = false, netease = false;
             Func<CancellationToken, Task<Lyrics>>? own = null;
@@ -553,6 +555,7 @@ public sealed partial class LyricsService : IDisposable
             else if (NeteaseSongId(track.SongId) is > 0 and var id) { own = stop => FindNeteaseId(id, track.Duration.TotalSeconds, stop); netease = true; }
             else if (track.SongId.StartsWith("kugou:", StringComparison.Ordinal)) { own = stop => FindKugou(track, stop); kugou = true; }
             else if (track.IsSodaMusic) own = stop => FindSoda(track, stop);
+            else if (BodianLog.KuwoId(track.SongId) is { Length: > 0 } kuwo) own = stop => FindBodian(kuwo, track.Duration.TotalSeconds, stop);
             // A third-party result kept for Apple Music stays until Apple Music caches its own lyrics. A QQ song without its length
             // is not matched elsewhere yet: a preview reports the clip's length, which keeps other providers from taking the whole
             // song's lyrics for it.

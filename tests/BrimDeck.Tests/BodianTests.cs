@@ -1,0 +1,77 @@
+using BrimDeck.Core;
+
+internal static class BodianTests
+{
+    // Lines as Bodian Music 1.1.7 writes them (the song line cut after the fields that are read, as the regex stops there).
+    private const string SongLine = "2026-12-17 20:43:23.065 [I] 歌曲的完整参数信息:{id: 51387397, name: 偏爱, albumId: 55897, album: 爱情部落格 情歌精选辑, "
+        + "albumPic: https://img4.kuwo.cn/star/albumcover/800/71/59/2245397031.webp, albumPic120: https://img4.kuwo.cn/star/albumcover/240/71/59/2245397031.webp, "
+        + "artist: 张芸京, artistId: 5219, artistPic: https://img3.kuwo.cn/star/starheads/800/s4s86/0/535818933.webp, "
+        + "artists: [{id: 5219, name: 张芸京, pic: https://img4.kuwo.cn/star/starheads/120/s4s86/0/535818933.jpg}], duration: 212, releaseDate: 2008-01-01, mvduration: 0, psrc: 推荐, lsrc: }";
+
+    public static async Task Run(Action<string, bool> check)
+    {
+        var song = BodianLog.Parse(SongLine);
+        check("Bodian's song line gives the song's Kuwo ID, title, artist, album, cover and length",
+            song is { Kind: BodianLogKind.Song, SongId: "bodian:51387397", Title: "偏爱", Artist: "张芸京", Album: "爱情部落格 情歌精选辑", DurationSeconds: 212 }
+            && song.CoverUrl == "https://img4.kuwo.cn/star/albumcover/800/71/59/2245397031.webp"
+            && song.At == new DateTimeOffset(new DateTime(2026, 12, 17, 20, 43, 23, 65, DateTimeKind.Local)));
+        check("Bodian's play, stop, toggle, start and exit lines are read; others are not",
+            BodianLog.Parse("2026-12-17 20:43:23.338 [I] mpv playing event=true")?.Kind == BodianLogKind.Playing
+            && BodianLog.Parse("2026-12-17 20:43:23.339 [I] mpv playing event=false")?.Kind == BodianLogKind.Stopped
+            && BodianLog.Parse("2026-12-17 20:50:29.183 [I] togglePlay current playing=true")?.Kind == BodianLogKind.Toggle
+            && BodianLog.Parse("2026-12-17 20:56:41.700 [I] debugPrint/ [main.<fn>.<fn>:94] initLogger init finish")?.Kind == BodianLogKind.Start
+            && BodianLog.Parse("2026-12-17 20:56:27.091 [I] home/exit [_HomePageState.appDestroy:223] start exit")?.Kind == BodianLogKind.Exit
+            && BodianLog.Parse("2026-12-17 20:56:27.108 [I] home/exit [_HomePageState.appDestroy:233] end") is null
+            && BodianLog.Parse("2026-12-17 20:43:23.339 [I] debugPrint/ [main.<fn>.<fn>:94] _audioPlayerListener===false=") is null
+            && BodianLog.Parse("mpv playing event=true") is null);
+
+        var t0 = song!.At;
+        BodianLogEvent At(BodianLogKind kind, double seconds) => new(kind, t0.AddSeconds(seconds));
+        var state = new BodianLogState().Apply(song).Apply(At(BodianLogKind.Stopped, 0)).Apply(At(BodianLogKind.Playing, 3))
+            .Apply(At(BodianLogKind.Stopped, 13)).Apply(At(BodianLogKind.Playing, 20));
+        check("Bodian's position is the time played since the song loaded, running on from the last play",
+            state.Track is { Playing: true, Played.TotalSeconds: 10, SongId: "bodian:51387397" } && state.Track.At == t0.AddSeconds(20) && state.Songs == 1);
+        var next = state.Apply(song with { At = t0.AddSeconds(30), SongId = "bodian:1" });
+        check("A new song line starts the position again, paused until a play line",
+            next.Track is { Playing: false, Played.TotalSeconds: 0, SongId: "bodian:1" } && next.Songs == 2);
+        check("Bodian quitting or starting again leaves no song",
+            state.Apply(At(BodianLogKind.Exit, 40)).Track is null && state.Apply(At(BodianLogKind.Start, 40)).Track is null);
+        check("Bodian's play time never runs past the song's length",
+            new BodianLogState().Apply(song).Apply(At(BodianLogKind.Playing, 0)).Apply(At(BodianLogKind.Stopped, 500)).Track?.Played.TotalSeconds == 212);
+
+        check("Bodian's song IDs give the Kuwo ID; other players' do not",
+            BodianLog.KuwoId("bodian:51387397") == "51387397" && BodianLog.KuwoId("netease:51387397") == "" && BodianLog.KuwoId("bodian:") == "" && BodianLog.KuwoId("bodian:1a") == "");
+        check("Kuwo's WebP album picture is asked for as JPEG",
+            BodianLog.JpegCover("https://img4.kuwo.cn/star/albumcover/800/71/59/2245397031.webp") == "https://img4.kuwo.cn/star/albumcover/800/71/59/2245397031.jpg"
+            && BodianLog.JpegCover("https://example.com/a.png") == "https://example.com/a.png");
+
+        // Key 031 (octal) is 25: a word <a,b> starts (a + b) / 4 ms after its line and lasts (a − b) / 10 ms. The <0,0> row at the
+        // second line's time is the first line's translation; the one at 0 has no sung line beside it and stays as text.
+        const string Lrc = "[ti:测试]\n[kuwo:031]\n[00:00.000]<0,0>仅<0,0>文字\n[00:01.000]<2500,-2500>你<2500,-500>(好)\n[00:03.500]<0,0>译<0,0>文\n[00:03.500]<5000,-5000>啊\n";
+        var lyrics = LyricsService.ParseKuwo(Lrc, 60);
+        check("Kuwo's word-timed lyric is decoded with its key, a word may hold a bracket, and translations are left out",
+            lyrics.Source == LyricsService.BodianSource && lyrics.Synced && lyrics.Lines.Count == 3
+            && lyrics.Lines[0] is { Seconds: 0, Text: "仅文字", Words: null }
+            && lyrics.Lines[1] is { Seconds: 1, Text: "你(好)" } && lyrics.Lines[1].Words is [{ Time: 1, Count: 1, Duration: .5 }, { Time: 1.5, Count: 3, Duration: .3 }]
+            && lyrics.Lines[2] is { Seconds: 3.5, Text: "啊" } && lyrics.Lines[2].Words is [{ Time: 3.5, Duration: 1 }]);
+        check("Kuwo's lyric without a key is plain LRC",
+            LyricsService.ParseKuwo("[00:01.00]第一句\n[00:02.50]第二句", 60).Lines is [{ Seconds: 1, Text: "第一句" }, { Seconds: 2.5, Text: "第二句" }]);
+
+        // The log as the player writes it: a poll goes on from the end of the last whole line, so the first line after it is read
+        // (a play key's line came first and was lost once), and a line still being written waits for the next poll.
+        string toggle = "2026-12-17 21:18:50.763 [I] togglePlay current playing=true\n", stop = "2026-12-17 21:18:50.764 [I] mpv playing event=false\n";
+        var text = System.Text.Encoding.UTF8.GetBytes("junk from an earlier line\n" + SongLine + "\n" + "2026-12-17 20:43:24.000 [I] mpv playing event=true\n");
+        var more = System.Text.Encoding.UTF8.GetBytes(toggle + stop[..20]);
+        using var log = new MemoryStream();
+        log.Write(text); log.Write(more);
+        var (first, started, resume) = await BodianLog.ReadLinesAsync(log, 5, text.Length, true, new(), CancellationToken.None);
+        var (second, _, after) = await BodianLog.ReadLinesAsync(log, resume, log.Length, false, first, CancellationToken.None);
+        check("Bodian's log is read from a window's first whole line, a poll reads the line right after the last one, and a line being written waits",
+            !started && first.Track is { Playing: true } && resume == text.Length && second.Toggles == 1 && second.Track is { Playing: true }
+            && after == text.Length + System.Text.Encoding.UTF8.GetByteCount(toggle));
+
+        check("Bodian's process is shown as 波点音乐",
+            MediaAppTarget.DisplayName("bodian_pc", _ => null) == "波点音乐" && MediaAppTarget.DisplayName("bodian_pc.exe", _ => null) == "波点音乐"
+            && MediaAppTarget.ProcessName("bodian_pc.exe") == "bodian_pc");
+    }
+}

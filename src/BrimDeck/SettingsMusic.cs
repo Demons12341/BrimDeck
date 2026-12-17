@@ -425,8 +425,8 @@ public sealed partial class SettingsWindow
         return panel;
     }
     // Each player is one row, as the notices' application rows: the player's icon, its name with the arrow that opens its
-    // settings, a line on how it goes, and the full control switch at the right, in a column of its own. QQ Music and Soda
-    // Music have no full control of their own, so their rows carry no switch. Opened, a row shows the player's settings
+    // settings, a line on how it goes, and the full control switch at the right, in a column of its own. QQ Music, Soda Music
+    // and Bodian Music have no full control of their own, so their rows carry no switch. Opened, a row shows the player's settings
     // under it.
     private void Players()
     {
@@ -436,7 +436,7 @@ public sealed partial class SettingsWindow
             "Open a player's row to see its settings."));
         Group(
             PlayerRow(MusicPlayerKind.Netease), PlayerRow(MusicPlayerKind.Cloudy), PlayerRow(MusicPlayerKind.Kugou),
-            PlayerRow(MusicPlayerKind.AppleMusic), PlayerRow(MusicPlayerKind.QqMusic), PlayerRow(MusicPlayerKind.SodaMusic));
+            PlayerRow(MusicPlayerKind.AppleMusic), PlayerRow(MusicPlayerKind.QqMusic), PlayerRow(MusicPlayerKind.SodaMusic), PlayerRow(MusicPlayerKind.Bodian));
     }
     // The player rows whose settings are open, kept while the page is rebuilt after a change.
     private readonly HashSet<MusicPlayerKind> _playerOpen = [];
@@ -504,7 +504,8 @@ public sealed partial class SettingsWindow
             case MusicPlayerKind.Cloudy: (toggle, status) = CloudySwitch(name); break;
             case MusicPlayerKind.Kugou: (toggle, status) = KugouSwitch(); break;
             case MusicPlayerKind.AppleMusic: (toggle, status) = AppleMusicSwitch(name); break;
-            // Neither has a full control to set: QQ Music reads its own playback, Soda Music reports it by itself.
+            // None has a full control to set: QQ Music reads its own playback, Soda Music reports it by itself, Bodian Music is read
+            // from its log.
             default:
                 toggle = null; status = null;
                 break;
