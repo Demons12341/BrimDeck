@@ -16,7 +16,9 @@ public sealed record AgentSessionUsage(
 
 public static class AgentUsageLinker
 {
-    private const long TailBytes = 512 * 1024;
+    // Cap full-file transcript scan to guard memory/CPU on pathological logs; beyond this size,
+    // return null rather than fabricating a partial tail subtotal as cumulative session usage.
+    private const long MaxTranscriptBytes = 64L * 1024 * 1024;
 
     // Maps an AgentHarness ID to BrimDeck's UsageService ProviderId when a 1:1 provider quota correspondence exists.
     public static ProviderId? ProviderForHarness(string? harness) => (harness ?? "").Trim().ToLowerInvariant() switch
@@ -42,55 +44,89 @@ public static class AgentUsageLinker
     };
 
     // Extracts exact cumulative token/model telemetry from a Claude-format session transcript (JSONL) when local.
+    // Scans the complete file (never a partial tail subtotal) and keeps the final usage record per message.id so
+    // streamed updates (e.g., output_tokens 10 -> 40) report the final message total.
     public static AgentSessionUsage? ReadTranscriptUsage(AgentSession session)
     {
         if (string.IsNullOrWhiteSpace(session.Transcript)) return null;
         string file = session.Transcript;
         if (!(file.Length > 3 && char.IsAsciiLetter(file[0]) && file[1] == ':' && file[2] is '\\' or '/')) return null;
-        long length = AgentTranscripts.Length(file);
-        if (length <= 0) return null;
 
-        long from = Math.Max(0, length - TailBytes);
-        var seenMsgIds = new HashSet<string>(StringComparer.Ordinal);
-        long inputTokens = 0, outputTokens = 0;
-        string? model = null;
-        bool found = false;
-
-        foreach (var line in AgentTranscripts.Lines(file, from, length))
+        try
         {
-            if (!line.Contains("\"usage\"", StringComparison.Ordinal)) continue;
-            using var record = AgentTranscripts.Record(line);
-            if (record is null) continue;
-            var root = record.RootElement;
-            if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object) continue;
-            if (!msg.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object) continue;
-            if (msg.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
-                && idProp.GetString() is { Length: > 0 } msgId && !seenMsgIds.Add(msgId))
-                continue;
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length <= 0 || stream.Length > MaxTranscriptBytes) return null;
 
-            if (msg.TryGetProperty("model", out var mProp) && mProp.ValueKind == JsonValueKind.String && mProp.GetString() is { Length: > 0 } m)
-                model = m;
+            var byMsgId = new Dictionary<string, (long In, long Out)>(StringComparer.Ordinal);
+            long anonInput = 0, anonOutput = 0;
+            string? model = null;
+            bool found = false;
 
-            long inTok = ReadLong(usage, "input_tokens") + ReadLong(usage, "cache_creation_input_tokens") + ReadLong(usage, "cache_read_input_tokens");
-            long outTok = ReadLong(usage, "output_tokens");
-            if (inTok > 0 || outTok > 0)
+            using var reader = new StreamReader(stream);
+            while (reader.ReadLine() is { } line)
             {
-                inputTokens += inTok;
-                outputTokens += outTok;
-                found = true;
-            }
-        }
+                if (!line.Contains("\"usage\"", StringComparison.Ordinal)) continue;
+                using var record = AgentTranscripts.Record(line);
+                if (record is null) continue;
+                var root = record.RootElement;
+                if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object) continue;
+                if (!msg.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object) continue;
 
-        if (!found) return null;
-        return new AgentSessionUsage(model, inputTokens, outputTokens, null, null, null);
+                if (msg.TryGetProperty("model", out var mProp) && mProp.ValueKind == JsonValueKind.String && mProp.GetString() is { Length: > 0 } m)
+                    model = m;
+
+                long inTok = ReadLong(usage, "input_tokens") + ReadLong(usage, "cache_creation_input_tokens") + ReadLong(usage, "cache_read_input_tokens");
+                long outTok = ReadLong(usage, "output_tokens");
+                if (inTok <= 0 && outTok <= 0) continue;
+
+                found = true;
+                if (msg.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
+                    && idProp.GetString() is { Length: > 0 } msgId)
+                {
+                    byMsgId[msgId] = (inTok, outTok);
+                }
+                else
+                {
+                    anonInput += inTok;
+                    anonOutput += outTok;
+                }
+            }
+
+            if (!found) return null;
+            long inputTokens = anonInput, outputTokens = anonOutput;
+            foreach (var (i, o) in byMsgId.Values)
+            {
+                inputTokens += i;
+                outputTokens += o;
+            }
+            return new AgentSessionUsage(model, inputTokens, outputTokens, null, null, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
-    // Correlates a session with the latest UsageService snapshots for its exact provider (returns remaining quota % when present).
-    public static (double? RemainingPercent, string? Label) MatchProviderQuota(AgentSession session, IReadOnlyList<ProviderSnapshot>? snapshots)
+    // Correlates a session with the latest UsageService snapshots using the same source selection rules as DashboardUsage:
+    // uses the configured dashboard entry's quota source when settings are provided, and otherwise excludes LocalQuota
+    // snapshots so online rows never silently fall back to local snapshots.
+    public static (double? RemainingPercent, string? Label) MatchProviderQuota(
+        AgentSession session, IReadOnlyList<ProviderSnapshot>? snapshots, DeckSettings? settings = null)
     {
         if (snapshots is null || snapshots.Count == 0 || ProviderForHarness(session.Harness) is not { } provider)
             return (null, null);
-        var snap = snapshots.FirstOrDefault(s => s.Id == provider && s.Metrics.Count > 0);
+
+        ProviderSnapshot? snap;
+        var entry = settings?.EnabledApps.FirstOrDefault(e => e.QuotaSource == provider);
+        if (entry is not null)
+        {
+            var matched = DashboardUsage.Quota(entry, snapshots);
+            snap = matched.Metrics.Count > 0 ? matched : null;
+        }
+        else
+        {
+            snap = snapshots.FirstOrDefault(s => s.Id == provider && !s.Configurations.Contains(ProviderCatalog.LocalQuota) && s.Metrics.Count > 0);
+        }
         if (snap is null) return (null, null);
         var metric = snap.Metrics.FirstOrDefault(m => m.UsedPercent is >= 0 and <= 100);
         if (metric?.UsedPercent is not { } used) return (null, null);

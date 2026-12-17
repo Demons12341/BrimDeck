@@ -25,6 +25,7 @@ public sealed record LocalAgentObservation(
     public NoticeMessage ToNoticeMessage() => new()
     {
         Type = NoticeTypes.Agent,
+        EventId = SnapshotEventId(),
         AppId = Harness,
         AppName = Name,
         Session = SessionId,
@@ -43,6 +44,15 @@ public sealed record LocalAgentObservation(
         ReadOnly = true,
         CreatedAt = UpdatedAt
     };
+
+    private string SnapshotEventId()
+    {
+        string raw = string.Join('\u001F',
+            Harness, SessionId, State, HostApp, WorkspacePath ?? "", Prompt ?? "", Message ?? "",
+            ActiveTool ?? "", ToolSummary ?? "", TokenInput?.ToString() ?? "", TokenOutput?.ToString() ?? "",
+            CostUsd?.ToString("R", System.Globalization.CultureInfo.InvariantCulture) ?? "", UpdatedAt.UtcTicks.ToString());
+        return "local:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(raw)))[..20];
+    }
 }
 
 // Incremental, atomic-replace/truncation/partial-write-safe, bounded read-only reader for VS Code family globalStorage
@@ -51,7 +61,6 @@ public sealed class LocalAgentStateReader
 {
     private const int MaxTasksPerExtension = 6;
     private const long MaxFullReadBytes = 4L * 1024 * 1024;
-    private const int MaxTaskDirsExamined = 64;
     private static readonly TimeSpan RecentWindow = TimeSpan.FromHours(24);
 
     public sealed record ExtensionTarget(string Harness, string Name, string ExtensionId);
@@ -95,21 +104,28 @@ public sealed class LocalAgentStateReader
             {
                 string tasksDir = Path.Combine(storageRoot, ext.ExtensionId, "tasks");
                 if (!Directory.Exists(tasksDir)) continue;
-                List<(string TaskId, FileInfo UiFile)> recentFiles;
+                var candidates = new List<(string TaskId, FileInfo UiFile)>();
                 try
                 {
-                    // Check ui_messages.json mtime directly because NTFS does not bump parent directory mtime on file overwrite.
-                    recentFiles = new DirectoryInfo(tasksDir)
-                        .EnumerateDirectories()
-                        .OrderByDescending(d => d.LastWriteTimeUtc)
-                        .Take(MaxTaskDirsExamined)
-                        .Select(d => (TaskId: d.Name, UiFile: new FileInfo(Path.Combine(d.FullName, "ui_messages.json"))))
-                        .Where(x => x.UiFile.Exists && x.UiFile.LastWriteTimeUtc >= cutoff.UtcDateTime)
-                        .OrderByDescending(x => x.UiFile.LastWriteTimeUtc)
-                        .Take(MaxTasksPerExtension)
-                        .ToList();
+                    // Inspect ui_messages.json mtime across all task directories before selecting top candidates,
+                    // because NTFS does not bump parent directory mtime on in-place file overwrite.
+                    foreach (string dir in Directory.EnumerateDirectories(tasksDir))
+                    {
+                        try
+                        {
+                            var uiFile = new FileInfo(Path.Combine(dir, "ui_messages.json"));
+                            if (uiFile.Exists && uiFile.LastWriteTimeUtc >= cutoff.UtcDateTime)
+                                candidates.Add((Path.GetFileName(dir), uiFile));
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+
+                var recentFiles = candidates
+                    .OrderByDescending(x => x.UiFile.LastWriteTimeUtc)
+                    .Take(MaxTasksPerExtension)
+                    .ToList();
 
                 foreach (var (taskId, uiFile) in recentFiles)
                 {
@@ -152,7 +168,8 @@ public sealed class LocalAgentStateReader
             return cached.Obs;
         }
 
-        var obs = ParseClineUiMessages(ext, hostApp, taskId, uiFile, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero), now);
+        if (!TryParseClineUiMessages(ext, hostApp, taskId, uiFile, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero), now, out var obs))
+            return null;
         _cache[uiFile] = (len, ticks, obs);
         return obs;
     }
@@ -169,7 +186,8 @@ public sealed class LocalAgentStateReader
             {
                 return [.. cached.Obs.Where(o => o.UpdatedAt >= cutoff)];
             }
-            var parsed = ReadContinueSessions(file, DateTimeOffset.MinValue);
+            if (!TryReadContinueSessions(file, DateTimeOffset.MinValue, out var parsed))
+                return [];
             _continueCache = (file, len, ticks, parsed);
             return [.. parsed.Where(o => o.UpdatedAt >= cutoff)];
         }
@@ -179,20 +197,26 @@ public sealed class LocalAgentStateReader
     // Pure parser testable directly against real temp files (including partial writes, truncation, and oversized files).
     public static LocalAgentObservation? ParseClineUiMessages(
         ExtensionTarget ext, string hostApp, string taskId, string uiFile, DateTimeOffset fileTime, DateTimeOffset now)
+        => TryParseClineUiMessages(ext, hostApp, taskId, uiFile, fileTime, now, out var obs) ? obs : null;
+
+    private static bool TryParseClineUiMessages(
+        ExtensionTarget ext, string hostApp, string taskId, string uiFile, DateTimeOffset fileTime, DateTimeOffset now, out LocalAgentObservation? obs)
     {
-        string? jsonText = ReadSafeBounded(uiFile);
-        if (string.IsNullOrWhiteSpace(jsonText)) return null;
+        obs = null;
+        if (!TryReadSafeBounded(uiFile, out string? jsonText)) return false;
+        if (string.IsNullOrWhiteSpace(jsonText)) return true;
 
         try
         {
             using var doc = JsonDocument.Parse(jsonText);
-            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0) return null;
-            return ExtractClineState(ext, hostApp, taskId, doc.RootElement, fileTime, now);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0) return true;
+            obs = ExtractClineState(ext, hostApp, taskId, doc.RootElement, fileTime, now);
+            return true;
         }
         catch (JsonException)
         {
             // Mid-write or oversized tail truncation: never crash or fabricate state; preserve uncertainty.
-            return null;
+            return true;
         }
     }
 
@@ -281,22 +305,27 @@ public sealed class LocalAgentStateReader
         {
             using var doc = JsonDocument.Parse(text);
             var root = doc.RootElement;
-            if (root.TryGetProperty("tokensIn", out var tin) && tin.TryGetInt64(out long i) && i >= 0) { totalIn += i; hasUsage = true; }
-            if (root.TryGetProperty("tokensOut", out var tout) && tout.TryGetInt64(out long o) && o >= 0) { totalOut += o; hasUsage = true; }
-            if (root.TryGetProperty("cost", out var c) && c.TryGetDouble(out double cost) && double.IsFinite(cost) && cost >= 0) { totalCost += cost; hasUsage = true; }
+            if (root.ValueKind != JsonValueKind.Object) return;
+            if (root.TryGetProperty("tokensIn", out var tin) && tin.ValueKind == JsonValueKind.Number && tin.TryGetInt64(out long i) && i >= 0) { totalIn += i; hasUsage = true; }
+            if (root.TryGetProperty("tokensOut", out var tout) && tout.ValueKind == JsonValueKind.Number && tout.TryGetInt64(out long o) && o >= 0) { totalOut += o; hasUsage = true; }
+            if (root.TryGetProperty("cost", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetDouble(out double cost) && double.IsFinite(cost) && cost >= 0) { totalCost += cost; hasUsage = true; }
         }
         catch (JsonException) { }
     }
 
     public static List<LocalAgentObservation> ReadContinueSessions(string file, DateTimeOffset cutoff)
+        => TryReadContinueSessions(file, cutoff, out var parsed) ? parsed : [];
+
+    private static bool TryReadContinueSessions(string file, DateTimeOffset cutoff, out List<LocalAgentObservation> results)
     {
-        var results = new List<LocalAgentObservation>();
-        string? text = ReadSafeBounded(file);
-        if (string.IsNullOrWhiteSpace(text)) return results;
+        results = [];
+        if (!TryReadSafeBounded(file, out string? text)) return false;
+        if (string.IsNullOrWhiteSpace(text)) return true;
         try
         {
             using var doc = JsonDocument.Parse(text);
-            if (doc.RootElement.ValueKind != JsonValueKind.Array) return results;
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return true;
+            var fileTime = File.Exists(file) ? new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero) : DateTimeOffset.UtcNow;
             foreach (var item in doc.RootElement.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object) continue;
@@ -304,7 +333,6 @@ public sealed class LocalAgentStateReader
                 if (string.IsNullOrEmpty(id)) continue;
                 string? title = Str(item, "title");
                 string? workspace = Str(item, "workspaceDirectory");
-                var fileTime = File.Exists(file) ? new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero) : DateTimeOffset.UtcNow;
                 var updated = fileTime;
                 if (item.TryGetProperty("dateCreated", out var dc))
                 {
@@ -322,7 +350,8 @@ public sealed class LocalAgentStateReader
             }
         }
         catch (JsonException) { }
-        return [.. results.OrderByDescending(r => r.UpdatedAt).Take(MaxTasksPerExtension)];
+        results = [.. results.OrderByDescending(r => r.UpdatedAt).Take(MaxTasksPerExtension)];
+        return true;
     }
 
     private static bool TryFromUnixMs(long ms, out DateTimeOffset value)
@@ -356,18 +385,21 @@ public sealed class LocalAgentStateReader
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static string? ReadSafeBounded(string file)
+    // Returns false only on transient I/O or lock errors so callers never cache a transient failure as final.
+    private static bool TryReadSafeBounded(string file, out string? text)
     {
+        text = null;
         try
         {
             using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length <= 0 || stream.Length > MaxFullReadBytes) return null;
+            if (stream.Length <= 0 || stream.Length > MaxFullReadBytes) return true;
             var buf = new byte[stream.Length];
             int read = 0;
             while (read < buf.Length && stream.Read(buf, read, buf.Length - read) is > 0 and var n) read += n;
-            return Encoding.UTF8.GetString(buf, 0, read);
+            text = Encoding.UTF8.GetString(buf, 0, read);
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private static string? Str(JsonElement obj, string name)

@@ -12,6 +12,7 @@ internal static class AgentLocalUxV2Tests
         LocalStateAndUsageLink(check);
         LocalStateEdgeCases(check);
         PrivacySanitization(check);
+        Pr621ReviewRegressions(check);
     }
 
     private static void LocalStateAndUsageLink(Action<string, bool> check)
@@ -119,5 +120,122 @@ internal static class AgentLocalUxV2Tests
             && !sanitized.Contains("alice") && !sanitized.Contains("bob")
             && sanitized.Contains("[REDACTED]") && sanitized.Contains("<user>");
         check("AgentV2 Privacy: redacts credentials, bearer tokens, and Windows/POSIX usernames", privacyOk);
+    }
+
+    private static void Pr621ReviewRegressions(Action<string, bool> check)
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "BrimDeck-AgentA3-PR621-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // 1 & 2. >512 KiB transcript cumulative count + Claude streaming message.id final record (10 -> 40 = 40).
+            string bigTranscript = Path.Combine(temp, "big-claude.jsonl");
+            Directory.CreateDirectory(temp);
+            using (var sw = new StreamWriter(bigTranscript))
+            {
+                sw.WriteLine("""{"type":"assistant","message":{"id":"m-early","model":"claude-opus-4","usage":{"input_tokens":500,"output_tokens":10}}}""");
+                sw.WriteLine("""{"type":"assistant","message":{"id":"m-early","model":"claude-opus-4","usage":{"input_tokens":500,"output_tokens":40}}}""");
+                string pad = new('x', 4000);
+                for (int i = 0; i < 160; i++)
+                    sw.WriteLine("{\"type\":\"progress\",\"pad\":\"" + pad + "\"}");
+                sw.WriteLine("""{"type":"assistant","message":{"id":"m-late","model":"claude-opus-4","usage":{"input_tokens":200,"output_tokens":60}}}""");
+            }
+            var bigSession = new AgentSession("claude", "Claude Code", "s-big", AgentState.Done, "app", "", "", T0, T0) { Transcript = bigTranscript };
+            var bigUsage = AgentUsageLinker.ReadTranscriptUsage(bigSession);
+
+            // 3. MatchProviderQuota aligns with DashboardUsage: excludes LocalQuota when not selected by settings.
+            var localSnap = new ProviderSnapshot(ProviderId.Claude);
+            localSnap.Configurations = [ProviderCatalog.LocalQuota];
+            localSnap.Metrics = [UsageMetric.FromQuota(new Quota("Local", 20, null))];
+            var onlineEmpty = new ProviderSnapshot(ProviderId.Claude);
+            var (remNoLocal, _) = AgentUsageLinker.MatchProviderQuota(bigSession, [onlineEmpty, localSnap]);
+            var onlineSettings = new DeckSettings
+            {
+                Apps = [new AppEntry { Id = ProviderId.Claude, Enabled = true, QuotaSource = ProviderId.Claude, UsageSource = ProviderId.Claude, QuotaOnline = true }]
+            };
+            var (remOnlineRow, _) = AgentUsageLinker.MatchProviderQuota(bigSession, [onlineEmpty, localSnap], onlineSettings);
+            var localSettings = new DeckSettings
+            {
+                Apps = [new AppEntry { Id = ProviderId.Claude, Enabled = true, QuotaSource = ProviderId.Claude, UsageSource = ProviderId.Claude, QuotaOnline = false }]
+            };
+            var (remOptInLocal, lblOptInLocal) = AgentUsageLinker.MatchProviderQuota(bigSession, [onlineEmpty, localSnap], localSettings);
+
+            // 4. >64 newer task dirs must not drop an active ui_messages.json inside an older task dir.
+            var now = DateTimeOffset.UtcNow;
+            string tasksRoot = Path.Combine(temp, "Roaming", "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "tasks");
+            for (int i = 0; i < 70; i++)
+            {
+                string d = Path.Combine(tasksRoot, $"newer-{i:D3}");
+                Directory.CreateDirectory(d);
+                string f = Path.Combine(d, "ui_messages.json");
+                File.WriteAllText(f, $"[{{\"ts\":{now.AddDays(-2).ToUnixTimeMilliseconds()},\"type\":\"say\",\"say\":\"task\",\"text\":\"Old {i}\"}}]");
+                File.SetLastWriteTimeUtc(f, now.AddDays(-2).UtcDateTime);
+                Directory.SetLastWriteTimeUtc(d, now.AddMinutes(-i).UtcDateTime);
+            }
+            string activeOldDir = Path.Combine(tasksRoot, "active-old-dir");
+            Directory.CreateDirectory(activeOldDir);
+            string activeUi = Path.Combine(activeOldDir, "ui_messages.json");
+            long tsNow = now.ToUnixTimeMilliseconds();
+            // 6. Also exercises {"tokensIn":null,"tokensOut":"bad","cost":null} non-number JSON safety without aborting Scan.
+            File.WriteAllText(activeUi, $$"""
+                [
+                  {"ts": {{tsNow}}, "type": "say", "say": "task", "text": "Fix lock retry"},
+                  {"ts": {{tsNow}}, "type": "say", "say": "api_req_started", "text": "{\"tokensIn\":null,\"tokensOut\":\"bad\",\"cost\":null}"},
+                  {"ts": {{tsNow}}, "type": "say", "say": "api_req_started", "text": "{\"tokensIn\":300,\"tokensOut\":120,\"cost\":0.01}"}
+                ]
+                """);
+            Directory.SetLastWriteTimeUtc(activeOldDir, now.AddDays(-10).UtcDateTime);
+            File.SetLastWriteTimeUtc(activeUi, now.UtcDateTime);
+
+            // 5. Transient exclusive lock failure must not be cached as final; next scan after unlock must succeed.
+            var reader = new LocalAgentStateReader();
+            List<LocalAgentObservation> lockedScan;
+            using (new FileStream(activeUi, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                lockedScan = reader.Scan(Path.Combine(temp, "Roaming"), Path.Combine(temp, "Home"), now);
+            }
+            var unlockedScan = reader.Scan(Path.Combine(temp, "Roaming"), Path.Combine(temp, "Home"), now);
+            var unlockedObs = unlockedScan.FirstOrDefault(o => o.SessionId == "vscode:active-old-dir");
+
+            // 8. Local snapshot idempotency: repeated unchanged snapshot does not add turns or reset Since; real Idle downgrade passes.
+            var sessions = new AgentSessions();
+            var t1 = T0;
+            bool firstApplied = unlockedObs is not null && sessions.Apply(unlockedObs.ToNoticeMessage(), t1);
+            var s1 = sessions.Find("cline", "vscode:active-old-dir");
+            bool replayApplied = unlockedObs is not null && sessions.Apply(unlockedObs.ToNoticeMessage(), t1.AddSeconds(15));
+            var s2 = sessions.Find("cline", "vscode:active-old-dir");
+            var updatedObs = unlockedObs is not null ? unlockedObs with { TokenOutput = 240, UpdatedAt = unlockedObs.UpdatedAt.AddSeconds(20) } : null;
+            bool midTurnApplied = updatedObs is not null && sessions.Apply(updatedObs.ToNoticeMessage(), t1.AddSeconds(20));
+            var s3 = sessions.Find("cline", "vscode:active-old-dir");
+            var idleObs = updatedObs is not null ? updatedObs with { State = AgentSessionStates.Idle } : null;
+            bool idleApplied = idleObs is not null && sessions.Apply(idleObs.ToNoticeMessage(), t1.AddMinutes(35));
+            var s4 = sessions.Find("cline", "vscode:active-old-dir");
+
+            // 10, 11 & 13. Privacy safe title/project (C:\Users\alice -> Project="alice" hidden) + token-boundary workspace matching.
+            bool privacyTitleOk = AgentPrivacy.SafeSessionTitle("Secret prompt", "Claude Code", "alice", privacyMode: true) == "Claude Code"
+                && AgentPrivacy.SafeProject("alice", privacyMode: true) == ""
+                && !AgentPrivacy.SanitizeForDiagnostics("--model sk-1234567890abcdef").Contains("sk-1234567890abcdef");
+            bool windowMatchOk = AgentPrivacy.TitleMatchesWorkspace("app - Visual Studio Code", "app", @"D:\work\app")
+                && AgentPrivacy.TitleMatchesWorkspace("[app] main.cs", "app", null)
+                && !AgentPrivacy.TitleMatchesWorkspace("app-test - Visual Studio Code", "app", @"D:\work\app")
+                && !AgentPrivacy.TitleMatchesWorkspace("myapp - Visual Studio Code", "app", @"D:\work\app");
+
+            check("AgentV2 PR621 regressions: full transcript & final msg usage, quota LocalQuota alignment, >64 dirs, lock retry, null JSON, local idempotency, privacy & window token match",
+                bigUsage is { Model: "claude-opus-4", TokenInput: 700, TokenOutput: 100 }
+                && remNoLocal is null
+                && remOnlineRow is null
+                && remOptInLocal == 80 && lblOptInLocal == "Local"
+                && !lockedScan.Any(o => o.SessionId == "vscode:active-old-dir")
+                && unlockedObs is { Prompt: "Fix lock retry", TokenInput: 300, TokenOutput: 120, State: AgentSessionStates.Working }
+                && firstApplied && !replayApplied && midTurnApplied && idleApplied
+                && s1 is { Turns.Count: 1 } && s2 is { Turns.Count: 1 } && s2.Since == s1.Since
+                && s3 is { Turns.Count: 1 } && s3.Since == s1.Since && s3.TokenOutput == 240
+                && s4 is { State: AgentState.Idle }
+                && privacyTitleOk
+                && windowMatchOk);
+        }
+        finally
+        {
+            try { Directory.Delete(temp, true); } catch (IOException) { }
+        }
     }
 }

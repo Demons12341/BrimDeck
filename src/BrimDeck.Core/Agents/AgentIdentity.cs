@@ -137,4 +137,51 @@ public static partial class AgentPrivacy
         string cleaned = RedactSecrets(text);
         return privacyMode ? fallback : cleaned;
     }
+
+    // Safe project/title display helpers under privacy mode: a workspace at C:\Users\alice derives Project="alice",
+    // so privacy mode suppresses Project and falls back to the generic tool name instead.
+    public static string SafeProject(string? project, bool privacyMode)
+        => privacyMode || string.IsNullOrWhiteSpace(project) ? "" : SanitizeForDiagnostics(project);
+
+    public static string SafeSessionTitle(string? shown, string fallbackName, string? project, bool privacyMode)
+    {
+        if (privacyMode) return fallbackName;
+        string fallback = !string.IsNullOrWhiteSpace(project) ? SanitizeForDiagnostics(project) : fallbackName;
+        return MaskIfPrivate(shown, false, fallback);
+    }
+
+    // Token-boundary match between a window title and a session's workspace/project name so "app" matches
+    // "app - Visual Studio Code" or "[app]" without false-matching "app-test" or "myapp".
+    public static bool TitleMatchesWorkspace(string? title, string? project, string? workspacePath)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return false;
+        if (!string.IsNullOrWhiteSpace(project) && ContainsToken(title, project.Trim())) return true;
+        if (!string.IsNullOrWhiteSpace(workspacePath))
+        {
+            string trimmed = workspacePath.Trim().TrimEnd('/', '\\');
+            if (trimmed.Length > 0 && ContainsToken(title, trimmed)) return true;
+            int cut = trimmed.LastIndexOfAny(['/', '\\']);
+            string leaf = cut >= 0 ? trimmed[(cut + 1)..] : trimmed;
+            if (leaf.Length > 0 && !string.Equals(leaf, project?.Trim(), StringComparison.OrdinalIgnoreCase) && ContainsToken(title, leaf))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool ContainsToken(string haystack, string needle)
+    {
+        if (needle.Length == 0) return false;
+        int pos = 0;
+        while ((pos = haystack.IndexOf(needle, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            bool leftOk = pos == 0 || !IsTokenChar(haystack[pos - 1]);
+            int end = pos + needle.Length;
+            bool rightOk = end >= haystack.Length || !IsTokenChar(haystack[end]);
+            if (leftOk && rightOk) return true;
+            pos++;
+        }
+        return false;
+    }
+
+    private static bool IsTokenChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '-';
 }

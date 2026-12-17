@@ -20,6 +20,8 @@ internal sealed class AgentCenter
     private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _localWatch = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly LocalAgentStateReader _localReader = new();
+    private readonly Dictionary<string, LocalAgentObservation> _localApplied = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _usageGen = new(StringComparer.Ordinal);
     private bool _localScanning;
     // Where each session's transcript was read up to, by the session's canonical key.
     private readonly Dictionary<string, TranscriptTail> _tails = new(StringComparer.Ordinal);
@@ -337,10 +339,14 @@ internal sealed class AgentCenter
     private async Task ReadUsageAsync(AgentSession session)
     {
         if (!IsLocalDrivePath(session.Transcript)) return;
+        string key = session.Key;
+        long gen = _usageGen.GetValueOrDefault(key) + 1;
+        _usageGen[key] = gen;
         try
         {
             var usage = await Task.Run(() => AgentUsageLinker.ReadTranscriptUsage(session));
-            if (usage is not null && _sessions.UpdateUsage(session.Key, usage.Model, usage.TokenInput, usage.TokenOutput, usage.CostUsd, null))
+            if (_usageGen.GetValueOrDefault(key) != gen) return;
+            if (usage is not null && _sessions.UpdateUsage(key, usage.Model, usage.TokenInput, usage.TokenOutput, usage.CostUsd, null))
                 Changed?.Invoke();
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
@@ -359,9 +365,18 @@ internal sealed class AgentCenter
             var now = DateTimeOffset.UtcNow;
             var observations = await Task.Run(() => _localReader.Scan(roaming, home, now));
             bool changed = false;
+            var seenKeys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var obs in observations)
+            {
+                string obsKey = obs.Harness + "|" + obs.SessionId;
+                seenKeys.Add(obsKey);
+                if (_localApplied.TryGetValue(obsKey, out var prev) && prev == obs) continue;
+                _localApplied[obsKey] = obs;
                 if (_sessions.Apply(obs.ToNoticeMessage(), now)) changed = true;
-            if (changed) { DropNotices(); Changed?.Invoke(); }
+            }
+            foreach (var stale in _localApplied.Keys.Where(k => !seenKeys.Contains(k)).ToList())
+                _localApplied.Remove(stale);
+            if (changed) { DropNotices(); UpdateTimers(); Changed?.Invoke(); }
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
         finally { _localScanning = false; }
@@ -387,14 +402,14 @@ internal sealed class AgentCenter
                 ns = AgentPrivacy.SanitizeForDiagnostics(s.Namespace),
                 state = s.State.ToString(),
                 health = s.ConnectionHealth.ToString(),
-                s.HostApp,
+                hostApp = AgentPrivacy.SanitizeForDiagnostics(s.HostApp),
                 s.SourceKind,
                 s.IsReadOnly,
                 s.PendingAskCount,
                 s.HandedBack,
                 s.Pinned,
                 s.Muted,
-                s.Model,
+                model = AgentPrivacy.SanitizeForDiagnostics(s.Model),
                 s.TokenInput,
                 s.TokenOutput,
                 s.CostUsd,
@@ -476,6 +491,8 @@ internal sealed class AgentCenter
         _asks.CloseSession(session.Key, AgentAskStatus.Dismissed, DateTimeOffset.UtcNow);
         _tails.Remove(session.Key);
         _pendingTails.Remove(session.Key);
+        _usageGen.Remove(session.Key);
+        _localApplied.Remove(session.Harness + "|" + session.Id);
         UpdateTimers();
         Changed?.Invoke();
     }
@@ -573,11 +590,13 @@ internal sealed class AgentCenter
         _starting.RemoveWhere(key => _sessions.Find(key) is null);
         foreach (var key in _promptRead.Keys.ToList())
             if (_sessions.Find(key) is null) _promptRead.Remove(key);
+        foreach (var key in _usageGen.Keys.ToList())
+            if (_sessions.Find(key) is null) _usageGen.Remove(key);
         if (watch && !_watch.IsEnabled) _watch.Start(); else if (!watch) _watch.Stop();
         bool wantLocal = _notices.Settings.AgentLocalStateWatch;
         if (wantLocal && !_localWatch.IsEnabled) { _localWatch.Start(); FireAndForget(PollLocalStateAsync()); }
         else if (!wantLocal && _localWatch.IsEnabled) _localWatch.Stop();
     }
 
-    public void Clear() { _sessions.Clear(); _asks.Clear(); _tails.Clear(); _pendingTails.Clear(); _starting.Clear(); UpdateTimers(); Changed?.Invoke(); }
+    public void Clear() { _sessions.Clear(); _asks.Clear(); _tails.Clear(); _pendingTails.Clear(); _starting.Clear(); _usageGen.Clear(); _localApplied.Clear(); UpdateTimers(); Changed?.Invoke(); }
 }

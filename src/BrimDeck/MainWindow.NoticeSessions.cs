@@ -96,13 +96,14 @@ public partial class MainWindow
         string key = SessionNoticeKey(session);
         var state = session.State;
         bool privacy = Settings.AgentPrivacyMode;
-        string shownTitle = AgentPrivacy.MaskIfPrivate(session.Shown, privacy, session.Project.Length > 0 ? session.Project : session.Name);
+        string shownTitle = AgentPrivacy.SafeSessionTitle(session.Shown, session.Name, session.Project, privacy);
+        string safeProject = AgentPrivacy.SafeProject(session.Project, privacy);
         string envBadge = session.Identity.EnvironmentBadge;
-        string hostLabel = BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp);
-        string contextText = string.Join(" · ", new[] { session.Project, envBadge, hostLabel, session.IsReadOnly ? Loc.T("只读", "Read-only") : "", session.Pinned ? Loc.T("置顶", "Pinned") : "" }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        string hostLabel = AgentPrivacy.SanitizeForDiagnostics(BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp));
+        string contextText = string.Join(" · ", new[] { safeProject, envBadge, hostLabel, session.IsReadOnly ? Loc.T("只读", "Read-only") : "", session.Pinned ? Loc.T("置顶", "Pinned") : "" }.Where(x => !string.IsNullOrWhiteSpace(x)));
         string look = string.Join('\u0001', shownTitle, session.Name, contextText, state, session.UpdatedAt.UtcTicks, session.Since.UtcTicks,
             session.Prompt, session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running,
-            session.Icon, session.PendingAskCount, session.HandedBack, session.Pinned, session.Muted, session.ActiveTool, session.TokenInput, session.TokenOutput, session.CostUsd, privacy);
+            session.Icon, session.PendingAskCount, session.HandedBack, session.Pinned, session.Muted, session.ActiveTool, session.Model, session.TokenInput, session.TokenOutput, session.CostUsd, privacy);
         if (_sessionNotices.TryGetValue(key, out var kept) && kept.Look == look) return kept.Notice;
         var notice = kept.Notice ?? new Notice { Id = key, ReplaceKey = key, InstanceKey = key, Origin = NoticeOrigin.Internal, Viewed = true, Category = NoticeCategory.Info };
         notice.AppKey = NoticeKeys.Cli(session.Distro, session.Name); notice.AppName = session.Name; notice.AppId = session.Harness;
@@ -340,8 +341,10 @@ public partial class MainWindow
         hero.Children.Add(cover);
         var who = new StackPanel { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(who, 1); hero.Children.Add(who);
-        who.Children.Add(TrimmedLine(SelectableWords(session.Name + (session.Project.Length > 0 ? " · " + session.Project : ""), 12, 17, UI.Secondary, line: true)));
-        string heroTitle = AgentPrivacy.MaskIfPrivate(session.Shown, Settings.AgentPrivacyMode, session.Project.Length > 0 ? session.Project : session.Name);
+        bool heroPrivacy = Settings.AgentPrivacyMode;
+        string heroProject = AgentPrivacy.SafeProject(session.Project, heroPrivacy);
+        who.Children.Add(TrimmedLine(SelectableWords(session.Name + (heroProject.Length > 0 ? " · " + heroProject : ""), 12, 17, UI.Secondary, line: true)));
+        string heroTitle = AgentPrivacy.SafeSessionTitle(session.Shown, session.Name, session.Project, heroPrivacy);
         var title = SelectableWords(heroTitle, 19, 25, UI.Primary, line: true, FontWeights.SemiBold);
         title.Margin = new Thickness(0, 2, 0, 0);
         who.Children.Add(TrimmedLine(title));
@@ -361,13 +364,17 @@ public partial class MainWindow
         var parts = new List<string>();
         string env = session.Identity.EnvironmentBadge;
         if (env.Length > 0) parts.Add(env);
-        string host = BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp);
+        string host = AgentPrivacy.SanitizeForDiagnostics(BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp));
         if (host.Length > 0) parts.Add(host);
-        if (session.Model is { Length: > 0 } model) parts.Add(model);
+        if (session.Model is { Length: > 0 } model)
+        {
+            string safeModel = AgentPrivacy.SanitizeForDiagnostics(model);
+            if (safeModel.Length > 0) parts.Add(safeModel);
+        }
         string tok = AgentUsageLinker.FormatTokens(session.TokenInput, session.TokenOutput);
         if (tok.Length > 0) parts.Add(tok);
         if (session.CostUsd is > 0 and var cost) parts.Add($"${cost:0.000}");
-        var (rem, qLabel) = AgentUsageLinker.MatchProviderQuota(session, Snapshots);
+        var (rem, qLabel) = AgentUsageLinker.MatchProviderQuota(session, Snapshots, Settings);
         if (rem is { } pct)
             parts.Add(string.IsNullOrWhiteSpace(qLabel) ? Loc.T($"配额余 {pct:0}%", $"Quota {pct:0}% left") : $"{qLabel} {pct:0}%");
         if (_app.Agents is { } agents)

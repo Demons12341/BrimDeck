@@ -23,31 +23,37 @@ internal static class AgentWindowActivator
         string targetLabel = ProcessAncestry.DisplayName(session.HostApp);
         if (string.IsNullOrEmpty(targetLabel)) targetLabel = session.Name;
 
-        // 1. Verified HWND (check alive + PID ownership when HostPid is known to prevent HWND reuse hijacking).
+        bool hasWorkspaceHint = !string.IsNullOrWhiteSpace(session.Project) || !string.IsNullOrWhiteSpace(session.WorkspacePath);
+        bool hwndAuthoritative = string.Equals(session.HostSourceKind, AgentSourceKinds.Extension, StringComparison.Ordinal);
+
+        // 1. Verified HWND (check alive + PID ownership when HostPid is known to prevent HWND reuse hijacking;
+        //    for inferred hook/process-ancestry handles, also verify workspace match when workspace hints exist so
+        //    multi-window IDEs do not silently activate a different project's window).
         if (session.HostHwnd is > 0)
         {
             nint hwnd = new(session.HostHwnd.Value);
             if (IsWindow(hwnd) && IsWindowVisible(hwnd))
             {
                 _ = GetWindowThreadProcessId(hwnd, out uint ownerPid);
-                if (session.HostPid is null || (int)ownerPid == session.HostPid.Value)
-                {
-                    if (BringToFront(hwnd)) return new(true, targetLabel, null);
-                }
+                bool pidOk = session.HostPid is null || (int)ownerPid == session.HostPid.Value;
+                bool wsOk = !hasWorkspaceHint || hwndAuthoritative
+                    || AgentPrivacy.TitleMatchesWorkspace(WindowTitle(hwnd), session.Project, session.WorkspacePath);
+                if (pidOk && wsOk && BringToFront(hwnd)) return new(true, targetLabel, null);
             }
         }
 
-        // 2. HostPid top-level window.
+        // 2. HostPid top-level window (must match workspace when workspace hints exist; only fall back to an
+        //    unmatched PID window when the session carries no workspace hint at all).
         if (session.HostPid is > 0)
         {
-            nint byPid = FindWindowByPid(session.HostPid.Value, session.Project);
+            nint byPid = FindWindowByPid(session.HostPid.Value, session.Project, session.WorkspacePath);
             if (byPid != 0 && BringToFront(byPid)) return new(true, targetLabel, null);
         }
 
-        // 3. Same HostApp process with window title matching session.Project.
-        if (!string.IsNullOrWhiteSpace(session.HostApp) && !string.IsNullOrWhiteSpace(session.Project))
+        // 3. Same HostApp process with window title token-matching session.Project / WorkspacePath.
+        if (!string.IsNullOrWhiteSpace(session.HostApp) && hasWorkspaceHint)
         {
-            nint byTitle = FindWindowByHostAndProject(session.HostApp, session.Project);
+            nint byTitle = FindWindowByHostAndProject(session.HostApp, session.Project, session.WorkspacePath);
             if (byTitle != 0 && BringToFront(byTitle)) return new(true, targetLabel, null);
         }
 
@@ -94,16 +100,17 @@ internal static class AgentWindowActivator
         }
     }
 
-    private static nint FindWindowByPid(int pid, string? projectHint)
+    private static nint FindWindowByPid(int pid, string? projectHint, string? workspaceHint)
     {
+        bool requireWorkspace = !string.IsNullOrWhiteSpace(projectHint) || !string.IsNullOrWhiteSpace(workspaceHint);
         nint fallback = 0, exact = 0;
         EnumWindows((hwnd, lParam) =>
         {
             if (!IsWindowVisible(hwnd) || GetWindow(hwnd, 4 /* GW_OWNER */) != 0) return true;
             _ = GetWindowThreadProcessId(hwnd, out uint wpid);
             if ((int)wpid != pid) return true;
-            if (fallback == 0) fallback = hwnd;
-            if (!string.IsNullOrWhiteSpace(projectHint) && WindowTitle(hwnd).Contains(projectHint, StringComparison.OrdinalIgnoreCase))
+            if (!requireWorkspace && fallback == 0) fallback = hwnd;
+            if (requireWorkspace && AgentPrivacy.TitleMatchesWorkspace(WindowTitle(hwnd), projectHint, workspaceHint))
             {
                 exact = hwnd;
                 return false;
@@ -113,14 +120,14 @@ internal static class AgentWindowActivator
         return exact != 0 ? exact : fallback;
     }
 
-    private static nint FindWindowByHostAndProject(string hostApp, string project)
+    private static nint FindWindowByHostAndProject(string hostApp, string? project, string? workspacePath)
     {
         nint matched = 0;
         EnumWindows((hwnd, lParam) =>
         {
             if (!IsWindowVisible(hwnd) || GetWindow(hwnd, 4 /* GW_OWNER */) != 0) return true;
             string title = WindowTitle(hwnd);
-            if (!title.Contains(project, StringComparison.OrdinalIgnoreCase)) return true;
+            if (!AgentPrivacy.TitleMatchesWorkspace(title, project, workspacePath)) return true;
             _ = GetWindowThreadProcessId(hwnd, out uint wpid);
             try
             {

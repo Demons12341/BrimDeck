@@ -222,7 +222,12 @@ public sealed class AgentSessions
         string? icon = message.HideIcon == true ? null : string.IsNullOrWhiteSpace(message.Icon) ? before?.Icon : message.Icon.Trim();
 
         // A new prompt starts the words over; a later report keeps what it does not say.
-        bool fresh = state == AgentState.Working && message.Title is { Length: > 0 };
+        // Local-state snapshots always repeat the task's initial prompt, so an updated active snapshot with the same
+        // prompt continues the current turn instead of resetting Since and fabricating extra turns.
+        bool sameLocalPrompt = sourceKind == AgentSourceKinds.LocalState
+            && before is { State: AgentState.Working or AgentState.Approval or AgentState.Question }
+            && string.Equals(before.Prompt, Text(message.Title, ""), StringComparison.Ordinal);
+        bool fresh = state == AgentState.Working && message.Title is { Length: > 0 } && !sameLocalPrompt;
 
         // Out-of-order terminal guard: a late async Working/PostToolUse hook without a new prompt must never regress a
         // recently finished/failed/interrupted turn back to Working.
