@@ -270,7 +270,7 @@ internal sealed class NeteaseSource : IMediaPlayerConnection
         Publish(new(track.Title, track.Artist, track.Album, track.HasTimeline ? track.ReportedPosition : null,
             track.Duration > TimeSpan.Zero ? track.Duration : null, track.State, false, false, false, false,
             SongId: track.SongId, CoverUrl: state.CoverUrl, PositionAt: track.PositionAt, TimelinePending: track.TimelinePending,
-            Rate: track.Rate, IsNeteaseLog: true, PreviousRestricted: track.PreviousRestricted));
+            Rate: track.Rate, IsNeteaseLog: true));
     }
     private void Publish(DesktopMediaSnapshot? snapshot)
     {

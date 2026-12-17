@@ -508,8 +508,7 @@ internal sealed partial class IslandNotice : Window
         AutomationProperties.SetName(_hit, Loc.T("通知", "Notice"));
     }
 
-    // acted: a click or the hotkey, rather than the pointer resting on the notice. With the notices page switched off there is
-    // nothing to open; a notice that stays until handled then ends with the click, which would otherwise do nothing.
+    // acted: a click or the hotkey, rather than the pointer resting on the notice.
     private void OpenPage(bool byKey, bool acted = false)
     {
         // A track change's title is not a notice: the panel opens as it does from the island itself.
@@ -518,9 +517,11 @@ internal sealed partial class IslandNotice : Window
         if (WeatherNotices.Owns(Notice)) { _deck.OpenWeatherWarningPage(byKey, Notice!); return; }
         // A release of memory's notice is in no list and has no page: a click ends it.
         if (MemoryNotice.Owns(Notice)) { Center.Dismiss(_deck, reportToSource: false); return; }
-        if (acted && _item is { Persistent: true } && !DeckPages.Shown(Settings, DeckPage.Notices)) { Center.Dismiss(_deck, reportToSource: false); return; }
-        string? id = Notice?.Id;
-        _deck.OpenNoticesPage(byKey, id);
+        // The notice owns the pointer even when this display only shows notices in its collapsed form.
+        // Open the panel normally in that case, keeping the click to dismiss a persistent notice.
+        if (DeckPages.Shown(_deck.PanelSettings, DeckPage.Notices)) _deck.OpenNoticesPage(byKey, Notice?.Id);
+        else if (acted && _item is { Persistent: true }) Center.Dismiss(_deck, reportToSource: false);
+        else _deck.OpenFromHotkey(byKey: byKey);
     }
 
     // ----- Pointer -----
@@ -560,10 +561,12 @@ internal sealed partial class IslandNotice : Window
         // With the panel set to open on a click (ClickToExpand), resting on the notice does not open it either; nor, with
         // NoticeHoverStays, resting on a notice that shows its buttons. An agent's approval or question shows its buttons
         // however the panel opens; resting on it opens the panel only after a delay long enough to reach them.
-        if (_item is null || _leaving || _arrivedUnderPointer || Settings.ClickToExpand) return;
+        if (_item is null || _leaving || _arrivedUnderPointer) return;
+        var panel = _deck.PanelSettings;
+        if (panel.ClickToExpand) return;
         if (_item.Kind == AttentionKind.Notice && NoticeActions.HoverStays(Settings.NoticeHoverStays, Form, _part is not null)) return;
         bool ask = _item.Kind == AttentionKind.Notice && AgentAsk(Notice) is not null && _buttons.Children.Count > 0;
-        _hoverOpen.Interval = TimeSpan.FromMilliseconds(Math.Max(1, NoticeActions.HoverDelay(Settings.OpenDelay, ask)));
+        _hoverOpen.Interval = TimeSpan.FromMilliseconds(Math.Max(1, NoticeActions.HoverDelay(panel.OpenDelay, ask)));
         _hoverOpen.Start();
     }
 
@@ -1739,7 +1742,8 @@ internal sealed partial class IslandNotice : Window
     {
         if (_item is not { Kind: AttentionKind.Notice } || Notice is not { } notice) return 0;
         bool ask = AgentAsk(notice) is not null;
-        if (!NoticeActions.OnIsland(Settings.ClickToExpand, Settings.OpenDelay, Form, _part is not null, Settings.NoticeHoverStays, ask)) return 0;
+        var panel = _deck.PanelSettings;
+        if (!NoticeActions.OnIsland(panel.ClickToExpand, panel.OpenDelay, Form, _part is not null, Settings.NoticeHoverStays, ask)) return 0;
         bool offerCode = !ClipboardNotices.Owns(notice) && !MemoryNotice.Owns(notice) && NoticeCodes.Code(notice, Settings.NoticeCodeCopy) is not null;
         var picked = !ask ? NoticeActions.Pick(Center.Buttons(notice), offerCode, Center.CanOpen(notice))
             : notice.Questions.Count > 0 ? NoticeActions.ForQuestions(notice.Questions) : NoticeActions.ForApproval(Center.Buttons(notice));

@@ -372,6 +372,10 @@ internal sealed partial class NoticeCenter : IDisposable
         // the icon the report names (AgentCenter), so that what the hook sends next shows with it.
         if (message.Type == NoticeTypes.Agent)
         {
+            // A report that names a distribution came from it through the Windows helper (its agent not running): it is that
+            // distribution's, as one through the agent is (NoticeIntake.FromDistro). What runs in a distribution can start Windows
+            // programs, so this keeps an honest sender's sessions apart rather than guarding against a dishonest one.
+            if (!string.IsNullOrWhiteSpace(message.Distro)) message.Env = NoticeIntake.FromDistro(message.Env, message.Distro.Trim());
             var reported = await _dispatcher.InvokeAsync(() =>
                 _disposed ? Task.FromResult(NoticeProtocol.Reply(NoticeResults.Rejected, "shutting-down", message.EventId))
                 : AgentReport is not { } report ? Task.FromResult(NoticeProtocol.Reply(NoticeResults.Rejected, "unknown-type", message.EventId))
@@ -388,6 +392,7 @@ internal sealed partial class NoticeCenter : IDisposable
             if (message.Type == NoticeTypes.List) return Admit("pipe") ? new(ListReply(message)) : Refuse("rate-limited");
             if (message.Type != NoticeTypes.Notify) return Refuse("unknown-type");
             if (!Admit("pipe")) return Refuse("rate-limited");
+            if (AgentNoticeHeld?.Invoke(message) == true) return new(NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId));
             // A coding agent's notice that names no icon of its own carries its session's (AgentCenter.SessionIcon).
             var (input, agentWait) = AgentAsks.FromPipe(message, Settings, AgentNoticeIcon);
             var outcome = Receive(input);
@@ -491,6 +496,9 @@ internal sealed partial class NoticeCenter : IDisposable
 
     // Takes a coding agent's report of its session (AgentCenter) and gives the reply; set once at start. Called on the UI thread.
     public Func<NoticeMessage, Task<NoticeMessage>>? AgentReport { get; set; }
+    // Whether a coding agent's notice is kept back (AgentCenter.HoldNotice): a Doubao turn's finish held while its sub-agents run,
+    // or a notice of a desktop client switched off; set once at start.
+    public Func<NoticeMessage, bool>? AgentNoticeHeld { get; set; }
     // A session's icon (AgentCenter.SessionIcon); set once at start.
     public Func<string, string, string?>? AgentSessionIcon { get; set; }
 
@@ -1034,7 +1042,7 @@ internal sealed partial class NoticeCenter : IDisposable
     // (AgentHook), its key an agent's, so that the island gives it the tool's icon and marks. It is a test notice of BrimDeck's
     // own (TestAppKey), never saved, and waited for by nobody outside: its buttons and options only close it. tool: whose name
     // and icon it shows, Claude Code's when none is given. A moment that does not show on the island sends nothing.
-    public void SendAgentSample(AgentStyle style, AgentMoment moment, AgentHarness? tool)
+    public void SendAgentSample(AgentStyle style, AgentMoment moment, IAgentTool? tool)
     {
         var look = style.Of(moment).Copy();
         if (look.Show == AgentShow.None || _disposed) return;
@@ -1091,6 +1099,17 @@ internal sealed partial class NoticeCenter : IDisposable
         if (outcome.Notice is not { } notice) { _samples.Remove(input.InstanceKey); return; }
         // Its buttons answer a wait of BrimDeck's own, which lasts as long as the example is on the island.
         if (input.Awaited) BeginWait(notice, Show(notice, DateTimeOffset.UtcNow) is { Level: not NoticeLevel.Silent } shown ? shown.OnIsland : null);
+    }
+
+    internal void PostAgentLogNotice(NoticeMessage message)
+    {
+        if (!_enabled || _disposed) return;
+        var (input, _) = AgentAsks.FromPipe(message, Settings, AgentNoticeIcon);
+        // Only this PC's session's notice goes: one of the same tool and session reported from elsewhere stays (PostAgentPrompt).
+        if (Hub.Notices.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == input.ReplaceKey
+            && (string.IsNullOrEmpty(n.AgentSessionKey) || string.IsNullOrEmpty(input.AgentSessionKey) || n.AgentSessionKey == input.AgentSessionKey)) is { } previous)
+            Delete(previous);
+        Receive(input);
     }
 
     internal void MarkAgentSeen(string harness) => _app.MarkAgentSeen(harness);

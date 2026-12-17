@@ -24,8 +24,6 @@ internal static class MediaRoutingTests
             && merged.Title == "Song A" && merged.Artist == "Artist" && merged.Album == "" && merged.State == MediaState.Unknown && merged.Id == primary.Id
             && !merged.HasTimeline && merged.TimelinePending && merged.Duration == TimeSpan.Zero
             && !merged.Shuffle && merged.Repeat == MediaRepeat.None && MediaRouting.Merge(primary, null) == primary);
-        check("Merge honors FM PreviousRestricted even when SMTC advertises previous",
-            !MediaRouting.Merge(primary with { PreviousRestricted = true }, controls with { CanPrevious = true }).CanPrevious);
 
         var log = new MediaTrack { Id = "netease:7", Source = "网易云音乐", Title = "旧歌", Artist = "A / B", Album = "专辑", SongId = "netease:1", State = MediaState.Playing,
             End = TimeSpan.FromMinutes(3), ReportedPosition = TimeSpan.FromSeconds(100), PositionKnown = true, IsNeteaseLog = true };
@@ -37,11 +35,10 @@ internal static class MediaRoutingTests
             && !ahead.HasTimeline && ahead.TimelinePending && !ahead.CanSeek && !ahead.CanShuffle && !ahead.Shuffle && ahead.CanNext && ahead.CanToggle);
 
         var caught = MediaRouting.PreferSystem(log with { Title = "新歌", Artist = "C", SongId = "netease:2", ReportedPosition = TimeSpan.FromSeconds(1) }, smtc with { State = MediaState.Unknown });
-        check("PreferSystem merges log id/album/timeline once caught up, lets SMTC state win, ignores blank titles, and keeps FM restriction",
+        check("PreferSystem merges log id/album/timeline once caught up, lets SMTC state win and ignores blank titles",
             caught is { SongId: "netease:2", Album: "专辑", State: MediaState.Playing } && caught.HasTimeline && caught.ReportedPosition == TimeSpan.FromSeconds(1)
             && MediaRouting.PreferSystem(log with { Title = "新歌", Artist = "C" }, smtc with { State = MediaState.Paused }).State == MediaState.Paused
-            && MediaRouting.PreferSystem(log, smtc with { Title = " " }) is { Title: "旧歌", SongId: "netease:1" }
-            && !MediaRouting.PreferSystem(log with { PreviousRestricted = true }, smtc).CanPrevious);
+            && MediaRouting.PreferSystem(log, smtc with { Title = " " }) is { Title: "旧歌", SongId: "netease:1" });
 
         check("SameSong normalizes artist separators and allows artist subset matches",
             MediaRouting.SameSong(log, log with { Artist = "A/B" }) && MediaRouting.SameSong(log, log with { Artist = "A、B" })

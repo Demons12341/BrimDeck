@@ -23,8 +23,9 @@ public partial class MainWindow
     private bool PanelIgnoresPointer => ClickThrough && _expanded && (!Settings.ClickThroughPanel || _app.HoldPassThrough);
     // Whether a panel opened by a shortcut takes the keyboard (PanelKeyboard) and Esc.
     private bool PanelTakesKeyboard => !ClickThrough || (Settings.ClickThroughKeyboard && !_app.HoldPassThrough);
-    // Esc is held while the panel is open and takes the keyboard, and in move mode.
-    private bool HoldsEscape => _expanded && !_preview && PanelTakesKeyboard || _moveArmed;
+    // Esc is held while the panel is open and takes the keyboard, and in move mode. A pinned panel, which may stay open for long,
+    // leaves Esc to the other programs.
+    private bool HoldsEscape => _expanded && !_preview && PanelTakesKeyboard && !_expandPinned || _moveArmed;
     // A watched Esc for temporary pass-through (App.HoldKeyDown) is left to the panel while EscapeDismissal holds it.
     internal bool ReservesEscape => HoldsEscape;
 

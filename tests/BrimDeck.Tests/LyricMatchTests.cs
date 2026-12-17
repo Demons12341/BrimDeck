@@ -93,6 +93,10 @@ internal static class LyricMatchTests
             var named = new MediaTrack { Source = "酷狗音乐", Title = "测试歌", Artist = "歌手", End = TimeSpan.FromSeconds(200) };
 
             var parsed = LyricsService.ParseKrc(Krc, 200);
+            var firstWords = parsed.Lines.First(line => line.Text == "第一句").Words;
+            check("KRC keeps each word's time on the song's clock, so the line lights up word by word",
+                firstWords is { Count: 2 } && firstWords[0].Time == 1 && firstWords[0].Count == 2 && firstWords[1].Time == 2 && firstWords[1].Count == 1
+                && parsed.Lines.First(line => line.Text == "第二句").Words is { Count: 1 } second && second[0].Time == 3.5);
             check("KRC decodes valid files, rejects invalid bytes, and parses lines with long-pause gaps",
                 LyricsService.DecodeKrc(KrcFile(Krc)) == Krc && LyricsService.DecodeKrc("krc1broken"u8.ToArray()) is null && LyricsService.DecodeKrc([]) is null
                 && parsed.At(1.5).Current == "第一句" && parsed.At(3.2).Current == "第一句" && parsed.At(4).Current == "第二句"

@@ -967,6 +967,16 @@ begin
     ShellExec('runas', ExpandConstant('{app}\{#MainExe}'), '--sensor-service remove', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
+// 开机自启动 › 高优先级 set up a startup service in Program Files (BrimDeck's StartupService). BrimDeck, run as this user, takes this
+// account off it with one administrator prompt, and removes the service with the last account.
+procedure RemoveStartupService;
+var
+  Code: Integer;
+begin
+  if RegKeyExists(HKLM64, 'SOFTWARE\BrimDeck\Startup\Users') and FileExists(ExpandConstant('{app}\{#MainExe}')) then
+    Exec(ExpandConstant('{app}\{#MainExe}'), '--remove-startup-service', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usUninstall) and not HasParam('/UPGRADE') then
@@ -977,6 +987,7 @@ begin
     RestoreNoticeBanners;
 #ifndef IsolatedUpdateTest
     RemoveSensorService;
+    RemoveStartupService;
 #endif
     if DeleteUserData then
       DeleteMovedData;

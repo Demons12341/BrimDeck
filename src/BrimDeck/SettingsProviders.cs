@@ -336,7 +336,7 @@ public sealed partial class SettingsWindow
         if (ProviderCatalog.HasOnlineSwitch(entry.QuotaSource)) return OnlineQuotaDetails(entry);
         if (entry.QuotaSource == ProviderId.Antigravity) return AntigravityCliDetails(entry);
         if (entry.QuotaSource == ProviderId.MiMo) return MiMoAccountDetails();
-        if (entry.QuotaSource is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi) return WorkBuddyDetails(entry);
+        if (entry.QuotaSource is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy or ProviderId.CodeBuddyCn) return WorkBuddyDetails(entry);
         if (entry.QuotaSource is ProviderId.Qianwen or ProviderId.QwenCloud) return QianwenDetails(entry);
         if (entry.QuotaSource is ProviderId.Doubao or ProviderId.Dola) return DoubaoQuotaDetails(entry);
         if (ProviderCatalog.IsBuiltIn(entry.QuotaSource)) return null;
@@ -739,7 +739,14 @@ public sealed partial class SettingsWindow
             line.ColumnDefinitions.Add(new ColumnDefinition());
             var caption = TextLine(label, 12, TextSecondary);
             FrameworkElement heading = help is null ? caption : new HelpHeading(caption, SmallHelp(label, help));
-            heading.Margin = new Thickness(16, 0, 16, 0); heading.MinWidth = 52; heading.VerticalAlignment = VerticalAlignment.Center;
+            if (control is InkCentredText { Band: > 0 } words)
+            {
+                // Words in a band beside the heading (a note): the heading in a band as tall, its letters followed by the words'.
+                var text = new InkCentredText(caption) { Band = words.Band };
+                heading = text;
+                words.Partner = text;
+            }
+            heading.Margin = new Thickness(16, 0, 16, 0); heading.MinWidth = 52; heading.VerticalAlignment = heading is InkCentredText ? VerticalAlignment.Top : VerticalAlignment.Center;
             line.Children.Add(top ? new Grid { Height = 38, VerticalAlignment = VerticalAlignment.Top, Children = { heading } } : heading);
             Grid.SetColumn(control, 1); line.Children.Add(control);
             line.Margin = new Thickness(0, 5, 0, 5);
@@ -996,8 +1003,12 @@ public sealed partial class SettingsWindow
         if (quotas.Count == 0)
         {
             // Nothing read yet, or a source whose figures have nothing to draw (text only).
-            Line(Loc.T("外环额度", "Outer ring"), null, Note(snapshot.Metrics.Count == 0 ? Loc.T("读取到额度后可以选择。", "Can be chosen once quotas are read.")
-                : Loc.T("这个来源没有可按比例显示的额度，配额环显示为满环。", "This source has no quota with a share to show; its ring is drawn full.")));
+            // The note is centred by its letters in a band as tall as a list, on its heading's letters (11.5 and 12 centred by
+            // their line boxes sat at different heights); a note that wraps goes on below.
+            var note = Note(snapshot.Metrics.Count == 0 ? Loc.T("读取到额度后可以选择。", "Can be chosen once quotas are read.")
+                : Loc.T("这个来源没有可按比例显示的额度，配额环显示为满环。", "This source has no quota with a share to show; its ring is drawn full."));
+            note.VerticalAlignment = VerticalAlignment.Top;
+            Line(Loc.T("外环额度", "Outer ring"), null, new InkCentredText(note) { Band = 28, VerticalAlignment = VerticalAlignment.Top });
             BesideRing();
             return grid;
         }
@@ -1041,83 +1052,106 @@ public sealed partial class SettingsWindow
         return grid;
     }
 
-    // Every row's expanded area ends with its off-peak time: daily periods, each dragged out on a bar from noon to noon,
-    // and, once there is a period, the color the panel draws this row's quotas in during them. The labels share the
-    // source configuration's label width, so every control in the expanded area starts at the same place.
+    // Every row's expanded area ends with its off-peak time: a week of half hours painted off-peak or left peak (OffPeakGrid),
+    // with its time in words below and, once there is any, the colors the panel draws this row's quotas in during it. Without
+    // any the line only offers to add it. The labels share the source configuration's label width, so every control in the
+    // expanded area starts at the same place.
     private FrameworkElement OffPeakDetails(AppEntry entry)
     {
         var grid = AppColumns();
         string id = entry.InstanceId.ToString("N");
-        void Line(string label, FrameworkElement control)
+        void Line(string label, FrameworkElement control, FrameworkElement? help = null, InkCentredText? caption = null)
         {
             var line = new Grid();
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "SourceLabel" });
             line.ColumnDefinitions.Add(new ColumnDefinition());
             // The heading stands level with the first control, which is 34 high under a margin of 5.
+            // The label is centred by its letters as drawn (InkCentredText), as the button's words beside it are: a TextBlock
+            // centres its line box, in which the panel font's Chinese sits low.
             var heading = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(16, 5, 16, 0), Height = 34, MinWidth = 52, VerticalAlignment = VerticalAlignment.Top };
-            var caption = TextLine(label, 12, TextSecondary); caption.VerticalAlignment = VerticalAlignment.Center; heading.Children.Add(caption);
+            heading.Children.Add(caption ?? Caption(label));
+            if (help is not null) heading.Children.Add(help);
             line.Children.Add(heading);
             Grid.SetColumn(control, 1); line.Children.Add(control);
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Grid.SetRow(line, grid.RowDefinitions.Count - 1); Grid.SetColumn(line, 1); Grid.SetColumnSpan(line, 5); grid.Children.Add(line);
         }
-        string Span(int start, int end) => OffPeakPeriod.Format(start) + " – " + (end <= start ? Loc.T("次日 ", "next day ") : "") + OffPeakPeriod.Format(end);
-
-        var periods = new StackPanel();
-        for (int i = 0; i < entry.OffPeak.Count; i++)
-        {
-            int index = i;
-            var saved = entry.OffPeak[index];
-            var period = new Grid { Margin = new Thickness(0, 5, 0, 5), Height = 34 };
-            period.ColumnDefinitions.Add(new ColumnDefinition { MaxWidth = 380 });
-            period.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            period.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var bar = new OffPeakBar(saved.Start, saved.End)
-            {
-                Track = UI.Brush(_palette.Border), Range = UI.Brush(entry.OffPeakColor.Length > 0 ? PanelTheme.Readable(entry.OffPeakColor) : PanelTheme.AppTheme(entry)), Knobs = Brushes.White,
-                Outline = UI.Brush(_palette.Border), FocusRing = UI.Brush(_palette.Accent), Scale = UI.Brush(TextTertiary),
-                VerticalAlignment = VerticalAlignment.Bottom
-            };
-            AutomationProperties.SetAutomationId(bar, "offpeak-bar-" + index + "-" + id);
-            var times = TextLine(Span(saved.Start, saved.End), 12.5, TextPrimary); times.VerticalAlignment = VerticalAlignment.Center;
-            times.Margin = new Thickness(16, 0, 0, 0);
-            void Describe() => AutomationProperties.SetName(bar, Loc.T($"低峰时段 {index + 1}：", $"Off-peak period {index + 1}: ") + Span(bar.Start, bar.End));
-            Describe();
-            bar.Moved += () => { times.Text = Span(bar.Start, bar.End); Describe(); };
-            bar.Committed += () =>
-            {
-                if (S.Entry(entry.InstanceId)?.OffPeak.ElementAtOrDefault(index) is not { } current || current.Start == bar.Start && current.End == bar.End) return;
-                Change(s => { var changed = s.Entry(entry.InstanceId)!.OffPeak[index]; changed.Start = bar.Start; changed.End = bar.End; });
-            };
-            Grid.SetColumn(times, 1);
-            var cross = Stroke("M 0,0 L 8,8 M 8,0 L 0,8", 8, 8, TextSecondary);
-            cross.SetBinding(Shape.StrokeProperty, new Binding("Foreground") { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Button), 1) });
-            var remove = new Button { Style = (Style)FindResource("SettingsGlyphButton"), Content = cross, Width = 24, Height = 26, Padding = new Thickness(0),
-                Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            AutomationProperties.SetName(remove, Loc.T($"删除低峰时段 {index + 1}", $"Remove off-peak period {index + 1}"));
-            AutomationProperties.SetAutomationId(remove, "offpeak-remove-" + index + "-" + id);
-            remove.Click += (_, _) => { Change(s => s.Entry(entry.InstanceId)!.OffPeak.RemoveAt(index)); RefreshAppRow(entry.InstanceId); };
-            Grid.SetColumn(remove, 2);
-            period.Children.Add(bar); period.Children.Add(times); period.Children.Add(remove);
-            periods.Children.Add(period);
-        }
+        InkCentredText Caption(string label) => new(TextLine(label, 12, TextSecondary)) { Band = 34, VerticalAlignment = VerticalAlignment.Top };
         // Drawn like "Add app" under the application list: the plus and label only, filled on hover. The negative margin
-        // puts the plus where the controls above start.
-        bool full = entry.OffPeak.Count >= AppPresets.MaximumOffPeakPeriods;
-        var add = ActionButton("", () =>
+        // puts the plus where the controls above start. caption: the heading whose letters the words line up with.
+        Button Plain(string label, string? plus, Action action, InkCentredText? caption = null)
         {
-            Change(s => s.Entry(entry.InstanceId)!.OffPeak.Add(new OffPeakPeriod()));
-            RefreshAppRow(entry.InstanceId);
-        });
-        add.HorizontalAlignment = HorizontalAlignment.Left; add.Height = 34; add.Margin = new Thickness(-10, 5, 0, 5); add.Padding = new Thickness(10, 0, 12, 0); add.IsEnabled = !full;
-        var addContent = new StackPanel { Orientation = Orientation.Horizontal };
-        addContent.Children.Add(Stroke("M 5,0 L 5,10 M 0,5 L 10,5", 10, 10, TextSecondary));
-        var addLabel = TextLine(Loc.T("添加时段", "Add period"), 12.5, TextSecondary); addLabel.Margin = new Thickness(8, 0, 0, 0); addLabel.VerticalAlignment = VerticalAlignment.Center;
-        addContent.Children.Add(addLabel); add.Content = addContent;
-        if (full) { add.ToolTip = Loc.T($"最多 {AppPresets.MaximumOffPeakPeriods} 个时段", $"Up to {AppPresets.MaximumOffPeakPeriods} periods"); ToolTipService.SetShowOnDisabled(add, true); }
-        AutomationProperties.SetName(add, Loc.T("添加低峰时段", "Add off-peak period")); AutomationProperties.SetAutomationId(add, "offpeak-add-" + id);
-        periods.Children.Add(add);
-        Line(Loc.T("低峰时间", "Off-peak time"), periods);
+            var button = ActionButton("", action);
+            button.HorizontalAlignment = HorizontalAlignment.Left; button.Height = 34; button.Margin = new Thickness(-10, 5, 0, 5); button.Padding = new Thickness(10, 0, 12, 0);
+            if (plus is null) { button.Content = label; button.FontSize = 12.5; }
+            else
+            {
+                // The words are centred by their letters in the button's height inside its border, on the heading's letters
+                // beside them (InkCentredText.Partner), and the plus on the words' middle exactly, not moved to a whole pixel.
+                var content = new StackPanel { Orientation = Orientation.Horizontal, Height = button.Height - 2 };
+                var mark = Stroke(plus, 10, 10, TextSecondary); mark.VerticalAlignment = VerticalAlignment.Center; mark.UseLayoutRounding = false;
+                var lift = new TranslateTransform(); mark.RenderTransform = lift;
+                var words = new InkCentredText(TextLine(label, 12.5, TextSecondary)) { Band = content.Height, Partner = caption, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+                content.Children.Add(mark); content.Children.Add(words);
+                content.LayoutUpdated += (_, _) =>
+                {
+                    if (!content.IsVisible) return;
+                    double off = words.LetterMiddleIn(mark) - mark.Height / 2;
+                    if (Math.Abs(off) > .01) lift.Y += off;
+                };
+                button.Content = content;
+            }
+            AutomationProperties.SetName(button, label);
+            return button;
+        }
+
+        var week = OffPeakWeek.From(entry.OffPeak);
+        if (!week.Any)
+        {
+            // A new row starts with every night from midnight to 8:00, as a new period did before.
+            var caption = Caption(Loc.T("低峰时间", "Off-peak time"));
+            var add = Plain(Loc.T("添加低峰时间", "Add off-peak time"), "M 5,0 L 5,10 M 0,5 L 10,5", () =>
+            {
+                Change(s => s.Entry(entry.InstanceId)!.OffPeak = [new OffPeakPeriod { Start = 0, End = 8 * 60 }]);
+                RefreshAppRow(entry.InstanceId);
+            }, caption);
+            AutomationProperties.SetAutomationId(add, "offpeak-add-" + id);
+            Line(Loc.T("低峰时间", "Off-peak time"), add, caption: caption);
+            return grid;
+        }
+
+        string Summary(OffPeakWeek painted) => Loc.T("低峰：", "Off-peak: ") + painted.Describe() + Loc.T("。其余时间为高峰。", ". Other times are peak.");
+        var painting = new OffPeakGrid(week)
+        {
+            Off = UI.Brush(entry.OffPeakColor.Length > 0 ? PanelTheme.Readable(entry.OffPeakColor) : PanelTheme.AppTheme(entry)), Peak = UI.Brush(_palette.Divider),
+            Outline = UI.Brush(_palette.Primary), FocusRing = UI.Brush(_palette.Accent), Ink = UI.Brush(TextTertiary),
+            MaxWidth = 380, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 12, 16, 0)
+        };
+        AutomationProperties.SetAutomationId(painting, "offpeak-week-" + id);
+        var words = TextLine(Summary(week), 12, TextSecondary); words.TextWrapping = TextWrapping.Wrap;
+        words.HorizontalAlignment = HorizontalAlignment.Left; words.Margin = new Thickness(18, 8, 0, 6);
+        void Describe() => AutomationProperties.SetName(painting, Loc.T("低峰时间：", "Off-peak time: ") + painting.Week.Describe());
+        Describe();
+        painting.Changing += pending => { words.Text = pending ?? Summary(painting.Week); words.SetResourceReference(TextBlock.ForegroundProperty, pending is null ? "SettingsTextSecondary" : "SettingsTextPrimary"); };
+        painting.Committed += () =>
+        {
+            var periods = painting.Week.ToPeriods();
+            Change(s => s.Entry(entry.InstanceId)!.OffPeak = periods);
+            // Erasing the last off-peak minute leaves nothing to paint on: the line goes back to offering to add it.
+            if (periods.Count == 0) RefreshAppRow(entry.InstanceId);
+            else { words.Text = Summary(painting.Week); Describe(); }
+        };
+        var clear = Plain(Loc.T("清除", "Clear"), null, () => { Change(s => s.Entry(entry.InstanceId)!.OffPeak = []); RefreshAppRow(entry.InstanceId); });
+        // The words take the width the grid leaves beside "Clear", which ends the line under it.
+        clear.VerticalAlignment = VerticalAlignment.Top; clear.Margin = new Thickness(8, 2, 16, 0); clear.Height = 28;
+        AutomationProperties.SetName(clear, Loc.T("清除低峰时间", "Clear off-peak time")); AutomationProperties.SetAutomationId(clear, "offpeak-clear-" + id);
+        var under = new DockPanel { MaxWidth = 380 + 16, HorizontalAlignment = HorizontalAlignment.Stretch };
+        DockPanel.SetDock(clear, Dock.Right); under.Children.Add(clear); under.Children.Add(words);
+        var block = new StackPanel();
+        block.Children.Add(painting); block.Children.Add(under);
+        Line(Loc.T("低峰时间", "Off-peak time"), block, SmallHelp(Loc.T("低峰时间", "Off-peak time"), () => Loc.T(
+            "每格半小时，紫色为低峰，灰色为高峰。在格子上按住拖动，松开后涂成低峰；从低峰的格子开始拖动则改回高峰。上下拖动可同时修改几天。时间按本机时间计算。也可以用方向键移动、Shift 加方向键框选、空格键修改。",
+            "Each cell is half an hour: off-peak in the theme color, peak in grey. Press and drag across cells to make them off-peak; start on an off-peak cell to make them peak again. Drag up or down to change several days. Times are this computer's local time. The arrow keys move, Shift and the arrows mark, Space paints.")));
 
         if (entry.OffPeak.Count > 0)
         {

@@ -448,18 +448,28 @@ public sealed partial class SettingsWindow
         string Read() => shown ? plain.Text : hidden.Password;
         var words = placeholder is null ? null : MailPlaceholder(placeholder);
         void Follow() { if (words is not null) words.Visibility = Read().Length == 0 ? Visibility.Visible : Visibility.Collapsed; }
-        const string Eye = "M 1.8,8 Q 4.5,3.8 8,3.8 Q 11.5,3.8 14.2,8 Q 11.5,12.2 8,12.2 Q 4.5,12.2 1.8,8 Z M 9.9,8 A 1.9,1.9 0 1 1 9.89,8";
-        const string Shut = Eye + " M 2.5,2.5 L 13.5,13.5";
+        // Lucide's eye and eye-off (ISC) on their 24 unit box, drawn at 16 DIP: the pupil is a circle at the box's centre.
+        const string Eye = "M 2.062,12.348 A 1,1 0 0 1 2.062,11.652 A 10.75,10.75 0 0 1 21.938,11.652 A 1,1 0 0 1 21.938,12.348 A 10.75,10.75 0 0 1 2.062,12.348 Z " +
+            "M 15,12 A 3,3 0 1 1 9,12 A 3,3 0 1 1 15,12 Z";
+        const string Shut = "M 10.733,5.076 A 10.744,10.744 0 0 1 21.938,11.651 A 1,1 0 0 1 21.938,12.347 A 10.8,10.8 0 0 1 20.494,14.837 " +
+            "M 14.084,14.158 A 3,3 0 0 1 9.842,9.916 " +
+            "M 17.479,17.499 A 10.75,10.75 0 0 1 2.062,12.348 A 1,1 0 0 1 2.062,11.652 A 10.75,10.75 0 0 1 6.508,6.509 " +
+            "M 2,2 L 22,22";
+        var glyph = new Path { Data = Geometry.Parse(Eye), Width = 24, Height = 24, Stretch = Stretch.None, StrokeThickness = 2,
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+        glyph.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding("Foreground")
+        { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
+        var icon = new Viewbox { Width = 16, Height = 16, Stretch = Stretch.Uniform, Child = glyph, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         string Show() => Loc.Joined(Loc.T($"显示 {caption}", $"Show {caption.ToLowerInvariant()}"));
         string Hide() => Loc.Joined(Loc.T($"隐藏 {caption}", $"Hide {caption.ToLowerInvariant()}"));
-        var eye = new Button { Style = (Style)FindResource("SettingsGlyphButton"), Width = 28, Height = 28, Margin = new Thickness(4, 0, -6, 0), Content = MailGlyph(Eye, 16, 16, 1.3), ToolTip = Show() };
+        var eye = new Button { Style = (Style)FindResource("SettingsGlyphButton"), Width = 28, Height = 28, Margin = new Thickness(4, 0, -6, 0), Content = icon, ToolTip = Show() };
         AutomationProperties.SetName(eye, Show());
         eye.Click += (_, _) =>
         {
             shown = !shown;
             if (shown) { plain.Text = hidden.Password; plain.Visibility = Visibility.Visible; hidden.Visibility = Visibility.Collapsed; }
             else { hidden.Password = plain.Text; hidden.Visibility = Visibility.Visible; plain.Visibility = Visibility.Collapsed; }
-            ((Path)eye.Content).Data = Geometry.Parse(shown ? Shut : Eye);
+            glyph.Data = Geometry.Parse(shown ? Shut : Eye);
             eye.ToolTip = shown ? Hide() : Show(); AutomationProperties.SetName(eye, (string)eye.ToolTip);
         };
         var content = new Grid();

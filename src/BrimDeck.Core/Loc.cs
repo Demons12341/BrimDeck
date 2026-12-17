@@ -43,7 +43,7 @@ public static class Loc
         ["创作额度包"] = "Creation pack", ["活动奖励"] = "Activity reward",
         ["个人 Coding"] = "Personal Coding", ["个人 Agent"] = "Personal Agent", ["团队 Coding"] = "Team Coding", ["团队 Agent"] = "Team Agent",
         ["次"] = "calls", ["积分"] = "credits", ["令牌"] = "tokens", ["AFP"] = "AFP",
-        ["网易云音乐"] = "NetEase Cloud Music", ["QQ 音乐"] = "QQ Music", ["酷狗音乐"] = "KuGou Music", ["爱奇艺"] = "iQIYI",
+        ["网易云音乐"] = "NetEase Cloud Music", ["QQ 音乐"] = "QQ Music", ["酷狗音乐"] = "KuGou Music", ["波点音乐"] = "Bodian Music", ["爱奇艺"] = "iQIYI",
     };
 
     // Translates a label that the data keeps in Chinese. Labels made of parts joined by "·" are translated part by part;

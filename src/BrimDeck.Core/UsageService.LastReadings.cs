@@ -10,7 +10,7 @@ namespace BrimDeck.Core;
 // reading of another account is set aside once the sign-in names its account (ReadingFor).
 public sealed partial class UsageService
 {
-    private static bool KeepsLastReading(ProviderId id) => id is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.Qianwen or ProviderId.QwenCloud
+    private static bool KeepsLastReading(ProviderId id) => id is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy or ProviderId.CodeBuddyCn or ProviderId.Qianwen or ProviderId.QwenCloud
         or ProviderId.QwenWorkCn or ProviderId.QwenWork or ProviderId.MiMo;
 
     // Account: the account it was read for; null when that is not known (a reading of the previous run, or a sign-in that names no

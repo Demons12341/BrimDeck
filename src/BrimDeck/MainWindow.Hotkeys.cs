@@ -13,12 +13,17 @@ namespace BrimDeck;
 // Opened by a hotkey, the panel also takes the keyboard (Tab, arrows, Enter and Space work its pages, the recent notices among
 // them) and gives it back to the window that had it when it closes (PanelKeyboard); under mouse pass-through only with
 // ClickThroughKeyboard on. Opened by the pointer, it leaves the keyboard where it is.
+// Opened by the pin hotkey, the panel stays open whatever the pointer does: leaving it, a press outside, another window taking the
+// foreground or Esc do not close it, and it does not hold Esc for itself. The pin hotkey, the expand hotkey or an action in the
+// panel that closes it (opening a notice's app, for example) close it.
 public partial class MainWindow
 {
     // Shown for the expand hotkey while the panels are hidden.
     private bool _hotkeyOpened;
     // Opened by the expand hotkey and not entered by the pointer yet.
     private bool _hotkeyPinned;
+    // Opened by the pin hotkey: held open until a hotkey closes it.
+    private bool _expandPinned;
     private PanelKeyboard? _panelKeyboard;
     private PanelKeyboard PanelKeys => _panelKeyboard ??= new PanelKeyboard(this, () => Settings.WindowCapture);
 
@@ -28,14 +33,17 @@ public partial class MainWindow
     internal IntPtr HotkeyMonitor => MonitorHandle;
     internal bool IsOpenForHotkey => _expanded && !_preview;
     internal bool IsHotkeyPinned => _hotkeyPinned;
+    internal bool IsExpandPinned => _expandPinned && _expanded;
 
     // page: the page to open on (a page hotkey), in place of the page chosen for opening (ApplyDefaultMusicPage). byKey: the
     // hotkey itself; false when a click asked for the same opening ("View all" on a notice), which leaves the keyboard where it is.
-    internal void OpenFromHotkey(DeckPage? page = null, bool byKey = true)
+    // pinned: the pin hotkey, which keeps the panel open until a hotkey closes it.
+    internal void OpenFromHotkey(DeckPage? page = null, bool byKey = true, bool pinned = false)
     {
         if (_expanded) return;
         _hotkeyPage = page;
-        try { OpenPanel(byKey); } finally { _hotkeyPage = null; }
+        _expandPinned = pinned;
+        try { OpenPanel(byKey); } finally { _hotkeyPage = null; if (!_expanded) _expandPinned = false; }
     }
 
     private DeckPage? _hotkeyPage;
@@ -92,7 +100,7 @@ public partial class MainWindow
     internal void HotkeyPanelCollapsed()
     {
         ReleaseKeyboard(giveBack: true);
-        _hotkeyPinned = false;
+        _hotkeyPinned = false; _expandPinned = false;
         if (!_hotkeyOpened) return;
         _hotkeyOpened = false;
         if (!_app.UserHidden) return;
@@ -105,7 +113,7 @@ public partial class MainWindow
     // Called by App for every panel when the hidden state changes.
     internal void UserHiddenChanged()
     {
-        _hotkeyOpened = false; _hotkeyPinned = false;
+        _hotkeyOpened = false; _hotkeyPinned = false; _expandPinned = false;
         ReleaseKeyboard(giveBack: true);
         if (_app.UserHidden || _app.RuleHidesAll && _lead is null)
         {

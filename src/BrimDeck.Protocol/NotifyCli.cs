@@ -418,6 +418,17 @@ public static class NotifyCli
             Console.Error.WriteLine(Name + ": this BrimDeck cannot " + sent.Type + " notices; update BrimDeck.");
             return Refused;
         }
+        // A turn's speed alone: a BrimDeck from before it asks for a state; the session or the turn named is not known.
+        if (reply is { Result: NoticeResults.Rejected, Detail: "bad-agent" } && sent is { Type: NoticeTypes.Agent, State: null, TurnSpeed: not null })
+        {
+            Console.Error.WriteLine(Name + ": this BrimDeck cannot take a turn's speed without --state; update BrimDeck.");
+            return Refused;
+        }
+        if (reply is { Result: NoticeResults.Rejected, Detail: "no-session" or "no-turn" } && sent?.Type == NoticeTypes.Agent)
+        {
+            Console.Error.WriteLine(Name + ": " + (reply.Detail == "no-session" ? "BrimDeck knows no such session; report its state first." : "BrimDeck knows no turn " + sent.TurnId + " in that session."));
+            return Refused;
+        }
         if (reply.Result == NoticeResults.Rejected) { Console.Error.WriteLine(Name + ": " + "BrimDeck refused the notice: " + (reply.Detail ?? "unknown reason")); return Refused; }
         // A stop, close or remove that found nothing: a mistyped key or id, one sent with another -s (W8), or one the settings
         // keep from the command line.

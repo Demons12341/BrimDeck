@@ -1124,6 +1124,7 @@ internal sealed class HidBatteries(Dispatcher dispatcher, Action<DeviceSource, I
             Dongles.Protocol.AtkSerial => AtkSerial,
             Dongles.Protocol.EposSerial => EposSerial,
             Dongles.Protocol.CompxSplit => CompxSplit,
+            Dongles.Protocol.Yzw => Yzw,
             _ => null
         };
 
@@ -1203,7 +1204,8 @@ internal sealed class HidBatteries(Dispatcher dispatcher, Action<DeviceSource, I
     // until it sends something again, so a sleeping keyboard goes back to one request and one wait a pass. The keyboard is
     // the only device behind the receiver, so no target goes in the frame. The answer to 0x05 names the keyboard
     // (Dongles.AulaModel; several brands share the receiver): the name is kept for the receiver, and the receiver's own
-    // product string stands where no known keyboard answered.
+    // product string stands where no known keyboard answered. A keyboard that answered 0x05 but sent no charge is then asked
+    // the level outright once (Dongles.AulaLevelRequest, 0x4A), as Darmoshark's web driver asks it on the same receiver.
     private const int AulaAsks = 3, AulaWaitMs = 500;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> AulaNames = new(StringComparer.OrdinalIgnoreCase);
     // When each receiver was first asked and sent nothing (Environment.TickCount64), until it sends something.
@@ -1212,26 +1214,44 @@ internal sealed class HidBatteries(Dispatcher dispatcher, Action<DeviceSource, I
     {
         using var device = new HidDevice(info);
         BatteryRead? battery = null;
-        bool heard = false;
+        bool heard = false, named = false;
         int asks = AulaQuiet.TryGetValue(info.Path, out long since) && Environment.TickCount64 - since >= SilentAsleepMs ? 1 : AulaAsks;
         device.Flush();
-        for (int ask = 0; ask < asks && battery is null; ask++)
+        for (int ask = 0; ask < asks + 1 && battery is null; ask++)
         {
-            device.Write(Dongles.AulaRequest(0x05));
+            if (ask == asks && !named) break;
+            device.Write(ask < asks ? Dongles.AulaRequest(0x05) : Dongles.AulaLevelRequest());
             long deadline = Environment.TickCount64 + AulaWaitMs;
             while (battery is null)
             {
                 long left = deadline - Environment.TickCount64;
                 if (left <= 0 || Hid.ReadAny([device], (int)left, out var report) is null || report is null) break;
                 heard = true;
-                if (Dongles.AulaModel(report) is { } model) AulaNames[info.Path] = model;
-                battery = Dongles.AulaBattery(report, AulaNames.TryGetValue(info.Path, out var named) ? named : null);
+                if (Dongles.AulaIdentity(report) is { } identity) { named = true; if (identity.Name is { } model) AulaNames[info.Path] = model; }
+                battery = Dongles.AulaBattery(report, AulaNames.TryGetValue(info.Path, out var known) ? known : null);
             }
         }
         if (heard) AulaQuiet.TryRemove(info.Path, out _); else AulaQuiet.TryAdd(info.Path, Environment.TickCount64);
         if (battery is not { } level) return [];
         claimed.Add(info.Path);
         return [Mouse("aula", info, "Compx 2.4G keyboard", level, DeviceKind.Keyboard, AulaNames.TryGetValue(info.Path, out var name) ? name : null)];
+    }
+
+    // The YZW keyboard receiver (Dongles.YzwBattery): FD, then FB, each set and got back 10 ms later as Akko's web driver does,
+    // on the keyboard collection opened without access. No answer to FD of a keyboard on 2.4 GHz: nothing more is sent.
+    private static IEnumerable<DeviceBattery> Yzw(HidInfo info, HashSet<string> claimed)
+    {
+        using var device = new HidDevice(info, readWrite: false);
+        byte[]? Ask(byte command)
+        {
+            if (!device.SetFeature(Dongles.YzwRequest(command))) return null;
+            Thread.Sleep(10);
+            return device.GetFeature(0, Math.Max(65, device.FeatureLength));
+        }
+        if (Ask(Dongles.YzwMode) is not { } mode || !Dongles.YzwOn24G(mode)) return [];
+        if (Ask(Dongles.YzwStatus) is not { } status || Dongles.YzwBattery(status) is not { } battery) return [];
+        claimed.Add(info.Path);
+        return [Mouse("yzw", info, "2.4G keyboard", battery, DeviceKind.Keyboard)];
     }
 
     // The feature-report brands: set the request, wait, get the reply.
@@ -1480,7 +1500,8 @@ internal sealed class HidBatteries(Dispatcher dispatcher, Action<DeviceSource, I
             for (int attempt = 0; attempt < Math.Max(1, way.Attempts) && read is null; attempt++)
             {
                 if (attempt > 0) Thread.Sleep(way.GapMs);
-                read = Ask(way.Request, way.Parse);
+                try { read = Ask(way.Request, way.Parse); }
+                catch (IOException) when (way.RetryRefused && attempt + 1 < Math.Max(1, way.Attempts)) { }
             }
             // The charging question only once the level came, and never where nothing is to be sent.
             if (read is { Percent: not null } level && way.Then is { Length: > 0 } then && way.Charging is { } charging && way.Transport != WayTransport.Listen)

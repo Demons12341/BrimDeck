@@ -24,6 +24,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Sensor service publish failed.' }
     $sensors = Copy-Item -LiteralPath (Join-Path $sensorsPath 'BrimDeck.Sensors.exe') -Destination $outputPath -PassThru
     $sensorsSha256 = (Get-FileHash -LiteralPath $sensors.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    # The startup service (开机自启动 › 高优先级) is copied to Program Files on its own, so it carries its runtime in one file.
+    $startupPath = "$publishPath-startup"
+    dotnet publish src/BrimDeck.Startup/BrimDeck.Startup.csproj -c Release -r win-x64 --self-contained true -p:Version=$Version -p:PublishSingleFile=true -p:PublishTrimmed=true -p:EnableCompressionInSingleFile=true -o $startupPath
+    if ($LASTEXITCODE -ne 0) { throw 'Startup service publish failed.' }
+    Copy-Item -LiteralPath (Join-Path $startupPath 'BrimDeck.Startup.exe') -Destination $publishPath
     # brim-notify for Windows shares the application's self-contained runtime. It is published first, so that the application's
     # own publish (precompiled, ReadyToRun) writes the shared files last.
     dotnet publish src/BrimDeck.Notify/BrimDeck.Notify.csproj -c Release -r win-x64 --self-contained true -p:Version=$Version -o $publishPath
