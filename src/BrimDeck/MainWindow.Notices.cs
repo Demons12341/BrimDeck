@@ -593,6 +593,7 @@ public partial class MainWindow
     {
         var center = _app.Notices;
         SettleFamily(center);
+        if (_heldFocus is { } held) { if (_noticeFocus == held && _openingFocus != held) _noticeFocus = null; _heldFocus = null; }
         // Where the picked notice's row stands: its session's row for an agent's notice, its conversation's row for a chat's.
         List<Notice>? listed = null;
         int Row(Notice notice)
@@ -774,10 +775,20 @@ public partial class MainWindow
         {
             // What arrived is unread on the page too (TakeArrivals).
             bool showing = _expanded && CurrentPage == DeckPage.Notices;
-            if (showing && !_preview) TakeArrivals(_app.Notices);
+            if (showing && !_preview) { HoldNoticeFocus(); TakeArrivals(_app.Notices); }
             _noticesRenderQueued = false;
             if (showing && !UpdateNoticeRows()) RenderNotices();
         });
+    }
+
+    // The notice in front stays there while the page is on screen, picked or not: what arrives goes to the top of the list without
+    // taking the focus, a ringing call aside (FocusedNotice). Not picked, it is held only until the page next comes into view, where
+    // the newest leads again (SettleNoticeFocus).
+    private string? _heldFocus;
+    private void HoldNoticeFocus()
+    {
+        if (_noticeFocus is not null || _rowsFocus is not { } shown || _turnsOf is not null) return;
+        _noticeFocus = _heldFocus = shown.Id;
     }
 
     // What the page shows besides its rows; a change of it builds the whole page again. The query is not in it: typing builds
@@ -1104,8 +1115,6 @@ public partial class MainWindow
     private string _focusKey = "";
 
     private Thickness PageMargin => new(_header.ContentSide, 0, Math.Max(0, _header.ContentSide - 6), 14);
-
-    private static bool Today(Notice notice) => notice.ReceivedAt.ToLocalTime().Date == DateTime.Today;
 
     // Notices of one conversation: a chat application's with the same title (NoticeConversations). Any other notice stands alone.
     private static string Conversation(Notice notice) => NoticeConversations.Key(notice);
@@ -1995,30 +2004,39 @@ public partial class MainWindow
         var listed = Listed(center, out var sessions);
         bool searching = _searchTerms.Count > 0;
         string label = NoticeFamilies.Label(family);
-        string count;
-        if (sessionsHead && !searching)
-            count = Loc.T($"{sessions.Count} 个", Loc.Count(sessions.Count, "session", "sessions"));
-        else if (searching)
+        // Beside the title: how many sessions "Agent" lists, how many notices a search found, else how many of the family's notices
+        // are unread, as the folded strip counts them (RailHead).
+        string Count()
         {
-            // The notices found, every one of a conversation counted, as the day's count counts them.
-            int found = _conversations.Values.Sum(conversation => conversation.Count);
-            count = family == NoticeFamily.All ? Loc.T($"找到 {found} 条", $"{found} found")
-                : Loc.T(Inline(label).TrimStart() + $"中找到 {found} 条", $"{found} found in {label}");
+            string count;
+            if (sessionsHead && !searching)
+                count = Loc.T($"{sessions.Count} 个", Loc.Count(sessions.Count, "session", "sessions"));
+            else if (searching)
+            {
+                // The notices found, every one of a conversation counted.
+                int found = _conversations.Values.Sum(conversation => conversation.Count);
+                count = family == NoticeFamily.All ? Loc.T($"找到 {found} 条", $"{found} found")
+                    : Loc.T(Inline(label).TrimStart() + $"中找到 {found} 条", $"{found} found in {label}");
+            }
+            else
+            {
+                int unread = PageScope(center).Unread;
+                count = unread > 0 ? Loc.T($"{unread} 条未读", $"{unread} unread") : Loc.T("没有未读", "Nothing unread");
+            }
+            if (center.Paused && center.Settings.NoticesPausedUntil is { } until) count += Loc.T($" · 暂停至 {until.ToLocalTime():HH:mm}", $" · paused until {until.ToLocalTime():HH:mm}");
+            else if (center.Quiet) count += Loc.T(" · 安静中", " · quiet");
+            return _noticeSyncSaid ?? count;
         }
-        else
-        {
-            // A session counts once, in place of its notices.
-            int today = center.Hub.Notices.Count(n => Today(n) && NoticeFamilies.In(n, family) && SessionOfHook(n, sessions) is null)
-                + (family is NoticeFamily.All or NoticeFamily.Agents ? sessions.Count : 0);
-            count = Loc.T($"今天 {today} 条", $"{today} today");
-        }
-        if (center.Paused && center.Settings.NoticesPausedUntil is { } until) count += Loc.T($" · 暂停至 {until.ToLocalTime():HH:mm}", $" · paused until {until.ToLocalTime():HH:mm}");
-        else if (center.Quiet) count += Loc.T(" · 安静中", " · quiet");
-        if (_noticeSyncSaid is { } said) count = said;
-        var countText = UI.Centered(count, 11.5, UI.Tertiary);
+        var countText = UI.Centered(Count(), 11.5, UI.Tertiary);
         countText.TextWrapping = TextWrapping.Wrap; countText.LineHeight = NoticeLines.CountLine; countText.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
         head.Children.Add(countText);
         head.Children.Add(HeadTools(center, sessionsHead));
+        // Brought up to date as a notice is read on the page, with the header's "mark all read" (HeadTools).
+        if (!compact && !sessionsHead && !searching)
+        {
+            var allRead = _refreshAllRead;
+            _refreshAllRead = () => { allRead?.Invoke(); countText.Text = Count(); };
+        }
         if (compact) { var railHead = RailHead(center); DockPanel.SetDock(railHead, System.Windows.Controls.Dock.Top); column.Children.Add(railHead); }
         else if (sessionsHead && sessions.Count > 0) column.Children.Add(SessionSummary(sessions.Values));
 
@@ -2075,8 +2093,8 @@ public partial class MainWindow
         // The rows' fill reaches 8 beyond the title on the left, so that their icons line up with it. The scroll viewer itself reaches
         // out, not the list in it: the viewer clips what lies beyond its bounds, and cut the rows' rounded left edge flush to their icons.
         // The space under the header lies outside the viewer too: inside it, the space scrolled away with the rows, and a scrolled
-        // list was cut flush to the header.
-        var scroll = new ScrollViewer { Content = list, Margin = new Thickness(-8, sessionsHead && !compact ? 5 : NoticeListGap, 0, 0),
+        // list was cut flush to the header. The strip's head holds that space itself, its word in it (RailHead).
+        var scroll = new ScrollViewer { Content = list, Margin = new Thickness(-8, compact ? 0 : sessionsHead ? 5 : NoticeListGap, 0, 0),
             // The strip has no room for a scroll bar beside its icons, which it would cut: the wheel scrolls it all the same.
             VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, PanningMode = PanningMode.VerticalOnly };
         // With rows enough to scroll the list keeps the wheel; a short or empty list lets it through to the panel (PassWheel).
@@ -2118,6 +2136,7 @@ public partial class MainWindow
     {
         var center = _app.Notices;
         var before = FocusedNotice(center);
+        _heldFocus = null;
         // The conversation marked unread in the focus, picked: it is read now.
         if (_keptUnread is { } kept && Conversation(notice) == kept)
         {

@@ -163,11 +163,13 @@ public partial class MainWindow
         {
             // The list as it is, laid out at its own width while the column narrows; the strip comes in at the end.
             _listReveal!.ContentWidth = _listReveal.ActualWidth;
-            MoveListColumn(column, from, RailWidth, () =>
+            // Kept at the end, or when the page is built again before it (a notice arriving), which built the list unfolded.
+            void Folded()
             {
                 SaveListFold(true);
                 ChangeNoticeList(FitListColumn);
-            });
+            }
+            MoveListColumn(column, from, RailWidth, Folded, cut: Folded);
         }
         else
         {
@@ -188,8 +190,8 @@ public partial class MainWindow
     }
 
     // The list column's width eased from one width to another, a frame at a time; done once it has arrived. A page built again
-    // meanwhile (new columns) ends the move without done: the new page has its own widths.
-    private void MoveListColumn(ColumnDefinition column, double from, double to, Action done)
+    // meanwhile (new columns) ends the move with cut in place of done: the new page has its own widths.
+    private void MoveListColumn(ColumnDefinition column, double from, double to, Action done, Action? cut = null)
     {
         _listMoving = true;
         long start = Environment.TickCount64;
@@ -201,7 +203,7 @@ public partial class MainWindow
             if (!gone && t < 1) return;
             CompositionTarget.Rendering -= Step;
             _listMoving = false;
-            if (!gone) done();
+            if (!gone) done(); else cut?.Invoke();
         }
         column.MinWidth = 0;
         CompositionTarget.Rendering += Step;

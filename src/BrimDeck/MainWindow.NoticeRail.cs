@@ -18,16 +18,23 @@ public partial class MainWindow
     // The rows' icons sit 8 into their fill, which reaches 8 out of the column's padding: the fill is the icon and 8 on each side.
     private const double RailRowWidth = 8 + 24 + 8;
     private const int RailCountMost = 999;
+    // The strip's number and word sit this far over the title's line, the rows staying where they are, so that the word stays
+    // clear of the first row's fill.
+    private const double RailHeadLift = 3;
 
     private FrameworkElement RailHead(NoticeCenter center)
     {
+        // The number on the title's line (a little over it: RailHeadLift), the word smaller under it in the gap the header leaves over
+        // the list (NoticeListGap), which the strip's list does without: the rows start where they do unfolded.
         var count = UI.Fixed("", 13, NoticeLines.HeadLine, UI.Primary, FontWeights.SemiBold);
-        var word = UI.Fixed(Loc.T("未读", "new"), 11.5, NoticeLines.HeadLine, UI.Tertiary);
-        word.Margin = new Thickness(3, 1, 0, 0);
-        // The word is left out whole where the number leaves no room for it over the strip (DroppingLine), never cut.
-        var line = new DroppingLine { HorizontalAlignment = HorizontalAlignment.Center, Children = { count, word } };
+        var word = UI.InkCentered(Loc.T("未读", "unread"), 10, NoticeListGap, UI.Tertiary);
+        // Raised 2 into the number's line, close under the number's ink.
+        word.Margin = new Thickness(0, word.Margin.Top - 2, 0, 0);
+        count.HorizontalAlignment = word.HorizontalAlignment = HorizontalAlignment.Center;
+        count.TextAlignment = word.TextAlignment = TextAlignment.Center;
+        var line = new StackPanel { Height = NoticeLines.HeadLine + NoticeListGap, Margin = new Thickness(0, -RailHeadLift, 0, RailHeadLift), Children = { count, word } };
         // Centered over the icons, which lie 8 left of the column's content (the rows' fill reaches out of the padding).
-        var head = new Grid { Height = NoticeLines.HeadLine, Width = RailRowWidth, Margin = new Thickness(-8, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Children = { line } };
+        var head = new Grid { Width = RailRowWidth, Margin = new Thickness(-8, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Children = { line } };
         void Refresh()
         {
             int unread = PageScope(center).Unread;
