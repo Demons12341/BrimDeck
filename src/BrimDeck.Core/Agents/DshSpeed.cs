@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ZstdSharp;
+using BrimDeck.Protocol;
 
 namespace BrimDeck.Core.Agents;
 

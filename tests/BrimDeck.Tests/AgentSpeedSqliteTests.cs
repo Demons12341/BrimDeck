@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
+using BrimDeck.Protocol;
 
 // Speed feeds backed by SQLite databases (OpenCode 2.x and ZCode), tested against real winsqlite3 databases and query plans.
 internal static class AgentSpeedSqliteTests

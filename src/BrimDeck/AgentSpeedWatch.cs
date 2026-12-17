@@ -1,5 +1,6 @@
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
+using BrimDeck.Protocol;
 using BrimDeck.Native;
 
 namespace BrimDeck;
@@ -9,11 +10,10 @@ namespace BrimDeck;
 // records). A session's records are read while it works or waits for the user, and for a while after its turn ended, since the
 // tool may write the last of its last response just after the hook that told the turn finished.
 //
-// A turn's responses are those requested from Lead before it started on (its prompt's hook is heard just after the tool may have
-// sent the request) and ended after the turn before it ended, up to Settle after it ended.
+// A turn's responses are those TranscriptSpeed.ForTurn takes, as the WSL agent's are (WslSpeedWatcher).
 internal sealed class AgentSpeedWatch
 {
-    public static readonly TimeSpan Settle = TimeSpan.FromSeconds(15), Lead = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan Settle = TranscriptSpeed.TurnSettle;
     // How long a session whose records were not found waits before they are looked for again: a transcript its hooks named is
     // only a file to open, which the tool may create a moment after the turn began; records searched for take longer to find.
     private static readonly TimeSpan Retry = TimeSpan.FromSeconds(30), RetryNamed = TimeSpan.FromSeconds(3);
@@ -30,26 +30,26 @@ internal sealed class AgentSpeedWatch
         => session.Identity.IsDefaultLocal && AgentSpeedFeeds.Supports(session.Harness) && session.Turns.Count > 0
             && (session.State is AgentState.Working or AgentState.Approval or AgentState.Question || session.Turns[^1].EndedAt is { } ended && now - ended < Settle);
 
-    // Reads what was added to the sessions' records, off the interface's thread, and gives each session's last turn (by when it
-    // started) with its speed; sessions whose records are not read, or whose turn has no timed response yet, are left out.
-    public Task<List<(AgentSession Session, DateTimeOffset Started, AgentSpeed Speed)>> ReadAsync(IReadOnlyList<AgentSession> sessions, DateTimeOffset now)
+    // Reads what was added to the sessions' records, off the interface's thread, and gives each session's last turn (by its id,
+    // which AgentCenter reports the speed of as a sender would: AgentSessions.SpeedReport) with its speed; sessions whose records
+    // are not read, or whose turn has no timed response yet or no id, are left out.
+    public Task<List<(AgentSession Session, string TurnId, AgentSpeed Speed)>> ReadAsync(IReadOnlyList<AgentSession> sessions, DateTimeOffset now)
         => Task.Run(() =>
         {
-            var found = new List<(AgentSession, DateTimeOffset, AgentSpeed)>();
+            var found = new List<(AgentSession, string, AgentSpeed)>();
             lock (_gate)
             {
                 // The places are found once: the tools' variables and the folders their running clients use are read then.
                 _places ??= new SpeedPlaces(DesktopDataDirectories.Paths(), DataLocations.Detect(), new DesktopSources());
                 foreach (var session in sessions)
                 {
-                    if (session.Turns.Count == 0 || FeedOf(session, now) is not { } feed) continue;
+                    if (session.Turns.Count == 0 || session.Turns[^1].Id is not { } turnId || FeedOf(session, now) is not { } feed) continue;
                     var turn = session.Turns[^1];
                     IEnumerable<TimedResponse> timed;
                     try { timed = feed.Read(now).ToList(); }
                     catch (Exception ex) when (ex is not OutOfMemoryException) { _feeds.Remove(session.Key); continue; }
                     DateTimeOffset? before = session.Turns.Count > 1 ? session.Turns[^2].EndedAt : null;
-                    var to = turn.EndedAt is { } ended ? ended + Settle : now + TimeSpan.FromMinutes(1);
-                    if (TranscriptSpeed.Between(timed, turn.StartedAt - Lead, to, before) is { } speed) found.Add((session, turn.StartedAt, speed));
+                    if (TranscriptSpeed.ForTurn(timed, turn.StartedAt, turn.EndedAt, before, now) is { } speed) found.Add((session, turnId, speed));
                 }
             }
             return found;

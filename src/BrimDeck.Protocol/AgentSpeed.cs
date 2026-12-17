@@ -1,14 +1,15 @@
 using System.Globalization;
 using System.Text.Json;
 
-namespace BrimDeck.Core.Agents;
+namespace BrimDeck.Protocol;
 
 // How fast the model wrote in a turn: the output tokens of the turn's model responses over the time the model spent on them, each
 // from its request to the end of its response (the wait for the first token included). The time between responses, while tools
 // run or the session waits for the user, is not in it. Thinking tokens are part of the output (Claude Code writes no thinking
 // text, yet counts it in output_tokens; Codex too). The input of those responses is kept beside, split as the token statistics
-// split it (LogReader): new input, written to the cache, read from the cache.
-public sealed record AgentSpeed(long Input, long CacheWrite, long CacheRead, long Output, long Millis, int Responses)
+// split it (LogReader): new input, written to the cache, read from the cache. A speed a sender reported (NoticeTurnSpeed) may
+// leave out the input and the count of responses: they are null then, and shown nowhere.
+public sealed record AgentSpeed(long? Input, long? CacheWrite, long? CacheRead, long Output, long Millis, int? Responses)
 {
     public double PerSecond => Millis > 0 ? Output * 1000.0 / Millis : 0;
 
@@ -18,6 +19,16 @@ public sealed record AgentSpeed(long Input, long CacheWrite, long CacheRead, lon
     public static string Rate(double perSecond)
         => (perSecond < 9.95 ? perSecond.ToString("0.0", CultureInfo.InvariantCulture) : Math.Round(perSecond).ToString("#,0", CultureInfo.InvariantCulture)) + " tok/s";
 
+    // As a report carries it (NoticeMessage.TurnSpeed).
+    public NoticeTurnSpeed ToWire() => new() { Output = Output, Ms = Millis, Responses = Responses, Input = Input, CacheWrite = CacheWrite, CacheRead = CacheRead };
+
+    // A reported speed (checked by NoticeProtocol.Validate). Its time is at least TranscriptSpeed.Shortest for each response, as a
+    // speed read from a transcript is, so that a few tokens said to be written at once give no absurd speed.
+    public static AgentSpeed FromWire(NoticeTurnSpeed wire)
+    {
+        long floor = (long)TranscriptSpeed.Shortest.TotalMilliseconds * (wire.Responses ?? 1);
+        return new(wire.Input, wire.CacheWrite, wire.CacheRead, wire.Output, Math.Max(wire.Ms, floor), wire.Responses);
+    }
 }
 
 // One model response a transcript timed: when it was requested, when it ended, and what it wrote.
@@ -122,10 +133,10 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
     private static bool Interrupted(JsonElement root)
     {
         if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object || !message.TryGetProperty("content", out var content)) return false;
-        if (content.ValueKind == JsonValueKind.String) return content.GetString()!.StartsWith(BrimDeck.Protocol.AgentTranscripts.InterruptMark, StringComparison.Ordinal);
+        if (content.ValueKind == JsonValueKind.String) return content.GetString()!.StartsWith(AgentTranscripts.InterruptMark, StringComparison.Ordinal);
         if (content.ValueKind != JsonValueKind.Array) return false;
         foreach (var part in content.EnumerateArray())
-            if (Word(part, "type") == "text" && Word(part, "text") is { } text && text.StartsWith(BrimDeck.Protocol.AgentTranscripts.InterruptMark, StringComparison.Ordinal)) return true;
+            if (Word(part, "type") == "text" && Word(part, "text") is { } text && text.StartsWith(AgentTranscripts.InterruptMark, StringComparison.Ordinal)) return true;
         return false;
     }
 
@@ -197,6 +208,17 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
             if (r.Final && r.Start is { } start && r.End >= start && r.End - start <= Longest)
                 yield return new TimedResponse(start, r.End, r.Input, r.CacheWrite, r.CacheRead, r.Output);
     }
+
+    // How long before a turn's start its responses may have been requested (its prompt's hook is heard just after the tool may
+    // have sent the request), and how long after its end they may still end (the tool may write the last of its last response
+    // just after the hook that told the turn finished).
+    public static readonly TimeSpan TurnLead = TimeSpan.FromSeconds(30), TurnSettle = TimeSpan.FromSeconds(15);
+
+    // The speed of a turn that started at `started` and ended at `ended` (null while it runs), the turn before it having ended at
+    // `before`: its responses requested from TurnLead before it started, ended after `before` and by TurnSettle after it ended.
+    // BrimDeck (AgentSpeedWatch) and the WSL agent (WslSpeedWatcher) both time a turn so.
+    public static AgentSpeed? ForTurn(IEnumerable<TimedResponse> timed, DateTimeOffset started, DateTimeOffset? ended, DateTimeOffset? before, DateTimeOffset now)
+        => Between(timed, started - TurnLead, ended is { } end ? end + TurnSettle : now + TimeSpan.FromMinutes(1), before);
 
     // The speed of the responses requested from `from` on and ended by `to`, and after `after` (the end of the turn before): null
     // when there is none.

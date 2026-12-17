@@ -141,6 +141,23 @@ public sealed class NoticeMessage
     public double? CostUsd { get; set; }
     public double? ContextPercent { get; set; }
     public string? ErrorDetail { get; set; }
+    // Type "agent": how fast the model wrote in a turn of the session (NoticeTurnSpeed): the turn named by TurnId, else the
+    // session's last. A report that carries it may leave out State, and then changes nothing but that turn's speed.
+    public NoticeTurnSpeed? TurnSpeed { get; set; }
+}
+
+// How fast the model wrote in one turn, as the sender counted it so far: its responses' output tokens over the time the model
+// spent writing them (from each request to the end of its response; tools running and waits for the user not included). Each
+// report gives the turn's whole count again, never what was added, so that a report lost or sent twice counts nothing wrong.
+// Output and Ms are needed; the rest may be left out.
+public sealed class NoticeTurnSpeed
+{
+    public long Output { get; set; }
+    public long Ms { get; set; }
+    public int? Responses { get; set; }
+    public long? Input { get; set; }
+    public long? CacheWrite { get; set; }
+    public long? CacheRead { get; set; }
 }
 
 // One question of NoticeMessage.Questions.
@@ -439,8 +456,10 @@ public static class NoticeProtocol
         if (message.Type is not (NoticeTypes.Notify or NoticeTypes.Close or NoticeTypes.Status or NoticeTypes.Action or NoticeTypes.Dismissed or NoticeTypes.Reply or NoticeTypes.Result
             or NoticeTypes.List or NoticeTypes.Remove or NoticeTypes.Agent))
             return "unknown-type";
-        if (message.Type == NoticeTypes.Agent && (string.IsNullOrWhiteSpace(message.AppId) || string.IsNullOrWhiteSpace(message.Session) || message.State is null || !AgentSessionStates.All.Contains(message.State)))
+        if (message.Type == NoticeTypes.Agent && (string.IsNullOrWhiteSpace(message.AppId) || string.IsNullOrWhiteSpace(message.Session)
+            || (message.State is null ? message.TurnSpeed is null : !AgentSessionStates.All.Contains(message.State))))
             return "bad-agent";
+        if (message.TurnSpeed is { } speed && (message.Type != NoticeTypes.Agent || !TurnSpeedValid(speed))) return "bad-speed";
         if (!string.IsNullOrWhiteSpace(message.Env) && !AgentEnvironments.TryNormalize(message.Env, message.Distro, out _))
             return "bad-env";
         if (message.Type == NoticeTypes.Remove && string.IsNullOrWhiteSpace(message.NoticeId) && string.IsNullOrWhiteSpace(message.ReplaceId)) return "no-target";
@@ -460,6 +479,15 @@ public static class NoticeProtocol
         if (message.TimeoutMs is < MinTimeoutMs or > MaxTimeoutMs) return "bad-timeout";
         ClipTexts(message);
         return null;
+    }
+
+    // Counts at most a trillion tokens and a million responses; a time above 0 and at most MaxDurationMs.
+    public static bool TurnSpeedValid(NoticeTurnSpeed speed)
+    {
+        const long MaxTokens = 1_000_000_000_000;
+        static bool Tokens(long? n) => n is null or (>= 0 and <= MaxTokens);
+        return speed.Output is >= 0 and <= MaxTokens && speed.Ms is > 0 and <= MaxDurationMs && speed.Responses is null or (>= 1 and <= 1_000_000)
+            && Tokens(speed.Input) && Tokens(speed.CacheWrite) && Tokens(speed.CacheRead);
     }
 
     // Cuts a message's texts to the limits, as BrimDeck does with each message it receives. brim-notify cuts them before it

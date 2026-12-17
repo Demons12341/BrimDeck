@@ -174,6 +174,13 @@ If the tool's hooks receive JSON on standard input with `hook_event_name` and `s
 - `--icon` sets the icon the sessions show, as `--icon` of `brim agent report` below does.
 - Approvals (`PermissionRequest`) and questions (`AskUserQuestion` in `PreToolUse`) wait for an answer, so give those hooks a timeout of 30 minutes or more; the other events can run in the background.
 - Whether the tool accepts the approval and the answers the hook returns depends on the tool.
+- Output speed: BrimDeck does not read the session records of such a tool (it does not know where they are or how they are written). When the tool's event input has `turn_speed`, the speed shows; without it, none does:
+
+  ```json
+  "turn_speed": { "output_tokens": 1840, "gen_ms": 19200, "responses": 3, "input_tokens": 12, "cache_write": 0, "cache_read": 88000 }
+  ```
+
+  Each field means what the option of the same name in [Reporting the output speed](#reporting-the-output-speed) does: `output_tokens` and `gen_ms` are needed, the turn's whole count so far. The speed goes with that event's report to the session's last turn; a speed in an event BrimDeck does not handle is not used, so put it in `PostToolUse` and `Stop`.
 
 ### Any other tool: report the state from a script
 
@@ -200,6 +207,22 @@ Optional: `--title` for the current task, `--message` for the last reply, `--ico
 `--icon` takes the path of a picture file on a local drive: PNG, ICO, JPEG or BMP, at most 2 MB and 1024 pixels a side. Web addresses and files on network shares are not taken. BrimDeck scales the picture down to at most 128 pixels a side, keeps a copy, and uses only the copy from then on: moving or deleting the file does not change the session's icon. Later reports of the session without `--icon` keep its icon; after the picture at the same path changes, the next report with `--icon` updates it; `none` takes the session's icon away. A session without an icon shows the tool's first letter.
 
 When the file is missing or of another kind, the command says why, and the state is still reported.
+
+#### Reporting the output speed
+
+The output speed (tok/s) on the notices page can be reported from a script too:
+
+```
+brim agent report --tool "Tool name" --session SESSION_ID --turn TURN_ID --output-tokens 1840 --gen-ms 19200
+```
+
+- `--output-tokens` is the turn's output tokens so far, `--gen-ms` the milliseconds the model spent writing them (from sending each request to the end of its response; time spent running tools or waiting for the user is not counted). Both are needed.
+- Each report gives the turn's whole count so far, not what was added; a report sent twice or lost counts nothing wrong.
+- Optional: `--responses` for the number of responses, `--input-tokens`, `--cache-write` and `--cache-read` for the input, cache write and cache read tokens. The figures given are listed in the speed's tooltip; those not given are left out.
+- `--turn` names the turn: a report that starts a turn (`--state working` with `--title`) and gives `--turn` names that turn so; a speed reported without `--turn` goes to the session's last turn.
+- A report of the speed alone may leave out `--state`, and the session's state stays as it was; the speed may also go with a state, such as `--state done` with the turn's final speed.
+- When the session or the turn is not known, the command ends with exit code 2 and says why.
+- A speed BrimDeck reads from a session's records itself does not replace one a script or a hook reported.
 
 To approve on the island, send a notice with buttons that waits for the result, and go on by the key it prints:
 

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using BrimDeck.Protocol;
 
 namespace BrimDeck.Core.Agents;
 

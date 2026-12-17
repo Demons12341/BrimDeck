@@ -45,7 +45,7 @@ internal sealed partial class Renderer
         void Speed(string harness, string id, params AgentSpeed[] speeds)
         {
             var session = sessions.Find(harness, id)!;
-            for (int i = 0; i < speeds.Length && i < session.Turns.Count; i++) sessions.Sped(harness, id, session.Turns[i].StartedAt, speeds[i]);
+            for (int i = 0; i < speeds.Length && i < session.Turns.Count; i++) sessions.Speed(AgentSessions.SpeedReport(session, session.Turns[i].Id!, speeds[i]));
         }
 
         void Fill()

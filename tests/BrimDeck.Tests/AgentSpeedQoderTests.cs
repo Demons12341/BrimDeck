@@ -2,6 +2,7 @@ using System.Text.Json;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
 using static AgentSpeedSqliteTests;
+using BrimDeck.Protocol;
 
 // Qoder and Qoder CN 2026-12-17 excerpts. Times and token counts retained, ids shortened and unrelated fields omitted.
 internal static class AgentSpeedQoderTests

@@ -418,6 +418,20 @@ internal sealed class AgentCenter
         var before = _sessions.Find(key);
         var now = DateTimeOffset.UtcNow;
 
+        // A report of a turn's speed alone changes nothing else (AgentSessions.Speed); one that names no session or turn BrimDeck
+        // knows is refused, so that the sender hears it went nowhere.
+        if (message.State is null)
+        {
+            var sped = _sessions.Speed(message);
+            if (sped == TurnSpeedResult.Changed) Changed?.Invoke();
+            return sped switch
+            {
+                TurnSpeedResult.NoSession => NoticeProtocol.Reply(NoticeResults.Rejected, "no-session", message.EventId),
+                TurnSpeedResult.NoTurn => NoticeProtocol.Reply(NoticeResults.Rejected, "no-turn", message.EventId),
+                _ => NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId)
+            };
+        }
+
         // Read-only IDE companion extension heartbeats enrich existing sessions sharing the same workspace/environment
         // instead of creating phantom standalone IDE rows when no matching session id exists.
         if (before is null && message.ReadOnly == true && AgentSourceKinds.Normalize(message.SourceKind) == AgentSourceKinds.Extension)
@@ -615,9 +629,10 @@ internal sealed class AgentCenter
             if (reads.Count == 0 && timed.Count == 0) return;
             var stopped = reads.Count == 0 ? [] : await Task.Run(() => reads.Where(read => Stopped(read.Tail)).ToList());
             bool changed = false;
-            // A turn's speed so far, or once it ended; a session stopped meanwhile keeps the turn it was read for.
-            foreach (var (session, started, speed) in timed.Count == 0 ? [] : await _speeds.ReadAsync(timed, now))
-                changed |= _sessions.SpedByKey(session.Key, started, speed);
+            // A turn's speed so far, or once it ended, reported as a sender would report it (by the turn's id, so that a session
+            // that started another turn meanwhile keeps the speed on the turn it was read for).
+            foreach (var (session, turnId, speed) in timed.Count == 0 ? [] : await _speeds.ReadAsync(timed, now))
+                Report(AgentSessions.SpeedReport(session, turnId, speed));
             foreach (var (session, tail) in stopped)
             {
                 if (!ReferenceEquals(_tails.GetValueOrDefault(session.Key), tail) || !_sessions.InterruptedByKey(session.Key, now)) continue;

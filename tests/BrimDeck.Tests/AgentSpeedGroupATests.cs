@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
+using BrimDeck.Protocol;
 
 // Model output speed tests for Group A tools: CodeBuddy / WorkBuddy / WorkBuddy AI, Command Code, and QwenWork CN.
 internal static class AgentSpeedGroupATests

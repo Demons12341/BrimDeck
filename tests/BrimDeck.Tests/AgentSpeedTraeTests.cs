@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
+using BrimDeck.Protocol;
 
 // TRAE and TRAE CN model output speed reading (TraeSpeed): indexed SQLite query plan, turn timing without tool time,
 // sub-agent exclusion, unfinished/malformed rows, token reconciliation, custom --user-data-dir / VSCODE_APPDATA, and

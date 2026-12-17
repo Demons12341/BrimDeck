@@ -174,6 +174,13 @@ Kimi Code、TRAE、TRAE CN 的审批与提问，以及 Antigravity、OpenCode 2.
 - `--icon` 可指定会话显示的图标，用法与下文 `brim agent report` 的 `--icon` 相同。
 - 审批事件（`PermissionRequest`）和提问（`PreToolUse` 中的 `AskUserQuestion`）需要等待回答，钩子超时应设为 30 分钟以上；其他事件可以设为后台运行。
 - 工具能否接受钩子返回的审批结果和回答，取决于工具本身。
+- 输出速度：BrimDeck 不读取这类工具的会话记录（不知道记录在哪里、是什么格式）。工具的事件输入中带有 `turn_speed` 时显示速度，没有则不显示：
+
+  ```json
+  "turn_speed": { "output_tokens": 1840, "gen_ms": 19200, "responses": 3, "input_tokens": 12, "cache_write": 0, "cache_read": 88000 }
+  ```
+
+  各项含义与[报告输出速度](#报告输出速度)中同名的选项相同：`output_tokens` 与 `gen_ms` 必填，填这一轮到目前为止的累计值。速度随该事件的报告记到会话的最后一轮上；BrimDeck 不处理的事件中的速度不会被使用，建议放在 `PostToolUse` 与 `Stop` 中。
 
 ### 其他工具：在脚本中报告状态
 
@@ -200,6 +207,22 @@ brim agent report --tool "工具名称" --session 会话ID --state working --pro
 `--icon` 填本机磁盘上图片文件的路径，支持 PNG、ICO、JPEG 和 BMP，文件不超过 2 MB，每边不超过 1024 像素。不接受网址和网络共享上的文件。BrimDeck 收到后会把图片缩小到每边最多 128 像素，另存一份副本，之后只使用这份副本：原文件被移动或删除，会话的图标不变。同一会话以后的报告不带 `--icon` 时沿用原来的图标；在同一路径换了图片后，下一次带 `--icon` 的报告会更新图标；填 `none` 则去掉会话的图标。会话没有图标时显示工具名称的首字母。
 
 文件不存在或格式不支持时，命令会提示原因，状态仍然照常报告。
+
+#### 报告输出速度
+
+通知页显示的输出速度（tok/s）也可以由脚本报告：
+
+```
+brim agent report --tool "工具名称" --session 会话ID --turn 轮次ID --output-tokens 1840 --gen-ms 19200
+```
+
+- `--output-tokens` 为这一轮到目前为止的输出 Token 数，`--gen-ms` 为模型生成这些输出所用的毫秒数（从发出请求到回应完成，运行工具和等待用户的时间不计入）。两项必须同时给出。
+- 每次都报告这一轮的累计值，不是新增的部分；重复发送或漏发一次都不会算错。
+- 可选：`--responses` 为回应次数，`--input-tokens`、`--cache-write`、`--cache-read` 为输入、缓存写入与缓存读取的 Token 数。给出的数字会列在速度的悬浮提示中，没有给出的不列出。
+- `--turn` 指定是哪一轮：开始新一轮的报告（带 `--state working` 和 `--title`）带上 `--turn` 时，这一轮就以它为编号；报告速度时不带 `--turn`，则记在会话的最后一轮上。
+- 只报告速度时可以省略 `--state`，会话的状态不变；也可以和状态一起报告，例如 `--state done` 加上这一轮最终的速度。
+- 会话或轮次不存在时，命令以退出码 2 结束并说明原因。
+- BrimDeck 自己从会话记录读出的速度，不会覆盖脚本或钩子报告的速度。
 
 需要在岛上审批时，用 `brim notify send` 发送带按钮并等待结果的通知，按输出的按钮键继续：
 

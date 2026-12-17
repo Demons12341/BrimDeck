@@ -1,5 +1,6 @@
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
+using BrimDeck.Protocol;
 
 // Excerpts from CodeAgent CLI 1.2615.02.06, with content and unrelated fields removed.
 internal static class AgentSpeedCodeAgentTests

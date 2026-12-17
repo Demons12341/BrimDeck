@@ -144,7 +144,37 @@ public static class AgentHook
 
     // id: the session id's prefix in BrimDeck (the tool, as the settings know it); name: the tool's name. chinese: the words of
     // the notices (the hook runs apart from BrimDeck and words them in the system's language).
+    //
+    // A tool whose hooks know how fast its model wrote may give it in any event's input, as "turn_speed" (TurnSpeedOf): it goes
+    // with the event's report, to the session's last turn. A tool that gives none shows no speed, unless BrimDeck reads its records
+    // itself (AgentSpeedFeeds, for the tools it knows).
     public static AgentHookPlan Plan(string format, string id, string name, JsonElement input, bool chinese, string? eventOverride = null)
+    {
+        var plan = PlanEvent(format, id, name, input, chinese, eventOverride);
+        if (plan.Report is { } report && TurnSpeedOf(input) is { } speed) report.TurnSpeed = speed;
+        return plan;
+    }
+
+    // "turn_speed": {"output_tokens": N, "gen_ms": MS, "responses": N, "input_tokens": N, "cache_write": N, "cache_read": N}, named
+    // as brim agent report's options are: the turn's whole count so far; output_tokens and gen_ms needed. Null when the input has
+    // none, or one that is not whole numbers within NoticeProtocol.TurnSpeedValid.
+    public static NoticeTurnSpeed? TurnSpeedOf(JsonElement input)
+    {
+        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("turn_speed", out var given) || given.ValueKind != JsonValueKind.Object) return null;
+        static long? Whole(JsonElement element, string name)
+            => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long n) ? n : null;
+        if (Whole(given, "output_tokens") is not { } output || Whole(given, "gen_ms") is not { } ms) return null;
+        long? responses = Whole(given, "responses");
+        if (responses is > int.MaxValue) return null;
+        var speed = new NoticeTurnSpeed
+        {
+            Output = output, Ms = ms, Responses = (int?)responses,
+            Input = Whole(given, "input_tokens"), CacheWrite = Whole(given, "cache_write"), CacheRead = Whole(given, "cache_read")
+        };
+        return NoticeProtocol.TurnSpeedValid(speed) ? speed : null;
+    }
+
+    private static AgentHookPlan PlanEvent(string format, string id, string name, JsonElement input, bool chinese, string? eventOverride)
     {
         string T(string zh, string en) => chinese ? zh : en;
         if (input.ValueKind != JsonValueKind.Object) return new();

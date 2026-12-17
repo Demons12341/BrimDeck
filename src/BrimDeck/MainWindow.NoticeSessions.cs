@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
+using BrimDeck.Protocol;
 using BrimDeck.Core.Notices;
 
 namespace BrimDeck;
@@ -195,7 +196,8 @@ public partial class MainWindow
     internal static AgentSpeed? SessionSpeed(AgentSession session) => session.Turns.Count > 0 ? session.Turns[^1].Speed : null;
 
     // The speed's tooltip, built when it opens: the turn's tokens as the token statistics split them, how long the model took
-    // and in how many responses, a name on the left and its figure on the right of each line. The cache write line is left out when it is 0 (Codex).
+    // and in how many responses, a name on the left and its figure on the right of each line. The cache write line is left out when it is 0 (Codex),
+    // and a figure a reported speed left out (NoticeTurnSpeed) has no line.
     internal static void SpeedTip(FrameworkElement owner, AgentSpeed speed)
     {
         owner.ToolTip = "";
@@ -203,12 +205,13 @@ public partial class MainWindow
         {
             if (owner.ToolTip is FrameworkElement) return;
             static string N(long n) => n.ToString("#,0", CultureInfo.InvariantCulture);
-            var lines = new List<(string Name, string Figure)> { (Loc.T("输入", "Input"), N(speed.Input)) };
-            if (speed.CacheWrite > 0) lines.Add((Loc.T("缓存写入", "Cache write"), N(speed.CacheWrite)));
-            lines.Add((Loc.T("缓存读取", "Cache read"), N(speed.CacheRead)));
+            var lines = new List<(string Name, string Figure)>();
+            if (speed.Input is { } input) lines.Add((Loc.T("输入", "Input"), N(input)));
+            if (speed.CacheWrite is > 0 and { } write) lines.Add((Loc.T("缓存写入", "Cache write"), N(write)));
+            if (speed.CacheRead is { } read) lines.Add((Loc.T("缓存读取", "Cache read"), N(read)));
             lines.Add((Loc.T("输出", "Output"), N(speed.Output)));
             lines.Add((Loc.T("生成用时", "Generation time"), GenerationTime(TimeSpan.FromMilliseconds(speed.Millis))));
-            lines.Add((Loc.T("回应次数", "Responses"), N(speed.Responses)));
+            if (speed.Responses is { } responses) lines.Add((Loc.T("回应次数", "Responses"), N(responses)));
             var table = new Grid();
             table.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             table.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

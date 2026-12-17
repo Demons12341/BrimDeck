@@ -4,6 +4,7 @@ using System.Text;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
 using ZstdSharp;
+using BrimDeck.Protocol;
 
 // Tests for Group C model output speed readers: Antigravity, Kimi Code, DeepSeek Harness, and Cursor / Grok Bot daemon log.
 internal static class AgentSpeedGroupCTests
