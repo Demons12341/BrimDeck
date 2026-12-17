@@ -555,7 +555,7 @@ public partial class MainWindow
     {
         var column = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
         // The hairline on its left can be dragged (NoticeListDivider).
-        var border = new Border { BorderBrush = UI.Brush(UI.Hairline), BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(ListPadding, 0, 0, 0), Child = new Grid { Children = { column, NoticeListDivider() } } };
+        var border = new Border { Padding = new Thickness(ListLead, 0, 0, 0), Child = new Grid { Children = { column, NoticeListDivider() } } };
         var turns = TurnsOf(session);
         var head = new DroppingLine { Height = 22 };
         DockPanel.SetDock(head, System.Windows.Controls.Dock.Top); column.Children.Add(head);

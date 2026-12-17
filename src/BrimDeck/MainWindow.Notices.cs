@@ -1993,7 +1993,7 @@ public partial class MainWindow
         var column = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
         var reveal = _listReveal = new NoticeListReveal { Child = column };
         // The hairline on its left can be dragged, and holds the button that folds the list (NoticeListDivider).
-        var border = new Border { BorderBrush = UI.Brush(UI.Hairline), BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(ListPadding, 0, 0, 0), Child = new Grid { Children = { reveal, NoticeListDivider() } } };
+        var border = new Border { Padding = new Thickness(ListLead, 0, 0, 0), Child = new Grid { Children = { reveal, NoticeListDivider() } } };
         // The title, its count and the tools on one line; when the column is too narrow for that the count goes under them (NoticeHead).
         var head = new NoticeHead();
         if (!compact) { DockPanel.SetDock(head, System.Windows.Controls.Dock.Top); column.Children.Add(head); }

@@ -7,7 +7,8 @@ using BrimDeck.Core.Notices;
 namespace ReadmeMedia;
 
 // The notices list unfolded and folded into its strip of icons (DeckSettings.NoticeListCollapsed), each with the focus's glow as
-// it is drawn now and as it was drawn before it was held to the unfolded column's width (glow-stretched); for checking.
+// it is drawn now and as it was drawn before it was held to the unfolded column's width (glow-stretched), in the dark, light and
+// pixel themes; for checking.
 internal sealed partial class Renderer
 {
     private async Task NoticeFoldScene()
@@ -29,15 +30,20 @@ internal sealed partial class Renderer
         Add("DingTalk", "钉钉", "王芳", "方案我看过了，没有问题", 1);
         SelectPage(DeckPage.Notices);
         _settings.NoticesWidth = 760; _settings.NoticesHeight = 350;
+        var look = Type.GetType("BrimDeck.PanelTheme, BrimDeck")!.GetMethod("Use", [typeof(DeckSettings), typeof(bool), typeof(bool)])!;
+        string wasTheme = _settings.PanelTheme;
+        foreach (string theme in new[] { PanelThemes.Dark, PanelThemes.Light, PanelThemes.PixelBlocks })
         foreach (bool folded in new[] { false, true })
         {
+            _settings.PanelTheme = theme; look.Invoke(null, [_settings, false, false]);
             _settings.NoticeListCollapsed = folded;
             Refresh();
             _deck.SetExpanded(true, true);
             Program.Call(_deck, "RenderNotices", [typeof(bool)], true);
             await Settle();
-            string name = folded ? "notice-fold-folded" : "notice-fold-unfolded";
+            string name = (folded ? "notice-fold-folded" : "notice-fold-unfolded") + "-" + theme;
             await Save(name, 2);
+            if (theme != PanelThemes.Dark) continue;
             // The glow as it was: stretched across the whole column.
             var glowField = Program.Field(_deck, "_focusGlow");
             if (glowField is null) continue;
@@ -47,5 +53,6 @@ internal sealed partial class Renderer
             await Save(name + "-glow-stretched", 2);
         }
         _settings.NoticeListCollapsed = false;
+        _settings.PanelTheme = wasTheme; look.Invoke(null, [_settings, false, false]); Refresh();
     }
 }

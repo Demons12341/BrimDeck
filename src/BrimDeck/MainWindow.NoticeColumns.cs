@@ -54,21 +54,43 @@ public partial class MainWindow
 
     // The list column's padding inside its hairline (ListColumn, TurnsColumn).
     private const double ListPadding = 14;
+    // Where the list column's content begins: the hairline (drawn by NoticeListDivider) and the padding.
+    private const double ListLead = 1 + ListPadding;
 
-    // Laid in the list column, over its own hairline: the part that takes the pointer is 12 DIP wide, from 6 left of the hairline
-    // to where the rows' fill begins, reaching out of the column's padding (a grid does not clip what lies beyond it). At rest it
-    // draws nothing over the hairline. Folded into the strip, the line is not dragged. Over its middle sits the button that folds
-    // the list and unfolds it (NoticeListToggle), with a part around it where the line is not dragged.
+    // A line down the column's height, of this width, in two parts with the button's height left out of its middle, where the
+    // button sits; set paints both parts (null draws nothing).
+    private static (Grid Line, Action<Brush?> Set) ToggleGapLine(double width)
+    {
+        var (upper, lower) = (new Border { Width = width }, new Border { Width = width });
+        Grid.SetRow(lower, 2);
+        var line = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false,
+            RowDefinitions = { new RowDefinition(), new RowDefinition { Height = new GridLength(ToggleSize) }, new RowDefinition() },
+            Children = { upper, lower }
+        };
+        return (line, brush => { upper.Background = brush; lower.Background = brush; });
+    }
+
+    // Laid in the list column (whose content begins ListLead in), drawing its hairline: the part that takes the pointer is 12 DIP
+    // wide, from 6 left of the hairline to where the rows' fill begins, reaching out of the column's padding (a grid does not clip
+    // what lies beyond it). At rest it draws nothing over the hairline. Folded into the strip, the line is not dragged. Over its
+    // middle sits the button that folds the list and unfolds it (NoticeListToggle), with a part around it where the line is not
+    // dragged. The hairline and the lit line stop at the button, whose fill lets the panel show through.
     private Grid NoticeListDivider()
     {
         bool compact = ListCompact;
-        var line = new Border { Width = 2, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(DividerGrip / 2, 0, 0, 0), IsHitTestVisible = false };
+        var (hairline, setHairline) = ToggleGapLine(1);
+        hairline.Margin = new Thickness(-ListLead, 0, 0, 0);
+        setHairline(UI.Brush(UI.Hairline));
+        var (line, setLine) = ToggleGapLine(2);
+        line.Margin = new Thickness(DividerGrip / 2, 0, 0, 0);
         var grip = new Border
         {
-            Width = DividerGrip, Margin = new Thickness(-(ListPadding + 1 + DividerGrip / 2), 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
+            Width = DividerGrip, Margin = new Thickness(-(ListLead + DividerGrip / 2), 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
             Background = Brushes.Transparent, Cursor = compact ? null : Cursors.SizeWE, Child = line
         };
-        if (compact) return new Grid { Children = { grip, NoticeListToggle(compact) } };
+        if (compact) return new Grid { Children = { hairline, grip, NoticeListToggle(compact) } };
         // Around the button the line is not taken: a still part over the grip, ToggleQuiet above and below the button, keeps the
         // arrow pointer there and the line unlit, so that coming to the button does not first turn the pointer into the drag's.
         var quiet = new Border
@@ -78,9 +100,9 @@ public partial class MainWindow
             Background = Brushes.Transparent, Cursor = Cursors.Arrow
         };
         quiet.MouseLeftButtonDown += (_, e) => e.Handled = true;
-        var divider = new Grid { Children = { grip, quiet, NoticeListToggle(compact) } };
+        var divider = new Grid { Children = { hairline, grip, quiet, NoticeListToggle(compact) } };
         AutomationProperties.SetName(grip, Loc.T("两栏宽度", "Column widths"));
-        void Show(bool lit) => line.Background = _listShareDrag is not null ? UI.Brush(Look.Hex("accent")) : lit ? UI.Brush(Look.Hex("track")) : null;
+        void Show(bool lit) => setLine(_listShareDrag is not null ? UI.Brush(Look.Hex("accent")) : lit ? UI.Brush(Look.Hex("track")) : null);
         _listDivider = (grip, Show);
         grip.MouseEnter += (_, _) => Show(true);
         grip.MouseLeave += (_, _) => { if (_listShareDrag is null) Show(false); };
@@ -112,20 +134,21 @@ public partial class MainWindow
         string name = compact ? Loc.T("展开通知列表", "Show the notice list") : Loc.T("收起通知列表", "Fold the notice list");
         var mark = new Path { Data = compact ? UnfoldMark : FoldMark, Stroke = UI.Brush(UI.Primary), StrokeThickness = 2.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
         var icon = new Viewbox { Width = 10, Height = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = new Canvas { Width = 24, Height = 24, Children = { mark } } };
-        // Drawn as the focus's round buttons (PillButton): the fill at rest, the selected fill under the pointer, the pressed fill
-        // pressed, and no ring (the accent ring is the keyboard's alone). Opaque, so that the hairline and a row's fill do not show
-        // through it. No tip: the arrow says it.
-        var face = new Border { Width = ToggleSize, Height = ToggleSize, CornerRadius = new CornerRadius(ToggleSize / 2), Child = icon };
+        // Drawn as the focus's buttons (PillButton): round, and square in a pixel theme (PanelTheme.Corner); the fill at rest, the
+        // selected fill under the pointer, the pressed fill pressed, and no ring (the accent ring is the keyboard's alone). The fills
+        // are see-through, as the other buttons', so that the panel's grain, glow and glass show through; the hairline stops at the
+        // button (ToggleGapLine). No tip: the arrow says it.
+        var face = new Border { Width = ToggleSize, Height = ToggleSize, CornerRadius = new CornerRadius(PanelTheme.Corner(ToggleSize / 2)), Child = icon };
         var button = new Button
         {
             Content = face, Cursor = Cursors.Hand, Template = NoticeButtonTemplate, FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"),
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
-            // Centered on the hairline, which lies ListPadding and its own width left of the column's content.
-            Margin = new Thickness(-(ListPadding + .5 + ToggleSize / 2), 0, 0, 0)
+            // Centered on the hairline, which lies ListLead left of the column's content.
+            Margin = new Thickness(-(ListLead - .5 + ToggleSize / 2), 0, 0, 0)
         };
         void Paint(bool over, bool down)
         {
-            face.Background = UI.Brush(RowGround(down ? "pressed" : over ? "fillSelected" : "fill"));
+            face.Background = UI.Brush(down ? PanelTheme.Hex("pressed") : over ? UI.FillSelected : UI.Fill);
         }
         Paint(false, false);
         Feel(button, Paint);
@@ -180,7 +203,7 @@ public partial class MainWindow
             ChangeNoticeList(() => { });
             column = NoticesContent.ColumnDefinitions.Count == 2 ? NoticesContent.ColumnDefinitions[1] : column;
             column.Width = new GridLength(from); column.MinWidth = 0;
-            if (_listReveal is { } reveal) reveal.ContentWidth = to - 1 - ListPadding;
+            if (_listReveal is { } reveal) reveal.ContentWidth = to - ListLead;
             MoveListColumn(column, from, to, () =>
             {
                 if (_listReveal is { } shown) shown.ContentWidth = double.NaN;
