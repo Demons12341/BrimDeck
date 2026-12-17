@@ -99,4 +99,25 @@ public sealed partial class SettingsWindow
         Grid.SetColumn(lines, 1); Grid.SetColumnSpan(lines, 6); grid.Children.Add(lines);
         return grid;
     }
+
+    // Turning on the notices of Qoder or Qoder CN (TurnAgents, when its hooks go from off to on) also switches on its token counts,
+    // which the speed of its CLI and desktop app is read from (QoderSpeed). Turning the notices off leaves the switch alone: the token
+    // statistics use it too. Hooks only brought up to date leave it alone as well, so a switch the user turned off stays off.
+    internal Action<IReadOnlyList<string>> SwitchOnQoderTokens = harnesses =>
+    {
+        var variables = harnesses.Select(id => QoderUsage.TokenSwitch(id == "qoder-cn" ? QoderUsage.China : QoderUsage.Global)).Distinct().ToList();
+        _ = Task.Run(() =>
+        {
+            foreach (var variable in variables)
+            {
+                try
+                {
+                    // Setting a user variable tells every top-level window about it, which can take a moment.
+                    if (!QoderUsage.SwitchOn(Environment.GetEnvironmentVariable(variable, EnvironmentVariableTarget.User)))
+                        Environment.SetEnvironmentVariable(variable, "1", EnvironmentVariableTarget.User);
+                }
+                catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or ArgumentException) { }
+            }
+        });
+    };
 }

@@ -88,7 +88,7 @@
 - **Antigravity** 的桌面版、IDE 与 CLI 读取同一个钩子文件，算作一个工具。它的钩子没有审批事件，审批仍在 Antigravity 中进行；提问时岛上显示一条提醒，在 Antigravity 中回答后自动收起。
 - **Cursor** 的钩子没有单独的审批事件，因此 Cursor 的审批仍在 Cursor 中进行。
 - **Cursor** 默认还会运行 Claude Code 设置文件中的钩子。BrimDeck 只按 Cursor 自己的钩子显示它的会话，所以要显示 Cursor 的会话，需要安装 Cursor 一行的钩子。
-- **CodeAgent、Qoder、Qoder CN** 的钩子格式与 Claude Code 相同，BrimDeck 按 Claude Code 的格式安装和回复。Qoder 与 Qoder CN 的命令行在提问时，自己的提问框与岛上同时有效；桌面版与 CodeAgent 在岛上等待期间不显示提问框。
+- **CodeAgent、Qoder、Qoder CN** 的钩子格式与 Claude Code 相同，BrimDeck 按 Claude Code 的格式安装和回复。Qoder 与 Qoder CN 的命令行在提问时，自己的提问框与岛上同时有效；桌面版与 CodeAgent 在岛上等待期间不显示提问框。开启 Qoder 或 Qoder CN 时，BrimDeck 还会为当前用户设置环境变量 `QODER_EXPOSE_TOKEN_USAGE=1`（Qoder CN 为 `QODERCN_EXPOSE_TOKEN_USAGE=1`），也就是 设置 › 配额与统计 中的“CLI 与桌面版 Token”开关，让命令行和桌面版记录 Token 数，用于会话的输出速度和 Token 统计；关闭时不改动这个开关。开启时已经在运行的 Qoder 命令行和桌面版需要重新打开才开始记录，命令行要在新打开的终端中启动。
 - **Qoder IDE、Qoder CN IDE** 与桌面版读取同一个设置文件，但钩子行为不同：IDE 先等待钩子返回，再显示自己的审批卡片和提问，所以审批默认只在岛上提醒，打开“在岛上审批（Qoder IDE）”后在岛上审批；提问时岛上只提醒，在 IDE 中回答。IDE 每轮结束都会结束会话，岛上的会话保留为空闲。
 - **WorkBuddy、WorkBuddy AI** 的钩子不能添加“总是允许”规则，也不能回答提问（提问的钩子在你回答之后才运行），所以岛上只有“允许”“拒绝”，提问仍在应用中回答。两者默认直接运行命令、不请求审批，这时岛上不会出现审批；沙箱规则要求的确认（例如“写入文件命中询问规则，需要确认”）不经过钩子，也只在应用中出现。WorkBuddy AI 提问时岛上显示一条提醒，在 WorkBuddy AI 中回答后自动收起。
 - **OpenCode** 没有命令钩子。BrimDeck 在它的插件目录中写入插件 `brimdeck.js`，OpenCode 启动时自动加载；卸载时删除这个文件。安装后需要重新启动 OpenCode。OpenCode 自己的确认框与岛上的按钮同时有效，先回答的一方生效；在 OpenCode 中先回答后，岛上的通知随之关闭。同一个文件适用于 OpenCode 2.x 与 1.18.29 及以上的 1.x。OpenCode 桌面版是否加载这个插件尚未验证。OpenCode 2.x 的插件不能回答提问：提问时岛上显示一条提醒，在 OpenCode 中回答后提醒自动收起。

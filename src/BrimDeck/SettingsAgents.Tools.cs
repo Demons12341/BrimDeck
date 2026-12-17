@@ -439,11 +439,11 @@ public sealed partial class SettingsWindow
                 return (StatusLabel(Loc.T("已连接", "Connected"), AnswerDot(true, _palette.Positive), TextSecondary, null), null);
             case HookState.Installed when !target.IsWsl && S.AgentHarnessesSeen.Contains(target.SeenKey):
                 return (StatusLabel(Loc.T("已连接", "Connected"), AnswerDot(true, _palette.Positive), TextSecondary, null), null);
-            case HookState.Installed when harness.Steps.Count > 0:
-                string steps = harness.Steps.Count == 1 ? Loc.T("还需完成一步", "One more step") : Loc.T("还需完成两步", "Two more steps");
+            case HookState.Installed when target.Steps.Count > 0:
+                string steps = target.Steps.Count == 1 ? Loc.T("还需完成一步", "One more step") : Loc.T("还需完成两步", "Two more steps");
                 var body = new List<FrameworkElement>();
-                if (harness.Steps.Count == 1) body.Add(Paragraph(harness.Steps[0]()));
-                else for (int i = 0; i < harness.Steps.Count; i++) body.Add(NumberedStep(i + 1, harness.Steps[i]()));
+                if (target.Steps.Count == 1) body.Add(Paragraph(target.Steps[0]()));
+                else for (int i = 0; i < target.Steps.Count; i++) body.Add(NumberedStep(i + 1, target.Steps[i]()));
                 var after = TextLine(Loc.T($"完成后，在 {harness.Name} 中开始一轮对话。收到会话后，此处显示“已连接”。", $"Then start a turn in {harness.Name}. Once a session arrives, this shows “Connected”."), 11.5, TextSecondary);
                 after.TextWrapping = TextWrapping.Wrap; after.LineHeight = 18; after.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
                 var line = new Border { Child = after, BorderBrush = UI.Brush(_palette.RowDivider), BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 9, 0, 0) };
@@ -542,9 +542,14 @@ public sealed partial class SettingsWindow
     }
 
     private static void FocusAgentFlyout(FrameworkElement card)
-        => card.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        => card.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, () =>
         {
-            if (card.IsVisible && Descendants(card).OfType<Button>().FirstOrDefault() is { } first) first.Focus();
+            card.UpdateLayout();
+            if (!card.IsVisible) return;
+            if (Descendants(card).OfType<Button>().FirstOrDefault() is { } first) first.Focus();
+            // The card takes no room of its own, so under a row near the bottom it would run past the page's visible part. Its
+            // whole size, after the focus has scrolled to the close button.
+            card.BringIntoView(new Rect(card.RenderSize));
         });
 
     // A press outside the open card and its status, or Escape, closes the card.

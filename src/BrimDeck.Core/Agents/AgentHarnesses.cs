@@ -238,9 +238,9 @@ public static class AgentHarnesses
 
     // A tool built on Claude Code that reads hooks from its own folder in Claude Code's format.
     private static AgentHarness ClaudeLike(string id, string name, Func<string> components, string folder, string? variable, Func<AgentPaths, IEnumerable<string>> evidence,
-        IReadOnlyList<AgentForm>? forms = null)
+        IReadOnlyList<AgentForm>? forms = null, IReadOnlyList<Func<string>>? afterInstall = null)
         => new(id, name, AgentHookFormats.Claude, components, p => Path.Combine(p.Under(variable, folder), "settings.json"), evidence,
-            HookFileShape.Nested, HookCommandStyle.Shell, ClaudeLikeHooks, Approvals: true, Questions: true, Async: false, Forms: forms);
+            HookFileShape.Nested, HookCommandStyle.Shell, ClaudeLikeHooks, Approvals: true, Questions: true, Async: false, AfterInstall: afterInstall, Forms: forms);
 
     // Qoder and Qoder CN read one settings file for three apps that answer differently (AgentHook): the CLI's prompts work beside
     // the island; the desktop app holds its question back while the hook waits, and the IDE its approval, and it only tells
@@ -253,6 +253,11 @@ public static class AgentHarnesses
     ];
 
     private static string QoderCovers() => Loc.T("命令行、桌面版、IDE", "CLI, desktop app, IDE");
+
+    // Turning Qoder on also sets its token switch (SettingsWindow.SwitchOnQoderTokens), which its CLI and desktop app read only when
+    // they start; a terminal keeps the environment it was opened with.
+    private static Func<string>[] QoderReopen(string name)
+        => [() => Loc.T($"重新打开 {name} 的命令行和桌面版，命令行要在新打开的终端中启动。", $"Open the {name} CLI and desktop app again, the CLI from a newly opened terminal.")];
 
     // What to do in a tool that loads its hooks or plugins only when it starts.
     private static Func<string>[] Restart(string name) => [() => Loc.T($"重新启动 {name}。", $"Restart {name}.")];
@@ -304,9 +309,9 @@ public static class AgentHarnesses
         ClaudeLike("codeagent", "CodeAgent", () => Loc.T("命令行", "CLI"), ".cac", "CODEAGENT3_CONFIG_DIR",
             p => [Path.Combine(p.Under("CODEAGENT3_CONFIG_DIR", ".cac"), "settings.json"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CodeAgentCLI"), .. p.OnPath("codeagent.exe")]),
         ClaudeLike("qoder", "Qoder", QoderCovers, ".qoder", "QODER_CONFIG_DIR",
-            p => [Path.Combine(p.Under("QODER_CONFIG_DIR", ".qoder"), "bin", "qodercli"), Path.Combine(p.Under("QODER_CONFIG_DIR", ".qoder"), "settings.json")], QoderForms()),
+            p => [Path.Combine(p.Under("QODER_CONFIG_DIR", ".qoder"), "bin", "qodercli"), Path.Combine(p.Under("QODER_CONFIG_DIR", ".qoder"), "settings.json")], QoderForms(), QoderReopen("Qoder")),
         ClaudeLike("qoder-cn", "Qoder CN", QoderCovers, ".qoder-cn", "QODERCN_CONFIG_DIR",
-            p => [Path.Combine(p.Under("QODERCN_CONFIG_DIR", ".qoder-cn"), "bin"), Path.Combine(p.Under("QODERCN_CONFIG_DIR", ".qoder-cn"), "settings.json")], QoderForms()),
+            p => [Path.Combine(p.Under("QODERCN_CONFIG_DIR", ".qoder-cn"), "bin"), Path.Combine(p.Under("QODERCN_CONFIG_DIR", ".qoder-cn"), "settings.json")], QoderForms(), QoderReopen("Qoder CN")),
         // QwenWork CN 2.1.0 loads user hooks on its OpenCode engine. Its imported plugin
         // adapter handles only tool calls. A returned AskUserQuestion answer still opens its form.
         new("qwenworkcn", "千问办公", AgentHookFormats.Claude, () => Loc.T("桌面版 · OpenCode 引擎", "QwenWork CN · OpenCode engine"),

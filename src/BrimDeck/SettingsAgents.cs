@@ -41,6 +41,8 @@ public sealed partial class SettingsWindow
         public string Key => Wsl is null ? Harness.Id : Wsl.Key;
         public string SeenKey => Wsl is null ? Harness.Id : WslAgentHarnesses.SeenKey(Wsl.Distro, Harness.Id);
         public bool IsWsl => Wsl is not null;
+        // Qoder's step is for the token switch, a Windows user variable that Qoder in WSL never sees (SwitchOnQoderTokens).
+        public IReadOnlyList<Func<string>> Steps => Wsl is not null && Harness.Id is "qoder" or "qoder-cn" ? [] : Harness.Steps;
         public bool NeedsWslNotices(DeckSettings settings)
             => Wsl is not null && !settings.NoticeWslDistros.Contains(Wsl.Distro, StringComparer.OrdinalIgnoreCase);
     }
@@ -246,15 +248,19 @@ public sealed partial class SettingsWindow
         var winTargets = list.Where(t => !t.IsWsl).ToList();
         var wslTargets = list.Where(t => t.IsWsl && !_agentWslBusy.Contains(t.Key)).ToList();
         var changed = new List<string>();
+        var qoder = new List<string>();
         _agentFlyout = null;
         foreach (var target in winTargets)
         {
             _agentProblems.Remove(target.Key);
+            bool wasOn = on && IsOn(AgentHookState(target.Harness));
             string? failed = AgentHookChange(target.Harness, on);
             if (failed is not null) { _agentProblems[target.Key] = (on, failed); continue; }
             changed.Add(target.SeenKey);
-            if (one && on && target.Harness.Steps.Count > 0) _agentFlyout = target.Key;
+            if (on && !wasOn && target.Harness.Id is "qoder" or "qoder-cn") qoder.Add(target.Harness.Id);
+            if (one && on && target.Steps.Count > 0) _agentFlyout = target.Key;
         }
+        if (qoder.Count > 0) SwitchOnQoderTokens(qoder);
         if (changed.Count > 0 && S.AgentHarnessesSeen.Intersect(changed).Any()) Change(s => s.AgentHarnessesSeen.RemoveAll(changed.Contains));
         if (wslTargets.Count == 0) { ShowPage(AgentsSettingsPage); return; }
 
@@ -303,7 +309,7 @@ public sealed partial class SettingsWindow
                     _agentWslChecked.Add(target.Key);
                     _agentWslStopped.Remove(target.Key);
                     wslChanged.Add(target.SeenKey);
-                    if (one && on && (!hasBrim && !target.NeedsWslNotices(S) || target.Harness.Steps.Count > 0)) _agentFlyout = target.Key;
+                    if (one && on && (!hasBrim && !target.NeedsWslNotices(S) || target.Steps.Count > 0)) _agentFlyout = target.Key;
                 }
             }
             if (wslChanged.Count > 0 && S.AgentHarnessesSeen.Intersect(wslChanged).Any()) Change(s => s.AgentHarnessesSeen.RemoveAll(wslChanged.Contains));

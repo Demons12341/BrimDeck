@@ -151,6 +151,13 @@ internal static class Program
 
     private static void CheckProfiles()
     {
+        const string backend = @"D:\Program Files\Qoder IDE\resources\app\resources\bin\x86_64_windows\Qoder.exe";
+        Check("Qoder IDE uses its backend workDir and excludes the desktop app and conflicting profiles",
+            DesktopDataDirectories.IsQoderBackend(backend, "Qoder")
+            && DesktopDataDirectories.IsQoderBackend(backend.Replace("Qoder.exe", "QoderCN.exe"), "QoderCN")
+            && !DesktopDataDirectories.IsQoderBackend(@"D:\Programs\Qoder\.qoder-versions\0.6.9\Qoder.exe", "Qoder")
+            && DesktopDataDirectories.SelectFolder(["Qoder.exe start --workDir \"D:\\IDE data\\SharedClientCache\""], "--workDir") == @"D:\IDE data\SharedClientCache"
+            && DesktopDataDirectories.SelectFolder([@"QoderCN.exe --workDir=D:\a", @"QoderCN.exe --workDir=D:\b"], "--workDir") is null);
         static string? Find(params string[] lines) => DesktopDataDirectories.SelectFolder(lines);
         const string main = "\"D:\\Program Files\\Trae CN.exe\" --user-data-dir \"D:\\custom profile\"";
         const string renderer = "app.exe --type=renderer --user-data-dir=\"E:\\实际 目录\"";

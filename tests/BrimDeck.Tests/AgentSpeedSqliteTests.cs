@@ -178,7 +178,7 @@ internal static class AgentSpeedSqliteTests
             && AgentSpeedFeeds.Open(new SpeedTarget("zcode", "sess_bad'", null, t0), places, t0) is null);
     }
 
-    private sealed class WinSqliteSources : IDesktopSources
+    internal sealed class WinSqliteSources : IDesktopSources
     {
         public string? ReadCursorToken(string database) => null;
         public Task<IReadOnlyList<LocalEndpoint>> FindAntigravityAsync(CancellationToken cancellation) => Task.FromResult<IReadOnlyList<LocalEndpoint>>([]);
@@ -192,7 +192,7 @@ internal static class AgentSpeedSqliteTests
         }
     }
 
-    private sealed class SqliteDb : IDisposable
+    internal sealed class SqliteDb : IDisposable
     {
         private IntPtr _db;
         private SqliteDb(IntPtr db) => _db = db;

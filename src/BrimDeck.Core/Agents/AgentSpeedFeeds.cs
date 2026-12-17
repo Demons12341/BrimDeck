@@ -46,6 +46,7 @@ public sealed class TranscriptFeed : ISpeedFeed
     private bool _cut;
 
     public string Source { get; }
+    internal long Position => _tail.Position;
 
     public TranscriptFeed(string file, ILineSpeed speed, long back = Back)
     {
@@ -85,6 +86,9 @@ public static class AgentSpeedFeeds
     private static readonly Dictionary<string, Opener> s_openers = new(StringComparer.Ordinal)
     {
         ["claude"] = (target, _, _) => TranscriptFeed.Open(target.Transcript, new TranscriptSpeed(TranscriptSpeed.Form.Claude)),
+        ["codeagent"] = CodeAgentSpeed.Open,
+        ["qoder"] = QoderSpeed.Open,
+        ["qoder-cn"] = QoderSpeed.Open,
         ["codex"] = (target, places, now) => CodexRollouts.Find(target.Session, now.LocalDateTime, places.Data.CodexHome) is { } file
             ? TranscriptFeed.Open(file, new TranscriptSpeed(TranscriptSpeed.Form.Codex)) : null,
         ["opencode"] = OpenCodeSpeed.Open,
