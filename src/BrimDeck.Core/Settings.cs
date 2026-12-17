@@ -511,8 +511,6 @@ public sealed class DeckSettings
     // Version of the BrimDeck that last saved settings.json; see SettingsMigrations. Empty in files saved before 0.1.0.
     public string AppVersion { get; set; } = "";
     public bool LaunchAtStartup { get; set; }
-    // 提高运行优先级: tells Windows not to slow BrimDeck down (ProcessSpeed). Off, Windows decides from the window's state.
-    public bool FullSpeed { get; set; }
     // Off, the notification area has no BrimDeck icon. Starting BrimDeck again then shows the panels and the settings
     // (App.ShowFromRelaunch), and the settings window has its own exit button.
     public bool ShowTrayIcon { get; set; } = true;
