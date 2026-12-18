@@ -26,7 +26,10 @@ internal sealed partial class IslandNotice
         _columnButtons = null;
         double scale = _shape.Scale, across = _island.Height, along = _island.Width;
         double side = Math.Round(10 * scale), room = Math.Max(0, across - 2 * side), gap = Math.Round(6 * scale);
-        double length = Math.Max(0, along - 2 * Math.Round(12 * scale));
+        // The words keep clear of the island's ends as the collapsed column's content does (CompactContentWidth): the notch's
+        // inset, or its shoulder and corner where they reach further, so that no line runs into the curves.
+        double end = Math.Max(_shape.Inset, _shape.Style == BrimDeck.Core.CompactStyle.Notch ? _shape.Shoulder + _shape.BottomRadius : 0);
+        double length = Math.Max(0, along - 2 * end);
         // The column's own frame: across x along, turned so that it reads upright on the screen.
         var turn = Upright(_frame);
         var words = new Canvas { Width = across, Height = along, LayoutTransform = turn };
