@@ -532,6 +532,19 @@ public sealed partial class Pricing : IDisposable
     }
     // The catalog or manual model whose prices apply to a record.
     public ModelPrice? Match(TokenEntry entry) => MatchCached(entry).Model;
+    // The model whose prices a record is charged at: Match, or for a fast request its fast price ("<model>:fast") when one is known.
+    public ModelPrice? PriceFor(TokenEntry entry) => Priced(entry).Model;
+
+    // A fast request takes the price of its maker's fast endpoint. A model without one (none read yet, or a price added by hand)
+    // keeps its standard price, as T3 Code does.
+    private MatchedPrice Priced(TokenEntry entry)
+    {
+        var matched = MatchCached(entry);
+        if (!entry.Fast || matched.Model is not { } model || matched.IsManual || !model.Model.Contains('/') || Find(model.Model + FastSuffix) is not { } fast)
+            return matched;
+        bool manualFast = _manual.TryGetValue(Normalize(fast.Model), out var manual) && ReferenceEquals(manual, fast);
+        return new MatchedPrice(fast, manualFast, manualFast ? ApplyManualDefaults(fast.Prices) : fast.Prices);
+    }
 
     private MatchedPrice MatchCached(TokenEntry entry)
     {
@@ -580,15 +593,8 @@ public sealed partial class Pricing : IDisposable
     public decimal? Estimate(TokenEntry entry)
     {
         if (entry.ReportedCostUsd is { } reported) return reported;
-        var matched = MatchCached(entry);
+        var matched = Priced(entry);
         if (matched.Model is not { } model) return null;
-        // A fast request takes the price of its maker's fast endpoint. A model without one (none read yet, or a price added by
-        // hand) keeps its standard price, as T3 Code does.
-        if (entry.Fast && !matched.IsManual && model.Model.Contains('/') && Find(model.Model + FastSuffix) is { } fast)
-        {
-            bool manualFast = _manual.TryGetValue(Normalize(fast.Model), out var manual) && ReferenceEquals(manual, fast);
-            matched = new MatchedPrice(model = fast, manualFast, manualFast ? ApplyManualDefaults(fast.Prices) : fast.Prices);
-        }
         TokenPrices prices;
         if (model.OffPeakPrices is { } off && !IsPeak(entry.Time))
             prices = matched.IsManual ? ApplyManualDefaults(off) : off;
