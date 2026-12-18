@@ -49,7 +49,7 @@ static class DeviceProtocolTests
             && Hidpp.Kind(0) == DeviceKind.Keyboard && Hidpp.Kind(3) == DeviceKind.Mouse && Hidpp.Kind(8) == DeviceKind.Headphones && Hidpp.Kind(7) == DeviceKind.Other
             && Hidpp.HeadsetName(0x0AC4) == "Logitech G535" && Hidpp.HeadsetName(0xC52B) is null);
 
-        check("HID++ 0x1004 & 0x1000: exact percentages, step flags, charging status 1..4, and out-of-range/invalid flags rejected",
+        check("HID++ 0x1004 & 0x1000: exact percentages, step flags, charging status (1..3 unified, 1..4 status), and out-of-range/invalid flags rejected",
             Hidpp.Unified([55, 4, 1, 0]) == new BatteryRead(55, true) && Hidpp.Unified([1, 0, 0]) == new BatteryRead(1)
             && Hidpp.Unified([100, 0, 0]) == new BatteryRead(100) && Hidpp.Unified([101, 8, 0]) is null
             && Hidpp.Unified([0, 8, 3, 0]) == new BatteryRead(90, true, BatteryAccuracy.Steps)
@@ -57,7 +57,9 @@ static class DeviceProtocolTests
             && Hidpp.Unified([0, 2, 0]) == new BatteryRead(20, false, BatteryAccuracy.Steps)
             && Hidpp.Unified([0, 1, 0]) == new BatteryRead(5, false, BatteryAccuracy.Steps)
             && Hidpp.Unified([0, 0, 0]) is null && Hidpp.Unified([0, 0x0C, 0]) is null && Hidpp.Unified([0, 0x10, 0]) is null
-            && new byte[] { 1, 2, 3, 4 }.All(s => Hidpp.Unified([60, 0, s]) is { Charging: true } && Hidpp.Status([40, 0, s]) is { Charging: true })
+            && new byte[] { 1, 2, 3 }.All(s => Hidpp.Unified([60, 0, s]) is { Charging: true })
+            && Hidpp.Unified([60, 0, 4]) is { Charging: false }
+            && new byte[] { 1, 2, 3, 4 }.All(s => Hidpp.Status([40, 0, s]) is { Charging: true })
             && Hidpp.Unified([60, 0, 5]) is { Charging: false } && Hidpp.Status([70, 50, 0]) == new BatteryRead(70)
             && Hidpp.Status([95, 0, 3]) == new BatteryRead(100, true) && Hidpp.Status([0, 0, 3]) == new BatteryRead(100, true) && Hidpp.Status([0, 0, 1]) is null && Hidpp.Status([101, 0, 0]) is null);
 
@@ -105,6 +107,120 @@ static class DeviceProtocolTests
             && LogitechCenturion.Battery(Bytes("51 0B 00 03 1A 00 03 00 04 0A 2B 00 02")) == new BatteryRead(43, true)
             && LogitechCenturion.Battery(Bytes("51 05 00 00 00 00 00 00 00 00 00 00 00")) == new BatteryRead(null, Asleep: true)
             && LogitechCenturion.Battery(Bytes("51 0B 00 03 1A 00 03 00 05 0A 2B 00 02")) is null && LogitechCenturion.Battery(LogitechCenturion.Request()) is null);
+
+        // The HID++ collections on any of Logitech's vendor pages, as G HUB and Logi Options+ take them: report 0x11 of 20 bytes
+        // (0x10 of 7 for a short one) declared both ways on a vendor page with a HID++ usage; the G headsets' collection and the
+        // G535's consumer one as before; everything else on those pages (webcams, the G321, Centurion, ASTRO, very long reports) not.
+        static HidShape Hid(int product, int page, int usage, byte id, int length = 0, int input = -1, int output = -1, byte[]? inIds = null, byte[]? outIds = null, string name = "")
+            => BrandFamilyTests.Shape(0x046D, product, page, usage, input: input < 0 ? length : input, output: output < 0 ? length : output,
+                outputIds: outIds ?? [id], name: name) with { InputIds = (inIds ?? [id]).ToHashSet() };
+        static HidShape LongOne(int product, int page, int usage, string name = "") => Hid(product, page, usage, 0x11, 20, name: name);
+        static HidShape ShortOne(int product, int page, int usage) => Hid(product, page, usage, 0x10, 7);
+        var headset = BrandFamilyTests.Shape(0x046D, 0x0A87, 0xFF43, 0x0202, input: 20, output: 20, outputIds: [0x10, 0x11], name: "G935 Receiver")
+            with { InputIds = new HashSet<byte> { 0x10, 0x11 } };
+        var g535 = headset with { Product = Hidpp.G535, UsagePage = 0x000C, Usage = 0x0001, Name = "G535 Receiver" };
+        check("Logitech HID++ collections: every vendor page with HID++ reports both ways; receivers by product, headset dongles never",
+            Hidpp.LongCollection(LongOne(0xC547, 0xFF00, 0x0002)) && Hidpp.ShortCollection(ShortOne(0xC547, 0xFF00, 0x0001))
+            && Hidpp.LongCollection(LongOne(0xC547, 0x00FF, 0x0002)) && Hidpp.LongCollection(LongOne(0xC33F, 0xFF43, 0x0602))
+            && Hidpp.LongCollection(LongOne(0xC54F, 0xFF43, 0x0302)) && Hidpp.LongCollection(LongOne(0xC0A9, 0xFF43, 0x0302))
+            && Hidpp.LongCollection(headset) && Hidpp.LongCollection(g535) && !Hidpp.LongCollection(headset with { Vendor = 0x1234 })
+            && !Hidpp.LongCollection(Hid(0xC54F, 0xFF43, 0x0302, 0x11, 20, inIds: [])) && !Hidpp.LongCollection(Hid(0xC54F, 0xFF43, 0x0302, 0x11, 20, outIds: []))
+            && !Hidpp.LongCollection(Hid(0xC54F, 0xFF43, 0x0302, 0x11, input: 20, output: 7)) && !Hidpp.LongCollection(Hid(0xC54F, 0xFF43, 0x0302, 0x11, input: 7, output: 20))
+            && !Hidpp.LongCollection(Hid(0xC54F, 0xFF43, 0x0302, 0x10, 20)) && !Hidpp.LongCollection(LongOne(0xC54F, 0x000C, 0x0302))
+            && !Hidpp.LongCollection(LongOne(0xC54F, 0xFF43, 0x0301)) && !Hidpp.LongCollection(Hid(0xC33F, 0xFF43, 0x0604, 0x12, 64))
+            && !Hidpp.LongCollection(Hid(0x0919, 0xFF00, 0x0002, 0x11, 20, inIds: [], outIds: []))
+            && !Hidpp.LongCollection(Hid(0x0B39, 0xFF00, 0x0212, 0x24, 64)) && !Hidpp.LongCollection(Hid(0x0AF7, 0xFFA0, 0x0001, 0x51, 64))
+            && !Hidpp.LongCollection(Hid(0x0B18, 0xFFA0, 0x0001, 0x50, 64)) && !Hidpp.LongCollection(Hid(0x0B1C, 0xFF32, 0x0074, 0x02, 64))
+            && Hidpp.ShortCollection(ShortOne(0xC54F, 0xFF43, 0x0301)) && !Hidpp.ShortCollection(Hid(0xC547, 0xFF00, 0x0001, 0x10, input: 7, output: 0))
+            && !Hidpp.ShortCollection(Hid(0xC547, 0xFF00, 0x0001, 0x10, 7, inIds: [])) && !Hidpp.ShortCollection(ShortOne(0xC547, 0x0001, 0x0001))
+            && !Hidpp.ShortCollection(Hid(0x0AF7, 0xFFA0, 0x0001, 0x51, 64))
+            && Hidpp.Pair(LongOne(0xC547, 0xFF00, 0x0002), ShortOne(0xC547, 0xFF00, 0x0001)) && Hidpp.Pair(LongOne(0xC54F, 0xFF43, 0x0302), ShortOne(0xC54F, 0xFF43, 0x0301))
+            && !Hidpp.Pair(LongOne(0xC54F, 0xFF43, 0x0302), ShortOne(0xC54F, 0xFF43, 0x0201)) && !Hidpp.Pair(LongOne(0xC54F, 0xFF43, 0x0302), ShortOne(0xC54F, 0xFF00, 0x0001))
+            && Hidpp.LongRank(0xFF00) == Hidpp.LongRank(0x00FF) && Hidpp.LongRank(0xFF00) < Hidpp.LongRank(0x000C) && Hidpp.LongRank(0x000C) < Hidpp.LongRank(0xFF43)
+            && Hidpp.HeadsetName(0x0AD8) == "Logitech G735"
+            && Hidpp.ReceiverCollection(LongOne(0xC54F, 0xFF43, 0x0302, "USB Receiver")) && !Hidpp.ReceiverCollection(LongOne(0xC0A9, 0xFF43, 0x0302, "PRO X3 SUPERSTRIKE"))
+            && Hidpp.ReceiverCollection(LongOne(0xC547, 0xFF00, 0x0002, "USB Receiver")) && Hidpp.ReceiverCollection(LongOne(0x1234, 0xFF00, 0x0002, "LIGHTSPEED Receiver"))
+            && !Hidpp.ReceiverCollection(LongOne(0xC08B, 0xFF00, 0x0002, "G502 HERO")) && !Hidpp.ReceiverCollection(headset)
+            && !Hidpp.ReceiverCollection(headset with { Product = 0x0AFF }) && !Hidpp.ReceiverCollection(LongOne(0x0AD8, 0xFF00, 0x0002, "G735 Wireless Receiver"))
+            && !Hidpp.ReceiverCollection(g535)
+            && !Hidpp.LongCollection(headset with { InputIds = new HashSet<byte>() }) && !Hidpp.LongCollection(g535 with { OutputLength = 7 })
+            && Hidpp.CarriesShort(headset) && !Hidpp.CarriesShort(headset with { InputIds = new HashSet<byte> { 0x11 } })
+            && !Hidpp.CarriesShort(LongOne(0xC54F, 0xFF43, 0x0302))
+            && Hidpp.NoticePair(LongOne(0xC547, 0xFF00, 0x0002), ShortOne(0xC547, 0xFF00, 0x0001))
+            && !Hidpp.NoticePair(LongOne(0xC54F, 0xFF00, 0x0302), ShortOne(0xC54F, 0xFF00, 0x0301))
+            && !Hidpp.NoticePair(LongOne(0xC54F, 0xFF43, 0x0302), ShortOne(0xC54F, 0xFF43, 0x0301))
+            && !Hidpp.NoticePair(LongOne(0xC547, 0xFF00, 0x0002), null) && !Hidpp.NoticePair(headset, null));
+
+        // The Centurion 0x50 headsets: routing by product and interface, the frames, and the reads through the bridge and direct,
+        // with the dongle's notices, refusals, other programs' answers and errors, and short answers.
+        static byte[] F(string hex) => LogitechCenturion.Frame(Bytes(hex));
+        var g522 = BrandFamilyTests.Shape(0x046D, 0x0B18, 0xFFA0, 1, iface: 3, outputIds: [0x50]);
+        var a20x = BrandFamilyTests.Shape(0x046D, 0x0B35, 0xFFA0, 1, iface: 5, outputIds: [0x50]);
+        var a20xCable = BrandFamilyTests.Shape(0x046D, 0x0B2E, 0xFFA0, 1, iface: 3, outputIds: [0x50]);
+        var root = F("00 01 03 00 00");                    // Root: the bridge is feature 3
+        var ack = F("03 11");                              // the dongle took the message
+        var lookup = F("03 10 00 06 00 00 01 07 00 00");   // the headset's Root: the battery is feature 7
+        var soc = F("03 10 00 06 00 07 01 48 48 01");      // the battery: 72 %, charging
+        var bridged = new ScriptedLink([root], [ack, lookup], [ack, soc]);
+        var cable = new ScriptedLink([F("00 01 05 00 00")], [F("05 01 58 58 00")]);
+        var off = new ScriptedLink([root], [F("03 00 00 00")]);
+        var refused = new ScriptedLink([root], [F("FF 03 11 05")], [F("03 01 03 E8 00 00 01")]);
+        var silent = new ScriptedLink([root], [ack], [F("03 01 03 E8 00 00 01")]);
+        var stillOn = new ScriptedLink([root], [ack], [F("03 01 03 E8 00 01 01")]);
+        var others = new ScriptedLink([root], [ack, F("03 10 00 05 00 FF 00 0D 05"), F("03 10 00 06 00 00 0D 07 00 00"), lookup],
+            [ack, F("03 10 00 05 00 FF 07 0D 05"), soc]);
+        var error = new ScriptedLink([root], [ack, F("03 10 00 05 00 FF 00 01 05")]);
+        var shortRoot = new ScriptedLink([F("00 01 03")]);
+        var shortLookup = new ScriptedLink([root], [ack, F("03 10 00 04 00 00 01 07")]);
+        var shortThenWhole = new ScriptedLink([F("00 01 05 00"), F("00 01 05 00 00")], [F("05 01 58 58 00")]);
+        var otherTarget = new ScriptedLink([root], [ack, F("03 10 10 06 00 00 01 09 00 00"), lookup], [ack, F("03 10 10 06 00 07 01 01 05 00"), soc]);
+        var rootAbsent = new ScriptedLink([F("00 01 00 00 00")]);
+        var unacked = new ScriptedLink([root], []);
+        var offWhileAsked = new ScriptedLink([root], [F("FF 03 11 05")], [F("03 00 00 00")]);
+        var spent = new ScriptedLink([root]);
+        check("Logitech Centurion 0x50 headsets (G522, PRO X 3, ASTRO A20 X): routing, frames, reads, offline and stray answers",
+            BrandFamilies.Find(g522) is { Family.Brand: "Logitech Centurion", Ways: [{ Name: "logitech.centurion50", Transport: WayTransport.Converse }] }
+            && BrandFamilies.Find(g522 with { Product = 0x0B45 }) is { Ways.Count: 1 } && BrandFamilies.Find(a20x) is { Ways.Count: 1 }
+            && BrandFamilies.Find(a20xCable) is { Ways.Count: 1 } && BrandFamilies.Find(g522 with { Interface = 2 }) is null
+            && BrandFamilies.Find(g522 with { Interface = -1 }) is null && BrandFamilies.Find(a20x with { Interface = 3 }) is null
+            && BrandFamilies.Find(BrandFamilyTests.Shape(0x046D, 0x0AF7, 0xFFA0, 1, outputIds: [0x51])) is { Ways: [{ Name: "logitech.centurion" }] }
+            && LogitechCenturion.Frame(Bytes("00 01 00 03")).Take(8).SequenceEqual(Bytes("50 23 05 00 00 01 00 03")) && LogitechCenturion.Frame([]).Length == 64
+            && LogitechCenturion.Payload(F("00 01 00 03")) is [0x00, 0x01, 0x00, 0x03] && LogitechCenturion.Payload(Bytes("50 23 05 01 00 01 00 03")) is null
+            && LogitechCenturion.Payload(Bytes("50 23 09 00 00 01")) is null && LogitechCenturion.Payload(Bytes("51 23 05 00 00 01 00 03")) is null
+            && LogitechCenturion.Soc([72, 70, 0]) == new BatteryRead(72) && LogitechCenturion.Soc([72, 70, 2]) == new BatteryRead(72, true)
+            && LogitechCenturion.Soc([100, 100, 3]) == new BatteryRead(100, true) && LogitechCenturion.Soc([101, 100, 0]) is null
+            && LogitechCenturion.Read(bridged, bridged: true) == new BatteryRead(72, true)
+            && bridged.Sent is [var s0, var s1, var s2] && s0.Take(8).SequenceEqual(Bytes("50 23 05 00 00 01 00 03"))
+            && s1.Take(13).SequenceEqual(Bytes("50 23 0A 00 03 11 00 05 00 00 01 01 04")) && s2.Take(11).SequenceEqual(Bytes("50 23 08 00 03 11 00 03 00 07 01"))
+            && LogitechCenturion.Read(cable, bridged: false) == new BatteryRead(88)
+            && cable.Sent is [var c0, var c1] && c0.Take(8).SequenceEqual(Bytes("50 23 05 00 00 01 01 04")) && c1.Take(6).SequenceEqual(Bytes("50 23 03 00 05 01"))
+            && LogitechCenturion.Read(off, bridged: true) == new BatteryRead(null, Asleep: true)
+            && LogitechCenturion.Read(refused, bridged: true) == new BatteryRead(null, Asleep: true) && refused.Sent[2].Take(6).SequenceEqual(Bytes("50 23 03 00 03 01"))
+            && LogitechCenturion.Read(silent, bridged: true, timeoutMs: 900) == new BatteryRead(null, Asleep: true)
+            && LogitechCenturion.Read(stillOn, bridged: true, timeoutMs: 900) is null
+            && LogitechCenturion.Read(others, bridged: true) == new BatteryRead(72, true)
+            && LogitechCenturion.Read(error, bridged: true) is null && error.Sent.Count == 2
+            && LogitechCenturion.Read(shortRoot, bridged: true) is null && shortRoot.Sent.Count == 1
+            && LogitechCenturion.Read(shortLookup, bridged: true) is null && shortLookup.Sent.Count == 3 && shortLookup.Sent[2].Take(6).SequenceEqual(Bytes("50 23 03 00 03 01"))
+            && LogitechCenturion.Read(shortThenWhole, bridged: false) == new BatteryRead(88)
+            && LogitechCenturion.Read(otherTarget, bridged: true) == new BatteryRead(72, true) && otherTarget.Sent[2].Take(11).SequenceEqual(Bytes("50 23 08 00 03 11 00 03 00 07 01"))
+            && LogitechCenturion.Read(rootAbsent, bridged: true) is null && rootAbsent.Sent.Count == 1
+            && LogitechCenturion.Read(unacked, bridged: true) is null && unacked.Sent.Count == 2
+            && LogitechCenturion.Read(offWhileAsked, bridged: true) == new BatteryRead(null, Asleep: true)
+            && LogitechCenturion.Read(spent, bridged: true, timeoutMs: 0) is null && spent.Sent.Count == 0
+            && Throws(() => LogitechCenturion.Frame(new byte[61])) && LogitechCenturion.Frame(new byte[60]).Length == 64);
+    }
+
+    private static bool Throws(Action action) { try { action(); return false; } catch (ArgumentOutOfRangeException) { return true; } }
+
+    // A collection that answers each request written with its own replies, in order, then nothing.
+    private sealed class ScriptedLink(params byte[][][] answers) : IHidExchange
+    {
+        private Queue<byte[]> _pending = new();
+        public List<byte[]> Sent { get; } = [];
+        public string Key => "test-centurion";
+        public void Write(byte[] report) { _pending = new(Sent.Count < answers.Length ? answers[Sent.Count] : []); Sent.Add(report); }
+        public byte[]? Read(int timeoutMs) => _pending.Count > 0 ? _pending.Dequeue() : null;
     }
 
     private static void RazerReports(Action<string, bool> check)
