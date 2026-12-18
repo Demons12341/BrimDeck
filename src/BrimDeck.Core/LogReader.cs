@@ -381,14 +381,16 @@ public sealed partial class LogReader
                 }
                 var usage = usageInfo.Get("last_token_usage");
                 if (usage.ValueKind != JsonValueKind.Object || time < item.Cutoff) return;
+                // input_tokens includes both the cache reads and the cache writes; only the rest is billed as uncached input
+                // (developers.openai.com/api/docs/guides/prompt-caching, read 2026-12-18).
                 long input = usage.Get("input_tokens").Count(), cached = Math.Min(input, usage.Get("cached_input_tokens").Count());
-                var write = usage.Get("cache_write_input_tokens").Count();
+                var write = Math.Min(input - cached, usage.Get("cache_write_input_tokens").Count());
                 var output = usage.Get("output_tokens").Count();
                 // Timestamp + cumulative counters deduplicate history copied into a fork. The counters are kept as a digest of their
                 // text: the same text gives the same key in every copy, at a tenth of the size.
                 Span<byte> digest = stackalloc byte[32];
                 HashCodexUsage(identity.Length > 0 ? JsonMarshal.GetRawUtf8Value(cumulative) : default, JsonMarshal.GetRawUtf8Value(usage), digest);
-                Add(item, new($"codex:{time:O}:{Convert.ToHexString(digest[..16])}", time.Value, item.Model, input - cached, cached, write, 0, output));
+                Add(item, new($"codex:{time:O}:{Convert.ToHexString(digest[..16])}", time.Value, item.Model, input - cached - write, cached, write, 0, output));
             }
             else if (id is ProviderId.Qoder or ProviderId.QoderCn)
             {

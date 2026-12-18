@@ -23,9 +23,12 @@ internal static class UsageLogTests
         var logs = new LogReader();
         var parsed = logs.Read(ProviderId.Codex, codexRoot, now);
         check("Codex logs deduplicate snapshots/forks across quota-only events, keep disjoint tokens & model, and report malformed lines",
-            parsed.Entries.Count == 2 && parsed.Entries.Sum(x => x.Output) == 40 && parsed.Entries.Sum(x => x.Total) == 270
+            parsed.Entries.Count == 2 && parsed.Entries.Sum(x => x.Output) == 40 && parsed.Entries.Sum(x => x.Total) == 250
             && parsed.Entries.All(x => x.Model == "gpt-6-astra") && !parsed.UsageComplete
             && logs.Read(ProviderId.Codex, codexRoot, now).Entries.Count == 2);
+        // input_tokens 100 holds the 80 cache reads and the 10 cache writes, so 10 are uncached input.
+        check("Codex cache writes come out of input_tokens instead of adding to them",
+            parsed.Entries[0] is { Input: 10, CacheRead: 80, CacheWrite: 10, CacheWriteHour: 0 });
 
         var older = Event(now.AddDays(-45), 90, 30, 10, 5);
         var oldFile = Path.Combine(sessions, "older.jsonl");
