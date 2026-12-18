@@ -14,6 +14,9 @@ public sealed class BrowserLabel : TextBlock
     // so re-expanding a panel needs zero re-rasterization. Released on Unloaded or Smooth deep idle release.
     internal static bool KeepDrawingsWhenHidden { get; set; }
 
+    internal bool Silent { get; set; }
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => Silent ? null! : base.OnCreateAutomationPeer();
+
     private bool _painted;
     private bool _dirty = true;
     private bool _subscribed;

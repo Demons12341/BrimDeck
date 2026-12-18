@@ -72,14 +72,14 @@ public static class MediaRouting
     public static MediaTrack Merge(MediaTrack primary, MediaTrack? controls) => primary with
     {
         CanToggle = primary.CanToggle || controls?.CanToggle == true,
-        CanPrevious = !primary.PreviousRestricted && (primary.CanPrevious || controls?.CanPrevious == true),
+        CanPrevious = primary.CanPrevious || controls?.CanPrevious == true,
         CanNext = primary.CanNext || controls?.CanNext == true
     };
 
     // NetEase without full control, with its SMTC switched on: the session reports a skip about 60 ms
     // after it happens (measured in the player's own log), so it supplies the song, its artwork and its
-    // state. The log still supplies what the session lacks for the same song: its id, album, timeline and
-    // the FM restriction. A session without a title leaves the log in charge, as before.
+    // state. The log still supplies what the session lacks for the same song: its id, album and timeline.
+    // A session without a title leaves the log in charge, as before.
     public static MediaTrack PreferSystem(MediaTrack log, MediaTrack? system)
     {
         if (system is null || string.IsNullOrWhiteSpace(system.Title)) return Merge(log, system);
@@ -94,14 +94,14 @@ public static class MediaRouting
             SongId = same ? log.SongId : "", EmbeddedLyrics = same ? log.EmbeddedLyrics : "",
             CurrentLyric = same ? log.CurrentLyric : null, CurrentLyricStart = same ? log.CurrentLyricStart : null,
             State = system.State == MediaState.Unknown && same ? log.State : system.State,
-            IsNeteaseLog = true, PreviousRestricted = log.PreviousRestricted,
+            IsNeteaseLog = true,
             PositionKnown = time?.PositionKnown ?? false,
             // Until the log reaches the session's song, nothing has reported where that song is.
             TimelinePending = time is null && (!same || log.TimelinePending),
             Start = time?.Start ?? TimeSpan.Zero, End = time?.End ?? TimeSpan.Zero, MinSeek = time?.MinSeek ?? TimeSpan.Zero, MaxSeek = time?.MaxSeek ?? TimeSpan.Zero,
             ReportedPosition = time?.ReportedPosition ?? TimeSpan.Zero, PositionAt = time?.PositionAt ?? system.PositionAt, Rate = time?.Rate ?? 1,
             CanToggle = log.CanToggle || system.CanToggle,
-            CanPrevious = !log.PreviousRestricted && (log.CanPrevious || system.CanPrevious),
+            CanPrevious = log.CanPrevious || system.CanPrevious,
             CanNext = log.CanNext || system.CanNext
         };
     }

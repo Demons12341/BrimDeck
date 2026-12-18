@@ -21,8 +21,10 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 | OpenCode | 以只读方式读取 OpenCode 数据库（`%USERPROFILE%\.local\share\opencode\opencode.db`）中的 OpenCode Console 登录，没有时读取同一目录下 `auth.json` 中的 API 密钥，向 opencode.ai 查询 OpenCode Go 额度；不续期登录，不修改 OpenCode 的任何文件 | 以只读方式读取同一数据库中的模型请求记录 |
 | Hermes | 不读取登录，不查询额度 | 以只读方式读取每个 profile 的 `state.db`（`%LOCALAPPDATA%\hermes` 及其下的 `profiles`）中的用量合计，不读取会话内容 |
 | Command Code | 读取 Command Code 的登录密钥（`%USERPROFILE%\.commandcode\auth.json`），向 api.commandcode.ai 查询套餐额度、账期与本账期用量；不修改 Command Code 的任何文件 | 读取本地会话记录（`%USERPROFILE%\.commandcode\projects`）与模型目录中的单价（`%USERPROFILE%\.commandcode\cache\model-catalog`） |
-| WorkBuddy | 使用在设置中通过 WorkBuddy 官网登录获得的凭据（加密保存在 BrimDeck 设置目录的 `secrets.dat`），向 www.workbuddy.cn 查询积分余额、套餐名称与周期，过期时向同一地址续期；不读取 WorkBuddy 桌面版的登录，不修改 WorkBuddy 的任何文件 | 读取本地会话记录（`%USERPROFILE%\.workbuddy\projects`）中的 Token 数 |
+| WorkBuddy | 使用在设置中通过 WorkBuddy 官网登录获得的凭据（加密保存在 BrimDeck 设置目录的 `secrets.dat`），向 www.workbuddy.cn 查询关联账号、个人积分余额、套餐名称与周期以及企业成员用量和限额。账号标识与企业名称随凭据加密保存，企业配额仅在内存中缓存。登录凭据过期时向同一地址续期。BrimDeck 不读取 WorkBuddy 桌面版的登录，不修改 WorkBuddy 的任何文件 | 读取本地会话记录（`%USERPROFILE%\.workbuddy\projects`）中的 Token 数 |
 | WorkBuddy AI | 与 WorkBuddy 相同，凭据单独保存，只发往 www.workbuddy.ai；不读取 WorkBuddy AI 桌面版的登录 | 读取本地会话记录（`%USERPROFILE%\.workbuddy-ai\projects`）中的 Token 数 |
+| CodeBuddy | 通过浏览器独立登录，凭据在本机加密保存，仅向 www.codebuddy.ai 请求账号、积分和企业额度及续期 | 读取 `%USERPROFILE%\.codebuddy\projects` 下的 JSONL，以及 `%LOCALAPPDATA%\CodeBuddyExtension\Data` 下 CodeBuddyIDE 历史索引中的用量和消息元数据中的模型名 |
+| CodeBuddy CN | 独立保存登录凭据，仅发往 www.codebuddy.cn | 合并在 CodeBuddy 中 |
 | Xiaomi MiMo 桌面订阅 | 使用在设置中通过浏览器登录小米账号获得的登录信息（加密保存在 BrimDeck 设置目录的 `mimo-session.dat`），向 mimo-server-cn.xiaomimimo.com 查询桌面版会员额度，过期时经 account.xiaomi.com 续期；登录时打开的浏览器窗口使用独立的临时目录，登录后删除 | 读取本地数据库（`%USERPROFILE%\.local\share\mimocode\mimocode.db`） |
 | Xiaomi MiMo | 读取 Xiaomi MiMo 桌面版与 MiMo Code CLI 保存的开放平台密钥（`%USERPROFILE%\.local\share\mimocode\auth.json`），向 api.xiaomimimo.com 查询余额与本月扣费，向对应集群的 token-plan 地址查询 Token Plan 额度；不修改这个文件 | 使用 Xiaomi MiMo 的本机记录 |
 | Qoder、Qoder CN | 读取 Qoder 桌面版的登录（`%APPDATA%\com.qoder.app.stable\auth.v1.dat`，按 Windows 当前用户解密），用其中的令牌向 Qoder 的服务器（`openapi.qoder.sh`）查询积分与套餐；令牌只发往这个服务器。没有可用的桌面版登录时，在后台启动本机的 Qoder CLI，使用 CLI 的登录（`%USERPROFILE%\.qoder\.auth\user`，由 CLI 自己读取）查询；都不可用时，向正在运行的 Qoder IDE 的本机端口查询（端口记录在 `%APPDATA%\Qoder\SharedClientCache\.info.json`）。不续期登录，不修改这些文件。Qoder CN 对应 `.qoder-cn`、`com.qodercn.app.stable`、`QoderCN` 与 `openapi.qoder.com.cn` | 以只读方式读取 Qoder IDE 的本地数据库（`%APPDATA%\Qoder\SharedClientCache\cache\db\local.db`）与模型列表（`User\globalStorage\state.vscdb`），以及 CLI 与桌面版的会话记录（`%USERPROFILE%\.qoder\projects`）；在设置中开启“CLI 与桌面版 Token”时，为当前用户设置环境变量 `QODER_EXPOSE_TOKEN_USAGE`（Qoder CN 为 `QODERCN_EXPOSE_TOKEN_USAGE`）；设置中显示这一行时，每隔几秒读取正在运行的 Qoder CLI 与桌面版进程是否带有这个变量 |
@@ -37,6 +39,7 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 - 这些账户接口与本地数据格式并非公开的稳定接口。无法读取时，面板显示实际状态，不会显示虚构的数值。
 - QueMusic 播放本地歌曲时，BrimDeck 从 QueMusic 的设置文件（`%LOCALAPPDATA%\BroNekoX\QueMusic.ini`）的播放记录中找到正在播放的文件，读取该文件的标签，以及同一目录下同名的 `.lrc`、`.txt` 文件，用来显示歌词。这些文件只在本机读取，不修改，也不上传。QueMusic 在线播放网易云音乐、酷狗音乐或 QQ 音乐的歌曲时，BrimDeck 从同一播放记录中读取歌曲编号，发送给对应平台的歌词服务以查询这首歌的歌词。
 - 汽水音乐播放时，BrimDeck 读取汽水音乐的播放队列文件（`%APPDATA%\SodaMusic\LunaStorage\QueueCache`），按歌名、歌手和时长找到正在播放的歌曲编号，再把编号发送给汽水音乐（api.qishui.com）查询这首歌的歌词。该文件只在本机读取，不修改，也不上传。
+- 波点音乐运行时，BrimDeck 读取波点音乐的日志文件（`%LOCALAPPDATA%\cn.wenyu.bodian\bodian_pc\bdlog\log_0.log`），只取其中的歌曲编号、歌名、歌手、专辑、封面地址、时长和播放状态，再把歌曲编号发送给酷我的歌词服务（mlyric.kuwo.cn）查询这首歌的歌词。该文件只在本机读取，不修改，也不上传。开启波点音乐完整控制后，BrimDeck 还通过 Windows 的辅助功能接口读取波点音乐窗口中进度条的百分比，不读取窗口中的其他内容，也不上传。
 - 同时开启 Cloudy 完整控制和歌词时，如果 Cloudy 提供了当前曲目的网易云歌曲 ID，BrimDeck 会将该 ID 发送给网易云音乐（music.163.com），查询这一版本的歌词。
 
 ## 本机保存的文件
@@ -53,7 +56,7 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 | 文件 | 内容 |
 | --- | --- |
 | `settings.json` | 设置，不含任何登录令牌或 API 密钥 |
-| `secrets.dat` | 手动填写的 API 密钥、AK/SK 与 WorkBuddy、千问、QwenCloud、火山方舟、BytePlus ModelArk 的登录凭据，使用 Windows 的加密功能按当前用户加密。文件损坏无法读取时，下次保存或删除密钥会先将其原样复制为 `secrets.broken-<时间>.dat` 保留（仍为加密内容），再从空白开始，其中的密钥需要重新填写 |
+| `secrets.dat` | 手动填写的 API 密钥、AK/SK 与 CodeBuddy、WorkBuddy、千问、QwenCloud、火山方舟、BytePlus ModelArk 的登录凭据，使用 Windows 的加密功能按当前用户加密。文件损坏无法读取时，下次保存或删除密钥会先将其原样复制为 `secrets.broken-<时间>.dat` 保留（仍为加密内容），再从空白开始，其中的密钥需要重新填写 |
 | `mimo-session.dat` | Xiaomi MiMo 的小米账号登录信息，使用 Windows 的加密功能按当前用户加密 |
 | `doubao-quota-session.dat`、`dola-quota-session.dat` | 豆包与 Dola 的浏览器登录会话，使用 Windows 的加密功能按当前用户加密 |
 | `model-prices.json`、`manual-model-prices.json` | 同步的模型单价、手动添加的单价 |
@@ -81,13 +84,13 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 
 在“设置 › 显示器与配置 › 备份”中导出的 `.brimbackup` 文件是普通的 ZIP 压缩包，不加密，保存在你选择的位置，BrimDeck 不会上传。它包含全部设置（所有配置、自动切换规则、每台显示器使用的配置），以及导出时选择的自定义主题、设置中正在使用的导入提示音、手动添加的模型单价和手动填写的 API 密钥。选择导出 API 密钥时，密钥以明文写入文件，请自行妥善保管，需要时可以用压缩软件加密。
 
-以下内容不会导出：WorkBuddy 与小米账号的登录、邮箱的授权码与微软账号登录、剪贴板同步的连接与配对、剪贴板记录、文件中转、通知记录与 Agent 会话记录、缓存的额度与价格、日志。日程、待办和便签保存在 `agenda` 文件夹中，在“设置 › 日程与待办”中单独导出。自定义来源的脚本按原样导出，写在脚本里的内容也会一起导出。
+以下内容不会导出：CodeBuddy、WorkBuddy 与小米账号的登录、邮箱的授权码与微软账号登录、剪贴板同步的连接与配对、剪贴板记录、文件中转、通知记录与 Agent 会话记录、缓存的额度与价格、日志。日程、待办和便签保存在 `agenda` 文件夹中，在“设置 › 日程与待办”中单独导出。自定义来源的脚本按原样导出，写在脚本里的内容也会一起导出。
 
 导入时，这台电脑上各 Agent 工具是否开启（Hooks 写在各工具自己的设置文件中），以及微信、钉钉是否读取消息内容，保持这台电脑原来的状态，需要时在这台电脑上重新开启。
 
 ## 联网与安全
 
-- 仅连接以下地址：各工具的官方接口、你在设置中填写的站点、OpenRouter 模型目录及记录中用到的模型的渠道列表（同步模型单价，只发送模型名称）、歌词服务（LRCLIB、网易云音乐、QQ 音乐、酷狗音乐、汽水音乐）、播放器提供的封面地址，以及 GitHub Releases（检查更新；启用增强传感器时下载传感器服务与 PawnIO 官方模块）。
+- 仅连接以下地址：各工具的官方接口、你在设置中填写的站点、OpenRouter 模型目录及记录中用到的模型的渠道列表（同步模型单价，只发送模型名称）、歌词服务（LRCLIB、网易云音乐、QQ 音乐、酷狗音乐、汽水音乐、酷我）、播放器提供的封面地址，以及 GitHub Releases（检查更新；启用增强传感器时下载传感器服务与 PawnIO 官方模块）。
 - 下载更新时，BrimDeck 先测试直接连接 GitHub 的速度，足够快时只连接 GitHub。不够快时，同时测试 gh-proxy 的几个节点（v4、cdn、v6、axisnow.gh-proxy.org），从最快的线路下载安装包或免安装压缩包。这些节点会看到你的 IP 地址和所下载的文件名。版本信息 `update.json` 始终直接从 GitHub 读取，下载的文件必须与其中记录的大小和 SHA-256 一致才会安装。
 - Claude 桌面版的数据目录包括 `%APPDATA%\Claude`、商店版 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude` 和 `%LOCALAPPDATA%\Packages\AnthropicPBC.Claude_*\LocalCache\Roaming\Claude`，以及 `%LOCALAPPDATA%\Claude-Data\<安装名>`。
 - 读取的登录令牌仅在内存中使用，不写入磁盘；Claude 桌面版与 Grok Bot 桌面版的登录缓存使用当前用户的 Windows 加密功能在内存中解密。

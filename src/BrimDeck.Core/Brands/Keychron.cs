@@ -37,9 +37,7 @@ public static class KeychronMice
     // - 京东京造 JZM5, its 2.4 GHz receiver 362D:D107 (Lemokey's id), usage page 0x8C usage 1: from
     //   LANMIN-X/Jingzao-JZM5-Battery's JZM5BatteryTray.swift (MIT; measured on the receiver).
     // - RIDLAG Owl X 8K, its receiver 362D:FF09 on 0xFFC1 / 1: from MouseDock's device database (MIT; from static analysis).
-    // - Motospeed X6, its 8K receiver 0BDA:FFE0 (Realtek's id) on 0xFFC1 (usage 1 as on Keychron's own): from OpenMouse's
-    //   Motospeed module (AGPL; facts only, not verified on hardware). On its cable (FFF1) the mouse answers a random level,
-    //   so the cable is not asked.
+    // (Motospeed's and Darmoshark's 8K receiver 0BDA:FFE0 speaks this protocol too; DarmosharkMice reads it.)
     // - VGN's Dragonfly mice on their 8K receivers, 391D:1A20 to 1A23, 1A35, 1A36, 1A3B, 1A3C and 1A3E, on 0xFFC1 / 1: VGN HUB's
     //   table (hub.vgnlab.com, vgn-kc2) gives their USB cables the same protocol on interface 2.
     // - Machenike L7 Mix 8K, its receiver 0BDA:FFE6 (interface 1) on 0xFFC1 / 1: its driver (machenike.com, L7 Mix 8K 1.0.1.8)
@@ -56,7 +54,6 @@ public static class KeychronMice
     [
         ("JD Jingzao mouse", "jingzao", "京东京造 JZM5", 0x362D, 0xD107, 0x008C, null),
         ("RIDLAG mouse", "ridlag", "RIDLAG Owl X 8K", 0x362D, 0xFF09, 0xFFC1, null),
-        ("Motospeed mouse", "motospeed", "Motospeed X6", 0x0BDA, 0xFFE0, 0xFFC1, null),
         ("Machenike 8K mouse", "machenike", L7MixName, 0x0BDA, 0xFFE6, 0xFFC1, L7MixCable),
     ];
 

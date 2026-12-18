@@ -8,7 +8,7 @@ using BrimDeck.Native;
 
 namespace BrimDeck;
 
-internal enum MusicPlayerKind { Netease, QqMusic, Kugou, SodaMusic, AppleMusic, Cloudy }
+internal enum MusicPlayerKind { Netease, QqMusic, Kugou, SodaMusic, AppleMusic, Cloudy, Bodian }
 
 // A player the empty music page can open: a program file, or a packaged application's entry id (Apple Music). Its names are
 // taken from the current language when the page is built, so a language change reaches the tiles too.
@@ -69,6 +69,8 @@ internal static class MusicLauncher
             players.Add(new(MusicPlayerKind.Kugou, kugou, null));
         if (TryFind(SodaMusicInstall.FindExecutable) is { } soda)
             players.Add(new(MusicPlayerKind.SodaMusic, soda, null));
+        if (TryFind(BodianInstall.FindExecutable) is { } bodian)
+            players.Add(new(MusicPlayerKind.Bodian, bodian, null));
         string? apple = null;
         try { apple = await AppleMusicInstall.FindAppUserModelIdAsync().ConfigureAwait(false); } catch { }
         if (apple is not null)
@@ -85,6 +87,7 @@ internal static class MusicLauncher
         MusicPlayerKind.QqMusic => Loc.T("QQ 音乐", "QQ Music"),
         MusicPlayerKind.Kugou => Loc.T("酷狗音乐", "KuGou Music"),
         MusicPlayerKind.SodaMusic => Loc.T("汽水音乐", "Soda Music"),
+        MusicPlayerKind.Bodian => Loc.T("波点音乐", "Bodian Music"),
         MusicPlayerKind.AppleMusic => "Apple Music",
         MusicPlayerKind.Cloudy => "Cloudy",
         _ => throw new ArgumentOutOfRangeException(nameof(kind))

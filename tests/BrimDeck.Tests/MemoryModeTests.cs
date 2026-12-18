@@ -96,6 +96,8 @@ internal static class MemoryModeTests
                 CarouselGlides: false, AgentFrames: 15, Smoothing: CompactSmoothing.Off, CollapsedSeconds: 2 }
             && fluent is { RowKaraokeFrames: 60, PageKaraokeFrames: 60, RowBarsFrames: 30, PageBarsFrames: 60, GlideFrames: 60, ScrollLaps: 3,
                 CarouselGlides: true, AgentFrames: 60, Smoothing: CompactSmoothing.Thirty, CollapsedSeconds: 1 });
+        check("Memory modes: the collapsed surface takes a new width at 30 (Saver) and 60 (Balanced) on the row clock, Smooth at the display's pace up to 120",
+            saver.ResizeFrames == 30 && balanced.ResizeFrames == 60 && fluent.ResizeFrames == 0);
         static int[] Rates(MemoryPlan plan) => [plan.RowKaraokeFrames, plan.PageKaraokeFrames, plan.RowBarsFrames, plan.PageBarsFrames, plan.GlideFrames, plan.AgentFrames, (int)plan.Smoothing];
         int[] slow = Rates(saver), middle = Rates(balanced), fast = Rates(fluent);
         check("Memory modes: no frame rate of Saver is above Balanced's, nor of Balanced above Smooth's",

@@ -167,7 +167,37 @@ public static class AgentHook
 
     // id: the session id's prefix in BrimDeck (the tool, as the settings know it); name: the tool's name. chinese: the words of
     // the notices (the hook runs apart from BrimDeck and words them in the system's language).
+    //
+    // A tool whose hooks know how fast its model wrote may give it in any event's input, as "turn_speed" (TurnSpeedOf): it goes
+    // with the event's report, to the session's last turn. A tool that gives none shows no speed, unless BrimDeck reads its records
+    // itself (AgentSpeedFeeds, for the tools it knows).
     public static AgentHookPlan Plan(string format, string id, string name, JsonElement input, bool chinese, string? eventOverride = null)
+    {
+        var plan = PlanEvent(format, id, name, input, chinese, eventOverride);
+        if (plan.Report is { } report && TurnSpeedOf(input) is { } speed) report.TurnSpeed = speed;
+        return plan;
+    }
+
+    // "turn_speed": {"output_tokens": N, "gen_ms": MS, "responses": N, "input_tokens": N, "cache_write": N, "cache_read": N}, named
+    // as brim agent report's options are: the turn's whole count so far; output_tokens and gen_ms needed. Null when the input has
+    // none, or one that is not whole numbers within NoticeProtocol.TurnSpeedValid.
+    public static NoticeTurnSpeed? TurnSpeedOf(JsonElement input)
+    {
+        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("turn_speed", out var given) || given.ValueKind != JsonValueKind.Object) return null;
+        static long? Whole(JsonElement element, string name)
+            => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long n) ? n : null;
+        if (Whole(given, "output_tokens") is not { } output || Whole(given, "gen_ms") is not { } ms) return null;
+        long? responses = Whole(given, "responses");
+        if (responses is > int.MaxValue) return null;
+        var speed = new NoticeTurnSpeed
+        {
+            Output = output, Ms = ms, Responses = (int?)responses,
+            Input = Whole(given, "input_tokens"), CacheWrite = Whole(given, "cache_write"), CacheRead = Whole(given, "cache_read")
+        };
+        return NoticeProtocol.TurnSpeedValid(speed) ? speed : null;
+    }
+
+    private static AgentHookPlan PlanEvent(string format, string id, string name, JsonElement input, bool chinese, string? eventOverride)
     {
         string T(string zh, string en) => chinese ? zh : en;
         if (input.ValueKind != JsonValueKind.Object) return new();
@@ -183,10 +213,26 @@ public static class AgentHook
             if (evt is not ("pretooluse" or "posttooluse" or "posttoolusefailure" or "permissionrequest")) return new();
             (session, transcript) = parent;
         }
+        // Both clients install the same personal plugin. Their chat working directories distinguish them.
+        if (format == AgentHookFormats.Claude && id == "doubao")
+        {
+            bool work = Text(input, "cwd")?.Replace('\\', '/').Contains("/DoubaoWork/chats/", StringComparison.OrdinalIgnoreCase) == true;
+            if (work) id = "doubaowork";
+            name = work ? T("豆包工作", "DoubaoWork") : T("豆包", "Doubao");
+        }
         string? parentSession = Text(input, "rootConversationId") ?? Text(input, "parent_session_id") ?? Text(input, "parentSessionId");
         if (string.Equals(parentSession, session, StringComparison.Ordinal)) parentSession = null;
         string? workspace = WorkspaceRoot(input);
         var scope = new Scope(format, id, name, session, ProjectFromWorkspace(workspace), workspace, transcript, T, ide, parentSession);
+        if (format == AgentHookFormats.Claude && id == "qwenworkcn")
+        {
+            if (evt == "userpromptsubmit") return new() { Report = scope.State(AgentSessionStates.Working, QwenPrompt(Text(input, "prompt") ?? "")) };
+            if (evt == "pretooluse" && Tool(input) == QuestionTool)
+                return scope.Told(AgentSessionStates.Question, T("需要你选择", "Needs your choice"), FirstQuestion(Arguments(input)), null);
+            if (evt is not ("posttooluse" or "posttoolusefailure" or "stop" or "sessionend")) return new();
+        }
+        // Antigravity runs a subagent (invoke_subagent) as a conversation of its own (rootConversationId names the parent) that
+        // starts, runs and stops like one: it shows as a session of its own, its task as its prompt (2.39.0, 2026-12-11).
         if (format == AgentHookFormats.Antigravity) return Antigravity(scope, evt, input);
         if (format == AgentHookFormats.Copilot) return Copilot(scope, evt, input);
         if (format == AgentHookFormats.Windsurf) return Windsurf(scope, evt, input);
@@ -217,6 +263,9 @@ public static class AgentHook
         var args = Arguments(input);
         switch (evt)
         {
+            // Craft 4.12.2 reports that it displayed the form, before the user answers.
+            case "posttooluse" when id == "codebuddy" && format == AgentHookFormats.CodeBuddy && tool == "ask_followup_question":
+                return scope.Told(AgentSessionStates.Question, T("需要你选择", "Needs your choice"), FirstQuestion(args), null);
             case "sessionstart": return new() { Report = scope.State(AgentSessionStates.Started) };
             // The Qoder IDE ends its session after every turn, finished or stopped, while its chat stays open.
             case "sessionend": return new() { Report = scope.State(scope.Ide ? AgentSessionStates.Idle : AgentSessionStates.Ended) };
@@ -257,7 +306,8 @@ public static class AgentHook
                 // Cursor says how the turn ended; an aborted turn is no result to tell. WorkBuddy's CodeBuddy Code ends a turn the
                 // user stopped with Stop too, and these words in place of its last message.
                 string? status = Text(input, "status"), last = Text(input, "last_assistant_message");
-                bool stopped = status is "aborted" || format == AgentHookFormats.CodeBuddy && last == "Interrupted by user";
+                bool stopped = status is "aborted" || format == AgentHookFormats.CodeBuddy && (last == "Interrupted by user"
+                    || id == "codebuddy" && Text(input, "stop_reason") == "cancelled");
                 return stopped ? new() { Report = scope.State(AgentSessionStates.Idle) } : scope.Finished(status is "error", last);
             }
             // Claude Code: the turn ended with an error of the API (no sign-in, a rate limit), in place of Stop.
@@ -280,7 +330,7 @@ public static class AgentHook
                 if (tool != QuestionTool) return BypassedAsk(scope, input) || AutoReviewed(scope, input) ? new() : Approval(scope, input, tool ?? "", args);
                 // The Qoder IDE shows its question only once this hook returned, and how it would read answers is not known: the
                 // island tells of the question, and the IDE asks it at once.
-                if (scope.Ide) return scope.Told(AgentSessionStates.Question, Header(args) ?? T("需要你选择", "Needs your choice"), FirstQuestion(args), null, Stamp(tool, args));
+                if (scope.Ide) return scope.Told(AgentSessionStates.Question, Header(args) ?? T("需要你选择", "Needs your choice"), FirstQuestion(args), null, Stamp(tool, args), requestId: RequestIdOf(input));
                 return QuestionsAt(format, id).Permission ? Question(scope, input, args, atPermission: true) : new();
             // The Qoder IDE runs the question's PreToolUse after the user answered it.
             case "pretooluse" when scope.Ide: return new();
@@ -289,9 +339,32 @@ public static class AgentHook
             // Codex asks its question (request_user_input, in plan mode) once PreToolUse returned, and no hook can answer it
             // (Codex fails a hook that rewrites the input): the island tells of it, and the call's result closes it.
             case "pretooluse" when format == AgentHookFormats.Codex && tool == CodexQuestionTool:
-                return scope.Told(AgentSessionStates.Question, Header(args) ?? T("需要你选择", "Needs your choice"), FirstQuestion(args), null, Stamp(tool, args));
+                return scope.Told(AgentSessionStates.Question, Header(args) ?? T("需要你选择", "Needs your choice"), FirstQuestion(args), null, Stamp(tool, args), requestId: RequestIdOf(input));
             default: return new();
         }
+    }
+
+    // QwenWork prepends workspace instructions and a tool catalog to the first turn.
+    // If that envelope changes, do not display its internal instructions as a user's prompt.
+    private static string QwenPrompt(string prompt)
+    {
+        if (prompt.StartsWith("<host_context>", StringComparison.Ordinal))
+        {
+            // 2.5.2 wraps the entire generated block, even on machines with no MCP tools.
+            const string closing = "</host_context>";
+            int end = prompt.IndexOf(closing, StringComparison.Ordinal);
+            if (end < 0) return "";
+            prompt = prompt[(end + closing.Length)..].TrimStart();
+        }
+        else if (prompt.StartsWith("<workspace_context>", StringComparison.Ordinal) || prompt.StartsWith("<system-reminder>", StringComparison.Ordinal))
+        {
+            prompt = prompt.ReplaceLineEndings("\n");
+            int tools = prompt.IndexOf("\n\nAvailable tools:\n", StringComparison.Ordinal);
+            int end = tools < 0 ? -1 : prompt.IndexOf("\n\n", tools + 2, StringComparison.Ordinal);
+            if (end < 0) return "";
+            prompt = prompt[(end + 2)..];
+        }
+        return OneLine(prompt, 200);
     }
 
     // Claude Code skipping its permission prompts (bypassPermissions) still asks for a removal its safety check flags. The Claude
@@ -474,6 +547,8 @@ public static class AgentHook
         var T = scope.T;
         string format = scope.Format;
         var (title, code) = Wanted(tool, args, T);
+        if (format == AgentHookFormats.CodeBuddy && scope.Id == "codebuddy" && tool == "Read")
+            title = T("请求读取文件", "Wants to read a file");
         var actions = new List<NoticeActionInfo>
         {
             new() { Key = Allow, Label = T("允许", "Allow"), Style = NoticeActionTypes.Primary },
@@ -790,11 +865,13 @@ public static class AgentHook
         return cut >= 0 ? trimmed[(cut + 1)..] : trimmed;
     }
 
+    // The call's id as every message of the call carries it (AgentKeysWire.Request): the report, the notice's key and the report
+    // of the call's end name it alike.
     private static string? RequestIdOf(JsonElement input)
-        => Text(input, "request_id") ?? Text(input, "requestId")
+        => AgentKeysWire.Request(Text(input, "request_id") ?? Text(input, "requestId")
             ?? Text(input, "tool_use_id") ?? Text(input, "toolUseId")
             ?? Text(input, "tool_call_id") ?? Text(input, "toolCallId")
-            ?? Text(input, "call_id");
+            ?? Text(input, "call_id"));
 
     private static string? ToolPreview(string? tool, JsonElement args)
     {
@@ -1142,6 +1219,16 @@ public static class AgentKeysWire
         int keep = NoticeProtocol.MaxField - prefix.Length - 1 - sessionHash.Length - 1 - reqHashShort.Length;
         if (keep > 0) return prefix + session[..Math.Min(session.Length, keep)] + "~" + sessionHash + "#" + reqHashShort;
         return "agent:" + ShortHash(harness, 16) + ":" + sessionHash + "#" + reqHashShort;
+    }
+
+    // A call's id as the messages carry it: trimmed, none when blank, and one longer than the protocol keeps (NoticeProtocol clips
+    // RequestId to 64) as a digest of it, so that the notice's key, made from the id, and the report of the call's end still match.
+    public const int RequestLimit = 64;
+    public static string? Request(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        string trimmed = id.Trim();
+        return trimmed.Length <= RequestLimit ? trimmed : "h:" + ShortHash(trimmed, 16);
     }
 
     // The key of a session's finished turn, which replaces its last one.

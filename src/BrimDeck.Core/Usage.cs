@@ -28,6 +28,11 @@ public sealed class ProviderSnapshot(ProviderId id)
 {
     public ProviderId Id { get; } = id;
     public string Name => AppPresets.Name(Id);
+    // Separate dashboard columns for identities sharing one local usage history.
+    internal List<ProviderSnapshot> AccountQuotas { get; set; } = [];
+    internal string AccountKey { get; set; } = "";
+    internal bool OmitSavedQuota { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public string AccountTitle { get; internal set; } = "";
     public HashSet<string> Configurations { get; set; } = [];
     public string Scope { get; set; } = "";
     public Dictionary<string, string> Details { get; set; } = [];

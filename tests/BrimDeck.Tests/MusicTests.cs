@@ -18,6 +18,10 @@ internal static class MusicTests
         check("Supported modes omit shuffle when unsupported and hide control when none supported",
             MusicPlaybackModes.Supported(modes with { CanShuffle = false }).SequenceEqual([MusicPlaybackMode.List, MusicPlaybackMode.Track, MusicPlaybackMode.Order])
             && MusicPlaybackModes.Supported(new MediaTrack()).Count == 0);
+        var heart = modes with { Repeat = MediaRepeat.None, Heartbeat = true };
+        check("Heart mode is shown as itself, offered only as the current mode, and left for repeat all",
+            MusicPlaybackModes.Current(heart) == MusicPlaybackMode.Heartbeat && !MusicPlaybackModes.Supported(heart).Contains(MusicPlaybackMode.Heartbeat)
+            && MusicPlaybackModes.Next(heart) == MusicPlaybackMode.List && MusicPlaybackModes.Label(MusicPlaybackMode.Heartbeat).Length > 0);
 
         PageLayout(check);
         CompactLayout(check);

@@ -92,7 +92,7 @@ public partial class MainWindow
         bool focused = _noticeFocus is { } id && members.Any(member => member.Id == id);
         center.Delete(members);
         if (focused) _noticeFocus = null;
-        RenderNotices();
+        if (!UpdateNoticeRows()) RenderNotices();
     }
 
     // The conversation's newest notice is not seen again: the row has its dot back, and the collapsed count and the page switch's
@@ -106,7 +106,7 @@ public partial class MainWindow
         _freshNotices.Add(newest.Id);
         if (FocusedNotice(center) is { } focus && Conversation(focus) == conversation) _keptUnread = conversation;
         center.Hub.MarkUnviewed(newest.Id);
-        RenderNotices();
+        if (!UpdateNoticeRows()) RenderNotices();
     }
 
     // "加入日程": the planner's editor opens in the focus, so the notice is put there first.

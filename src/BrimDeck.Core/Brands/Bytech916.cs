@@ -18,7 +18,7 @@ namespace BrimDeck.Core;
 // 520 bytes; a reply counts with the query echoed.
 // Their 2.4 GHz receivers take VGN's 13 frame (VgnV108: output report 0x13, 13 4A 01, the low byte of the sum at 19; the
 // answer 13 4A 01 00 02 <percent> <state>, the same sum): VGN HUB's beiying receivers are VgnV108's, 3554:FA09 is AULA's
-// reader's, 258A:0233 is RK's (its R98Pro V2 alone); 1khub's other 916 receivers, 258A:0150 and 379A:A002, A006, A009, are
+// reader's, 258A:0233 is RK's (RkKeyboard); 1khub's other 916 receivers, 258A:0150 and 379A:A002, A006, A009, are
 // read here on a vendor collection that declares report 0x13 with 20-byte reports (1khub sends the frame without the sum;
 // VGN HUB and the readers here send it with it, which these receivers are not known to refuse; their answer is taken
 // without its sum, as 1khub takes it).
@@ -85,7 +85,11 @@ public static class Bytech916
         new("VGN keyboard", IsVgn, s => Ways(VgnOf(s)!.Value.Report, "vgn-v98pro-v3-wired.battery"))
         { Kind = _ => DeviceKind.Keyboard, Prefix = "vgn", DisplayName = s => VgnOf(s)?.Name },
         new("Bytech 916 keyboard", IsOneKHub, s => Ways(s.FeatureIds.Order().First(), "bytech916.battery")) { Kind = _ => DeviceKind.Keyboard, Prefix = "bytech" },
-        new("Bytech 916 receiver", IsOneKHubReceiver, _ => [new BrandWay("bytech916.13", WayTransport.Output, VgnV108.Request(), ReceiverBattery) { TimeoutMs = 600 }])
+        // RK's keyboards on 258A:0150 are named by the identity RK's driver asks them for (RkKeyboard.Model).
+        new("Bytech 916 receiver", IsOneKHubReceiver, _ => [new BrandWay("bytech916.13", WayTransport.Output, VgnV108.Request(), ReceiverBattery)
+        {
+            TimeoutMs = 600, Identify = RkKeyboard.Request(RkKeyboard.Identity), Identity = r => RkKeyboard.IsIdentityAnswer(r) ? RkKeyboard.Model(r) ?? "" : null,
+        }])
         { Kind = _ => DeviceKind.Keyboard, Prefix = "bytech" },
     ];
 }

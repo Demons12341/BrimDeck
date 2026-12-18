@@ -19,7 +19,8 @@ public readonly record struct HidShape(int Vendor, int Product, int UsagePage, i
         WayTransport.Output or WayTransport.OutputListen or WayTransport.OutputGetInput or WayTransport.Converse
             => OutputIds.Contains(way.Request.Length > 0 ? way.Request[0] : (byte)0)
                 || way.Undeclared && way.Request.Length > 0 && Unlisted(way.Request[0]) && OutputLength >= way.Request.Length,
-        WayTransport.Feature or WayTransport.FeatureListen or WayTransport.FeatureGet => FeatureIds.Contains(way.Request.Length > 0 ? way.Request[0] : (byte)0),
+        WayTransport.Feature or WayTransport.FeatureListen or WayTransport.FeatureGet => FeatureIds.Contains(way.Request.Length > 0 ? way.Request[0] : (byte)0)
+            || way.UnlistedFeature && way.Request.Length > 0 && way.Request[0] == 0 && FeatureIds.Count == 0 && FeatureLength >= way.Request.Length,
         WayTransport.Listen => InputLength > 0,
         _ => false
     };
@@ -68,6 +69,15 @@ public sealed record BrandWay(string Name, WayTransport Transport, byte[] Reques
     // 0x55 there as input only, and the collection takes it as output and answers. Never where other output report ids are
     // listed.
     public bool Undeclared { get; init; }
+    // A feature read of report 0 also sent to a collection that has feature reports (FeatureLength, long enough for the request)
+    // but lists no feature report id at all, its descriptor giving Windows no value or button there: DAREU's receiver 260D:0042,
+    // as two users' listings for myfinder-device-battery show it (its 65-byte feature report 0 answering there is not
+    // confirmed; on 260D:0037, which lists it, it does). Never where any feature report id is listed.
+    public bool UnlistedFeature { get; init; }
+    // A request the collection refuses (a feature report not taken) counts as one unanswered attempt and is sent again, rather
+    // than ending the read: DAREU's A980 Pro cable refuses it now and then (myfinder-device-battery #2417). The gate and the
+    // other questions are not retried.
+    public bool RetryRefused { get; init; }
     // OutputGetInput: the input report fetched for the answer.
     public byte ReplyId { get; init; }
     // A question asked first, the same way, whose answer says whether the device can answer the read at all (a headset

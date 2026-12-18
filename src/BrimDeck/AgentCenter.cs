@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows.Threading;
 using BrimDeck.Core.Agents;
 using BrimDeck.Core.Notices;
@@ -17,6 +18,8 @@ internal sealed class AgentCenter
     private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(3) };
     // Where each session's transcript was read up to, by the session's canonical key.
     private readonly Dictionary<string, TranscriptTail> _tails = new(StringComparer.Ordinal);
+    // How fast the model writes in each session's turns, read from the same transcripts (AgentTurn.Speed).
+    private readonly AgentSpeedWatch _speeds = new();
     // Sessions whose transcript file had not appeared on disk yet when the turn started (retried on poll ticks).
     private readonly Dictionary<string, string> _pendingTails = new(StringComparer.Ordinal);
     private bool _reading;
@@ -30,7 +33,10 @@ internal sealed class AgentCenter
     public AgentCenter(NoticeCenter notices)
     {
         _notices = notices;
+        // Known before the first report arrives: a Doubao report is heard only while its switch is on.
+        _desktopOn = notices.Settings.AgentDesktopOn.ToHashSet(StringComparer.Ordinal);
         notices.AgentReport = ReportAsync;
+        notices.AgentNoticeHeld = HoldNotice;
         notices.AgentSessionIcon = SessionIcon;
         notices.AskStarted += OnAskStarted;
         // Answered on the island: single-winner settle in AgentAskRegistry. "Handle in <tool>" marks HandedBack instead of
@@ -56,6 +62,7 @@ internal sealed class AgentCenter
             if (changed) Changed?.Invoke();
             UpdateTimers();
             CleanIcons();
+            ReleaseStale();
         };
         _watch.Tick += async (_, _) => await ReadTranscriptsAsync();
         notices.AgentHistory = () => _sessions.All;
@@ -65,6 +72,178 @@ internal sealed class AgentCenter
         UpdateTimers();
     }
 
+    // The readers of the desktop clients whose local records are read (DesktopAgentKind.LocalRecords), by tool, and the desktop
+    // clients turned on when the settings were last applied.
+    private readonly Dictionary<string, CancellationTokenSource> _logs = new();
+    private HashSet<string> _desktopOn = new(StringComparer.Ordinal);
+
+    // Follows the desktop clients' switches (DeckSettings.AgentDesktopOn): a client turned off has its working sessions on this PC
+    // rest (one of the same tool reported from WSL, over SSH or from a container is not the client's), and the readers of the
+    // records of those turned on run, the others stop.
+    public void ApplyDesktopSettings()
+    {
+        var on = _notices.Settings.AgentDesktopOn.ToHashSet(StringComparer.Ordinal);
+        foreach (string id in _desktopOn.Except(on))
+            foreach (var session in _sessions.All.Where(s => DesktopAgents.Owner(s.Harness) == id && s.Identity.IsDefaultLocal && Busy(s)).ToList())
+                Report(new NoticeMessage { Type = NoticeTypes.Agent, AppId = session.Harness, Session = session.Id, State = AgentSessionStates.Idle });
+        _desktopOn = on;
+        ApplyDoubaoLogs();
+        var reading = on.Where(DesktopAgents.ReadsRecords).ToHashSet(StringComparer.Ordinal);
+        if (_logs.Count == reading.Count && reading.All(_logs.ContainsKey)) return;
+        foreach (string id in _logs.Keys.Except(reading).ToArray())
+        {
+            _logs[id].Cancel();
+            _logs.Remove(id);
+        }
+        foreach (var tool in DesktopAgentLog.Sources(Native.DesktopDataDirectories.Paths()))
+        {
+            if (!reading.Contains(tool.Id) || _logs.ContainsKey(tool.Id)) continue;
+            var source = _logs[tool.Id] = new CancellationTokenSource();
+            var stop = source.Token;
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            // Serialize with hook reports, ignoring pending callbacks after switching off or restarting.
+            void Receive(AgentHookPlan plan) => dispatcher.BeginInvoke(() =>
+            {
+                if (stop.IsCancellationRequested || plan.Report is not { } report) return;
+                Report(report, fromLog: true);
+                if (plan.Notice is { } notice) _notices.PostAgentLogNotice(notice);
+            });
+            _ = Task.Run(() => tool.Id == "mimo-desktop"
+                ? MiMoDesktopTurns.RunAsync(tool, new Native.DesktopSources().QueryDatabase, Receive, stop)
+                : DesktopAgentWatch.RunAsync(tool, Receive, stop));
+        }
+    }
+
+    public void StopLogs()
+    {
+        foreach (var source in _logs.Values.Concat(_doubaoLogs.Values)) source.Cancel();
+        _logs.Clear();
+        _doubaoLogs.Clear();
+    }
+
+    // ----- Doubao: its plugin, and its log for what the plugin does not hear (DoubaoLogTurns) -----
+
+    // A Doubao session's task as its log tells it: whether an organizer or sub-agents of it run (Helping), whether all its agents
+    // ended (Ended), whether the plugin's Stop came (Stopped), and the finished turn (Report and its Notice) held back while they run.
+    private sealed class DoubaoTurn(string task)
+    {
+        public readonly string Task = task;
+        public bool Helping, Ended, Stopped;
+        public NoticeMessage? Report, Notice;
+        public DateTimeOffset HeldAt;
+    }
+
+    // By session key (harness and session, as ReportAsync makes it), and the readers of Doubao's and Doubao Work's logs.
+    private readonly Dictionary<string, DoubaoTurn> _doubao = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CancellationTokenSource> _doubaoLogs = new(StringComparer.Ordinal);
+    // How long after a task's agents all ended its plugin's Stop may still come: Doubao runs the hook in its sandbox, which it
+    // ends after 5 seconds (2026-12-15). Without it by then, the user stopped the turn (or the hook failed): the session rests.
+    private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(10);
+
+    private static string SessionKey(string harness, string session) => harness + "\u0001" + session;
+
+    // Reads the logs of the Doubao clients on this PC while Doubao is on.
+    private void ApplyDoubaoLogs()
+    {
+        if (!_desktopOn.Contains(DesktopAgents.Doubao))
+        {
+            foreach (var source in _doubaoLogs.Values) source.Cancel();
+            _doubaoLogs.Clear();
+            foreach (var (key, turn) in _doubao.ToArray()) Release(key, turn);
+            _doubao.Clear();
+            return;
+        }
+        foreach (var log in DesktopAgents.DoubaoLogs(Native.DesktopDataDirectories.Paths()))
+        {
+            if (_doubaoLogs.ContainsKey(log.Id) || !Directory.Exists(Path.GetDirectoryName(log.DirectoryPath))) continue;
+            var source = _doubaoLogs[log.Id] = new CancellationTokenSource();
+            var stop = source.Token;
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            _ = Task.Run(() => DesktopAgentWatch.RunDoubaoAsync(log, e => dispatcher.BeginInvoke(() => { if (!stop.IsCancellationRequested) DoubaoLog(e); }), stop));
+        }
+    }
+
+    private void DoubaoLog(DoubaoLogEvent e)
+    {
+        string key = SessionKey(e.Harness, e.Session);
+        var turn = _doubao.GetValueOrDefault(key);
+        switch (e.Kind)
+        {
+            case DoubaoLogKind.Started:
+                if (turn is not null) Release(key, turn);
+                _doubao[key] = new DoubaoTurn(e.Task);
+                break;
+            case DoubaoLogKind.Helping when turn?.Task == e.Task:
+                turn.Helping = true;
+                break;
+            case DoubaoLogKind.Ended when turn?.Task == e.Task:
+                turn.Ended = true;
+                _doubao.Remove(key);
+                if (turn.Report is not null) { Release(key, turn); break; }
+                if (turn.Stopped) break;
+                var wait = new DispatcherTimer { Interval = StopWait };
+                var ended = DateTimeOffset.UtcNow;
+                wait.Tick += (_, _) =>
+                {
+                    wait.Stop();
+                    // Not once a new prompt came (a report since, or its task in the log): that turn runs.
+                    if (!turn.Stopped && !_doubao.ContainsKey(key) && _sessions.Find(e.Harness, e.Session) is { } session && Busy(session) && session.UpdatedAt <= ended)
+                        Report(new NoticeMessage { Type = NoticeTypes.Agent, AppId = e.Harness, Session = e.Session, State = AgentSessionStates.Idle });
+                };
+                wait.Start();
+                break;
+        }
+    }
+
+    // A finished turn of Doubao (its plugin's Stop) while an organizer or sub-agents of its task still run is held until they end.
+    // Returns whether the report was held.
+    private bool HoldDoubao(string key, NoticeMessage message)
+    {
+        if (_doubao.GetValueOrDefault(key) is not { } turn) return false;
+        var state = AgentSessions.Parse(message.State);
+        if (state == AgentState.Done)
+        {
+            turn.Stopped = true;
+            if (!turn.Helping || turn.Ended) return false;
+            message.Icon = null;
+            (turn.Report, turn.HeldAt) = (message, DateTimeOffset.UtcNow);
+            return true;
+        }
+        // A new prompt while the helpers of the turn before still run: that turn shows finished first.
+        if (state == AgentState.Working && turn.Report is not null) Release(key, turn);
+        return false;
+    }
+
+    // The plugin's notice of a finished turn goes with its report: held with it, or let go unheard while Doubao is off, as its
+    // reports are (ReportAsync). Only this PC's: the clients run here. Returns whether the notice is kept from the notices.
+    private bool HoldNotice(NoticeMessage message)
+    {
+        if ((AgentKeys.Done(message.ReplaceId) ?? AgentKeys.Ask(message.ReplaceId)) is not var (harness, session)
+            || DesktopAgents.Owner(harness) is not { } owner || !AgentIdentity.From(message).IsDefaultLocal) return false;
+        if (!_desktopOn.Contains(owner)) return true;
+        if (_doubao.GetValueOrDefault(SessionKey(harness, session)) is not { Report: not null, Notice: null } turn) return false;
+        turn.Notice = message;
+        return true;
+    }
+
+    private void Release(string key, DoubaoTurn turn)
+    {
+        var (report, notice) = (turn.Report, turn.Notice);
+        (turn.Report, turn.Notice) = (null, null);
+        if (report is not null) Report(report);
+        if (notice is not null) _notices.PostAgentLogNotice(notice);
+    }
+
+    // A turn held longer than a working session may be silent (its log stopped telling) is shown finished.
+    private void ReleaseStale()
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var (key, turn) in _doubao.ToArray())
+            if (turn.Report is not null && now - turn.HeldAt > AgentSessions.WorkingSilence) { _doubao.Remove(key); Release(key, turn); }
+    }
+
+    // How long a silent session is kept: as long as the recent notices are (DeckSettings.NoticeHistoryHours). Before that, a
+    // session idle for a day is history (AgentSessions.RecordAfter).
     private TimeSpan Keep => TimeSpan.FromHours(Math.Max(1, _notices.Settings.NoticeHistoryHours));
 
     private void Restore(List<AgentSession> kept)
@@ -155,8 +334,11 @@ internal sealed class AgentCenter
         var now = DateTimeOffset.UtcNow;
         string sessionKey = ResolveSessionKey(notice, harness, sessionId);
         _asks.TrySettle(sessionKey, rk, status, actionKey, now, out _);
-        int remaining = _asks.PendingCount(sessionKey);
-        if (_sessions.AnsweredByKey(sessionKey, now, remaining)) Changed?.Invoke();
+        // Asks handed back to the tool still wait there: the session waits until they end too.
+        int remaining = _asks.PendingCount(sessionKey), inTool = _asks.HandedBackCount(sessionKey);
+        bool changed = _sessions.AnsweredByKey(sessionKey, now, remaining + inTool);
+        if (remaining == 0 && inTool > 0) changed |= _sessions.SetHandedBack(sessionKey, true);
+        if (changed) Changed?.Invoke();
     }
 
     // ----- The sessions' icons (AgentIconCopies) -----
@@ -175,6 +357,10 @@ internal sealed class AgentCenter
     {
         var identity = AgentIdentity.From(message);
         string key = identity.CanonicalKey;
+        // A client whose plugin lives in the user's account (Doubao) keeps reporting once its switch is off here: the plugin stays
+        // in the account, and the user removes it in the client. Its reports are let go unheard.
+        if (identity.IsDefaultLocal && DesktopAgents.Owner(identity.Harness) is { } owner && !_desktopOn.Contains(owner)) return NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId);
+        if (identity.IsDefaultLocal && HoldDoubao(key, message)) return NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId);
         string? path = message.Icon is { Length: > 0 } named && message.HideIcon != true && AgentSessions.Parse(message.State) != AgentState.Ended ? named.Trim() : null;
         message.Icon = null;
         if (path is null && !_taking.ContainsKey(key)) return Report(message);
@@ -225,12 +411,26 @@ internal sealed class AgentCenter
         _ = Task.Run(() => AgentIconCopies.Clean(keep));
     }
 
-    internal NoticeMessage Report(NoticeMessage message)
+    internal NoticeMessage Report(NoticeMessage message, bool fromLog = false)
     {
         var identity = AgentIdentity.From(message);
         string harness = identity.Harness, id = identity.NativeSessionId, key = identity.CanonicalKey;
         var before = _sessions.Find(key);
         var now = DateTimeOffset.UtcNow;
+
+        // A report of a turn's speed alone changes nothing else (AgentSessions.Speed); one that names no session or turn BrimDeck
+        // knows is refused, so that the sender hears it went nowhere.
+        if (message.State is null)
+        {
+            var sped = _sessions.Speed(message);
+            if (sped == TurnSpeedResult.Changed) Changed?.Invoke();
+            return sped switch
+            {
+                TurnSpeedResult.NoSession => NoticeProtocol.Reply(NoticeResults.Rejected, "no-session", message.EventId),
+                TurnSpeedResult.NoTurn => NoticeProtocol.Reply(NoticeResults.Rejected, "no-turn", message.EventId),
+                _ => NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId)
+            };
+        }
 
         // Read-only IDE companion extension heartbeats enrich existing sessions sharing the same workspace/environment
         // instead of creating phantom standalone IDE rows when no matching session id exists.
@@ -240,25 +440,8 @@ internal sealed class AgentCenter
             return NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId);
         }
 
-        // Avoid split state when NoticesEnabled=false: do not leave unactionable island approval spinners stuck when
-        // notifications are disabled.
-        if (!_notices.Enabled && AgentSessions.Parse(message.State) is AgentState.Approval or AgentState.Question && message.ReadOnly != true)
-        {
-            message = new NoticeMessage
-            {
-                Version = message.Version, Type = message.Type, EventId = message.EventId, AppId = message.AppId,
-                AppName = message.AppName, Session = message.Session, Distro = message.Distro, Env = message.Env,
-                RemoteHost = message.RemoteHost, HostApp = message.HostApp, HostPid = message.HostPid, HostHwnd = message.HostHwnd,
-                Workspace = message.Workspace, Context = message.Context, Title = message.Title, Body = message.Body,
-                State = AgentSessionStates.Working, Call = message.Call, Transcript = message.Transcript, Icon = message.Icon,
-                HideIcon = message.HideIcon, ActiveTool = message.ActiveTool, ToolSummary = message.ToolSummary,
-                ParentSession = message.ParentSession, SubagentId = message.SubagentId, SubagentType = message.SubagentType,
-                SourceKind = message.SourceKind, Seq = message.Seq, CreatedAt = message.CreatedAt, TurnId = message.TurnId,
-                Model = message.Model, TokenInput = message.TokenInput, TokenOutput = message.TokenOutput, CostUsd = message.CostUsd,
-                ContextPercent = message.ContextPercent
-            };
-        }
-
+        // With notices off an approval or question still shows as waiting: the tool asks in its own window, and the collapsed
+        // row is where the user sees that it waits (the hook gets no answer here and leaves it to the tool).
         if (_sessions.Apply(message, now, out bool stateAccepted)) { DropNotices(); Changed?.Invoke(); }
         var session = _sessions.Find(key);
         if (id.Length > 0 && AgentSessions.Parse(message.State) is not null) Seen(harness, message.Distro);
@@ -270,7 +453,7 @@ internal sealed class AgentCenter
         else if (Busy(session))
         {
             bool first = _starting.Remove(key) || before is null;
-            if ((first || prompted) && !session.Muted)
+            if ((first || prompted || fromLog && !Busy(before)) && !session.Muted)
                 _notices.PostAgentPrompt(session.Harness, session.Id, session.Name, session.Project, prompted ? session.Prompt : "", first: first, distro: session.Distro, sessionKey: session.Key);
         }
         else if (session.State is AgentState.Done or AgentState.Failed) _starting.Remove(key);
@@ -285,10 +468,12 @@ internal sealed class AgentCenter
             }
             else if (AgentSessions.Parse(message.State) == AgentState.Working)
             {
-                if (message.RequestId is { Length: > 0 } completedReq)
+                if (AgentKeysWire.Request(message.RequestId) is { } completedReq)
                 {
                     if (_asks.TrySettleByRequestId(key, completedReq, AgentAskStatus.NativeHandled, now, out var settled) && settled is not null)
                         _notices.CloseAsk(settled.ReplaceKey, exact: true, distro: askDistro, sessionKey: key);
+                    // An ask only told on the island (handled in the tool's window) was never registered: its notice goes by its key.
+                    else _notices.CloseAsk(AgentKeys.For(harness, id, completedReq), exact: true, distro: askDistro, sessionKey: key);
                 }
                 else if (message.Call is { Length: > 0 } completedCall)
                 {
@@ -309,7 +494,7 @@ internal sealed class AgentCenter
             Follow(session);
         }
 
-        if (session is not null && (before is null || session.State is AgentState.Done or AgentState.Failed && before.State != session.State))
+        if (!fromLog && session is not null && (before is null || session.State is AgentState.Done or AgentState.Failed && before.State != session.State))
             FireAndForget(ReadTitleAsync(session));
         if (session is { Turns.Count: > 0, Transcript: { Length: > 0 } } && session.Turns[^1].Prompt.Length == 0)
             FireAndForget(ReadPromptAsync(session));
@@ -393,6 +578,8 @@ internal sealed class AgentCenter
 
     private void Seen(string harness, string? distro)
     {
+        // Doubao Work's sessions connect Doubao, whose one plugin serves both clients.
+        if (AgentHarnesses.Find(harness) is null && DesktopAgents.Owner(harness) is { } owner) { _notices.MarkAgentSeen(owner); return; }
         if (AgentHarnesses.Find(harness) is null) return;
         string key = string.IsNullOrWhiteSpace(distro) ? harness : WslAgentHarnesses.SeenKey(distro.Trim(), harness);
         _notices.MarkAgentSeen(key);
@@ -437,10 +624,15 @@ internal sealed class AgentCenter
             var reads = new List<(AgentSession Session, TranscriptTail Tail)>();
             foreach (var (key, tail) in _tails)
                 if (_sessions.Find(key) is { } session && Busy(session)) reads.Add((session, tail));
-            if (reads.Count == 0) return;
-            var stopped = await Task.Run(() => reads.Where(read => Stopped(read.Tail)).ToList());
-            bool changed = false;
             var now = DateTimeOffset.UtcNow;
+            var timed = _sessions.All.Where(s => AgentSpeedWatch.Wanted(s, now)).ToList();
+            if (reads.Count == 0 && timed.Count == 0) return;
+            var stopped = reads.Count == 0 ? [] : await Task.Run(() => reads.Where(read => Stopped(read.Tail)).ToList());
+            bool changed = false;
+            // A turn's speed so far, or once it ended, reported as a sender would report it (by the turn's id, so that a session
+            // that started another turn meanwhile keeps the speed on the turn it was read for).
+            foreach (var (session, turnId, speed) in timed.Count == 0 ? [] : await _speeds.ReadAsync(timed, now))
+                Report(AgentSessions.SpeedReport(session, turnId, speed));
             foreach (var (session, tail) in stopped)
             {
                 if (!ReferenceEquals(_tails.GetValueOrDefault(session.Key), tail) || !_sessions.InterruptedByKey(session.Key, now)) continue;
@@ -465,6 +657,7 @@ internal sealed class AgentCenter
         return stopped;
     }
 
+    // The timers run only while there is a session to age, and one whose transcript is read (for a stopped turn, or for its speed).
     private void UpdateTimers()
     {
         if (_sessions.Count > 0 && !_age.IsEnabled) _age.Start(); else if (_sessions.Count == 0) _age.Stop();
@@ -475,6 +668,9 @@ internal sealed class AgentCenter
             if (session is null) _tails.Remove(key);
             else if (Busy(session)) watch = true;
         }
+        var now = DateTimeOffset.UtcNow;
+        watch |= _sessions.All.Any(s => AgentSpeedWatch.Wanted(s, now));
+        _speeds.Keep(key => _sessions.Find(key) is not null);
         foreach (var key in _pendingTails.Keys.ToList())
         {
             var session = _sessions.Find(key);
@@ -487,5 +683,5 @@ internal sealed class AgentCenter
         if (watch && !_watch.IsEnabled) _watch.Start(); else if (!watch) _watch.Stop();
     }
 
-    public void Clear() { _sessions.Clear(); _asks.Clear(); _tails.Clear(); _pendingTails.Clear(); _starting.Clear(); UpdateTimers(); Changed?.Invoke(); }
+    public void Clear() { _sessions.Clear(); _asks.Clear(); _tails.Clear(); _pendingTails.Clear(); _speeds.Clear(); _starting.Clear(); UpdateTimers(); Changed?.Invoke(); }
 }

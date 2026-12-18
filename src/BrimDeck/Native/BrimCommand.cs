@@ -26,6 +26,26 @@ internal static class BrimCommand
         catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return false; }
     }
 
+    // Whether a program started from now on finds a command named brim in the user's or the machine's PATH, as the registry has
+    // them now: BrimDeck's own folder, or another folder holding brim (the development router's brim.cmd). Clients that run
+    // "brim" by name (the Doubao plugin) need it.
+    public static bool Findable()
+    {
+        if (OnPath()) return true;
+        try
+        {
+            foreach (var list in new[] { Read(Registry.CurrentUser, UserKey), Read(Registry.LocalMachine, MachineKey) })
+                foreach (var entry in (list ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    string folder = Environment.ExpandEnvironmentVariables(entry.Trim('"'));
+                    if (folder.Length == 0 || !Path.IsPathFullyQualified(folder) || folder.StartsWith(@"\\", StringComparison.Ordinal)) continue;
+                    if (new[] { "brim.exe", "brim.cmd", "brim.bat" }.Any(name => System.IO.File.Exists(Path.Combine(folder, name)))) return true;
+                }
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException or ArgumentException) { }
+        return false;
+    }
+
     // Adds BrimDeck's folder to the current user's PATH and tells running programs (Explorer, so new terminals) to read their
     // environment again. Null when it worked, else why not.
     public static string? AddForUser()

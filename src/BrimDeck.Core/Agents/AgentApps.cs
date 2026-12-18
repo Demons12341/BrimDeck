@@ -20,6 +20,7 @@ public static class AgentApps
         ["trae-cn"] = ["ByteDance.TraeCN"],
         ["opencode"] = ["ai.opencode.desktop"],
         ["workbuddy"] = ["WorkBuddy.WorkBuddy"],
+        ["codebuddy"] = ["Tencent.CodeBuddy", "Tencent.CodeBuddyCN"],
         ["workbuddy-ai"] = ["WorkBuddy.WorkBuddyAI"],
         ["zcode"] = ["dev.zcode.app"],
         ["mimo"] = ["com.xiaomi.mimo.desktop"],
@@ -29,6 +30,11 @@ public static class AgentApps
         ["copilot"] = ["Microsoft.VisualStudioCode", "Microsoft.VisualStudioCode.Insiders"],
         ["windsurf"] = ["Codeium.Windsurf", "Windsurf.Windsurf"],
         ["kiro"] = ["AWS.Kiro"],
+        ["doubao"] = ["Doubao.ChatApp"],
+        ["doubaowork"] = ["DoubaoWork.ChatApp"],
+        ["dola"] = ["Cici.ChatApp"],
+        ["qwenworkcn"] = ["com.qwen.work.cn"],
+        ["grokbot"] = ["electron.app.Grok Bot"],
     };
 
     private static readonly Dictionary<string, string> s_harnessOf = s_ids.SelectMany(pair => pair.Value.Select(id => (Id: id, Harness: pair.Key)))

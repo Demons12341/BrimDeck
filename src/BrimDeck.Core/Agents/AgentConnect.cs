@@ -81,6 +81,10 @@ public static class AgentConnect
     public static string ReportCommand(string brim, string name, string session, string state)
         => Argument(brim) + " agent report --tool " + Argument(name) + " --session " + session + " --state " + state;
 
+    // A turn's speed reported alone (NoticeMessage.TurnSpeed), with figures of an example turn.
+    public static string SpeedCommand(string brim, string name, string session)
+        => Argument(brim) + " agent report --tool " + Argument(name) + " --session " + session + " --output-tokens 1840 --gen-ms 19200";
+
     // brim notify send with two buttons, which waits and prints the key of the one chosen. A name that starts with "-" is given
     // as --source=NAME: after -s it would read as a forgotten value (NotifyCommandLine).
     public static string AskCommand(string brim, string name, string title, string body, string allow, string deny)

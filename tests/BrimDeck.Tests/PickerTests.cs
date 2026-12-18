@@ -54,6 +54,23 @@ internal static class PickerTests
         check("Picker recent lists are kept with the clipboard's data, and read from data saved before them",
             back.RecentEmoji.SequenceEqual(["😂", "👍"]) && back.RecentSymbols.SequenceEqual(["℃"])
             && old.RecentEmoji.Count == 0 && old.RecentSymbols.Count == 0 && messy.RecentEmoji.SequenceEqual(["😂"]));
+        data.SetPickerFavorite(PickerPage.Emoji, "😂", true);
+        data.SetPickerFavorite(PickerPage.Emoji, PickerCatalog.Kaomoji[0].Text, true);
+        data.SetPickerFavorite(PickerPage.Emoji, "😂", true);
+        data.SetPickerFavorite(PickerPage.Symbols, "℃", true);
+        var snapshot = data.SnapshotForSave();
+        data.SetPickerFavorite(PickerPage.Emoji, "😂", false);
+        data.SetPickerFavorite(PickerPage.Symbols, "℃", false);
+        back = ShelfData.Deserialize(snapshot.Serialize());
+        check("Picker favorites are independent of recents, other pages and subsequent changes",
+            back.PickerFavorites(PickerPage.Emoji).SequenceEqual([PickerCatalog.Kaomoji[0].Text, "😂"])
+            && back.PickerFavorites(PickerPage.Symbols).SequenceEqual(["℃"])
+            && data.FavoriteEmoji.SequenceEqual([PickerCatalog.Kaomoji[0].Text]) && data.FavoriteSymbols.Count == 0
+            && data.RecentEmoji.SequenceEqual(["😂", "👍"]) && data.RecentSymbols.SequenceEqual(["℃"]));
+        messy = ShelfData.Deserialize("{\"FavoriteEmoji\":null,\"FavoriteSymbols\":[\"℃\",null,\"\",\"℃\"]}"u8.ToArray());
+        check("Picker favorites accept older data and ignore empty or repeated values",
+            old.FavoriteEmoji.Count == 0 && old.FavoriteSymbols.Count == 0
+            && messy.FavoriteEmoji.Count == 0 && messy.FavoriteSymbols.SequenceEqual(["℃"]));
         check("Picker pages are told from categories by their own ids",
             ShelfData.PickerPageOf(ShelfData.EmojiPage) == PickerPage.Emoji && ShelfData.PickerPageOf(ShelfData.SymbolPage) == PickerPage.Symbols
             && ShelfData.PickerPageOf(ShelfData.Favorites) is null && ShelfData.PickerPageOf(null) is null

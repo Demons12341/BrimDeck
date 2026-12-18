@@ -155,6 +155,11 @@ internal static class AgentSystemV2CoreTests
         var kimi = AgentHarnesses.Find("kimi")!;
         string kimiInstalled = AgentHarnesses.Installed(kimi, "", @"C:\BrimDeck\brim.exe")!;
         string afterRemove = AgentHarnesses.Removed(kimi, kimiInstalled.Replace("event = \"Stop\"", "event = \"Stop\"\n# note"))!;
+        // A comment of the user's before their own table after BrimDeck's stays when BrimDeck's hooks are removed or written again.
+        string withNote = kimiInstalled.TrimEnd() + "\n\n# my own hook\n[[hooks]]\nevent = \"Stop\"\ncommand = \"mine\"\n";
+        string noteRemoved = AgentHarnesses.Removed(kimi, withNote)!, noteRewritten = AgentHarnesses.Installed(kimi, withNote, @"C:\BrimDeck\brim.exe")!;
+        bool notesKept = noteRemoved.ReplaceLineEndings("\n").Contains("# my own hook\n[[hooks]]", StringComparison.Ordinal) && noteRemoved.Contains("command = \"mine\"", StringComparison.Ordinal)
+            && !noteRemoved.Contains("brim.exe", StringComparison.Ordinal) && noteRewritten.Contains("# my own hook", StringComparison.Ordinal);
         bool dshWsl = WslAgentHarnesses.Evidence(AgentHarnesses.Find("dsh")!, @"\\wsl.localhost\Ubuntu\home\me").Any();
         var watcher = new WslTranscriptWatcher();
         var obs1 = watcher.ObserveTracked(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", AppName = "Claude", Session = "s1", Context = "p1", State = AgentSessionStates.Working }, T0);
@@ -170,12 +175,34 @@ internal static class AgentSystemV2CoreTests
             && afterA is { State: AgentState.Working, Call: null, PendingAskCount: 0 }
             && rWsl is { Namespace: "Ubuntu-24.04", ConnectionHealth: AgentConnectionHealth.Restored }
             && stack is { Label: AgentLabel.Failed, Front.Id: "f1" }
-            && !afterRemove.Contains("brim.exe", StringComparison.Ordinal)
+            && !afterRemove.Contains("brim.exe", StringComparison.Ordinal) && notesKept
             && dshWsl && watcher.IsCurrent("claude\u0001s1", obs1!.Value.Generation) && hostsOk);
     }
 
     private static void ReviewHardeningRegressions(Action<string, bool> check)
     {
+        // A call id longer than the protocol keeps is carried as a digest, so the notice's key and the call's end still match;
+        // a blank one is none.
+        string longId = new string('r', 80);
+        string? carried = AgentKeysWire.Request(longId);
+        var clipped = new NoticeMessage { Type = NoticeTypes.Agent, AppId = "qoder", Session = "s", State = "working", RequestId = carried };
+        NoticeProtocol.ClipTexts(clipped);
+        check("Agent request ids: long ids travel as a stable digest that survives the protocol's limit, blank ids are none",
+            carried is { Length: <= AgentKeysWire.RequestLimit } && carried == AgentKeysWire.Request(longId) && clipped.RequestId == carried
+            && AgentKeysWire.For("qoder", "s", clipped.RequestId) == AgentKeysWire.For("qoder", "s", carried)
+            && AgentKeysWire.Request("  ") is null && AgentKeysWire.Request(" id ") == "id");
+
+        // An ask handed back to the tool still waits there after another ask of the session was answered here; its call's end closes it.
+        var handing = new AgentAskRegistry();
+        handing.Register("claude\u0001h", "agent:claude:h#A", "claude", "h", "A", AgentAskKind.Approval, "t", "s", "Bash", "call-A", true, T0, TimeSpan.FromMinutes(5));
+        handing.Register("claude\u0001h", "agent:claude:h#B", "claude", "h", "B", AgentAskKind.Approval, "t", "s", "Bash", "call-B", true, T0, TimeSpan.FromMinutes(5));
+        handing.TryHandBack("claude\u0001h", "agent:claude:h#A", T0.AddSeconds(1), out _);
+        handing.TrySettle("claude\u0001h", "agent:claude:h#B", AgentAskStatus.Answered, "allow", T0.AddSeconds(2), out _);
+        int waitingInTool = handing.HandedBackCount("claude\u0001h"), waitingHere = handing.PendingCount("claude\u0001h");
+        bool ended = handing.TrySettleByRequestId("claude\u0001h", "A", AgentAskStatus.NativeHandled, T0.AddSeconds(3), out _);
+        check("Agent asks: one handed back to the tool counts as waiting until its call ends",
+            waitingInTool == 1 && waitingHere == 0 && ended && handing.HandedBackCount("claude\u0001h") == 0);
+
         // #1: AgentAskRegistry composite key isolates Windows vs WSL asks sharing identical ReplaceKey
         var reg = new AgentAskRegistry();
         string winKey = AgentIdentity.FormatKey("claude", AgentEnvironments.Windows, "", "s1");

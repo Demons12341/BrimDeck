@@ -4,7 +4,7 @@ internal sealed partial class NeteaseCdpConnection
 {
     // The page keeps a bridge until the player restarts, so a bridge with new abilities needs a new name; the script
     // below installs and looks for this one.
-    internal const string BridgeObject = "__brimDeckMusicV2";
+    internal const string BridgeObject = "__brimDeckMusicV3";
     internal const string BridgeScript = """
     (() => {
       const binding = '__brimDeckMediaPush';
@@ -39,8 +39,8 @@ internal sealed partial class NeteaseCdpConnection
         bridge.leaseVersion = 1;
         return bridge;
       };
-      const existing = window.__brimDeckMusicV2;
-      if (existing && existing.version === 2) return withLeases(existing).attach(binding);
+      const existing = window.__brimDeckMusicV3;
+      if (existing && existing.version === 3) return withLeases(existing).attach(binding);
       // Startup still changes window visibility and restores playback asynchronously.
       if (typeof window._enterAppTime === 'number') return { ready: false };
       let loader = window.__brimDeckMusicLoaderV1;
@@ -62,14 +62,19 @@ internal sealed partial class NeteaseCdpConnection
       const storage = exports.map(e => e.b).find(e => e && e.lastPlaying && typeof e.lastPlaying.get === 'function');
       if (!store || typeof store.getState !== 'function' || typeof store.subscribe !== 'function' || typeof store.dispatch !== 'function') return { ready: false };
       if (!store.getState().playing) return { ready: false };
-      // A bridge from an earlier BrimDeck keeps its native subscriptions, which have no removal; its clients are
-      // released so that it stops pushing.
-      const older = window.__brimDeckMusicV1;
-      if (older && typeof older.detach === 'function')
-        for (const name of Object.getOwnPropertyNames(window)) if (/^__brimDeckMediaPush(_[a-f0-9]{32})?$/.test(name)) older.detach(name);
+      // Bridges from earlier BrimDecks keep their native subscriptions, which have no removal; their clients are
+      // released so that they stop pushing.
+      for (const older of [window.__brimDeckMusicV1, window.__brimDeckMusicV2])
+        if (older && typeof older.detach === 'function')
+          for (const name of Object.getOwnPropertyNames(window)) if (/^__brimDeckMediaPush(_[a-f0-9]{32})?$/.test(name)) older.detach(name);
       const outputs = new Set();
       let position = null, positionTrack = '', latest = null, lastWire = '', lastProgress = 0;
-      const modes = ['playOrder', 'playCycle', 'playOneCycle', 'playRandom'];
+      // The four list modes, and heart mode ('playAi'), which the client leaves for any of them. Private FM ('playFm') has
+      // modes of its own.
+      const modes = ['playOrder', 'playCycle', 'playOneCycle', 'playRandom'], switchable = [...modes, 'playAi'];
+      // End (-1) after the last song in order, Stop (0), Pause (1), Playing (2): the client's own play button resumes from
+      // all but Playing.
+      const states = [-1, 0, 1, 2];
       const clean = value => typeof value === 'string' ? value.slice(0, 2048) : '';
       const songId = p => String((p.trackFileType === 'local' && p.onlineResourceId) || p.resourceTrackId || p.curPlaying?.resourceId || '');
       const info = () => {
@@ -80,14 +85,22 @@ internal sealed partial class NeteaseCdpConnection
         if (id !== positionTrack) { position = null; positionTrack = id; }
         const artist = (p.resourceArtists || t.artists || t.ar || []).map(a => clean(a.name)).filter(Boolean).join(' / ');
         const album = t.album || t.al || {};
-        const state = p.playingState === 2 ? 'playing' : p.playingState === 1 ? 'paused' : 'unknown';
+        const state = p.playingState === 2 ? 'playing' : states.includes(p.playingState) ? 'paused' : 'unknown';
         // The client's own liked songs, keyed by song id. Liking needs a signed-in, online client; podcasts are not songs.
         const likes = s['async:hostResource']?.likeTracksMap;
         const canLike = !!title && p.resourceType === 'track' && /^\d+$/.test(id) && !!likes && typeof likes === 'object' && !!s.host?.uid && s.app?.isOnline === true;
         return { title, artist, album: clean(album.albumName || album.name), songId: /^\d+$/.test(id) ? id : '', canLike, liked: canLike && likes[id] === true,
           coverUrl: clean(p.resourceCoverUrl || album.picUrl), durationMs: duration, positionMs: position,
-          state, mode: modes.includes(p.playingMode) ? p.playingMode : '',
-          previousRestricted: p.playingMode === 'playFm', canControl: !!title, canSeek: !!title && !!duration, canMode: modes.includes(p.playingMode) };
+          state, mode: switchable.includes(p.playingMode) ? p.playingMode : '',
+          previousRestricted: firstFm(s), canControl: !!title, canSeek: !!title && !!duration, canMode: switchable.includes(p.playingMode) };
+      };
+      // Private FM goes back within its own songs; the client's mini bar offers previous on all but its first.
+      // Which FM is playing is chosen as the client chooses it: the private one, by its mode if it has one, or a zone's.
+      const firstFm = s => {
+        if (s.playing.playingMode !== 'playFm') return false;
+        const fm = s.fmPlaying || {};
+        const current = fm.currentScene === 'fm' ? (fm.currentMode ? fm.privateFmByMode?.[fm.currentMode] : fm.privateFm) : fm.zoneFm?.[fm.currentId];
+        return (current?.currentIndex ?? 0) === 0;
       };
       const publish = progress => {
         latest = info();
@@ -137,7 +150,7 @@ internal sealed partial class NeteaseCdpConnection
         player.subscribePlayStatus({ type: 'playstate', callback: onState });
       }
       const bridge = {
-        version: 2,
+        version: 3,
         attach(name) {
           if (outputs.size >= 64 && !outputs.has(name)) return { ready: false };
           outputs.add(name); lastWire = ''; publish(false); return { ready: true, snapshot: latest };
@@ -149,10 +162,11 @@ internal sealed partial class NeteaseCdpConnection
           let type, payload = {};
           switch (request.command) {
             case 'toggle':
-              if (![1, 2].includes(p.playingState)) return { dispatched: false };
-              type = p.playingState === 2 ? 'playing/pause' : 'playing/resume'; break;
+              // The tray's play button: the client pauses, resumes, or after the end plays again.
+              if (!states.includes(p.playingState)) return { dispatched: false };
+              type = 'playing/switchResumeOrPause'; payload = { triggerScene: 'sysTray' }; break;
             case 'next': case 'previous':
-              if (request.command === 'previous' && p.playingMode === 'playFm') return { dispatched: false };
+              if (request.command === 'previous' && firstFm(store.getState())) return { dispatched: false };
               type = 'playingList/jump2Track'; payload = { flag: request.command === 'next' ? 1 : -1, type: 'call', triggerScene: 'desktopLyric' }; break;
             case 'seek': {
               const s = info();
@@ -166,13 +180,13 @@ internal sealed partial class NeteaseCdpConnection
               type = 'async:hostResource/setLikeCurPlayingTrack'; break;
             }
             case 'mode':
-              if (!modes.includes(p.playingMode) || !modes.includes(request.mode)) return { dispatched: false };
+              if (!switchable.includes(p.playingMode) || !modes.includes(request.mode)) return { dispatched: false };
               type = 'playing/switchPlayingMode'; payload = { playingMode: request.mode, triggerScene: 'sysTray' }; break;
             case 'shuffle':
-              if (!modes.includes(p.playingMode)) return { dispatched: false };
+              if (!switchable.includes(p.playingMode)) return { dispatched: false };
               type = 'playing/switchPlayingMode'; payload = { playingMode: p.playingMode === 'playRandom' ? 'playCycle' : 'playRandom', triggerScene: 'sysTray' }; break;
             case 'repeat':
-              if (!modes.includes(p.playingMode)) return { dispatched: false };
+              if (!switchable.includes(p.playingMode)) return { dispatched: false };
               type = 'playing/switchPlayingMode'; payload = { playingMode: p.playingMode === 'playCycle' ? 'playOneCycle' : p.playingMode === 'playOneCycle' ? 'playOrder' : 'playCycle', triggerScene: 'sysTray' }; break;
             default: return { dispatched: false };
           }
@@ -181,7 +195,7 @@ internal sealed partial class NeteaseCdpConnection
           return { dispatched: true };
         }
       };
-      window.__brimDeckMusicV2 = withLeases(bridge);
+      window.__brimDeckMusicV3 = withLeases(bridge);
       restoreSaved();
       return bridge.attach(binding);
     })()

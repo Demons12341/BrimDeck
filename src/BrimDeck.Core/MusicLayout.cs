@@ -277,26 +277,29 @@ public static class KaraokeColors
         highContrast ? tertiary : new((byte)(255 * FadedShare), ink.R, ink.G, ink.B);
 }
 
-public enum MusicPlaybackMode { List, Track, Shuffle, Order }
+// Heartbeat is NetEase's heart mode: shown while the player is in it, never chosen from here.
+public enum MusicPlaybackMode { List, Track, Shuffle, Order, Heartbeat }
 
 public static class MusicPlaybackModes
 {
-    public static MusicPlaybackMode Current(MediaTrack track) => track.Shuffle ? MusicPlaybackMode.Shuffle : FromRepeat(track.Repeat);
+    public static MusicPlaybackMode Current(MediaTrack track) => track.Heartbeat ? MusicPlaybackMode.Heartbeat : track.Shuffle ? MusicPlaybackMode.Shuffle : FromRepeat(track.Repeat);
     private static MusicPlaybackMode FromRepeat(MediaRepeat repeat) => repeat switch
     { MediaRepeat.List => MusicPlaybackMode.List, MediaRepeat.Track => MusicPlaybackMode.Track, _ => MusicPlaybackMode.Order };
     public static IReadOnlyList<MusicPlaybackMode> Supported(MediaTrack track)
     {
         if (!track.CanRepeat && !track.CanShuffle) return [];
-        return Enum.GetValues<MusicPlaybackMode>().Where(mode => mode == MusicPlaybackMode.Shuffle ? track.CanShuffle
+        return Enum.GetValues<MusicPlaybackMode>().Where(mode => mode != MusicPlaybackMode.Heartbeat).Where(mode => mode == MusicPlaybackMode.Shuffle ? track.CanShuffle
             : track.CanRepeat && (!track.Shuffle || track.CanShuffle) || track.CanShuffle && mode == FromRepeat(track.Repeat)).ToArray();
     }
+    // From heart mode the button goes to repeat all, as NetEase's own mode button does.
     public static MusicPlaybackMode Next(MediaTrack track)
     {
         var modes = Supported(track).ToList();
         return modes.Count == 0 ? Current(track) : modes[(modes.IndexOf(Current(track)) + 1) % modes.Count];
     }
     public static string Label(MusicPlaybackMode mode) => mode switch
-    { MusicPlaybackMode.List => Loc.T("列表循环", "Repeat all"), MusicPlaybackMode.Track => Loc.T("单曲循环", "Repeat one"), MusicPlaybackMode.Shuffle => Loc.T("随机播放", "Shuffle"), _ => Loc.T("顺序播放", "In order") };
+    { MusicPlaybackMode.List => Loc.T("列表循环", "Repeat all"), MusicPlaybackMode.Track => Loc.T("单曲循环", "Repeat one"), MusicPlaybackMode.Shuffle => Loc.T("随机播放", "Shuffle"),
+      MusicPlaybackMode.Heartbeat => Loc.T("心动模式", "Heart mode"), _ => Loc.T("顺序播放", "In order") };
 }
 
 // Music backdrop visibility and opacity rules shared by MainWindow.MusicWash and unit tests.

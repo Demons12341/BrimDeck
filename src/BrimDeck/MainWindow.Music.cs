@@ -158,6 +158,7 @@ public partial class MainWindow
         HoverZone.IsVisibleChanged += (_, _) => { UpdateMusicTimer(); UpdateVisibleClocks(); };
         _app.MediaChanged += MediaChanged;
         _app.Lyrics.AppleLyricsWritten += LocalLyricsWritten; _app.Lyrics.KugouLyricsWritten += LocalLyricsWritten;
+        if (_app.LocalLyrics is { } folders) folders.Changed += LyricFoldersChanged;
         DisplayPower.Changed += DisplayPowerChanged;
     }
     private void StartMusic()
@@ -308,7 +309,10 @@ public partial class MainWindow
         if (songChanged)
         { _lyrics = Lyrics.Empty; _lyricsTrack = null; _compactLyric = ""; _musicRenderKey = ""; }
         if (key.Length == 0 || requested is null) { SetLyricsState(MusicLyricsState.None); return; }
-        if (!requested.IsQqMusic && !string.IsNullOrWhiteSpace(requested.EmbeddedLyrics))
+        // The lyric file the user's folders hold for the song, if any, is what the lookup started from; a change in the folders
+        // that gives the song another file looks it up again (LyricFoldersChanged).
+        _localLyric = _app.LocalLyrics?.Find(requested);
+        if (_localLyric is null && !requested.IsQqMusic && !string.IsNullOrWhiteSpace(requested.EmbeddedLyrics))
         { ShowLyrics(Lyrics.Parse(requested.EmbeddedLyrics, null, requested.Duration.TotalSeconds, requested.Source), requested); return; }
         SetLyricsState(MusicLyricsState.Loading);
         var request = CancellationTokenSource.CreateLinkedTokenSource(_app.Lifetime.Token); _lyricsRequest = request;
@@ -329,8 +333,8 @@ public partial class MainWindow
             }
             if (request.IsCancellationRequested || _lyricsKey != key) return;
             bool hit = lyrics.Lines.Count > 0 || lyrics.Instrumental;
-            bool own = requested.IsAppleMusic ? lyrics.Source == LyricsService.AppleSource
-                : !requested.IsKugou || lyrics.Source == LyricsService.KugouLocalSource;
+            bool own = lyrics.Source == LyricsService.LocalSource || (requested.IsAppleMusic ? lyrics.Source == LyricsService.AppleSource
+                : !requested.IsKugou || lyrics.Source == LyricsService.KugouLocalSource);
             if (hit) ShowLyrics(lyrics, requested);
             else if (lyrics.Offline)
             {
@@ -396,6 +400,24 @@ public partial class MainWindow
     // lyrics build no new page; untimed lyrics are shown whole.
     private static object LyricsForm(Lyrics lyrics) => lyrics.Synced && lyrics.Lines.Count > 0 ? "timed" : lyrics;
     private void LocalLyricsWritten() => Dispatcher.BeginInvoke(() => _localLyricsWritten?.TrySetResult());
+    // The lyric file the last lookup found in the user's folders (null: none).
+    private LocalLyricEntry? _localLyric;
+    private bool _lyricFoldersQueued;
+    // The folders changed (read, a file added, edited or removed, another file chosen): a song whose file is now another, or
+    // changed, or gone, or that has one now, is looked up again. Reported often while a folder is read, so taken once a frame.
+    private void LyricFoldersChanged()
+    {
+        if (_lyricFoldersQueued) return;
+        _lyricFoldersQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _lyricFoldersQueued = false;
+            if (_lyricsKey.Length == 0 || _mediaTrack is not { } track) return;
+            if (Equals(_app.LocalLyrics?.Find(track), _localLyric)) return;
+            _lyricsKey = "";
+            UpdateLyrics();
+        });
+    }
     private void ToggleSourcePin(ContextMenu menu, MenuItem item, string id)
     {
         bool pin = !Equals(item.Tag, "pinned");
@@ -605,6 +627,7 @@ public partial class MainWindow
         bool logMode = track?.IsNeteaseLog == true;
         bool appleEntry = track is { IsAppleMusic: true } && _media?.AppleMusicFullControl == false;
         bool cloudyEntry = track?.Source == "Cloudy" && _media?.CloudyFullControl == false;
+        bool bodianEntry = track?.Source == LyricsService.BodianSource && _media?.BodianFullControl == false;
         bool kugouEntry = track is { IsKugou: true } && (_media?.CanEnableKugouFullControl == true || _media?.RestartingKugou == true);
         bool showSmtcHint = logMode && track is { CanToggle: false, CanPrevious: false, CanNext: false }
             && _media?.RestartingNetease != true && _media?.Error is null;
@@ -614,7 +637,7 @@ public partial class MainWindow
         var modes = track is null ? [] : MusicPlaybackModes.Supported(track);
         // While the timeline is held (MusicTimelineHold) the bar stays in its place, empty and without times.
         bool timeline = track?.HasTimeline == true || track is not null && _timelineHold.Holds(DateTimeOffset.UtcNow);
-        var layout = MusicLayout.Calculate(w, h, lyricsArea, timeline, message.Length > 0, logMode || appleEntry || cloudyEntry || kugouEntry, transport: !showSmtcHint,
+        var layout = MusicLayout.Calculate(w, h, lyricsArea, timeline, message.Length > 0, logMode || appleEntry || cloudyEntry || bodianEntry || kugouEntry, transport: !showSmtcHint,
             lyricsExpected: Settings.LyricsEnabled);
         var c = layout.Metrics;
         ApplyPageHeader(PanelHeader.Music(c));
@@ -627,7 +650,7 @@ public partial class MainWindow
         bool splitLyrics = Settings.MusicLyricsLayout == MusicLyricsLayout.Columns && !bare;
         bool lyricColumn = splitLyrics && (lyricsArea || message.Length > 0);
         bool albumPending = (splitLyrics || bare) && track is not null && AlbumPending(track);
-        string key = $"{track?.Id}|{albumPending}|{track?.SongCacheKey}|{logMode}|{appleEntry}|{cloudyEntry}|{kugouEntry}|{_media?.RestartingNetease}|{_media?.RestartingKugou}|{track?.State}|{track?.CanToggle}|{track?.CanPrevious}|{track?.CanNext}|{track?.CanSeek}|{track?.CanRepeat}|{track?.CanShuffle}|{track?.Shuffle}|{track?.Repeat}|{track?.CanLike}|{track?.Liked}|{track?.HasTimeline}|{timeline}|{playerLyrics}|{hasPlayerLyric}|{_lyricsState}|{w}|{h}|{LyricsForm(_lyrics).GetHashCode()}|{(track is null ? false : LyricsAwaitTimeline(track))}|{_mediaCover?.GetHashCode()}|{_media?.Error}|{_media?.KugouError}|{Settings.LyricsEnabled}|{Settings.MusicPageCover}|{Settings.MusicLyricsLayout}|{Settings.MusicLyricsAlign}|{Settings.MusicCaptionOrder}|{Settings.EqualizerColor}|{Settings.EqualizerCustomColor}|{Settings.MusicLyricColor}|{Settings.MusicLyricCustomColor}|{Settings.MusicEqualizerBars}|{Settings.UiFont}|{Loc.Language}|{animate}";
+        string key = $"{track?.Id}|{albumPending}|{track?.SongCacheKey}|{logMode}|{appleEntry}|{cloudyEntry}|{bodianEntry}|{kugouEntry}|{_media?.RestartingNetease}|{_media?.RestartingKugou}|{track?.State}|{track?.CanToggle}|{track?.CanPrevious}|{track?.CanNext}|{track?.CanSeek}|{track?.CanRepeat}|{track?.CanShuffle}|{track?.Shuffle}|{track?.Repeat}|{track?.CanLike}|{track?.Liked}|{track?.HasTimeline}|{timeline}|{playerLyrics}|{hasPlayerLyric}|{_lyricsState}|{w}|{h}|{LyricsForm(_lyrics).GetHashCode()}|{(track is null ? false : LyricsAwaitTimeline(track))}|{_mediaCover?.GetHashCode()}|{_media?.Error}|{_media?.KugouError}|{Settings.LyricsEnabled}|{Settings.MusicPageCover}|{Settings.MusicLyricsLayout}|{Settings.MusicLyricsAlign}|{Settings.MusicCaptionOrder}|{Settings.EqualizerColor}|{Settings.EqualizerCustomColor}|{Settings.MusicLyricColor}|{Settings.MusicLyricCustomColor}|{Settings.MusicEqualizerBars}|{Settings.UiFont}|{Loc.Language}|{animate}";
         // The page is otherwise the same, but the player's volume moves while the page is folded, where its notices only keep
         // the state: the speaker and its lever are brought up to it here, as this is where the page comes back into view.
         if (_musicRenderKey == key)
@@ -955,7 +978,8 @@ public partial class MainWindow
         else if (modes.Count > 0)
         {
             var mode = MusicPlaybackModes.Current(track);
-            Add(MediaCommand.Repeat, Loc.T("播放模式 · ", "Playback mode · ") + MusicPlaybackModes.Label(mode), mode == MusicPlaybackMode.Shuffle ? "shuffle" : mode == MusicPlaybackMode.Order ? "sequential" : "repeat",
+            Add(MediaCommand.Repeat, Loc.T("播放模式 · ", "Playback mode · ") + MusicPlaybackModes.Label(mode),
+                mode switch { MusicPlaybackMode.Shuffle => "shuffle", MusicPlaybackMode.Order => "sequential", MusicPlaybackMode.Heartbeat => "heartbeat", _ => "repeat" },
                 c.Mode, layout.ModeX, true, () => CyclePlaybackMode(track), true, mode == MusicPlaybackMode.Track);
         }
         // The full-control entry never moves the transport. It shortens its label step by step to the room it is given.
@@ -1032,6 +1056,11 @@ public partial class MainWindow
                     else if (_mediaTrack?.Source == "Cloudy")
                     {
                         var settings = Settings.Copy(); settings.CloudyFullControl = true;
+                        _app.UpdateSettingsFor(Profile, settings);
+                    }
+                    else if (_mediaTrack?.Source == LyricsService.BodianSource)
+                    {
+                        var settings = Settings.Copy(); settings.BodianFullControl = true;
                         _app.UpdateSettingsFor(Profile, settings);
                     }
                     else if (_mediaTrack?.IsKugou == true) await EnableKugouControl();
@@ -2333,7 +2362,7 @@ public partial class MainWindow
     // line stood at the left of the old room, the gap all on its right, and the surface seemed to draw in from the right alone.)
     // A longer line shows as much as the room holds, from its middle outwards, so it never runs under the parts beside it.
     // delta: the surface's change of width.
-    private void SlideCompactRow(double delta, int duration, Track track, IEasingFunction easing)
+    private void SlideCompactRow(double delta, int duration, Track track, IEasingFunction easing, CompactResize resize)
     {
         if (duration <= 0 || !double.IsFinite(delta) || Math.Abs(delta) < .5 || _compactMarquee is not { } title
             || CompactRings.Children.Count == 0 || CompactRings.Children[0] is not Grid grid) return;
@@ -2348,17 +2377,15 @@ public partial class MainWindow
             var own = part.RenderTransform;
             part.RenderTransform = own is null || own.Value.IsIdentity ? shift : new TransformGroup { Children = { own, shift } };
             var slideAnim = Timed(new DoubleAnimation { To = 0, EasingFunction = easing }, duration, track);
-            Timeline.SetDesiredFrameRate(slideAnim, 30);
-            shift.BeginAnimation(TranslateTransform.XProperty, slideAnim);
+            resize.Add(shift, TranslateTransform.XProperty, slideAnim);
         }
         if (delta <= 0 || !double.IsFinite(title.Width) || !double.IsFinite(title.Height)) return;
         double held = Math.Max(0, title.Width - delta);
         var room = new RectangleGeometry(new Rect((title.Width - held) / 2, 0, held, title.Height));
         title.Clip = room;
         var open = Timed(new RectAnimation { To = new Rect(0, 0, title.Width, title.Height), EasingFunction = easing }, duration, track);
-        Timeline.SetDesiredFrameRate(open, 30);
         open.Completed += (_, _) => { if (ReferenceEquals(title.Clip, room)) title.Clip = null; };
-        room.BeginAnimation(RectangleGeometry.RectProperty, open);
+        resize.Add(room, RectangleGeometry.RectProperty, open);
     }
     // One ring per application (QuotaRing.For), in the chosen style with the application's chosen quotas, every quota in the
     // tooltip, and the application's letter inside when the setting asks for it, so the rings are told apart by more than their color.
@@ -2551,6 +2578,7 @@ public partial class MainWindow
         _lyricsRequest?.Cancel(); _app.MediaChanged -= MediaChanged;
         if (_audioEventMedia is not null) { _audioEventMedia.AudioResumed -= OnAudioResumed; _audioEventMedia = null; }
         _app.Lyrics.AppleLyricsWritten -= LocalLyricsWritten; _app.Lyrics.KugouLyricsWritten -= LocalLyricsWritten;
+        if (_app.LocalLyrics is { } folders) folders.Changed -= LyricFoldersChanged;
         DisplayPower.Changed -= DisplayPowerChanged; ReleaseVolume(); _app.PresentMedia(this, false, false); _app.PresentMusicPage(this, false);
     }
 }

@@ -4,7 +4,9 @@ namespace BrimDeck.Core;
 // open the shown pages in the order of the page switch. CycleStyle turns the collapsed style to the next one: notch, capsule, line,
 // then the notch again. LineStyle switches between the line and the notch or capsule last used (DeckSettings.ShapeStyle). Notices
 // opens the shown notice's details for the keyboard, or the notice history page; it is registered only while dynamic notices are on.
-public enum HotkeyKind { Hide, Expand, Resize, Move, ClickThrough, OpenSettings, Page1, Page2, Page3, Page4, Page5, Page6, Page7, Page8, Page9, Page10, Refresh, CycleStyle, LineStyle, NextProfile, HoldClickThrough, Notices, ReleaseMemory }
+// PinExpand opens the panel and keeps it open until it is pressed again (neither the pointer leaving nor a press outside closes it).
+// NextPage and PreviousPage turn the open panel to the next or previous shown page in the order of the page switch, wrapping round.
+public enum HotkeyKind { Hide, Expand, Resize, Move, ClickThrough, OpenSettings, Page1, Page2, Page3, Page4, Page5, Page6, Page7, Page8, Page9, Page10, Refresh, CycleStyle, LineStyle, NextProfile, HoldClickThrough, Notices, ReleaseMemory, PinExpand, NextPage, PreviousPage }
 
 // Unset: no combination saved. Active: registered. InUse: another program holds the combination. Invalid: the text is not
 // an allowed combination. Duplicate: a combination another hotkey has, which keeps it (see Plan and PlanArrows).

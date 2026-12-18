@@ -103,6 +103,15 @@ public sealed class NoticeHub
         => input.TargetId is { Length: > 0 } id ? _notices.FirstOrDefault(n => n.Id == id)
             : input.ReplaceKey is { Length: > 0 } key ? Replacing(input, key) : null;
 
+    // The notice a new Windows toast continues when nothing names it: an application that closes its toast and sends a new one
+    // with a new tag for each step of a task's progress. Its toast from moments ago, with the same title and the same words but
+    // for their numbers, is the same task; the full reading that pairs them by title comes only later, after the new toast has
+    // shown as a notice of its own.
+    private Notice? Progressing(NoticeInput input, string title, string body, DateTimeOffset now)
+        => input.Origin != NoticeOrigin.Windows || input.Redelivery ? null
+            : _notices.FirstOrDefault(n => n.Origin == NoticeOrigin.Windows && n.AppKey == input.AppKey && n.Title == title
+                && now - n.UpdatedAt <= NoticeReplacements.ProgressWindow && NoticeReplacements.OnlyNumbersDiffer(title, n.Body, body));
+
     // A sender can lower its own notice, never raise it.
     public static NoticePriority EffectivePriority(NoticePriority hint) => hint == NoticePriority.Low ? NoticePriority.Low : NoticePriority.Normal;
 
@@ -173,18 +182,26 @@ public sealed class NoticeHub
             existing = sameInstance;
         }
         else existing = sameInstance ?? replaced
-            ?? (input.ReplaceKey is { Length: > 0 } replace ? Replacing(input, replace) : null);
+            ?? (input.ReplaceKey is { Length: > 0 } replace ? Replacing(input, replace) : null)
+            ?? Progressing(input, title, body, now);
         if (existing is not null)
         {
+            // A Windows toast that only counts on (a download's "194.91 MB / 4.00 GB", sent again every second or two) is the
+            // task's progress: it changes the notice in place, as a progress bar's value does.
+            bool counting = input.Origin == NoticeOrigin.Windows && existing.Origin == NoticeOrigin.Windows && now - existing.UpdatedAt <= NoticeReplacements.ProgressWindow
+                && NoticeReplacements.OnlyNumbersDiffer(title, existing.Body, body);
             // Asked to stay until handled from now on, it shows again even with the same words.
             bool significant = existing.Title != title || existing.Category != input.Category || existing.Call != input.Call || existing.TimeKind != (input.Timing?.Kind ?? NoticeTimeKind.None)
-                || existing.Progress is not null && (input.Progress is null || input.Progress >= 1) || existing.Body != body && input.Progress is null
+                // A task that finishes shows once: a full bar read again, or taken away after it filled, is not news.
+                || existing.Progress is < 1 && (input.Progress is null || input.Progress >= 1) || existing.Body != body && input.Progress is null && !counting
                 || input.Level == NoticeLevel.Persistent && (existing.Level != NoticeLevel.Persistent || !existing.SourcePresent)
                 // Severity/tone change (e.g. weather warning escalating from moderate to severe with unchanged wording) re-presents.
                 || input.Progress is null && (existing.Glow != input.Glow || existing.Ink != input.Ink)
                 // Sent again to be answered: it shows again, as a new question would.
                 || input.Awaited;
             existing.InstanceKey = input.InstanceKey;
+            // A toast is named by the Tag and Group of the one that now shows, which the next one may take the place of.
+            if (input.Origin == NoticeOrigin.Windows && existing.Origin == NoticeOrigin.Windows) existing.ReplaceKey = input.ReplaceKey;
             existing.AppName = input.AppName; existing.Title = title; existing.Body = body;
             existing.IconRef = input.IconRef ?? existing.IconRef; existing.Picture = input.Picture ?? existing.Picture; existing.Category = input.Category; existing.Priority = priority;
             existing.Progress = input.Progress; existing.Actions = [.. input.Actions]; existing.Capabilities = input.Capabilities;

@@ -20,6 +20,7 @@ public sealed record DataLocations(string ClaudeHome, string CodexHome, string C
     public string WorkBuddyHome { get; init; } = "";
     // WorkBuddy AI (international edition) keeps them in %USERPROFILE%\.workbuddy-ai the same way.
     public string WorkBuddyAiHome { get; init; } = "";
+    public string CodeBuddyHome { get; init; } = "";
     // Qoder keeps the CLI's sign-in (.auth\user) and its binary (bin\qodercli) in %USERPROFILE%\.qoder, which its desktop app shares;
     // Qoder CN uses %USERPROFILE%\.qoder-cn the same way (QoderUsage).
     public string QoderHome { get; init; } = "";
@@ -63,9 +64,10 @@ public sealed record DataLocations(string ClaudeHome, string CodexHome, string C
     internal DataLocations WithOverrides(string home, Func<string, string?> variable)
     {
         var xdg = variable("XDG_DATA_HOME");
-        var buddy = WorkBuddyUsage.ConfigOverride(variable, out var edition);
+        var buddy = WorkBuddyUsage.ConfigOverride(home, variable, out var edition);
         return WithOpenCode(home, xdg, variable("OPENCODE_DB"), variable("MIMOCODE_HOME"), variable("MIMOCODE_DB")) with
         {
+            CodeBuddyHome = WorkBuddyUsage.CodeBuddyConfig(home, variable),
             WorkBuddyHome = buddy is not null && edition == ".workbuddy" ? buddy : WorkBuddyHome,
             WorkBuddyAiHome = buddy is not null && edition == ".workbuddy-ai" ? buddy : WorkBuddyAiHome,
             EditorAppData = AbsolutePath(variable("VSCODE_APPDATA")),
@@ -90,7 +92,7 @@ public sealed record DataLocations(string ClaudeHome, string CodexHome, string C
         ConfigDirectory(codexOverride, Path.Combine(home, ".codex")),
         Path.Combine(roaming, "Cursor", "User", "globalStorage", "state.vscdb"), roaming, local)
     { ZCodeHome = ConfigDirectory(zcodeOverride, Path.Combine(home, ".zcode")), DshHome = ConfigDirectory(dshOverride, Path.Combine(home, ".dsh")), KimiHome = ConfigDirectory(kimiOverride, Path.Combine(home, ".kimi-code")), AntigravityConversations = AntigravityUsage.Folders(home),
-      PiSessions = PiSessionDirectory(home, piOverride, piSessionOverride), CodeAgentHome = ConfigDirectory(codeAgentOverride, Path.Combine(home, ".cac")), CommandCodeHome = Path.Combine(home, ".commandcode"), WorkBuddyHome = Path.Combine(home, ".workbuddy"), WorkBuddyAiHome = Path.Combine(home, ".workbuddy-ai"), QoderHome = Path.Combine(home, ".qoder"), QoderCnHome = Path.Combine(home, ".qoder-cn"), QwenWorkCnHome = Path.Combine(home, ".qwenworkcn"), QwenWorkHome = Path.Combine(home, ".qwenwork"), OpenCodeData = OpenCodeUsage.DataFolder(home, null), OpenCodeDatabase = OpenCodeUsage.Database(OpenCodeUsage.DataFolder(home, null), null), MiMoDatabase = MiMoUsage.Database(home, null), HermesRoot = HermesUsage.Root(local, null) };
+      PiSessions = PiSessionDirectory(home, piOverride, piSessionOverride), CodeAgentHome = ConfigDirectory(codeAgentOverride, Path.Combine(home, ".cac")), CommandCodeHome = Path.Combine(home, ".commandcode"), WorkBuddyHome = Path.Combine(home, ".workbuddy"), WorkBuddyAiHome = Path.Combine(home, ".workbuddy-ai"), CodeBuddyHome = Path.Combine(home, ".codebuddy"), QoderHome = Path.Combine(home, ".qoder"), QoderCnHome = Path.Combine(home, ".qoder-cn"), QwenWorkCnHome = Path.Combine(home, ".qwenworkcn"), QwenWorkHome = Path.Combine(home, ".qwenwork"), OpenCodeData = OpenCodeUsage.DataFolder(home, null), OpenCodeDatabase = OpenCodeUsage.Database(OpenCodeUsage.DataFolder(home, null), null), MiMoDatabase = MiMoUsage.Database(home, null), HermesRoot = HermesUsage.Root(local, null) };
 
     internal static string? AbsolutePath(string? value)
     {

@@ -138,11 +138,17 @@ static class BrandFamilyTests
             && BrandFamilies.Find(Shinetek(0x9015)) is { Ways: [{ Name: "shinetek.mouse" }] } m7 && m7.Family.DisplayName(Shinetek(0x9015)) == "Machenike M7 Pro"
             && rx.Ways.Select(w => w.Name).SequenceEqual(["shinetek.status", "shinetek.mouse"])
             && rx.Ways[0].ProbeOnAsleep && !rx.Ways[1].ProbeOnAsleep && rx.Family.WayKind("shinetek.mouse") == DeviceKind.Mouse
-            && BrimDeck.Core.Shinetek.Battery([0xAA, 0x55, 0xCC, 0x33, 0x0E, 0x64, 0x03, 0x00], false) == new BatteryRead(100, true)
+            // The link byte (6) is the connection, the charge is byte 7 (#613: 2.4 GHz, no cable, was shown charging).
+            && BrimDeck.Core.Shinetek.Battery([0xAA, 0x55, 0xCC, 0x33, 0x0E, 0x64, 0x03, 0x00], false) == new BatteryRead(100)
+            && BrimDeck.Core.Shinetek.Battery([0xAA, 0x55, 0xCC, 0x33, 0x0E, 0x50, 0x03, 0x01], false) == new BatteryRead(80, true)
+            && BrimDeck.Core.Shinetek.Battery([0xAA, 0x55, 0xCC, 0x33, 0x0E, 0x42, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00], true) == new BatteryRead(66)
+            && BrimDeck.Core.Shinetek.Battery([0xAA, 0x55, 0xCC, 0x33, 0x0E, 0x42, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00], true) == new BatteryRead(66, true)
             && BrimDeck.Core.Shinetek.Battery([0xAA, 0x55, 0xCC, 0x33, 0x0E, 0x2A, 0x02], true) == new BatteryRead(42)
             && BrimDeck.Core.Shinetek.Battery([0xAA, 0x55, 0xCC, 0x33, 0x0E, 0x00, 0x00], true) == new BatteryRead(null, Asleep: true)
             && BrimDeck.Core.Shinetek.Battery([0xAA, 0x55, 0xCC, 0x33, 0x0E, 0x00, 0x00], false) is null
             && BrimDeck.Core.Shinetek.MouseBattery([0xAA, 0x55, 0xCC, 0x33, 0xFD, 0x50, 0x02, 0x00], true) == new BatteryRead(80)
+            && BrimDeck.Core.Shinetek.MouseBattery([0xAA, 0x55, 0xCC, 0x33, 0xFD, 0x50, 0x01, 0x00], true) == new BatteryRead(80)
+            && BrimDeck.Core.Shinetek.MouseBattery([0xAA, 0x55, 0xCC, 0x33, 0xFD, 0x50, 0x03, 0x01], false) == new BatteryRead(80, true)
             && BrimDeck.Core.Shinetek.MouseBattery([0xAA, 0x55, 0xCC, 0x33, 0x0E, 0x64, 0x02], true) is null
             && BrimDeck.Core.Shinetek.MouseBattery([0xAA, 0x55, 0xCC, 0x33, 0xFD, 0x00, 0x00], true) == new BatteryRead(null, Asleep: true));
 

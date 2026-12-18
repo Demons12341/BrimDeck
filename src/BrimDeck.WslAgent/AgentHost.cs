@@ -28,6 +28,9 @@ internal sealed class AgentHost
     // Watches active WSL coding-agent transcripts on the Linux side (T1-W5).
     private readonly WslTranscriptWatcher _transcripts = new();
     private readonly SemaphoreSlim _transcriptsWake = new(0, 1);
+    // Reads how fast the model writes in those sessions' turns and reports it (WslSpeedWatcher).
+    private readonly WslSpeedWatcher _speeds = new();
+    private readonly SemaphoreSlim _speedsWake = new(0, 1);
     private readonly uint _uid = Native.UserId();
     private DBusConnection? _bus, _monitorBus;
     // The address the bus connection was made to; the monitor connection goes to the same bus.
@@ -51,10 +54,11 @@ internal sealed class AgentHost
         var flush = host.FlushMonitorAsync();
         var expire = host.ExpireAsync();
         var transcripts = host.WatchTranscriptsAsync();
+        var speeds = host.WatchSpeedsAsync();
         var idle = host.WatchIdleAsync(idleLimit);
         bool idled = await Task.WhenAny(input, idle) == idle && await idle;
         host._stop.Cancel();
-        await Task.WhenAll(socket, bus, flush, expire, transcripts, input).WaitAsync(TimeSpan.FromSeconds(3)).ContinueWith(_ => { });
+        await Task.WhenAll(socket, bus, flush, expire, transcripts, speeds, input).WaitAsync(TimeSpan.FromSeconds(3)).ContinueWith(_ => { });
         return idled ? WslLink.IdleExitCode : 0;
     }
 
@@ -103,9 +107,10 @@ internal sealed class AgentHost
         await _outputLock.WaitAsync();
         try
         {
-            if (NoticeProtocol.Validate(message) is null)
-                observed = _transcripts.ObserveTracked(message, DateTimeOffset.UtcNow);
+            bool valid = NoticeProtocol.Validate(message) is null;
+            if (valid) observed = _transcripts.ObserveTracked(message, DateTimeOffset.UtcNow);
             await NoticeFrames.WriteAsync(_output, message);
+            if (valid) Observed(message);
         }
         // A report that never went is taken back at once: BrimDeck knows nothing of it.
         catch (IOException) { if (observed is { } unsent) _transcripts.Rollback(unsent); observed = null; _stop.Cancel(); }
@@ -123,6 +128,29 @@ internal sealed class AgentHost
         {
             if (!_transcripts.IsCurrent(interrupt.Key, interrupt.Generation)) return;
             await NoticeFrames.WriteAsync(_output, interrupt.Message);
+            Observed(interrupt.Message);
+        }
+        catch (IOException) { _stop.Cancel(); }
+        catch (InvalidDataException ex) { Console.Error.WriteLine("send: " + ex.Message); }
+        finally { _outputLock.Release(); }
+    }
+
+    // A report BrimDeck was sent tells the speed watcher where the session's turns start and end; one that starts a turn wakes it.
+    private void Observed(NoticeMessage message)
+    {
+        var now = DateTimeOffset.UtcNow;
+        _speeds.Observe(message, now);
+        if (_speeds.HasWanted(now)) { try { _speedsWake.Release(); } catch (SemaphoreFullException) { } }
+    }
+
+    // Sends a turn's speed only while that turn is still the session's last: a speed read before a new prompt was sent is dropped.
+    private async Task SendSpeedIfCurrentAsync(WslSpeedWatcher.SpeedNotice speed)
+    {
+        await _outputLock.WaitAsync();
+        try
+        {
+            if (!_speeds.IsCurrent(speed.Key, speed.Generation)) return;
+            await NoticeFrames.WriteAsync(_output, speed.Message);
         }
         catch (IOException) { _stop.Cancel(); }
         catch (InvalidDataException ex) { Console.Error.WriteLine("send: " + ex.Message); }
@@ -609,6 +637,24 @@ internal sealed class AgentHost
             }
             catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
             catch (Exception ex) { Console.Error.WriteLine("transcripts: " + ex.GetType().Name + ": " + ex.Message); }
+        }
+    }
+
+    // Reads the records of the sessions whose turn runs or just ended every PollInterval and sends the speeds that changed.
+    // Sleeps completely while no turn is timed.
+    private async Task WatchSpeedsAsync()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            try
+            {
+                if (!_speeds.HasWanted(DateTimeOffset.UtcNow)) { await _speedsWake.WaitAsync(_stop.Token); continue; }
+                await Task.Delay(WslSpeedWatcher.PollInterval, _stop.Token);
+                foreach (var speed in _speeds.Poll(DateTimeOffset.UtcNow))
+                    await SendSpeedIfCurrentAsync(speed);
+            }
+            catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
+            catch (Exception ex) { Console.Error.WriteLine("speeds: " + ex.GetType().Name + ": " + ex.Message); }
         }
     }
 }
