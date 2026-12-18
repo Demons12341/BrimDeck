@@ -38,7 +38,7 @@ public sealed partial class SettingsWindow
             var dots = new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var color in new[] { colors.Performance, colors.Memory, colors.Gpu })
                 dots.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = UI.Brush(color), Margin = new Thickness(0, 0, 3, 0) });
-            var content = new MarkedLine(dots, new BrowserLabel { Text = MonitorColors.Name(palette) }, 3);
+            var content = new MarkedLine(dots, new BrowserLabel { Text = MonitorColors.Name(palette), TextWrapping = TextWrapping.NoWrap }, 3);
             string help = palette == MonitorPalette.Theme
                 ? Loc.T("使用当前面板主题的颜色，切换主题时随之改变。", "Takes the colors of the panel theme in use, and changes with it.")
                 : Loc.T($"将各项颜色设为“{MonitorColors.Name(palette)}”配色。", $"Sets every color to the {MonitorColors.Name(palette)} scheme.");
