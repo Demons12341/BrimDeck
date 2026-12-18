@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace BrimDeck.Core;
 
-public sealed record Quota(string Label, double UsedPercent, DateTimeOffset? ResetAt, int? Minutes = null)
+public sealed record Quota(string Label, double UsedPercent, DateTimeOffset? ResetAt, int? Minutes = null, DateTimeOffset? Start = null)
 {
     public double Remaining => Math.Clamp(100 - UsedPercent, 0, 100);
 }

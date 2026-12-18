@@ -743,9 +743,40 @@ public partial class MainWindow
             right.Margin = new Thickness(6, 0, 0, 1); Grid.SetColumn(right, 1); numbers.Children.Add(right);
         }
         block.Children.Add(numbers);
-        var track = new QuotaBar($"{entry.InstanceId:N}:{slot}", (left ? 100 - used : used) / 100, color, Animates); Grid.SetRow(track, 4);
+        var now = DateTimeOffset.Now;
+        double? pace = quota.Pace(now);
+        double reach = Math.Min(layout.Track / 2, layout.RowGap - 1);
+        var track = new QuotaBar($"{entry.InstanceId:N}:{slot}", (left ? 100 - used : used) / 100, color, Animates, pace is { } p ? left ? 1 - p : p : null, reach); Grid.SetRow(track, 4);
         block.Children.Add(track);
+        if (pace is { } even)
+        {
+            // The track is only a few DIPs tall, so the hover target covers the row gap above it, the track itself, and up to
+            // 4 DIP below (capped at half the quota gap so adjacent blocks stay separate).
+            var hit = new Border { Background = Brushes.Transparent, ToolTip = PaceTooltip(quota.ResetAt!.Value, used, even, now, resetText, left), Tag = "PaceHit" };
+            ToolTipService.SetInitialShowDelay(hit, 200);
+            Grid.SetRow(hit, 3); Grid.SetRowSpan(hit, 2); hit.Margin = new Thickness(0, 0, 0, -Math.Min(4, layout.QuotaGap / 2));
+            block.Children.Add(hit);
+        }
         return block;
+    }
+
+    // Two-column tooltip over a quota bar with an even-pace line: muted labels on the left, values on the right.
+    internal static FrameworkElement PaceTooltip(DateTimeOffset reset, double used, double pace, DateTimeOffset now, string countdown, bool left)
+    {
+        var rows = UsageMetric.PaceRows(used, pace, reset.LocalDateTime, now.LocalDateTime, countdown.Length > 0 ? countdown : UI.ShortReset(reset), left);
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (int i = 0; i < rows.Length; i++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var label = new BrowserLabel { Text = rows[i].Label, Margin = new Thickness(0, 0, 16, 0), TextWrapping = TextWrapping.NoWrap };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "PanelTertiary");
+            var value = new BrowserLabel { Text = rows[i].Value, TextWrapping = TextWrapping.NoWrap };
+            Grid.SetRow(label, i); Grid.SetRow(value, i); Grid.SetColumn(value, 1);
+            grid.Children.Add(label); grid.Children.Add(value);
+        }
+        return grid;
     }
 
     // The busy and idle hours of CodeAgent credits and when this quota's hours next start or end, for example

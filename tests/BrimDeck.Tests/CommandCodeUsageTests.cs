@@ -71,12 +71,16 @@ static class CommandCodeUsageTests
         // Quota parsing.
         var reading = CommandCodeUsage.Parse(Json(CreditsJson), Json(SubscriptionJson), Json(SummaryJson));
         var spent = CommandCodeUsage.Parse(Json(CreditsJson.Replace("\"purchasedCredits\":0", "\"purchasedCredits\":12.5").Replace("\"freeCredits\":0", "\"freeCredits\":2.5").Replace("\"exceeded\":false,\"resetAt\":1794578904986", "\"exceeded\":true,\"resetAt\":1794578904986")), Json(SubscriptionJson), default);
+        var noPeriodStart = CommandCodeUsage.Parse(Json(CreditsJson), Json("""{"success":true,"data":{"status":"active","currentPeriodEnd":"2026-03-31T08:47:14.000Z","planId":"individual-go-v1"}}"""), Json(SummaryJson));
         var payAsYouGo = CommandCodeUsage.Parse(Json("""{"credits":{"monthlyCredits":0,"purchasedCredits":0,"freeCredits":0},"windowLimits":{"limited":false}}"""), Json("""{"data":{"status":"canceled","planId":"individual-provider"}}"""), Json("""{"totalMonthlyCredits":0}"""));
         bool badRejected; try { CommandCodeUsage.Parse(Json("{}"), default, default); badRejected = false; } catch (InvalidDataException) { badRejected = true; }
+        var expectedStart = DateTimeOffset.Parse("2026-11-13T08:47:14.000Z");
         check("Command Code parses 5h/weekly/monthly windows, plan names, extra credits, exceeded warning, canceled plan, and rejects missing credits",
             reading.Metrics.Select(m => m.Window).SequenceEqual(new int?[] { 300, 10080, null }) && reading.Metrics[0].Percent == 25
-            && Math.Abs(reading.Metrics[2].Percent!.Value - 0.09231828) < 1e-6 && reading.Plan == "Go" && CommandCodeUsage.PlanName("teams-pro") == "Teams Pro"
-            && spent.Metrics.Single(m => m.Id == "monthly") is { Kind: MetricKind.Balance, Amount: 9.990768172m }
+            && Math.Abs(reading.Metrics[2].Percent!.Value - 0.09231828) < 1e-6 && reading.Metrics[2].Start == expectedStart
+            && reading.Plan == "Go" && CommandCodeUsage.PlanName("teams-pro") == "Teams Pro"
+            && spent.Metrics.Single(m => m.Id == "monthly") is { Kind: MetricKind.Balance, Amount: 9.990768172m } && spent.Metrics.Single(m => m.Id == "monthly").Start == expectedStart
+            && noPeriodStart.Metrics.Single(m => m.Id == "monthly").Start == DateTimeOffset.Parse("2026-02-28T08:47:14.000Z")
             && spent.Metrics.Single(m => m.Id == "extra") is { Kind: MetricKind.Balance, Amount: 15m } && spent.Warnings.Count == 1
             && payAsYouGo.Metrics.Single() is { Id: "extra", Amount: 0m } && payAsYouGo.Plan == "" && badRejected);
 

@@ -25,6 +25,22 @@ internal static class ConfiguredProviderTests
             && unplanned is { Plan: "" } && unplanned.Metrics.Count == 1
             && Failure("""{"plan":3,"items":[{"title":"x"}]}""").Contains("plan") && Failure("""{"plan":"Pro","items":[]}""") != "");
 
+        // MetricParser startAt: ISO, millisecond timestamp, omitted/null, and invalid formats.
+        var startParsed = MetricParser.Parse(Json("""
+            {"metrics":[
+              {"kind":"percent","label":"ISO","percent":20,"startAt":"2026-09-01T00:00:00Z","resetAt":"2026-10-01T00:00:00Z"},
+              {"kind":"percent","label":"Millis","percent":30,"startAt":1788220800000,"resetAt":1790812800000},
+              {"kind":"percent","label":"Missing","percent":40},
+              {"kind":"percent","label":"BadString","percent":50,"startAt":"not-a-date"},
+              {"kind":"percent","label":"BadBool","percent":60,"startAt":true}]}
+            """));
+        check("MetricParser parses optional startAt (ISO and epoch ms), leaves omitted null, and rejects invalid startAt",
+            startParsed.Metrics.Count == 3
+            && startParsed.Metrics[0].Start == DateTimeOffset.Parse("2026-09-01T00:00:00Z")
+            && startParsed.Metrics[1].Start == DateTimeOffset.FromUnixTimeMilliseconds(1788220800000)
+            && startParsed.Metrics[2].Start is null
+            && startParsed.Warnings.Count == 2 && startParsed.Warnings.All(w => w.Contains("startAt")));
+
         var claude = QuotaParser.Claude(Json("""{"five_hour":{"utilization":45},"seven_day":{"utilization":9},"seven_day_opus":null,"limits":[{"kind":"weekly_all","group":"weekly","percent":9},{"kind":"weekly_scoped","group":"weekly","percent":18,"resets_at":"2026-09-25T10:00:00Z","scope":{"model":{"display_name":"Fable"}}}]}"""));
         var blank = new AppEntry { QuotaSource = ProviderId.Custom, Script = " " }; blank.Normalize();
         check("Claude scoped limits, custom script default template, site normalization, and negative money sign work",
@@ -137,7 +153,8 @@ internal static class ConfiguredProviderTests
         long At(double hours) => now.AddHours(hours).ToUnixTimeMilliseconds();
         string host = "";
         HttpResponseMessage Glm(string limits, string level = "lite") => Reply($$$"""{"code":200,"msg":"操作成功","success":true,"data":{"limits":[{{{limits}}}],"level":"{{{level}}}"}}""");
-        handler.Respond = req => { host = req.RequestUri!.Host; return Glm($$$"""{"type":"TOKENS_LIMIT","unit":6,"number":7,"percentage":40,"nextResetTime":{{{At(2)}}}},{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":15,"nextResetTime":{{{At(4)}}}},{"type":"TIME_LIMIT","unit":5,"number":1,"usage":1000,"currentValue":10}""", "pro"); };
+        long mar31Ms = new DateTimeOffset(2026, 3, 31, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        handler.Respond = req => { host = req.RequestUri!.Host; return Glm($$$"""{"type":"TOKENS_LIMIT","unit":6,"number":7,"percentage":40,"nextResetTime":{{{At(2)}}}},{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":15,"nextResetTime":{{{At(4)}}}},{"type":"TIME_LIMIT","unit":5,"number":1,"usage":1000,"currentValue":10,"nextResetTime":{{{mar31Ms}}}}""", "pro"); };
         var weekly = (await providers.TestAsync(entry)).Snapshot;
         bool rawAuth = handler.Calls.Last().Authorization == "fixture-key-a" && host == "open.bigmodel.cn";
         handler.Respond = _ => Glm($$$"""{"type":"CREDIT_LIMIT","unit":3,"number":5,"usage":2000,"currentValue":71,"remaining":1929,"percentage":3,"nextResetTime":{{{At(9)}}}},{"type":"CREDIT_LIMIT","unit":6,"number":1,"usage":10000,"currentValue":500,"percentage":5,"nextResetTime":{{{At(100)}}}}""");
@@ -148,7 +165,10 @@ internal static class ConfiguredProviderTests
         handler.Respond = req => { host = req.RequestUri!.Host; return Glm("""{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":20}""", "max"); };
         var global = (await providers.TestAsync(entry)).Snapshot;
         check("GLM China and Z.ai Global use raw Authorization, identify weekly/credit/tool limits, drop beyond-window resets, and explain empty team plans",
-            rawAuth && weekly.Plan == "Pro" && weekly.Metrics.Single(m => m.Window == 10080).Percent == 40 && weekly.Metrics.Single(m => m.Id == "tools") is { Kind: MetricKind.Count, Used: 10, Total: 1000 }
+            rawAuth && weekly.Plan == "Pro" && weekly.Metrics.Single(m => m.Window == 10080).Percent == 40
+            && weekly.Metrics.Single(m => m.Id == "tools") is { Kind: MetricKind.Count, Used: 10, Total: 1000 } tools
+            && tools.ResetAt == new DateTimeOffset(2026, 3, 31, 0, 0, 0, TimeSpan.Zero)
+            && tools.Start == new DateTimeOffset(2026, 2, 28, 0, 0, 0, TimeSpan.Zero)
             && credits.Metrics[0] is { Kind: MetricKind.Count, Window: 300, Used: 71, Total: 2000, ResetAt: null } && credits.Metrics[1].ResetAt is not null
             && !team.LiveQuota && !team.Status.StartsWith("HTTP")
             && host == "api.z.ai" && global.Plan == "Max" && global.Metrics.Single() is { Window: 300, Percent: 20 });
@@ -232,12 +252,20 @@ internal static class ConfiguredProviderTests
         routerKey = """{"data":{"limit":20,"limit_reset":"weekly","limit_remaining":15,"effective_budget":{"scope":"member","limit_usd":50,"remaining_usd":5,"reset_interval":"monthly","resets_at":"2026-10-01T00:00:00.000Z"},"usage_daily":0,"usage_monthly":5,"expires_at":"2027-01-01T00:00:00Z"}}""";
         routerCredits = "";
         var routerBudget = (await providers.TestAsync(entry)).Snapshot;
+        routerKey = """{"data":{"limit":20,"limit_reset":"weekly","limit_remaining":15,"effective_budget":null,"usage_daily":0,"usage_monthly":5}}""";
+        var routerWeeklyKey = (await providers.TestAsync(entry)).Snapshot;
+        routerKey = """{"data":{"limit":20,"limit_reset":null,"limit_remaining":15,"effective_budget":null,"usage_daily":0,"usage_monthly":5}}""";
+        var routerFixedKey = (await providers.TestAsync(entry)).Snapshot;
         handler.Respond = _ => Rejected();
         var routerBad = (await providers.TestAsync(entry)).Snapshot;
         check("OpenRouter reads credits + UTC daily/monthly spend, applies tighter effective_budget when /credits is 403, and reports 401",
             router is { LiveQuota: true, Scope: "account", Metrics.Count: 3 } && router.Metrics[0].ValueText == "$12.53"
-            && router.Metrics[1].ResetAt == DateTimeOffset.Parse("2026-09-21T00:00:00Z") && router.Metrics[2].ResetAt == DateTimeOffset.Parse("2026-10-01T00:00:00Z")
+            && router.Metrics[1].Start == DateTimeOffset.Parse("2026-09-20T00:00:00Z") && router.Metrics[1].ResetAt == DateTimeOffset.Parse("2026-09-21T00:00:00Z")
+            && router.Metrics[2].Start == DateTimeOffset.Parse("2026-09-01T00:00:00Z") && router.Metrics[2].ResetAt == DateTimeOffset.Parse("2026-10-01T00:00:00Z")
             && routerBudget.Metrics[0] is { Label: "预算余额", Amount: 5, Total: 50, UsedPercent: 90 }
+            && routerBudget.Metrics[0].Start == DateTimeOffset.Parse("2026-09-01T00:00:00Z")
+            && routerWeeklyKey.Metrics[0] is { Label: "密钥余额" } && routerWeeklyKey.Metrics[0].Start == DateTimeOffset.Parse("2026-09-14T00:00:00Z")
+            && routerFixedKey.Metrics[0] is { Label: "密钥余额", Start: null, ResetAt: null }
             && routerBad.StatusLabel == "密钥无效");
 
         // Custom JS sandbox: async/POST/redaction, no CLR access, example template, escaped secret, loop timeout, redirect refusal.

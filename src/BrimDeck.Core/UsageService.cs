@@ -1297,7 +1297,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         var metrics = reading.Metrics.Where(m => StillHolds(m, now)).ToList();
         if (metrics.Count == 0) return false;
         snapshot.Quotas = [.. metrics.Where(m => m.Kind == MetricKind.Percent && m.Percent is not null)
-            .Select(m => new Quota(m.Label, m.Percent!.Value, m.ResetAt, m.Window))];
+            .Select(m => new Quota(m.Label, m.Percent!.Value, m.ResetAt, m.Window, m.Start))];
         snapshot.Metrics = metrics;
         snapshot.Plan = reading.Plan;
         snapshot.PlanSource = reading.PlanSource;

@@ -228,6 +228,7 @@ static class WorkBuddyUsageTests
     private static async Task CheckReadingAndInternationalAsync(DateTimeOffset now, Action<string, bool> check)
     {
         var cst = now.ToOffset(TimeSpan.FromHours(8));
+        string StartOf(int days) => cst.AddDays(days).ToString("yyyy-MM-dd") + " 00:00:00";
         string End(int days) => cst.AddDays(days).ToString("yyyy-MM-dd") + " 23:59:59";
         long Valid(int days) => cst.AddDays(days).ToUnixTimeMilliseconds();
         using var handler = new Site(request =>
@@ -245,7 +246,7 @@ static class WorkBuddyUsageTests
             return path switch
             {
                 "/billing/meter/get-user-resource-summary" => (HttpStatusCode.OK, TrialSummary),
-                "/billing/meter/get-user-resource-free-packages" => (HttpStatusCode.OK, "{\"code\":0,\"data\":{\"Accounts\":[{\"PackageCode\":\"TCACA_code_008_cfWoLwvjU4\",\"CycleEndTime\":\"" + End(17) + "\",\"DeductionEndTime\":" + Valid(3000) + "}]}}"),
+                "/billing/meter/get-user-resource-free-packages" => (HttpStatusCode.OK, "{\"code\":0,\"data\":{\"Accounts\":[{\"PackageCode\":\"TCACA_code_008_cfWoLwvjU4\",\"CycleStartTime\":\"" + StartOf(-12) + "\",\"CycleEndTime\":\"" + End(17) + "\",\"DeductionEndTime\":" + Valid(3000) + "},{\"PackageCode\":\"TCACA_code_008_cfWoLwvjU4\",\"CycleStartTime\":\"" + StartOf(18) + "\",\"CycleEndTime\":\"" + End(47) + "\",\"DeductionEndTime\":" + Valid(3000) + "}]}}"),
                 "/billing/meter/get-user-resource-paid-packages" => (HttpStatusCode.OK, "{\"code\":0,\"data\":{\"Accounts\":[{\"PackageCode\":\"TCACA_code_009_0XmEQc2xOf\",\"CycleEndTime\":\"" + End(3) + "\",\"DeductionEndTime\":" + Valid(-2) + "},{\"PackageCode\":\"TCACA_code_009_0XmEQc2xOf\",\"CycleEndTime\":\"" + End(3) + "\",\"DeductionEndTime\":" + Valid(40) + "}]}}"),
                 _ => (HttpStatusCode.NotFound, "{}")
             };
@@ -274,8 +275,10 @@ static class WorkBuddyUsageTests
         await WorkBuddyUsage.StartLoginAsync(signInHttp, WorkBuddyUsage.China, CancellationToken.None);
         check("WorkBuddy renews 401 tokens, computes CST reset/pack expiry, rejects 401/403 only, and handles International cli login & package mapping",
             saved is { AccessToken: "new-token", RefreshToken: "new-refresh" }
-            && reading.Metrics.Single(m => m.Label == "套餐积分").ResetAt is { } at && at.Offset == TimeSpan.FromHours(8) && at.ToString("yyyy-MM-dd HH:mm:ss") == cst.AddDays(18).ToString("yyyy-MM-dd") + " 00:00:00"
-            && reading.Metrics.Single(m => m.Label == "购买积分") is { ResetAt: null } packs && packs.ExpiresAt == DateTimeOffset.FromUnixTimeMilliseconds(Valid(40))
+            && reading.Metrics.Single(m => m.Label == "套餐积分") is { ResetAt: { } at, Start: { } wbStart }
+            && at.Offset == TimeSpan.FromHours(8) && at.ToString("yyyy-MM-dd HH:mm:ss") == cst.AddDays(18).ToString("yyyy-MM-dd") + " 00:00:00"
+            && wbStart.Offset == TimeSpan.FromHours(8) && wbStart.ToString("yyyy-MM-dd HH:mm:ss") == StartOf(-12)
+            && reading.Metrics.Single(m => m.Label == "购买积分") is { ResetAt: null, Start: null } packs && packs.ExpiresAt == DateTimeOffset.FromUnixTimeMilliseconds(Valid(40))
             && await Renewal("bad-refresh") == "rejected" && await Renewal("forbidden-refresh") == "rejected" && await Renewal("bad-request-refresh") == "failed 400"
             && started.SequenceEqual(["www.workbuddy.ai/v2/plugin/auth/state?platform=cli", "www.workbuddy.cn/v2/plugin/auth/state?platform=brimdeck"])
             && intlReading.Metrics.Single(m => m.Label == "套餐积分") is { Total: 100, Used: 40, ResetAt: not null }

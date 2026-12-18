@@ -75,13 +75,20 @@ public static class ProviderScripts
           if (data.limits.length === 0) throw new Error(t("接口没有返回套餐额度，团队套餐暂不支持。", "The API returned no plan quota. Team plans are not supported yet."));
           const level = typeof data.level === "string" ? data.level.trim() : "";
           const now = Date.parse(ctx.now);
+          function minusMonth(ms) {
+            const d = new Date(ms);
+            const y = d.getUTCFullYear(), m = d.getUTCMonth() - 1;
+            const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+            return Date.UTC(y, m, Math.min(d.getUTCDate(), last), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds());
+          }
           const metrics = [];
           data.limits.forEach((limit, i) => {
             const type = String(limit.type || "").toUpperCase();
             const reset = typeof limit.nextResetTime === "number" && limit.nextResetTime > 0 ? limit.nextResetTime : null;
             if (type === "TIME_LIMIT") {
               if (typeof limit.usage === "number" && limit.usage > 0)
-                metrics.push({ id: "tools", kind: "count", label: "工具调用", used: limit.currentValue || 0, total: limit.usage, unit: "次", resetAt: reset });
+                metrics.push({ id: "tools", kind: "count", label: "工具调用", used: limit.currentValue || 0, total: limit.usage, unit: "次",
+                  startAt: reset ? minusMonth(reset) : null, resetAt: reset });
               return;
             }
             if (type !== "TOKENS_LIMIT" && type !== "CREDIT_LIMIT") return;
@@ -151,9 +158,10 @@ public static class ProviderScripts
           if (!data || typeof data.usage_daily !== "number" || typeof data.usage_monthly !== "number") throw new Error(t("密钥用量字段缺失。", "The key's usage fields are missing."));
           const now = new Date(ctx.now), day = 86400000;
           const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-          const nextDay = today + day, nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+          const nextDay = today + day, thisMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1), nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
           // UTC weeks start on Monday.
-          const nextWeek = today + ((8 - now.getUTCDay()) % 7 || 7) * day;
+          const nextWeek = today + ((8 - now.getUTCDay()) % 7 || 7) * day, thisWeek = nextWeek - 7 * day;
+          const starts = { daily: today, weekly: thisWeek, monthly: thisMonth };
           const metrics = [];
           const account = credits && credits.status === 200 ? json(credits) : null;
           if (account && account.data && typeof account.data.total_credits === "number" && typeof account.data.total_usage === "number")
@@ -161,12 +169,13 @@ public static class ProviderScripts
           const budget = data.effective_budget;
           if (budget && typeof budget.limit_usd === "number" && typeof budget.remaining_usd === "number")
             metrics.push({ id: "budget", kind: "balance", label: budget.scope === "key_limit" ? "密钥余额" : "预算余额",
-              amount: budget.remaining_usd, total: budget.limit_usd, currency: "USD", resetAt: budget.resets_at || null, expiresAt: data.expires_at || null });
+              amount: budget.remaining_usd, total: budget.limit_usd, currency: "USD",
+              startAt: budget.resets_at ? starts[budget.reset_interval] || null : null, resetAt: budget.resets_at || null, expiresAt: data.expires_at || null });
           else if (typeof data.limit === "number" && typeof data.limit_remaining === "number")
             metrics.push({ id: "key", kind: "balance", label: "密钥余额", amount: data.limit_remaining, total: data.limit, currency: "USD",
-              resetAt: { daily: nextDay, weekly: nextWeek, monthly: nextMonth }[data.limit_reset] || null, expiresAt: data.expires_at || null });
-          metrics.push({ id: "today", kind: "spend", label: "今日扣费", amount: Math.max(0, data.usage_daily), currency: "USD", resetAt: nextDay });
-          metrics.push({ id: "month", kind: "spend", label: "本月扣费", amount: Math.max(0, data.usage_monthly), currency: "USD", resetAt: nextMonth });
+              startAt: starts[data.limit_reset] || null, resetAt: { daily: nextDay, weekly: nextWeek, monthly: nextMonth }[data.limit_reset] || null, expiresAt: data.expires_at || null });
+          metrics.push({ id: "today", kind: "spend", label: "今日扣费", amount: Math.max(0, data.usage_daily), currency: "USD", startAt: today, resetAt: nextDay });
+          metrics.push({ id: "month", kind: "spend", label: "本月扣费", amount: Math.max(0, data.usage_monthly), currency: "USD", startAt: thisMonth, resetAt: nextMonth });
           return { scope: metrics[0].id === "account" ? "account" : "key", metrics };
         }
         """;

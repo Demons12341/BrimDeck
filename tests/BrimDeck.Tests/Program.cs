@@ -87,6 +87,7 @@ try
     MemoryNoticeTests.Run(Check);
     CompactSpacingTests.Run(Check);
     QuotaRingTests.Run(root, Check);
+    QuotaPaceTests.Run(Check);
     PanelThemeTests.Run(root, Check);
     DaylightTests.Run(root, Check);
     PanelThemeEditorTests.Run(root, Check);

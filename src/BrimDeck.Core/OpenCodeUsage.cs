@@ -206,7 +206,8 @@ public static class OpenCodeUsage
             var meter = usage.Get(name);
             if (meter.Get("percent").Number() is not { } percent) continue;
             limited |= meter.Get("status").Text() == "rate-limited";
-            quotas.Add(new(label, Math.Clamp(percent, 0, 100), meter.Get("resetsAt").Date(), minutes));
+            var reset = meter.Get("resetsAt").Date();
+            quotas.Add(new(label, Math.Clamp(percent, 0, 100), reset, minutes, name == "monthly" ? reset?.AddMonths(-1) : null));
         }
         return quotas;
     }

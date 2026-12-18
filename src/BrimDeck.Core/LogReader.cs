@@ -535,17 +535,18 @@ public static class QuotaParser
         var plan = root.Get("planUsage");
         if (plan.ValueKind != JsonValueKind.Object) plan = root.Get("individualUsage").Get("plan");
         var reset = root.Get("billingCycleEnd").Date();
+        var start = root.Get("billingCycleStart").Date();
         var result = new List<Quota>();
         if (unified)
         {
             if (plan.Get("totalPercentUsed").Number() is not { } used) return result;
-            int? minutes = root.Get("billingCycleStart").Date() is { } begin && reset is { } end && end > begin ? (int)Math.Round((end - begin).TotalMinutes) : null;
-            result.Add(new(minutes == 10080 ? "每周额度" : "账期额度", Math.Clamp(used, 0, 100), reset, minutes));
+            int? minutes = start is { } begin && reset is { } end && end > begin ? (int)Math.Round((end - begin).TotalMinutes) : null;
+            result.Add(new(minutes == 10080 ? "每周额度" : "账期额度", Math.Clamp(used, 0, 100), reset, minutes, start));
             return result;
         }
         foreach (var (key, label) in new[] { ("autoPercentUsed", "Cursor 模型"), ("apiPercentUsed", "其他模型") })
-            if (plan.Get(key).Number() is { } percent) result.Add(new(label, Math.Clamp(percent, 0, 100), reset));
-        if (result.Count == 0 && plan.Get("totalPercentUsed").Number() is { } total) result.Add(new("账期额度", Math.Clamp(total, 0, 100), reset));
+            if (plan.Get(key).Number() is { } percent) result.Add(new(label, Math.Clamp(percent, 0, 100), reset, Start: start));
+        if (result.Count == 0 && plan.Get("totalPercentUsed").Number() is { } total) result.Add(new("账期额度", Math.Clamp(total, 0, 100), reset, Start: start));
         return result;
     }
     // GetSandUsageStatus reports one weekly figure for the Grok Bot / Cursor account: how much of the included
@@ -554,7 +555,9 @@ public static class QuotaParser
     public static Quota? SandUsage(JsonElement root)
     {
         if (root.Get("usagePercent").Number() is not { } percent) return null;
-        return new("Grok Bot", Math.Clamp(percent, 0, 100), root.Get("nextResetTimestampUtc").Date());
+        var reset = root.Get("nextResetTimestampUtc").Date();
+        // Weekly, but the period's length stays out of Minutes: it would move the row ahead of the plan's quotas and rename it in the rings.
+        return new("Grok Bot", Math.Clamp(percent, 0, 100), reset, Start: reset?.AddDays(-7));
     }
     public static List<Quota> AntigravityCli(string? report)
     {

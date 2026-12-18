@@ -44,13 +44,15 @@ internal static class DoubaoQuotaUsageTests
             DoubaoQuotaUsage.Reading Parse(string json) { using var d = JsonDocument.Parse(json); return DoubaoQuotaUsage.ParseSummary(d.RootElement); }
             bool ThrowsRejected(string json) { try { Parse(json); return false; } catch (DoubaoQuotaUsage.RejectedException) { return true; } }
             var combined = Parse(CombinedSummaryJson);
+            var monthlyOnly = Parse("""{"code":0,"data":{"member_info":{"hasActiveSubscription":true,"plan_name":"Pro"},"window_limit_section":{"window_limit_groups":[{"feature_group":"chat","feature_group_name":"对话与深度思考","window_limits":[{"window_type":4,"used_percent":30,"end_time":1798000000}]}]}}}""");
             var exempt = Parse(ExemptionSummaryJson);
             var free = Parse(FreeSummaryJson);
             check("Doubao ParseSummary parses combined windows/drill-down/packs/rewards, unlimited exemption, free tier, and auth-error codes",
-                combined.Metrics[0] is { Percent: 0.5, Window: 300 }
-                && combined.Metrics.Any(m => m is { Kind: MetricKind.Count, Used: 120, Total: 500 })
-                && combined.Metrics.Any(m => m is { Kind: MetricKind.Count, Used: 30, Total: 100 })
-                && combined.Metrics.Any(m => m.Percent == 15)
+                combined.Metrics[0] is { Percent: 0.5, Window: 300, Start: null }
+                && combined.Metrics.Single(m => m is { Kind: MetricKind.Count, Used: 120, Total: 500 }).Start is null
+                && combined.Metrics.Single(m => m is { Kind: MetricKind.Count, Used: 30, Total: 100 }).Start is null
+                && combined.Metrics.Single(m => m.Percent == 15).Start is null
+                && monthlyOnly.Metrics.Single() is { Percent: 30, Window: null } m1 && m1.ResetAt == DateTimeOffset.FromUnixTimeSeconds(1798000000) && m1.Start == m1.ResetAt!.Value.AddMonths(-1)
                 && exempt.Metrics.Single() is { Unlimited: true, Percent: 0 }
                 && free is { FreeWithoutQuota: true, Metrics.Count: 0 }
                 && ThrowsRejected("""{"data":null,"code":710012001,"msg":"Session expired."}""")

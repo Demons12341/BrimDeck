@@ -55,15 +55,16 @@ internal static class DashboardUsageTests
 
         // BalanceTarget & QuotaTargets semantics and normalization.
         var balanceRow = new AppEntry { QuotaSource = ProviderId.DeepSeek, BalanceTarget = 100 };
+        var balanceStart = now.AddDays(-5);
         var balanceSnapshot = new ProviderSnapshot(ProviderId.DeepSeek) { LiveQuota = true, Configurations = [balanceRow.ConfigurationKey], Metrics =
-            [new(MetricKind.Balance, "账户余额") { Id = "total:CNY", Amount = 20, Currency = "CNY" }, new(MetricKind.Balance, "赠送余额") { Id = "granted:CNY", Amount = 5, Currency = "CNY" }] };
+            [new(MetricKind.Balance, "账户余额") { Id = "total:CNY", Amount = 20, Currency = "CNY", Start = balanceStart }, new(MetricKind.Balance, "赠送余额") { Id = "granted:CNY", Amount = 5, Currency = "CNY" }] };
         var targeted = DashboardUsage.Quota(balanceRow, [balanceSnapshot]);
         var gifted = new AppEntry { QuotaSource = ProviderId.DeepSeek, BalanceTarget = 100, QuotaTargets = new() { ["granted:CNY"] = 100m, ["total:CNY"] = 7m } };
         var withGift = DashboardUsage.Quota(gifted, [balanceSnapshot]);
         var limited = new ProviderSnapshot(ProviderId.OpenRouter) { Configurations = [new AppEntry { QuotaSource = ProviderId.OpenRouter }.ConfigurationKey], Metrics = [new(MetricKind.Balance, "密钥余额") { Amount = 3, Total = 10, Currency = "USD" }] };
         var normalized = new[] { 0m, -5m, 0.001m, 12.345m, 2_000_000_000m }.Select(v => { var r = new AppEntry { QuotaSource = ProviderId.DeepSeek, BalanceTarget = v }; r.Normalize(); return r.BalanceTarget; }).ToList();
         check("BalanceTarget and QuotaTargets compute shares without mutating shared snapshots, preserve native totals, and normalize amounts",
-            targeted.Metrics[0] is { Total: 100, TotalIsTarget: true, UsedPercent: 80 } && targeted.Metrics[1].UsedPercent is null && balanceSnapshot.Metrics[0].Total is null
+            targeted.Metrics[0] is { Total: 100, TotalIsTarget: true, UsedPercent: 80 } && targeted.Metrics[0].Start == balanceStart && targeted.Metrics[1].UsedPercent is null && balanceSnapshot.Metrics[0].Total is null
             && withGift.Metrics[0].UsedPercent == 80 && withGift.Metrics[1] is { Total: 100, UsedPercent: 95 }
             && new UsageMetric(MetricKind.Spend, "今日扣费") { Amount = 3, Total = 10, TotalIsTarget = true }.UsedPercent == 30
             && DashboardUsage.Quota(new AppEntry { QuotaSource = ProviderId.OpenRouter, BalanceTarget = 100 }, [limited]).Metrics[0] is { Total: 10, TotalIsTarget: false }

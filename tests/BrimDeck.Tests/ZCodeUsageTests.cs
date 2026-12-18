@@ -80,7 +80,7 @@ static class ZCodeUsageTests
         var keptOnCode = await latest.GetAsync("a", _ => Task.FromResult(Json("""{"code":3001}""")), Accept, default);
         var otherAcct = await latest.GetAsync("b", _ => throw new HttpRequestException(), Accept, default);
         check("ZCode parses MCP/StartPlan grants and LatestResponse caches slow/failing responses per account",
-            mcp is { Kind: MetricKind.Count, Used: 12, Total: 1000 } && mcp.ResetAt == DateTimeOffset.FromUnixTimeSeconds(1790208000)
+            mcp is { Kind: MetricKind.Count, Used: 12, Total: 1000, Window: null } && mcp.ResetAt == DateTimeOffset.FromUnixTimeSeconds(1790208000) && mcp.Start == mcp.ResetAt?.AddDays(-1)
             && startPlan.Plan == "Example Plan" && startPlan.Metrics.Count == 2 && startPlan.Metrics[0] is { Used: 25000, ResetAt: null, ExpiresAt: not null }
             && startPlan.Metrics[1] is { Used: 600, ResetAt: not null }
             && timedOutNull && fresh?.GetProperty("n").GetInt32() == 1

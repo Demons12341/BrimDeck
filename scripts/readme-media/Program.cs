@@ -314,6 +314,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("monitor-free")) { await MonitorFree(); await SettingsPage("monitor-free-settings", 9, 1100, tips: true); }
             // The drives' boxes in the collapsed row and their lines on the expanded page, in each choice and at extremes; for checking.
             if (scenes.Contains("drives")) await DrivesScene();
+            // The even-pace line on each quota bar and its hover tooltip; for checking.
+            if (scenes.Contains("pace")) await PaceScene();
             // The backup section of the displays and profiles page, and the export and import windows in each state; for checking.
             if (scenes.Contains("config-backup")) { await ConfigBackupScene(); await SettingsPage("backup-settings", 16, 1500); }
             // The indicator that opens into the capsule or the notch on each edge: the line, that style in its place, the panel opened from it, and

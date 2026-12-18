@@ -101,8 +101,11 @@ static class MiMoUsageTests
         var (planName, plan) = MiMoUsage.TokenPlan(Json(PlanJson))!.Value;
         check("MiMo Open Platform parses balance, UTC-reset monthly spend, and Token Plan credits",
             available && balance.Select(m => (m.Id, m.Amount)).ToHashSet().SetEquals([("total", 5.99m), ("cash", 1.00m), ("gift", 4.99m)])
-            && month is { Kind: MetricKind.Spend, Amount: 0.509298m } && month.ResetAt == new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero)
+            && month is { Kind: MetricKind.Spend, Amount: 0.509298m }
+            && month.Start == new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero)
+            && month.ResetAt == new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero)
             && planName == "Lite" && plan is { Kind: MetricKind.Count, Total: 4100000000m, Used: 410000000m }
+            && plan.Start == new DateTimeOffset(2026, 11, 13, 12, 36, 0, TimeSpan.Zero)
             && plan.ResetAt == new DateTimeOffset(2026, 12, 13, 23, 59, 59, TimeSpan.Zero)
             && MiMoUsage.TokenPlan(Json("""{"plan_code":null}""")) is null);
 
