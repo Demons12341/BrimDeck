@@ -95,7 +95,8 @@ public partial class SettingsWindow
             (Loc.T("预警", "Warning"), 6, Loc.T("电量不高于预警阈值时的颜色。", "The color at or under the warning threshold.")),
             (Loc.T("告警", "Critical"), 7, Loc.T("电量不高于告警阈值时的颜色。", "The color at or under the critical threshold.")),
             (Loc.T("收起时", "Collapsed"), 8, ""), (Loc.T("展开页", "Page"), 9, ""),
-            (Loc.T("读取", "Read"), 10, Loc.T("关闭后不再向该设备发送任何请求。读取时设备出现异常会自动关闭。", "Turned off, nothing is sent to the device. It turns off by itself if the device misbehaves while read."))
+            (Loc.T("读取", "Read"), 10, Loc.T("关闭后不再向该设备发送任何请求。读取时设备出现异常会自动关闭。耳机读取左右耳电量时会连接它的控制通道，可能与手机上的耳机应用冲突。",
+                "Turned off, nothing is sent to the device. It turns off by itself if the device misbehaves while read. Earbuds are read over their control channel, which may conflict with their app on a phone."))
         });
         var nameHeading = headings.Children.OfType<FrameworkElement>().First(heading => Grid.GetColumn(heading) == 2);
         nameHeading.HorizontalAlignment = HorizontalAlignment.Left; nameHeading.Margin = new Thickness(4, 0, 6, 0);
@@ -342,7 +343,8 @@ public partial class SettingsWindow
     // The hardware whose reading the user can turn off: a device read through its USB collections (a choice keeps hardware
     // only for those, DeviceLists.Remember).
     private static string? ReadSwitchable(DeviceBattery? device, DeviceChoice choice)
-        => device is null ? choice.Hardware : DeviceLists.ReadSwitchable(device.Source) ? device.Hardware ?? choice.Hardware : null;
+        => device is null ? choice.Hardware : DeviceLists.ReadSwitchable(device.Source) ? device.Hardware ?? choice.Hardware
+            : BudsLinks.Readable(device) ? BudsLinks.SwitchKey(device) : null;
     // Whether the device is read: not turned off for its hardware by any of its keys, and not stopped for misbehaving; null
     // where it has no switch.
     private bool? ReadState(DeviceBattery? device, DeviceChoice choice)

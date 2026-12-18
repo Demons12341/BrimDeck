@@ -12,7 +12,7 @@ public enum DeviceKind { Mouse, Keyboard, Headphones, Earbuds, Controller, Pen, 
 
 // Where a reading comes from, roughly from the most to the least exact. A device seen by more than one source keeps the
 // reading of the first in this order that has a percentage (DeviceRoster.Merge).
-public enum DeviceSource { PhoneLink, Logitech, Razer, SteelSeries, HyperX, Sony, Apple, EncoDeck, Gatt, Gaming, Hid, Bluetooth }
+public enum DeviceSource { PhoneLink, Logitech, Razer, SteelSeries, HyperX, Sony, Apple, Broadcast, Link, EncoDeck, Gatt, Gaming, Hid, Bluetooth }
 
 // The parts of earbuds that report their own charge.
 public enum BatteryPart { Left, Right, Case }
@@ -76,7 +76,8 @@ public static class DeviceLists
     public static IEnumerable<string> ReadOff(IReadOnlyList<DeviceChoice> choices)
         => choices.Where(choice => !choice.Read && !string.IsNullOrEmpty(choice.Hardware)).Select(choice => choice.Hardware!).Distinct(StringComparer.OrdinalIgnoreCase);
     // The sources whose readers send to or listen on the device's USB collections, which the read switch stops; the others
-    // (Windows' Bluetooth and controller levels) have no switch, and their choices keep no hardware.
+    // (Windows' Bluetooth and controller levels) have no switch, and their choices keep no hardware. Earbuds whose control
+    // channel is read (BudsLinks.Readable) have one too, keyed by their address whichever source reads them now.
     public static bool ReadSwitchable(DeviceSource source)
         => source is DeviceSource.Hid or DeviceSource.Logitech or DeviceSource.Razer or DeviceSource.SteelSeries or DeviceSource.HyperX or DeviceSource.Sony;
     // The read switch is the hardware's: every choice of that hardware takes it (two keys of one device, such as the one it
@@ -112,7 +113,8 @@ public static class DeviceLists
                 : string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
         static bool CanTake(DeviceChoice choice, DeviceBattery device)
             => choice.Read || string.IsNullOrEmpty(choice.Hardware)
-                || ReadSwitchable(device.Source) && string.Equals(choice.Hardware, device.Hardware, StringComparison.OrdinalIgnoreCase);
+                || ReadSwitchable(device.Source) && string.Equals(choice.Hardware, device.Hardware, StringComparison.OrdinalIgnoreCase)
+                || BudsLinks.Readable(device) && string.Equals(choice.Hardware, BudsLinks.SwitchKey(device), StringComparison.OrdinalIgnoreCase);
 
         var pairs = new List<(int ChoiceIndex, int DeviceIndex)>();
         var takenChoices = new HashSet<int>();
@@ -177,6 +179,7 @@ public static class DeviceLists
             updated.Name = device.Name;
             if (device.Kind != DeviceKind.Other) updated.Kind = device.Kind;
             if (ReadSwitchable(device.Source)) updated.Hardware = device.Hardware ?? updated.Hardware;
+            else if (BudsLinks.Readable(device)) updated.Hardware = BudsLinks.SwitchKey(device);
             else { updated.Hardware = null; updated.Read = true; }
         }
         return [.. result.DistinctBy(choice => choice.Key, StringComparer.Ordinal)];
@@ -223,6 +226,7 @@ public static class DeviceLists
             {
                 choice.Name = device.Name; choice.Kind = device.Kind;
                 if (ReadSwitchable(device.Source)) choice.Hardware = device.Hardware ?? choice.Hardware;
+                else if (BudsLinks.Readable(device)) choice.Hardware = BudsLinks.SwitchKey(device);
                 else { choice.Hardware = null; choice.Read = true; }
             }
             return choice;
@@ -321,7 +325,7 @@ public static partial class Devices
         DeviceSource.Logitech => Loc.T("罗技接收器", "Logitech receiver"), DeviceSource.Razer => "Razer", DeviceSource.SteelSeries => "SteelSeries",
         DeviceSource.HyperX => "HyperX", DeviceSource.Sony => "PlayStation", DeviceSource.Gatt => Loc.T("蓝牙电池服务", "Bluetooth battery service"),
         DeviceSource.Gaming => Loc.T("游戏控制器", "Game controller"), DeviceSource.Hid => Loc.T("HID 电量", "HID battery"), DeviceSource.Apple => Loc.T("Apple 广播", "Apple broadcast"),
-        DeviceSource.EncoDeck => "EncoDeck",
+        DeviceSource.Broadcast => Loc.T("耳机广播", "Earbuds broadcast"), DeviceSource.Link => Loc.T("耳机控制通道", "Earbuds control channel"), DeviceSource.EncoDeck => "EncoDeck",
         _ => Loc.T("蓝牙", "Bluetooth")
     };
 

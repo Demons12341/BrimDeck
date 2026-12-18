@@ -113,6 +113,14 @@ try
     DeviceArrivalsTests.Run(Check);
     PhoneLinkMergeTests.Run(Check);
     EncoDeckBatteryTests.Run(Check);
+    BudsAdvertTests.Run(Check);
+    BudsHuaweiTests.Run(Check);
+    BudsVivoTests.Run(Check);
+    BudsOppoTests.Run(Check);
+    BudsSamsungTests.Run(Check);
+    BudsSonyTests.Run(Check);
+    BudsNothingTests.Run(Check);
+    BudsFastPairTests.Run(Check);
     DeviceProtocolTests.Run(Check);
     DeviceSafetyTests.Run(Check);
     DevicePollingTests.Run(Check);
