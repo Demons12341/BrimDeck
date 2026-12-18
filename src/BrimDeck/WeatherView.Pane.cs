@@ -177,6 +177,7 @@ internal sealed partial class WeatherView
 
         var focusTargets = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
         var back = IconButton(BackIcon, Loc.T("返回", "Back"), () => { _pendingWarningFocus = null; onBack(); });
+        back.ToolTip = null; // the arrow says it; its name stays for screen readers
         back.Focusable = true;
         back.Margin = new Thickness(-6, 0, 2, 0);
         left.Children.Add(back);
