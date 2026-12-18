@@ -27,6 +27,8 @@ public sealed class BrowserLabel : TextBlock
     // The DirectWrite bitmap includes transparent padding. Keep the original
     // drawing bounds for sibling checks, including any inline decorations.
     private Rect _textBounds;
+    // Drawn for a known opaque ground (ClearType) rather than in grayscale (PopupFadeChecks).
+    internal bool OnGround => _painted && _ground != null;
     internal Rect? TextBounds => _painted && !_dirty && VisualTreeHelper.GetChildrenCount(this) == 0 ? _textBounds : null;
 
     private ScrollContentPresenter? _viewport;
@@ -313,6 +315,42 @@ public sealed class BrowserLabel : TextBlock
     internal static void RefreshAfterFade(Visual root)
     {
         if (Layouts.TryGetValue(root.Dispatcher, out var layout)) layout.AfterFade(root);
+    }
+
+    // Text painted while something above it fades in has no known ground and is drawn in grayscale (TextSurface.Fading). Nothing
+    // else drew it again once the fade was over, so tooltips, menus and drop-down lists kept grayscale text over their opaque
+    // surface and looked blurred (2026-12-18). Each such surface is looked at on every frame until it is opaque and stays so, then
+    // its text is drawn again. One still see-through after a second (a pulse, a fade that stops half way, one fading out) is let go,
+    // so no frame is asked for longer than a fade takes.
+    private sealed class Fade(UIElement surface)
+    {
+        public readonly WeakReference<UIElement> Surface = new(surface);
+        public readonly long Since = Environment.TickCount64;
+        public int Opaque;
+    }
+    private static readonly List<Fade> Fades = [];
+
+    internal static void AwaitOpaque(UIElement surface)
+    {
+        foreach (var fade in Fades) if (fade.Surface.TryGetTarget(out var watched) && watched == surface) return;
+        Fades.Add(new Fade(surface));
+        if (Fades.Count == 1) CompositionTarget.Rendering += WatchFades;
+    }
+
+    private static void WatchFades(object? sender, EventArgs e)
+    {
+        for (int i = Fades.Count - 1; i >= 0; i--)
+        {
+            var fade = Fades[i];
+            if (!fade.Surface.TryGetTarget(out var surface) || !surface.IsVisible || Environment.TickCount64 - fade.Since > 1000) { Fades.RemoveAt(i); continue; }
+            if (surface.Opacity < 1) { fade.Opaque = 0; continue; }
+            // Opaque at its end: an animation that holds its last value (WPF's pop-up fade) is still running there, so it counts as
+            // over once a second frame finds it opaque.
+            if (DependencyPropertyHelper.GetValueSource(surface, UIElement.OpacityProperty).IsAnimated && ++fade.Opaque < 2) continue;
+            Fades.RemoveAt(i);
+            RefreshAfterFade(surface);
+        }
+        if (Fades.Count == 0) CompositionTarget.Rendering -= WatchFades;
     }
 
     // A small control changed only its backdrop. Recheck its own labels without

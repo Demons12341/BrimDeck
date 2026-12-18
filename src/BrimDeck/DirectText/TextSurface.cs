@@ -187,18 +187,29 @@ internal static class TextSurface
         return ground;
     }
 
+    // No ground while surface is see-through. When that is a fade under way (a pop-up's root as WPF fades a tooltip or a menu in,
+    // a drop-down's list as Soft.Enter brings it in), the text under it is drawn again once it is opaque (BrowserLabel.AwaitOpaque).
+    // WPF lays a fading pop-up out with its root at 0 before it starts the fade, so a root at 0 counts as about to fade in.
+    private static Color? Fading(UIElement surface)
+    {
+        if (surface.Opacity < 1 && (DependencyPropertyHelper.GetValueSource(surface, UIElement.OpacityProperty).IsAnimated
+            || surface.Opacity == 0 && VisualTreeHelper.GetParent(surface) is null))
+            BrowserLabel.AwaitOpaque(surface);
+        return null;
+    }
+
     private static Color? Resolve(Visual owner, Dictionary<Visual, Rect>? siblingBounds, bool allowGlow, out TextGlow.Map? glow)
     {
         glow = null;
         if (TextOptions.GetTextRenderingMode(owner) == TextRenderingMode.Grayscale) return null;
         if (Window.GetWindow(owner) is { } windowOwner &&
-            (windowOwner.Opacity < 1 || windowOwner.OpacityMask != null || windowOwner.Effect != null)) return null;
+            (windowOwner.Opacity < 1 || windowOwner.OpacityMask != null || windowOwner.Effect != null)) return Fading(windowOwner);
         Color? ground = null;
         Visual? baseLayer = null;
         List<Color>? layers = null;
         for (Visual? node = owner; node != null; node = VisualTreeHelper.GetParent(node) as Visual)
         {
-            if (node is UIElement surface && (surface.Opacity < 1 || surface.Effect != null || Masked(owner, surface))) return null;
+            if (node is UIElement surface && (surface.Opacity < 1 || surface.Effect != null || Masked(owner, surface))) return Fading(surface);
             if (node is IslandBorder island && (island.SurfaceOpacity < 1 || island.MaterialOpacity > 0 &&
                 (island.Gradient != null || island.Decor != null || island.Pattern != null))) return null;
             if (ground.HasValue) continue;
