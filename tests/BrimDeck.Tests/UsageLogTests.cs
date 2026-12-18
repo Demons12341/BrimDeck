@@ -30,6 +30,14 @@ internal static class UsageLogTests
         check("Codex cache writes come out of input_tokens instead of adding to them",
             parsed.Entries[0] is { Input: 10, CacheRead: 80, CacheWrite: 10, CacheWriteHour: 0 });
 
+        var tierRoot = Path.Combine(root, "codex-tier"); var tierSessions = Path.Combine(tierRoot, "sessions"); Directory.CreateDirectory(tierSessions);
+        string Tier(string tier) => JsonSerializer.Serialize(new { timestamp = now.AddMinutes(-9), type = "event_msg",
+            payload = new { type = "thread_settings_applied", thread_settings = new { model = "gpt-6-astra", service_tier = tier } } });
+        File.WriteAllLines(Path.Combine(tierSessions, "tier.jsonl"), [context, Event(now.AddMinutes(-8), 120, 100, 80, 20), Tier("priority"),
+            Event(now.AddMinutes(-7), 240, 100, 80, 20), Tier("default"), Event(now.AddMinutes(-6), 360, 100, 80, 20), Tier("fast"), Event(now.AddMinutes(-5), 480, 100, 80, 20)]);
+        check("Codex requests are fast while the thread's service tier is priority or fast",
+            new LogReader().Read(ProviderId.Codex, tierRoot, now).Entries.Select(e => e.Fast).SequenceEqual([false, true, false, true]));
+
         var older = Event(now.AddDays(-45), 90, 30, 10, 5);
         var oldFile = Path.Combine(sessions, "older.jsonl");
         File.WriteAllLines(oldFile, [context, older]);
@@ -61,7 +69,13 @@ internal static class UsageLogTests
         File.WriteAllLines(Path.Combine(projects, "session.jsonl"), [ClaudeEvent(10), ClaudeEvent(40)]);
         var claude = logs.Read(ProviderId.Claude, claudeRoot, now);
         check("Claude streamed messages deduplicate to final counts and separate 1h cache writes",
-            claude.Entries.Count == 1 && claude.Entries.Single() is { Total: 370, CacheWrite: 20, CacheWriteHour: 10 });
+            claude.Entries.Count == 1 && claude.Entries.Single() is { Total: 370, CacheWrite: 20, CacheWriteHour: 10, Fast: false });
+        string SpeedEvent(string id, string speed) => JsonSerializer.Serialize(new { timestamp = now.AddMinutes(-2), type = "assistant",
+            message = new { id, model = "claude-opus-5-5", usage = new { input_tokens = 1, output_tokens = 1, speed } } });
+        var speedRoot = Path.Combine(root, "claude-speed"); Directory.CreateDirectory(Path.Combine(speedRoot, "projects"));
+        File.WriteAllLines(Path.Combine(speedRoot, "projects", "session.jsonl"), [SpeedEvent("fast-one", "fast"), SpeedEvent("standard-one", "standard")]);
+        check("Claude records in fast mode are marked fast",
+            new LogReader().Read(ProviderId.Claude, speedRoot, now).Entries.Select(e => (e.Key, e.Fast)).Order().SequenceEqual([("claude:fast-one", true), ("claude:standard-one", false)]));
 
         // Oversized line boundaries: over-limit counted once when complete, non-usage dropped quietly, split "usage" key, exact limit.
         string Padded(string id, int padding) => JsonSerializer.Serialize(new { timestamp = now.AddMinutes(-1), type = "assistant", pad = new string('x', padding),

@@ -21,6 +21,8 @@ public sealed partial class LogReader
         public DateTimeOffset? QuotaTime;
         public int Errors;
         public string Model = "unknown", LastTotal = "";
+        // Codex: whether the thread's latest settings asked for fast mode.
+        public bool Fast;
     }
     // Claude, CodeAgent and Codex read different folders; each keeps only the files its latest read visited.
     private readonly Dictionary<ProviderId, Dictionary<string, CacheItem>> _caches = [];
@@ -196,7 +198,7 @@ public sealed partial class LogReader
     // skip JSON parsing completely.
     // WorkBuddy's replies carry "rawUsage", usually with its own "usage" as well. Qoder names the model chosen for a request only on
     // the prompt that starts it ("businessModelKey").
-    private static readonly byte[][] CodexKeys = ["\"token_count\""u8.ToArray(), "\"turn_context\""u8.ToArray()];
+    private static readonly byte[][] CodexKeys = ["\"token_count\""u8.ToArray(), "\"turn_context\""u8.ToArray(), "\"thread_settings_applied\""u8.ToArray()];
     private static readonly byte[][] WorkBuddyKeys = ["\"rawUsage\""u8.ToArray(), "\"usage\""u8.ToArray()];
     private static readonly byte[][] QoderKeys = ["\"usage\""u8.ToArray(), "\"businessModelKey\""u8.ToArray()];
     private static readonly byte[][] UsageOnlyKeys = ["\"usage\""u8.ToArray()];
@@ -367,6 +369,10 @@ public sealed partial class LogReader
             {
                 var payload = obj.Get("payload");
                 if (type == "turn_context") { item.Model = string.Intern(payload.Get("model").Text()); return; }
+                // Fast mode is the service tier of the thread's settings, which hold until the next change; "fast" is an older
+                // name of "priority". Ultrafast has no price on OpenRouter and stays at the standard price.
+                if (payload.Get("type").Text() == "thread_settings_applied")
+                { item.Fast = payload.Get("thread_settings").Get("service_tier").Text() is "priority" or "fast"; return; }
                 if (type != "event_msg" || payload.Get("type").Text() != "token_count" || time is null) return;
                 var limits = payload.Get("rate_limits");
                 if (limits.ValueKind == JsonValueKind.Object && (limits.Get("limit_id").Text() is "" or "codex") && (item.QuotaTime is null || time >= item.QuotaTime))
@@ -390,7 +396,7 @@ public sealed partial class LogReader
                 // text: the same text gives the same key in every copy, at a tenth of the size.
                 Span<byte> digest = stackalloc byte[32];
                 HashCodexUsage(identity.Length > 0 ? JsonMarshal.GetRawUtf8Value(cumulative) : default, JsonMarshal.GetRawUtf8Value(usage), digest);
-                Add(item, new($"codex:{time:O}:{Convert.ToHexString(digest[..16])}", time.Value, item.Model, input - cached - write, cached, write, 0, output));
+                Add(item, new($"codex:{time:O}:{Convert.ToHexString(digest[..16])}", time.Value, item.Model, input - cached - write, cached, write, 0, output) { Fast = item.Fast });
             }
             else if (id is ProviderId.Qoder or ProviderId.QoderCn)
             {
@@ -423,7 +429,7 @@ public sealed partial class LogReader
                 if (key.Length == 0) key = obj.Get("uuid").Text();
                 if (key.Length == 0) key = $"{time:O}:{usage.GetRawText()}";
                 Add(item, new((id == ProviderId.CodeAgent ? "cac:" : "claude:") + key, time.Value, string.Intern(message.Get("model").Text()), usage.Get("input_tokens").Count(),
-                    usage.Get("cache_read_input_tokens").Count(), creation - hour, hour, usage.Get("output_tokens").Count()));
+                    usage.Get("cache_read_input_tokens").Count(), creation - hour, hour, usage.Get("output_tokens").Count()) { Fast = usage.Get("speed").Text() == "fast" });
             }
         }
         catch (JsonException) { item.Errors++; }

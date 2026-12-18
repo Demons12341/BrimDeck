@@ -17,6 +17,8 @@ public sealed record TokenEntry(string Key, DateTimeOffset Time, string Model,
     // The name to look the price up by when the record names the model its own way; null prices it by Model. WorkBuddy names a
     // model by its channel ("hy4-free") and keeps the model's own name apart ("Hy4", the catalog's tencent/hy4).
     public string? PriceModel { get; init; }
+    // A request in fast mode (Claude's usage.speed "fast", Codex's service tier "priority"), priced at its maker's fast price.
+    public bool Fast { get; init; }
 }
 
 // The most recent account quota values; Local marks values taken from the desktop application's own usage history.

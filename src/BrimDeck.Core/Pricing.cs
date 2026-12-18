@@ -178,8 +178,9 @@ public sealed partial class Pricing : IDisposable
                 {
                     foreach (var model in models) _official[Normalize(model.Model)] = model;
                     // The models whose own prices are in the file, read in the last interval, are not asked for again at launch;
-                    // one the file holds no price for (a failed read) is asked for again.
-                    if (savedAt is { } asked && asked <= _now())
+                    // one the file holds no price for (a failed read) is asked for again. A file written by another version of the
+                    // program is asked for again too, so endpoints that version did not keep (such as fast mode) are read at once.
+                    if (savedAt is { } asked && asked <= _now() && doc.RootElement.Get("stamp").Text() == CacheStamp)
                         foreach (var model in models.Select(m => m.Model).SelectMany(m => new[] { m, OfficialBase(m) })) _officialAsked[model] = asked;
                 }
             }
@@ -243,7 +244,8 @@ public sealed partial class Pricing : IDisposable
     // https://openrouter.ai/api/v1/models/{id}/endpoints, asked for once a day per model. The maker's endpoint is the one whose
     // tag starts with the maker's slug in the catalog ID ("z-ai/fp8" for "z-ai/glm-5.3"), or with the slug the maker's
     // endpoints use where it differs (OfficialSlugs). Of those, one whose tag names nothing but a quantization prices the model;
-    // one tagged "highspeed" prices "<model>-highspeed" (Kimi K3.1 Pro Highspeed); other tags (flex, priority, batch, a region,
+    // one tagged "highspeed" prices "<model>-highspeed" (Kimi K3.1 Pro Highspeed); one tagged "fast" prices "<model>:fast", the
+    // fast mode of Claude and Codex ("anthropic/fast", "openai/fast", read 2026-12-18); other tags (flex, priority, batch, a region,
     // zero data retention) are left out, and the first left wins. These prices replace the catalog entry, are added when the
     // catalog has no entry, and are kept on disk. A model without such an endpoint keeps the catalog price; a failed or empty
     // answer keeps the official price saved before. Prices added by hand still win.
@@ -252,7 +254,7 @@ public sealed partial class Pricing : IDisposable
     // The version of the program that wrote the catalog: after an update the saved catalog is read, but fetched again at launch.
     // The application's version, prerelease label included, so one alpha or beta to the next counts as an update too.
     private static readonly string CacheStamp = ApplicationVersion.Current;
-    public const string OfficialFile = "official-prices.json", LegacyOfficialFile = "moonshot-prices.json";
+    public const string OfficialFile = "official-prices.json", LegacyOfficialFile = "moonshot-prices.json", FastSuffix = ":fast";
     public static readonly IReadOnlyList<string> OfficialModels = ["moonshotai/kimi-k3", "moonshotai/kimi-k3.1-pro"];
     private static readonly HashSet<string> OfficialIds = OfficialModels.SelectMany(m => new[] { m, m + "-highspeed" }).ToHashSet(StringComparer.OrdinalIgnoreCase);
     // Makers whose endpoints are tagged with another slug than their catalog IDs (checked on OpenRouter, 2026-10-26).
@@ -301,7 +303,7 @@ public sealed partial class Pricing : IDisposable
                 foreach (var model in group) _official[Normalize(model.Model)] = model;
             }
             RebuildLookup();
-            payload = JsonSerializer.Serialize(new { updatedAt = _now(), models = _official.Values.ToArray() });
+            payload = JsonSerializer.Serialize(new { updatedAt = _now(), stamp = CacheStamp, models = _official.Values.ToArray() });
         }
         try
         {
@@ -315,7 +317,8 @@ public sealed partial class Pricing : IDisposable
     private static string OfficialBase(string model)
     {
         var key = Normalize(model);
-        return key.EndsWith("-highspeed", StringComparison.Ordinal) ? key[..^"-highspeed".Length] : key;
+        return key.EndsWith("-highspeed", StringComparison.Ordinal) ? key[..^"-highspeed".Length]
+            : key.EndsWith(FastSuffix, StringComparison.Ordinal) ? key[..^FastSuffix.Length] : key;
     }
 
     // The endpoints of one model run by its maker (see the official prices above).
@@ -332,6 +335,7 @@ public sealed partial class Pricing : IDisposable
             if (!slugs.Contains(tag.Contains('/') ? tag[..tag.IndexOf('/')] : tag, StringComparer.OrdinalIgnoreCase)) continue;
             var words = tag.Contains('/') ? tag[(tag.IndexOf('/') + 1)..].Split('/', StringSplitOptions.RemoveEmptyEntries) : [];
             string? id = words.Contains("highspeed") ? model + "-highspeed"
+                : words.Contains("fast") && words.All(word => word == "fast" || QuantTagRegex().IsMatch(word)) ? model + FastSuffix
                 : words.All(word => QuantTagRegex().IsMatch(word)) ? model : null;
             if (id is null || prices.ContainsKey(id) || ReadModel(id, endpoint.Get("pricing")) is not { } price) continue;
             prices[id] = price;
@@ -578,6 +582,13 @@ public sealed partial class Pricing : IDisposable
         if (entry.ReportedCostUsd is { } reported) return reported;
         var matched = MatchCached(entry);
         if (matched.Model is not { } model) return null;
+        // A fast request takes the price of its maker's fast endpoint. A model without one (none read yet, or a price added by
+        // hand) keeps its standard price, as T3 Code does.
+        if (entry.Fast && !matched.IsManual && model.Model.Contains('/') && Find(model.Model + FastSuffix) is { } fast)
+        {
+            bool manualFast = _manual.TryGetValue(Normalize(fast.Model), out var manual) && ReferenceEquals(manual, fast);
+            matched = new MatchedPrice(model = fast, manualFast, manualFast ? ApplyManualDefaults(fast.Prices) : fast.Prices);
+        }
         TokenPrices prices;
         if (model.OffPeakPrices is { } off && !IsPeak(entry.Time))
             prices = matched.IsManual ? ApplyManualDefaults(off) : off;
