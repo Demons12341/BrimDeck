@@ -1628,6 +1628,9 @@ internal sealed partial class IslandNotice : Window
         }
         usedIcon = false; buttons = 0;
         if (_item is null || Form == IslandForm.Line) return 0;
+        // On a side edge the content stands upright across the island (IslandNotice.Column.cs). The rebound, which alone measures,
+        // does not play there.
+        if (_frame.Across) return measureOnly ? layoutWidth : BuildColumnContent(layoutWidth);
         double scale = _shape.Scale, inset = _shape.Inset, available = Math.Max(0, layoutWidth - 2 * inset);
         // In a part's place the words have the part's width, from its left; a part narrower than the icon and a few words leaves
         // the icon out.
@@ -1754,6 +1757,25 @@ internal sealed partial class IslandNotice : Window
         double labelRoom = Math.Clamp(available - NoticeActions.WordsRoom * scale - 2 * side - gap, 28 * scale, NoticeActions.LabelRoom * scale);
         // An option whose label would end in an ellipsis (Face): it could not be told from the others.
         bool cut = false;
+        // On a side edge the buttons stand one below the other under the words (BuildColumnContent): a question's options while
+        // there are few enough of them and none is cut, else the button that opens the notices page.
+        if (_frame.Across)
+        {
+            if (measureOnly) return 0;
+            labelRoom = Math.Max(28 * scale, available - 2 * side);
+            var made = picked.Select(Face).ToList();
+            if (picked[0].Kind == NoticeActions.ButtonKind.Choice && (cut || made.Count > ColumnButtons)) made = [Face(NoticeActions.AnswerOnPage)];
+            var list = new StackPanel();
+            foreach (var face in made.Take(ColumnButtons))
+            {
+                face.HorizontalAlignment = HorizontalAlignment.Center;
+                if (list.Children.Count > 0) face.Margin = new Thickness(0, gap, 0, 0);
+                list.Children.Add(face);
+            }
+            list.Measure(new Size(available, double.PositiveInfinity));
+            _columnButtons = list;
+            return list.DesiredSize.Height;
+        }
         if (measureOnly)
         {
             var btnStyle = new TextStyle(UI.PanelFont.Source, (float)(11.5 * scale), FontWeights.SemiBold.ToOpenTypeWeight());

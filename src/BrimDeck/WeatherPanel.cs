@@ -131,6 +131,24 @@ public partial class MainWindow
         return badge;
     }
 
+    // The weather on a notch at a side edge, a line each (CompactWeatherBadge.Column); null when it does not show.
+    private IReadOnlyList<FrameworkElement>? CompactWeatherColumn(double scale, double column)
+    {
+        if (!Settings.ShowsWeather(EffectiveStyle)) return null;
+        var reading = ReadingShown ?? _liveWeather?.Displayed;
+        if (reading is null && _preview && WeatherSelection(_app.Settings) is { } key)
+            reading = WeatherLive.ForPreview(key);
+        if (reading is null) return null;
+        var phen = WeatherPhenomenon.Resolve(reading.Code, windKmh: reading.WindKmh, tempC: reading.Temperature, feelsLikeC: reading.Feels);
+        var lines = CompactWeatherBadge.Column(reading.Name, reading.Temperature, reading.Feels, reading.Code, reading.Day, Settings.Weather, scale, column, Look.Primary, Look.Secondary, WeatherInks.For(Look),
+            System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX, Look, reading.Warning, phen, CollapsedSurfaceOpacity);
+        string help = reading.Warning is { } warn
+            ? $"{reading.Name} · {warn.Summary} · {reading.At.ToLocalTime():g}"
+            : $"{reading.Name} · {reading.At.ToLocalTime():g}";
+        System.Windows.Automation.AutomationProperties.SetHelpText(lines[0], help);
+        return lines;
+    }
+
     private void WeatherPage_Click(object sender, RoutedEventArgs e) => SelectPage(DeckPage.Weather);
 
     // RenderUsage on the weather page: the shared header and the weather content below it.
@@ -230,7 +248,8 @@ internal static class CompactWeatherBadge
         PanelLook? look = null,
         WeatherLive.WarningDigest? warning = null,
         WeatherPhenomenon? phenomenon = null,
-        double? surfaceOpacity = null)
+        double? surfaceOpacity = null,
+        bool words = true)
     {
         double height = 16 * scale, gap = 5 * scale;
         var badge = new StackPanel { Orientation = Orientation.Horizontal, Height = height };
@@ -240,7 +259,7 @@ internal static class CompactWeatherBadge
             if (badge.Children.Count > 0) child.Margin = new Thickness(before, 0, 0, 0);
             badge.Children.Add(child);
         }
-        if (weather.CompactCity && City.FirstOf(name) is { Length: > 0 } place)
+        if (words && weather.CompactCity && City.FirstOf(name) is { Length: > 0 } place)
             Add(new CompactWords(place, 12 * scale, secondary) { Height = height }, 0);
         // The dot-matrix page style shows its 7 x 7 dot icon here too.
         double iconSide = 15 * scale;
@@ -278,8 +297,45 @@ internal static class CompactWeatherBadge
         Add(new CompactMark(glyph) { Height = height }, gap);
         double shown = weather.CompactFeelsLike ? feels ?? temperature : temperature;
         string figure = WeatherText.Degree(shown, weather.Temperature) ?? "";
-        string words = weather.CompactCondition && code is { } known ? WeatherText.Condition(known, day) + " " + figure : figure;
-        Add(new CompactWords(words, 12.5 * scale, ink, FontWeights.SemiBold) { Height = height }, 4 * scale);
+        string said = words && weather.CompactCondition && code is { } known ? WeatherText.Condition(known, day) + " " + figure : figure;
+        Add(new CompactWords(said, 12.5 * scale, ink, FontWeights.SemiBold) { Height = height }, 4 * scale);
         return badge;
+    }
+
+    // The part on a notch at a side edge: the icon and the temperature on the first line, then the condition and the place each on
+    // a line of its own when switched on, centred across the column. Words wider than the column end in an ellipsis.
+    internal static IReadOnlyList<FrameworkElement> Column(
+        string name,
+        double temperature,
+        double? feels,
+        int? code,
+        bool day,
+        WeatherSettings weather,
+        double scale,
+        double column,
+        string ink,
+        string secondary,
+        WeatherInks inks,
+        double dpi = 1,
+        PanelLook? look = null,
+        WeatherLive.WarningDigest? warning = null,
+        WeatherPhenomenon? phenomenon = null,
+        double? surfaceOpacity = null)
+    {
+        var first = Build(name, temperature, feels, code, day, weather, scale, ink, secondary, inks, dpi, look, warning, phenomenon, surfaceOpacity, words: false);
+        first.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        first.Width = Math.Ceiling(first.DesiredSize.Width); first.Height = first.DesiredSize.Height;
+        var lines = new List<FrameworkElement> { first };
+        void Line(string text, string color)
+        {
+            var words = new CompactWords(text, 12 * scale, color) { Height = 16 * scale };
+            words.TrimRun(0, column);
+            if (words.WordsWidth <= 0) return;
+            words.Width = Math.Ceiling(words.WordsWidth);
+            lines.Add(words);
+        }
+        if (weather.CompactCondition && code is { } known) Line(WeatherText.Condition(known, day), ink);
+        if (weather.CompactCity && City.FirstOf(name) is { Length: > 0 } place) Line(place, secondary);
+        return lines;
     }
 }

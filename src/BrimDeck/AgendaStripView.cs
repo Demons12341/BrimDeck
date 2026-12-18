@@ -26,6 +26,8 @@ namespace BrimDeck;
 internal static class AgendaStripView
 {
     public const int Levels = 6, ScrollLevel = 3;
+    // The most lines a text takes on a notch at a side edge (Column).
+    private const int WrapLines = 3;
 
     // The element, each kind's stretch along it (for the page the panel opens on, MainWindow.CompactAgenda.cs) and the gliding
     // text of level 3, if any.
@@ -170,52 +172,90 @@ internal static class AgendaStripView
         return new(grid, kinds, marquee);
     }
 
-    // The part on a notch at a side edge: the kinds one below the other, each a mark with a short figure under it where the
-    // column has the room (an event's clock time, the to-dos' number); the note is its mark alone.
-    public static Built Column(AgendaStripContent content, IReadOnlyList<AgendaStripKind> shown, DateTime now, double column, double scale, double dpi, PanelLook look)
+    // The part on a notch at a side edge: the kinds one below the other, each a mark with its words on lines of their own under
+    // it, centred across the column. An event: its time, then its title (AgendaStripEventForm.Title). To-dos: the first one's
+    // words and "+2" (AgendaStripTodoForm.Text), else how many are unfinished; "过期 1" in the caution color when some are past
+    // their due day. The note: its words. Words wrap in lines no wider than wrap, the width the column's other parts ask for, in
+    // at most WrapLines lines, the last ended with an ellipsis (CompactColumnText); a figure that does not fit is left out.
+    public static Built Column(AgendaStripContent content, IReadOnlyList<AgendaStripKind> shown, DateTime now, AgendaStripEventForm eventForm, AgendaStripTodoForm todoForm,
+        double column, double wrap, double scale, double dpi, PanelLook look)
     {
-        double s = CompactMusicLayout.SafeScale(scale), icon = CompactMusicLayout.Whole(14 * s), font = CompactMusicLayout.Half(9.5 * s), gap = CompactMusicLayout.Whole(6 * s);
+        double s = CompactMusicLayout.SafeScale(scale), icon = CompactMusicLayout.Whole(14 * s), figureFont = CompactMusicLayout.Half(9.5 * s), font = Font(s);
+        double gap = CompactMusicLayout.Whole(6 * s), under = CompactMusicLayout.Whole(1 * s);
         var grid = new Grid { Width = column, Background = Brushes.Transparent };
         var kinds = new List<(AgendaStripKind, double, double)>();
+        string caution = look.Hex("caution");
         double y = 0;
+        // Words under what is there, each line centred on its own midline (CompactText). cut: wrapped in lines (CompactColumnText),
+        // else on one line, left out where it is wider than the column.
+        void Line(string text, double size, string color, bool strong, bool cut)
+        {
+            if (text.Length == 0) return;
+            var weight = strong ? FontWeights.SemiBold : FontWeights.Normal;
+            double height = Math.Ceiling(UI.LineBox(size));
+            List<CompactWords> lines = cut ? CompactColumnText.Wrap(text, size, weight, color, Math.Min(column, wrap), WrapLines, height) : [new CompactWords(text, size, color, weight) { Height = height }];
+            foreach (var words in lines)
+            {
+                if (words.WordsWidth > column + .5) return;
+                words.HorizontalAlignment = HorizontalAlignment.Center; words.VerticalAlignment = VerticalAlignment.Top;
+                double top = DevicePixels.Up(y + under, dpi);
+                words.Margin = new Thickness(0, top, 0, 0);
+                grid.Children.Add(words);
+                y = top + words.Height;
+            }
+        }
         foreach (var kind in shown)
         {
-            double from = y > 0 ? y + gap : 0;
-            FrameworkElement? mark = null; string? figure = null; string color = look.Primary;
-            switch (kind)
+            double from = y > 0 ? DevicePixels.Up(y + gap, dpi) : 0;
+            FrameworkElement? mark = kind switch
             {
-                case AgendaStripKind.Event when content.Event is { } item:
-                    bool soon = item.State == AgendaStripState.Soon;
-                    mark = item.State == AgendaStripState.Running ? Ring(item.Progress, icon, s, look) : Glyph(Calendar, icon, soon ? look.Reminder : look.Secondary);
-                    if (item.State == AgendaStripState.Later) figure = AgendaStrip.Time(item, now);
-                    break;
-                case AgendaStripKind.Todo when content.Todos is { } todos:
-                    mark = Glyph(List, icon, look.Secondary);
-                    figure = todos.Open > 99 ? "99+" : todos.Open.ToString(CultureInfo.InvariantCulture);
-                    if (todos.Overdue > 0) color = look.Hex("caution");
-                    break;
-                case AgendaStripKind.Note when content.Note is not null:
-                    mark = Glyph(Page, icon, look.Secondary); break;
-            }
+                AgendaStripKind.Event when content.Event is { } item => item.State == AgendaStripState.Running ? Ring(item.Progress, icon, s, look)
+                    : Glyph(Calendar, icon, item.State == AgendaStripState.Soon ? look.Reminder : look.Secondary),
+                AgendaStripKind.Todo when content.Todos is { } todos => Glyph(List, icon, todos.OverdueDays > 0 && todoForm == AgendaStripTodoForm.Text ? caution : look.Secondary),
+                AgendaStripKind.Note when content.Note is not null => Glyph(Page, icon, look.Secondary),
+                _ => null
+            };
             if (mark is null) continue;
             y = from;
             mark.HorizontalAlignment = HorizontalAlignment.Center; mark.VerticalAlignment = VerticalAlignment.Top; mark.Margin = new Thickness(0, y, 0, 0);
             grid.Children.Add(mark);
             y += icon;
-            if (figure is not null)
+            switch (kind)
             {
-                // The figure on a line of its own under the mark, centred on that line's midline (CompactText).
-                var words = new CompactWords(figure, font, color, FontWeights.SemiBold)
+                case AgendaStripKind.Event when content.Event is { } item:
                 {
-                    Height = Math.Ceiling(UI.LineBox(font)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top
-                };
-                // A figure wider than the column is left out rather than cut.
-                if (words.WordsWidth <= column + .5)
-                {
-                    words.Margin = new Thickness(0, y + CompactMusicLayout.Whole(1 * s), 0, 0);
-                    grid.Children.Add(words);
-                    y += CompactMusicLayout.Whole(1 * s) + words.Height;
+                    bool soon = item.State == AgendaStripState.Soon;
+                    string time = AgendaStrip.Time(item, now);
+                    if (eventForm == AgendaStripEventForm.Title)
+                    {
+                        Line(AgendaStrip.Clip(item.Event.Title), font, look.Primary, false, true);
+                        Line(time, figureFont, soon ? look.Reminder : item.State == AgendaStripState.Running ? look.Secondary : look.Primary, true, true);
+                    }
+                    else Line(time, figureFont, soon ? look.Reminder : look.Primary, true, false);
+                    break;
                 }
+                case AgendaStripKind.Todo when content.Todos is { } todos:
+                {
+                    bool onlyLate = todos.OverdueDays > 0;
+                    if (todoForm == AgendaStripTodoForm.Text)
+                    {
+                        Line(AgendaStrip.Clip(todos.Text), font, onlyLate ? caution : look.Primary, false, true);
+                        if (onlyLate) Line(AgendaStrip.OverdueFor(todos.OverdueDays), figureFont, caution, true, true);
+                        else
+                        {
+                            if (todos.More > 0) Line("+" + todos.More.ToString(CultureInfo.InvariantCulture), figureFont, look.Secondary, true, false);
+                            if (todos.Overdue > 0) Line(AgendaStrip.Overdue(todos.Overdue), figureFont, caution, true, false);
+                        }
+                    }
+                    else
+                    {
+                        Line(todos.Open > 99 ? "99+" : todos.Open.ToString(CultureInfo.InvariantCulture), figureFont, todos.Overdue > 0 ? caution : look.Primary, true, false);
+                        if (todos.Overdue > 0) Line(AgendaStrip.Overdue(todos.Overdue), figureFont, caution, true, false);
+                    }
+                    break;
+                }
+                case AgendaStripKind.Note when content.Note is { } note:
+                    Line(AgendaStrip.Clip(note), font, look.Primary, false, true); break;
             }
             kinds.Add((kind, from, y));
         }

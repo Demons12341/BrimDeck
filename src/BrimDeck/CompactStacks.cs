@@ -29,7 +29,7 @@ internal static class CompactStacks
     public static double Diameter(double s) => CompactMusicLayout.Whole(19 * s);
     private static double Outline(double s) => Math.Max(1, Math.Round(1.5 * s * 2) / 2);
     // How far each next icon stands from the one before it: they overlap by about 40%.
-    private static double Step(double s) => Diameter(s) - CompactMusicLayout.Whole(7.5 * s);
+    public static double Step(double s) => Diameter(s) - CompactMusicLayout.Whole(7.5 * s);
     // The room the state's ring takes around the front icon.
     public static double RingPad(double s) => Math.Max(1.5, Math.Round(1.5 * s * 2) / 2);
 

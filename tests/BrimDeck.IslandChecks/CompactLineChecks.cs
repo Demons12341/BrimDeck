@@ -346,6 +346,11 @@ internal static class CompactLineChecks
         yield return ("weather", plainWeather);
         yield return ("weather with warning dot", warnedWeather);
         yield return ("weather with place and condition", Weather(new WeatherSettings { CompactCity = true, CompactCondition = true }));
+        // On a notch at a side edge: the icon and the temperature, then the condition and the place, each a line of its own.
+        int weatherLine = 0;
+        foreach (var line in CompactWeatherBadge.Column("Southampton", 13, 12, 61, true, new WeatherSettings { CompactCity = true, CompactCondition = true }, scale, 120 * scale,
+            look.Primary, look.Secondary, new WeatherInks(look), dpi, look))
+            yield return ($"weather column line {weatherLine++}", line);
         // Every clock style, 24 and 12 hours, with and without seconds; then each place of the date, in digits and in words.
         var time = new DateTime(2026, 12, 2, 21, 44, 38);
         ClockFace Clock(ClockStyle style, bool h24, bool seconds, ClockDate? date)
