@@ -349,6 +349,13 @@ public partial class MainWindow
         viewer.AddHandler(MouseWheelEvent, new MouseWheelEventHandler((_, e) => { if (viewer.ScrollableHeight < 1) e.Handled = false; }), true);
         return viewer;
     }
+    // The notice page's lists and texts glide with a mouse wheel's notches and follow a touchpad (WheelGlide), a notch as far as
+    // a bare scroll viewer went.
+    internal static T Glide<T>(T viewer) where T : ScrollViewer
+    {
+        _ = new WheelGlide(viewer, WheelGlide.Notch);
+        return viewer;
+    }
     // A list scrolls inside its column (ShelfRowList, which starts 8 DIP left of the column so a row's background reaches past its
     // text); the scroll bar is only a thin handle (App.xaml). This marks the list's side (RememberShelfScroll), goes back to its
     // scroll position, and fades the list out at the bottom while more of it lies below.

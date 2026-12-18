@@ -31,6 +31,8 @@ internal static class Checks
         // "agent-icons": the copies of the icons coding agents' reports name (AgentIconChecks).
         if (args is ["agent-icons"]) return AgentIconChecks.Run();
         if (args is ["music-launchers"]) return MusicLauncherChecks.Run();
+        // "wheel": a list that glides with the wheel and follows a touchpad (WheelGlideChecks).
+        if (args is ["wheel"]) return WheelGlideChecks.Run();
         try
         {
             CheckMoveContext();

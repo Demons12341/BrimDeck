@@ -1513,7 +1513,7 @@ public partial class MainWindow
         }
         var scroll = new ScrollViewer { Content = words, Margin = new Thickness(0, 14, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, PanningMode = PanningMode.VerticalOnly,
             Background = Brushes.Transparent };
-        _focusScroll = PassWheel(scroll);
+        _focusScroll = PassWheel(Glide(scroll));
         // A right click on the words or on the lines beside the icon offers to copy what is selected, the whole text and the title.
         // Also after a text box has marked the click handled, and marking it handled here keeps the text box's own menu away.
         void OfferCopy(object sender, MouseButtonEventArgs e)
@@ -2174,7 +2174,7 @@ public partial class MainWindow
             // The strip has no room for a scroll bar beside its icons, which it would cut: the wheel scrolls it all the same.
             VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, PanningMode = PanningMode.VerticalOnly };
         // With rows enough to scroll the list keeps the wheel; a short or empty list lets it through to the panel (PassWheel).
-        _pageScroll = PassWheel(scroll);
+        _pageScroll = PassWheel(Glide(scroll));
         // Scrolled to within a view's height of the end, the list adds its next page (ShowMoreNotices).
         scroll.ScrollChanged += (_, e) =>
         {

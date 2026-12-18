@@ -357,7 +357,7 @@ public partial class MainWindow
         }
         var scroll = new ScrollViewer { Content = words, Margin = new Thickness(0, 14, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Focusable = false, PanningMode = PanningMode.VerticalOnly, Background = Brushes.Transparent };
-        _focusScroll = PassWheel(scroll);
+        _focusScroll = PassWheel(Glide(scroll));
         NoticeFade.Foot(scroll, WordsFadeHeight);
         stack.Children.Add(scroll);
         return column;
@@ -594,7 +594,7 @@ public partial class MainWindow
             none.Margin = new Thickness(8, 6, 0, 0); list.Children.Add(none);
         }
         var scroll = new ScrollViewer { Content = list, Margin = new Thickness(-8, NoticeListGap, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, PanningMode = PanningMode.VerticalOnly };
-        _pageScroll = PassWheel(scroll);
+        _pageScroll = PassWheel(Glide(scroll));
         NoticeFade.Rows(scroll, list, FadeHeight);
         column.Children.Add(scroll);
         return border;
