@@ -19,9 +19,9 @@ public sealed partial class SettingsWindow
     {
         var id = entry.QuotaSource;
         string name = ProviderCatalog.Name(id), host = new Uri(WorkBuddyUsage.For(id).Origin).Host;
-        string help = Loc.T($"在默认浏览器中打开 {name} 官网，登录并授权后，BrimDeck 获得自己的登录凭据，用它读取积分余额。凭据加密保存在本机，只发往 {host}。不读取 {name} 桌面版的登录。",
-            $"Opens the {name} website in the default browser. After you sign in and allow access, BrimDeck gets a sign-in of its own and reads the credits with it. The sign-in is stored encrypted on this PC and sent only to {host}. The {name} desktop app's sign-in is not read.");
-        return BrowserSignInDetails(entry, "workbuddy", help, () => _app.Usage.WorkBuddyConnected(id), _app.Usage.ConnectWorkBuddyAsync, _app.Usage.DisconnectWorkBuddy,
+        string help = Loc.T($"在浏览器中登录 {name} 官网后读取积分。凭据加密保存在本机，只发往 {host}。",
+            $"Sign in on the {name} website in the browser to read the credits. The sign-in is stored encrypted on this PC and sent only to {host}.");
+        return BrowserSignInDetails(entry, id is ProviderId.CodeBuddy or ProviderId.CodeBuddyCn ? "codebuddy" : "workbuddy", help, () => _app.Usage.WorkBuddyConnected(id), _app.Usage.ConnectWorkBuddyAsync, _app.Usage.DisconnectWorkBuddy,
             ex => ex is WorkBuddyUsage.RejectedException, Loc.T("10 分钟内没有完成登录，请重试。", "The sign-in was not finished within 10 minutes. Try again."));
     }
 
@@ -111,7 +111,7 @@ public sealed partial class SettingsWindow
         {
             bool waiting = _browserLogins.ContainsKey(id), connected = isConnected();
             state.Text = waiting ? Loc.T("等待在浏览器中登录…", "Waiting for the sign-in in the browser…") : connected ? Loc.T("已登录", "Signed in") : Loc.T("未登录", "Not signed in");
-            signIn.Content = waiting ? Loc.T("取消", "Cancel") : connected ? Loc.T("重新登录", "Sign in again") : Loc.T("在浏览器中登录", "Sign in in the browser");
+            signIn.Content = waiting ? Loc.T("取消", "Cancel") : !connected ? Loc.T("在浏览器中登录", "Sign in in the browser") : Loc.T("重新登录", "Sign in again");
             signOut.Visibility = connected && !waiting ? Visibility.Visible : Visibility.Collapsed;
             note.Visibility = note.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }

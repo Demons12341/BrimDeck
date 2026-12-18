@@ -44,7 +44,7 @@ static class BrandsMouseTests
         var kc = Shape(0x3434, 0xD028, 0xFFC1, 1, 4, outputIds: [0xB3]);
         var reply = Pad(64, 0xB4, 0x06); reply[20] = 0x55;
         var charging = Pad(64, 0xB4, 0x06); charging[20] = 0xD5;
-        check("Glorious, Vancer & Keychron platform (Jingzao/RIDLAG/Motospeed/VGN B3): matching, exclusions and battery/charging parsing",
+        check("Glorious, Vancer & Keychron platform (Jingzao/RIDLAG/VGN B3): matching, exclusions and battery/charging parsing",
             Named(gl, "Glorious", "glorious.f83") && Untaken(Shape(0x258A, 0x2011, 0xFFA0, 1, feature: 65, featureIds: [0x00]))
             && MouseShapes.Battery83(Pad(65, 0x00, 0xA1, 0, 0, 0, 0, 0x83, 0x01, 0x4B)) == new BatteryRead(75, true)
             && MouseShapes.Battery83(Pad(65, 0x00, 0xA4, 0, 0, 0, 0, 0x83, 0x00, 0x50)) == new BatteryRead(null, Asleep: true)
@@ -87,6 +87,84 @@ static class BrandsMouseTests
             && EweadnMice.Beiyin(Pad(64, Hex("03 50 00 0B 02 01 49"))) == new BatteryRead(73)
             && EweadnMice.Beiyin(Pad(64, Hex("03 50 00 0B 00 01 C9"))) == new BatteryRead(73, true)
             && EweadnMice.Beiyin(Pad(64, Hex("03 50 00 0B 01 01 49"))) is null && EweadnMice.Beiyin(EweadnMice.BeiyinRequest()) is null);
+        DarmosharkWebDriver(check);
+    }
+
+    // Darmoshark's web driver (darmoshark.cc): every product it lists, each on the collection its protocol uses.
+    private static void DarmosharkWebDriver(Action<string, bool> check)
+    {
+        var rx2k = Shape(0x248A, 0xFF31, 0x008C, 1, 1, 33, 33, 1001, [0xB2], [0x51, 0x52]);
+        var m3sCable = Shape(0x248A, 0xFF18, 0x008C, 1, 2, feature: 1001, featureIds: [0x51]);
+        var n3 = Pad(21, Hex("51 06 01 00 8A 24 10 FF 03 01 09 09 00 00"));
+        var foreign = Pad(21, Hex("51 06 01 00 8A 24 4E FF 03 01 09 09 00 00"));
+        check("Darmoshark Telink: the 2K receiver and the M3S cable take the identity read; a receiver names the mouse by its product id; any power state but 0 charges",
+            Named(rx2k, "Darmoshark", "darmoshark.identity") && Way(rx2k, "darmoshark.identity").Before.Count == 1
+            && Way(rx2k, "darmoshark.identity").Parse(n3) == new BatteryRead(9) { Model = "Darmoshark N3" }
+            && Way(rx2k, "darmoshark.identity").Parse(foreign) == new BatteryRead(9)
+            && Way(rx2k, "darmoshark.identity").Parse(Pad(21, Hex("51 03 01 8A 24 10 FF 00"))) == new BatteryRead(null, Asleep: true)
+            && Named(m3sCable, "Darmoshark", "darmoshark.identity") && Way(m3sCable, "darmoshark.identity").Parse(n3) == new BatteryRead(9)
+            && BrandFamilies.Find(m3sCable)!.Value.Family.DisplayName(m3sCable) == "Darmoshark M3S"
+            && Untaken(Shape(0x248A, 0xFF19, 0x008C, 1, 2, feature: 1001, featureIds: [0x51]))
+            && DarmosharkMice.Identity(Pad(21, Hex("51 06 01 00 8A 24 12 FF 09 02 00 4B 02"))) == new BatteryRead(75, true)
+            && DarmosharkMice.Identity(Pad(21, Hex("51 06 01 00 8A 24 12 FF 09 02 00 4B 03"))) == new BatteryRead(75, true));
+
+        var ultra = Shape(0x1915, 0x0807, 0xFF0A, 1, input: 65, output: 65, outputIds: [0x00]);
+        var rx8k = Shape(0x1915, 0x0805, 0xFF0A, 1, input: 65, output: 65, outputIds: [0x00]);
+        static bool Summed(byte[] f) => f.Skip(1).Sum(b => b) % 256 == 0xA1;
+        var cableAsk = Way(ultra, "darmoshark.power").Request;
+        var rxAsk = Way(rx8k, "darmoshark.power").Request;
+        check("Darmoshark Nordic: every listed mouse and receiver on 0xFF0A; type 1 on a cable, 0x41 through a receiver, both summed to 0xA1",
+            Named(ultra, "Darmoshark", "darmoshark.power") && Named(rx8k, "Darmoshark", "darmoshark.power")
+            && new[] { 0x0722, 0x072D, 0x0733, 0x0735, 0x0736, 0x0737, 0x0738, 0x073A, 0x073C, 0x073D, 0x073E, 0x073F, 0x0740, 0x0744, 0x0745, 0x0749,
+                0x0802, 0x0803, 0x0806, 0x0807, 0x0808, 0x0809, 0x080A, 0x0811, 0x0812, 0x0814, 0x0815, 0x0816, 0x0817, 0x0818, 0x0819 }
+                .All(p => Way(ultra with { Product = p }, "darmoshark.power").Request[1] == 0x01) && DarmosharkMice.NordicMice.Count == 31
+            && new[] { 0x0723, 0x0725, 0x0734, 0x0801, 0x0805 }.All(p => Way(ultra with { Product = p }, "darmoshark.power").Request[1] == 0x41)
+            && cableAsk[1] == 0x01 && cableAsk[3] == 0x81 && cableAsk[4] == 0x01 && Summed(cableAsk) && rxAsk[1] == 0x41 && Summed(rxAsk)
+            && BrandFamilies.Find(ultra)!.Value.Family.DisplayName(ultra) == "Darmoshark M3 Ultra" && BrandFamilies.Find(rx8k)!.Value.Family.DisplayName(rx8k) is null
+            && Untaken(ultra with { Product = 0x0724 }) && Untaken(Shape(0x1915, 0x0807, 0xFFA0, 1, feature: 32))
+            && Named(Shape(0x362D, 0xFF10, 0xFF0A, 1, input: 65, output: 65, outputIds: [0x00]), "Darmoshark", "darmoshark.power"));
+        check("Darmoshark Nordic: dms state 1 and 3 charge; dms_v2 names the mouse, state 3 counted as 0; a receiver takes 0x41 only (not its own type-1 state), a cable 1 only",
+            DarmosharkMice.Power(Pad(64, 0x41, 0x00, 0x81, 0x01, 0x00, 0x01, 0x40)) == new BatteryRead(64, true)
+            && DarmosharkMice.CablePower(Pad(64, 0x01, 0x00, 0x81, 0x01, 0x00, 0x03, 0x40)) == new BatteryRead(64, true)
+            && DarmosharkMice.Power(Pad(64, 0x41, 0x00, 0x81, 0x01, 0x00, 0x02, 0x64)) == new BatteryRead(100)
+            && DarmosharkMice.Power(Pad(64, 0x41, 0x00, 0x81, 0x01, 0x01, 0x08, 0x15, 0x19, 0x07, 0x08, 0x01, 0x50)) == new BatteryRead(80, true) { Model = "Darmoshark M3 Ultra" }
+            && DarmosharkMice.CablePower(Pad(64, 0x01, 0x00, 0x81, 0x01, 0x01, 0x08, 0x15, 0x19, 0x99, 0x09, 0x03, 0x50)) == new BatteryRead(80)
+            && Way(rx8k, "darmoshark.power").Parse(Pad(64, 0x01, 0x00, 0x81, 0x01, 0x09, 0x15, 0x19, 0x02, 0x00, 0x00, 0x01, 0x07, 0x00)) is null
+            && Way(ultra, "darmoshark.power").Parse(Pad(64, 0x41, 0x00, 0x81, 0x01, 0x00, 0x00, 0x40)) is null
+            && Way(ultra, "darmoshark.power").Parse(Pad(64, 0x01, 0x00, 0x81, 0x01, 0x00, 0x00, 0x40)) == new BatteryRead(64)
+            && DarmosharkMice.Power(Pad(64, 0x41, 0x00, 0x81, 0x01, 0x00, 0x00, 0x00)) is null
+            && DarmosharkMice.Power(Pad(64, 0x41, 0x00, 0x81, 0x02, 0x00, 0x00, 0x40)) is null);
+
+        var n3pro = Shape(0x0BDA, 0xFFF0, 0xFFC1, 1, 1, 64, 64, outputIds: [0xB3, 0xB5]);
+        var info = Pad(64, 0xB4, 0x06); info[20] = 0x55;
+        var charging = Pad(64, 0xB6, 0x05); charging[20] = 0xD5;
+        var rx = Shape(0x0BDA, 0xFFE0, 0xFFC1, 1, 1, 64, 64, outputIds: [0xB3, 0xB5]);
+        check("Darmoshark Realtek: cables ask B3 06, B3 05 then B5 05; a charging cable reads charging alone; the 8K receiver asks the bond first and names the mouse; the X6 cable never asked",
+            Named(n3pro, "Darmoshark", "darmoshark.ext-info", "darmoshark.info-b3", "darmoshark.info")
+            && Named(n3pro with { OutputIds = new HashSet<byte> { 0xB3 } }, "Darmoshark", "darmoshark.ext-info", "darmoshark.info-b3")
+            && Way(n3pro, "darmoshark.info").Request.SequenceEqual(new byte[] { 0xB5, 0x05 }) && Way(n3pro, "darmoshark.ext-info").Request.SequenceEqual(new byte[] { 0xB3, 0x06 })
+            && Way(n3pro, "darmoshark.info-b3").Request.SequenceEqual(new byte[] { 0xB3, 0x05 })
+            && Way(n3pro, "darmoshark.info").Parse(info) == new BatteryRead(85) && Way(n3pro, "darmoshark.info").Parse(charging) == new BatteryRead(null, Charging: true)
+            && DarmosharkMice.Info(charging) == new BatteryRead(85, true) && DarmosharkMice.Info(Pad(64, 0xB4, 0x06)) is null && DarmosharkMice.Info(Pad(64, 0xB4, 0x07, 0x55)) is null
+            && Named(rx, "Motospeed and Darmoshark 8K receiver", "motospeed.status", "motospeed.info-b3", "motospeed.info")
+            && Way(rx, "motospeed.status").Identify!.SequenceEqual(new byte[] { 0xB5, 0x03 }) && Way(rx, "motospeed.status").Parse(charging) == new BatteryRead(85, true)
+            && Way(rx, "motospeed.info-b3").Gate!.SequenceEqual(new byte[] { 0xB5, 0x03 })
+            && Way(rx, "motospeed.info").Gated!(Pad(20, 0xB6, 0x03, 0x01, 0xDA, 0x0B, 0xD5, 0xFF, 0x01)) == true
+            && Way(rx, "motospeed.info").Gated!(Pad(20, 0xB6, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)) == false
+            && Way(rx, "motospeed.info").Gated!(charging) is null
+            && Way(rx with { OutputIds = new HashSet<byte> { 0xB3 } }, "motospeed.status").Gate is null
+            && DarmosharkMice.Bonded(Pad(20, 0xB6, 0x03, 0x01, 0xDA, 0x0B, 0xD5, 0xFF, 0x01)) == "Darmoshark M3 8K"
+            && DarmosharkMice.Bonded(Pad(20, 0xB6, 0x03, 0x01, 0xDA, 0x0B, 0xF1, 0xFF, 0x01)) == "Motospeed X6"
+            && DarmosharkMice.Bonded(Pad(20, 0xB6, 0x03, 0x00, 0xDA, 0x0B, 0xD5, 0xFF, 0x00)) == ""
+            && DarmosharkMice.Bonded(Pad(20, 0xB6, 0x03, 0x01, 0xDA, 0x0B, 0x00, 0x10, 0x01)) == "" && DarmosharkMice.Bonded(Pad(20, 0xB6, 0x05, 0x01)) is null
+            && Untaken(n3pro with { Product = 0xFFF1 }) && Untaken(n3pro with { Product = 0xFFE5 }));
+
+        check("Darmoshark M3 4K (2023:F006/F00A/F008): the 0x83 exchange on interface 2 of page 0xFFFF only, its cable a twin of both receivers",
+            Dongles.Find(0x2023, 0xF006, 0xFFFF, "", 65, 2, 1, 0, 0) == Dongles.Protocol.F83 && Dongles.Find(0x2023, 0xF00A, 0xFFFF, "", 65, 2, 1, 0, 0) == Dongles.Protocol.F83
+            && Dongles.Find(0x2023, 0xF008, 0xFFFF, "", 65, 2, 1, 0, 0) == Dongles.Protocol.F83 && Dongles.Find(0x2023, 0xF006, 0xFFFF, "", 65, 1, 1, 0, 0) is null
+            && Dongles.Find(0x2023, 0xF007, 0xFFFF, "", 65, 2, 1, 0, 0) is null && Dongles.Find(0x2023, 0xF005, 0xFFFF, "", 65, 2, 1, 0, 0) is null
+            && Dongles.Twins.Contains(("2023:F006", "2023:F008")) && Dongles.Twins.Contains(("2023:F00A", "2023:F008"))
+            && Dongles.F83Battery(Dongles.F83Find(0x2023, 0xF006)!, Hex("00 A1 00 02 02 00 83 00 3C 00")) == new BatteryRead(60));
     }
 
     private static void Aula(Action<string, bool> check)

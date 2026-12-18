@@ -425,8 +425,8 @@ public sealed partial class SettingsWindow
         return panel;
     }
     // Each player is one row, as the notices' application rows: the player's icon, its name with the arrow that opens its
-    // settings, a line on how it goes, and the full control switch at the right, in a column of its own. QQ Music and Soda
-    // Music have no full control of their own, so their rows carry no switch. Opened, a row shows the player's settings
+    // settings, a line on how it goes, and the full control switch at the right, in a column of its own. QQ Music, Soda Music
+    // and Bodian Music have no full control of their own, so their rows carry no switch. Opened, a row shows the player's settings
     // under it.
     private void Players()
     {
@@ -436,7 +436,7 @@ public sealed partial class SettingsWindow
             "Open a player's row to see its settings."));
         Group(
             PlayerRow(MusicPlayerKind.Netease), PlayerRow(MusicPlayerKind.Cloudy), PlayerRow(MusicPlayerKind.Kugou),
-            PlayerRow(MusicPlayerKind.AppleMusic), PlayerRow(MusicPlayerKind.QqMusic), PlayerRow(MusicPlayerKind.SodaMusic));
+            PlayerRow(MusicPlayerKind.AppleMusic), PlayerRow(MusicPlayerKind.Bodian), PlayerRow(MusicPlayerKind.QqMusic), PlayerRow(MusicPlayerKind.SodaMusic));
     }
     // The player rows whose settings are open, kept while the page is rebuilt after a change.
     private readonly HashSet<MusicPlayerKind> _playerOpen = [];
@@ -504,7 +504,8 @@ public sealed partial class SettingsWindow
             case MusicPlayerKind.Cloudy: (toggle, status) = CloudySwitch(name); break;
             case MusicPlayerKind.Kugou: (toggle, status) = KugouSwitch(); break;
             case MusicPlayerKind.AppleMusic: (toggle, status) = AppleMusicSwitch(name); break;
-            // Neither has a full control to set: QQ Music reads its own playback, Soda Music reports it by itself.
+            case MusicPlayerKind.Bodian: (toggle, status) = BodianSwitch(name); break;
+            // None has a full control to set: QQ Music reads its own playback, Soda Music reports it by itself.
             default:
                 toggle = null; status = null;
                 break;
@@ -553,6 +554,14 @@ public sealed partial class SettingsWindow
         AutomationProperties.SetName(toggle, name + " · " + Loc.T("完整控制", "Full control"));
         toggle.Checked += (_, _) => { Change(s => s.CloudyFullControl = true, DeckRefresh.None); _app.StartMedia(); };
         toggle.Unchecked += (_, _) => { Change(s => s.CloudyFullControl = false, DeckRefresh.None); _app.StartMedia(); };
+        return (toggle, null);
+    }
+    private (CheckBox Toggle, TextBlock? Status) BodianSwitch(string name)
+    {
+        var toggle = new CheckBox { Style = (Style)FindResource("SettingsToggle"), IsChecked = S.BodianFullControl, IsEnabled = S.MusicPage, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(toggle, name + " · " + Loc.T("完整控制", "Full control"));
+        toggle.Checked += (_, _) => { Change(s => s.BodianFullControl = true, DeckRefresh.None); _app.StartMedia(); };
+        toggle.Unchecked += (_, _) => { Change(s => s.BodianFullControl = false, DeckRefresh.None); _app.StartMedia(); };
         return (toggle, null);
     }
     // The settings under a player's row: NetEase's extra switch, or KuGou's note. Indented under the name, divided like the

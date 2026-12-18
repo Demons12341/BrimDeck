@@ -11,11 +11,30 @@
 ## 开启工具
 
 1. 打开 设置 › 通知 › Agent。
-2. 点“查找已安装的工具”。BrimDeck 按各工具的设置目录和程序位置查找，列出找到的工具；只列出下表中支持的工具。
-3. 打开工具一行右侧的开关，或用“全部开启”“全部关闭”一次处理所有找到的工具。开启时 BrimDeck 在该工具的设置文件中加入 Hooks（钩子），关闭时删除。
+2. 点“查找已安装的工具”。BrimDeck 按各工具的设置目录和程序位置查找，在“本机的工具”表格中列出找到的工具；只列出支持的工具。
+3. 打开工具一行右侧的开关，或用“全部开启”“全部关闭”一次处理所有找到的工具。多数工具开启时，BrimDeck 在该工具的设置文件中加入 Hooks（钩子），关闭时删除。豆包，以及 Dola、Grok Bot、小米 MiMo 桌面版的做法不同，见下文。
 4. 有的工具开启后还需要在工具中完成一两步，状态一栏显示“还需完成一步”，单击可以查看步骤。工具的第一个会话到达后，状态变为“已连接”。
 
 表格的“审批”“提问”两列写明岛上能做什么：“可在岛上审批”表示岛上和工具内都可以处理，先作出的决定生效；“仅提醒”表示岛上只提醒，需要回到工具内处理；“不提醒”表示该工具不报告这一事件。带箭头的项目可以改为“仅在岛上审批”或“仅在岛上回答”，见下文“审批与提问”。
+
+### 豆包和豆包工作
+
+豆包的插件保存在你的豆包账号中，随账号同步到登录同一账号的豆包和豆包工作，因此表格中只有“豆包”一行。
+
+- **开启**：如果账号中还没有插件，BrimDeck 会先询问。确认后，BrimDeck 打开豆包，依次进入“插件 · 技能 › 添加 › 上传插件”并选择插件文件，约需 10 秒，期间请勿操作豆包窗口。请先在豆包中登录。安装后，在工作模式中发送一条消息，状态变为“已连接”。
+- **自动安装未完成时**（豆包未登录，或界面与 BrimDeck 已知的不同），状态显示“需要手动上传”，单击后按步骤操作：在豆包中按 Ctrl+Shift+S 打开“插件 · 技能”，单击“添加 › 上传插件 › 选择文件”，选择 `brimdeck-status.zip`。“显示插件文件”可在资源管理器中找到这个文件。
+- **工作方式**：插件只在工作模式中运行，通过 Windows 的 `brim` 命令把每轮的提示词和最后一条回复交给本机 BrimDeck，按通知历史设置保留。插件按名称运行 `brim`，因此 BrimDeck 的文件夹需要在 PATH 中（安装程序会加入）；找不到时状态显示“找不到 brim”，可在那里加入。刚安装 BrimDeck 时，请重新启动豆包，让它读到新的 PATH。审批和提问仍在豆包中处理。
+- **关闭**：BrimDeck 不再显示豆包的会话，插件仍留在账号中，再次开启时无需重新安装。如需卸载，请在豆包的“插件 · 技能 › 管理”中单击“BrimDeck 会话状态”，再单击右下角的“…”，选择“卸载”；“打开插件管理”会打开管理页面。插件随账号同步，卸载后其他电脑上的 BrimDeck 也不会再收到豆包的会话。
+
+### Dola、Grok Bot、小米 MiMo 桌面版
+
+这三个工具没有可以写入 Hooks 的设置，BrimDeck 改为只读取它们在本机写下的记录，不修改工具，开启时也不需要确认。BrimDeck 只读取开启之后新增的内容，不保存对话内容。客户端更新或没有写入记录时，状态可能缺失。
+
+- Dola 工作模式通过本地任务事件显示开始、结束和待回答提醒。提醒可持续到任务结束。
+- Grok Bot 通过本地代理日志识别在这台电脑执行的用户请求。云端任务不在范围内。
+- 小米 MiMo 通过只读查询识别桌面版会话，支持会员模型和自定义模型（如智谱 Coding Plan）。岛上显示任务运行、等待回答、完成或出错的状态。MiMo 写入待审批记录时，岛上也会提醒。请在 MiMo 中回答问题或审批。每次只按编号读取新增和尚未结束的几条记录，不会随历史增多而变慢。MiMo Code 命令行仍使用独立的插件。
+
+## 通过 Hooks 接入的工具
 
 几个应用共用同一个设置文件时算作一个工具。例如 Claude Code CLI、Claude 桌面版和 IDE 扩展都读取 `%USERPROFILE%\.claude\settings.json`，安装一次即可。
 
@@ -34,6 +53,7 @@
 - OpenCode 优先使用 `OPENCODE_CONFIG_DIR\plugins`，其次是 `XDG_CONFIG_HOME\opencode\plugins`。
 - MiMo Code 优先使用 `MIMOCODE_HOME\config\plugins`，其次是 `XDG_CONFIG_HOME\mimocode\plugins`。
 - WorkBuddy 和 WorkBuddy AI 支持 `WORKBUDDY_CONFIG_DIR`，未设置时检查 `CODEBUDDY_CONFIG_DIR`。BrimDeck 根据目录中客户端生成的产品快照区分国内版和国际版。无法确认归属时，两者各自使用默认目录。会话统计和 Hook 使用相同的目录规则。
+- CodeBuddy 的三个应用共用一个开关。`CODEBUDDY_CONFIG_DIR` 可以指定配置目录。若产品快照将该目录标为 WorkBuddy 或 WorkBuddy AI，CodeBuddy 使用默认目录。
 
 | 工具 | 设置文件 | 岛上能做的事 |
 |---|---|---|
@@ -44,8 +64,12 @@
 | CodeAgent CLI | `%USERPROFILE%\.cac\settings.json`（或 `CODEAGENT3_CONFIG_DIR`） | 显示状态、完成通知、审批、回答提问（需打开开关） |
 | Qoder（CLI、桌面版、IDE） | `%USERPROFILE%\.qoder\settings.json` | 显示状态、完成通知、审批（IDE 需打开开关）、回答提问（桌面版需打开开关；IDE 提问时提醒） |
 | Qoder CN（CLI、桌面版、IDE） | `%USERPROFILE%\.qoder-cn\settings.json` | 显示状态、完成通知、审批（IDE 需打开开关）、回答提问（桌面版需打开开关；IDE 提问时提醒） |
+| 千问办公（OpenCode 引擎） | `%USERPROFILE%\.qwenworkcn\settings.json` | 显示状态和完成通知，提问时提醒，请在千问办公内回答 |
 | WorkBuddy | `%USERPROFILE%\.workbuddy\settings.json` | 显示状态、完成通知、审批（允许、拒绝；需打开开关） |
 | WorkBuddy AI | `%USERPROFILE%\.workbuddy-ai\settings.json` | 显示状态、完成通知、审批（允许、拒绝；需打开开关）；提问时提醒 |
+| CodeBuddy 命令行 | `%USERPROFILE%\.codebuddy\settings.json` | 会话状态和完成通知。可选择在岛上审批，提问仅提醒 |
+| CodeBuddy 国际版 IDE（Craft） | 同上 | 会话状态和完成通知。提问仅提醒，在 IDE 中审批 |
+| CodeBuddy 国内版 IDE | 同上 | 会话状态和完成通知。审批和提问在 IDE 中处理 |
 | ZCode（自带的代理） | `%USERPROFILE%\.zcode\cli\config.json` | 显示状态、完成通知、审批、回答提问（需打开开关） |
 | OpenCode（CLI、桌面版） | 插件 `%USERPROFILE%\.config\opencode\plugins\brimdeck.js` | 显示状态、完成通知、审批（允许一次、总是允许、拒绝）；1.x 还可以回答提问，2.x 提问时提醒 |
 | MiMo Code（CLI） | 插件 `%USERPROFILE%\.config\mimocode\plugins\brimdeck.js` | 显示状态、完成通知、审批、回答提问 |
@@ -66,11 +90,11 @@
 - **Cursor** 默认还会运行 Claude Code 设置文件中的钩子。BrimDeck 只按 Cursor 自己的钩子显示它的会话，所以要显示 Cursor 的会话，需要安装 Cursor 一行的钩子。
 - **只读本地状态监听**（设置 › 通知 › Agent › 扩展监听与诊断，默认关闭）：按用户授权增量只读观测 Cline、Roo Code、Kilo Code 与 Continue 的本地会话状态与 Token/费用；严格只读，不伪造审批按钮，可一键跳回原 IDE 处理。
 - **隐私脱敏与诊断**：可在设置页开启“隐私脱敏模式”隐藏命令参数、提示词正文与本机用户名路径，并支持一键“测试连接”与“复制脱敏诊断”。
-- **CodeAgent、Qoder、Qoder CN** 的钩子格式与 Claude Code 相同，BrimDeck 按 Claude Code 的格式安装和回复。Qoder 与 Qoder CN 的命令行在提问时，自己的提问框与岛上同时有效；桌面版与 CodeAgent 在岛上等待期间不显示提问框。
+- **CodeAgent、Qoder、Qoder CN** 的钩子格式与 Claude Code 相同，BrimDeck 按 Claude Code 的格式安装和回复。Qoder 与 Qoder CN 的命令行在提问时，自己的提问框与岛上同时有效；桌面版与 CodeAgent 在岛上等待期间不显示提问框。开启 Qoder 或 Qoder CN 时，BrimDeck 还会为当前用户设置环境变量 `QODER_EXPOSE_TOKEN_USAGE=1`（Qoder CN 为 `QODERCN_EXPOSE_TOKEN_USAGE=1`），也就是 设置 › 配额与统计 中的“CLI 与桌面版 Token”开关，让命令行和桌面版记录 Token 数，用于会话的输出速度和 Token 统计；关闭时不改动这个开关。开启时已经在运行的 Qoder 命令行和桌面版需要重新打开才开始记录，命令行要在新打开的终端中启动。
 - **Qoder IDE、Qoder CN IDE** 与桌面版读取同一个设置文件，但钩子行为不同：IDE 先等待钩子返回，再显示自己的审批卡片和提问，所以审批默认只在岛上提醒，打开“在岛上审批（Qoder IDE）”后在岛上审批；提问时岛上只提醒，在 IDE 中回答。IDE 每轮结束都会结束会话，岛上的会话保留为空闲。
 - **WorkBuddy、WorkBuddy AI** 的钩子不能添加“总是允许”规则，也不能回答提问（提问的钩子在你回答之后才运行），所以岛上只有“允许”“拒绝”，提问仍在应用中回答。两者默认直接运行命令、不请求审批，这时岛上不会出现审批；沙箱规则要求的确认（例如“写入文件命中询问规则，需要确认”）不经过钩子，也只在应用中出现。WorkBuddy AI 提问时岛上显示一条提醒，在 WorkBuddy AI 中回答后自动收起。
 - **OpenCode** 没有命令钩子。BrimDeck 在它的插件目录中写入插件 `brimdeck.js`，OpenCode 启动时自动加载；卸载时删除这个文件。安装后需要重新启动 OpenCode。OpenCode 自己的确认框与岛上的按钮同时有效，先回答的一方生效；在 OpenCode 中先回答后，岛上的通知随之关闭。同一个文件适用于 OpenCode 2.x 与 1.18.29 及以上的 1.x。OpenCode 桌面版是否加载这个插件尚未验证。OpenCode 2.x 的插件不能回答提问：提问时岛上显示一条提醒，在 OpenCode 中回答后提醒自动收起。
-- **MiMo Code** 基于 OpenCode 1.x，用同样的插件接入。Xiaomi MiMo 桌面版每次启动都会清空自己的插件目录，不加载用户插件，因此只有 MiMo Code CLI 的会话会显示。
+- **MiMo Code** 基于 OpenCode 1.x，用同样的插件接入。Xiaomi MiMo 桌面版每次启动都会清空自己的插件目录，不加载用户插件；桌面版在表格中单独列为“小米 MiMo”，通过本机记录接入。
 - **Command Code** 的命令钩子没有审批事件，BrimDeck 改为写入插件（mod）`brimdeck.ts`，CLI 与桌面版在新的会话中自动加载；卸载时删除这个文件。Command Code 先等待插件、再显示自己的确认框，所以审批与提问默认只在岛上提醒；打开开关后先在岛上等待，交回后由 Command Code 照常询问。Command Code 出于安全强制询问的操作不接受插件的“允许”，始终在 Command Code 中确认。
 - **DeepSeek Harness** 没有命令钩子。BrimDeck 写入插件 `brimdeck.mjs`，并在同目录的 `cordis.patch.yml`（DeepSeek Harness 的个人启动配置，桌面版、Web 与 Headless 都读取）末尾加入加载这个插件的一行；卸载时删除这一行和插件文件。安装后需要重新启动 DeepSeek Harness。DeepSeek Harness 先等待插件、再显示自己的审批卡片和提问卡片，所以审批与提问默认只在岛上提醒；打开开关后先在岛上等待，交回后由 DeepSeek Harness 照常询问。用于审阅计划或授权的提问不经过岛上，直接在 DeepSeek Harness 中回答。子代理不单独显示，它的工作算在发起它的会话上；DeepSeek Harness 不允许子代理申请审批或提问，这类申请会被直接拒绝，岛上和 DeepSeek Harness 中都不会出现。
 - **Kimi Code** 的钩子写在 `config.toml` 末尾的 `[[hooks]]` 表中，安装后需要重新启动 Kimi Code。它的钩子不能作出决定：需要审批或提问时，岛上显示一条留在岛上的提醒，在 Kimi Code 中处理后提醒自动收起。
@@ -83,7 +107,7 @@
 
 | 工具 | 原因 |
 |---|---|
-| 千问办公、QwenWork | 只在部分对话引擎下运行用户钩子，且钩子不能回答审批 |
+| QwenWork 国际版 | 只在部分对话引擎下运行用户钩子，且钩子不能回答审批 |
 
 ## 审批与提问
 
@@ -152,6 +176,13 @@ Kimi Code、TRAE、TRAE CN 的审批与提问，以及 Antigravity、OpenCode 2.
 - `--icon` 可指定会话显示的图标，用法与下文 `brim agent report` 的 `--icon` 相同。
 - 审批事件（`PermissionRequest`）和提问（`PreToolUse` 中的 `AskUserQuestion`）需要等待回答，钩子超时应设为 30 分钟以上；其他事件可以设为后台运行。
 - 工具能否接受钩子返回的审批结果和回答，取决于工具本身。
+- 输出速度：BrimDeck 不读取这类工具的会话记录（不知道记录在哪里、是什么格式）。工具的事件输入中带有 `turn_speed` 时显示速度，没有则不显示：
+
+  ```json
+  "turn_speed": { "output_tokens": 1840, "gen_ms": 19200, "responses": 3, "input_tokens": 12, "cache_write": 0, "cache_read": 88000 }
+  ```
+
+  各项含义与[报告输出速度](#报告输出速度)中同名的选项相同：`output_tokens` 与 `gen_ms` 必填，填这一轮到目前为止的累计值。速度随该事件的报告记到会话的最后一轮上；BrimDeck 不处理的事件中的速度不会被使用，建议放在 `PostToolUse` 与 `Stop` 中。
 
 ### 其他工具：在脚本中报告状态
 
@@ -178,6 +209,22 @@ brim agent report --tool "工具名称" --session 会话ID --state working --pro
 `--icon` 填本机磁盘上图片文件的路径，支持 PNG、ICO、JPEG 和 BMP，文件不超过 2 MB，每边不超过 1024 像素。不接受网址和网络共享上的文件。BrimDeck 收到后会把图片缩小到每边最多 128 像素，另存一份副本，之后只使用这份副本：原文件被移动或删除，会话的图标不变。同一会话以后的报告不带 `--icon` 时沿用原来的图标；在同一路径换了图片后，下一次带 `--icon` 的报告会更新图标；填 `none` 则去掉会话的图标。会话没有图标时显示工具名称的首字母。
 
 文件不存在或格式不支持时，命令会提示原因，状态仍然照常报告。
+
+#### 报告输出速度
+
+通知页显示的输出速度（tok/s）也可以由脚本报告：
+
+```
+brim agent report --tool "工具名称" --session 会话ID --turn 轮次ID --output-tokens 1840 --gen-ms 19200
+```
+
+- `--output-tokens` 为这一轮到目前为止的输出 Token 数，`--gen-ms` 为模型生成这些输出所用的毫秒数（从发出请求到回应完成，运行工具和等待用户的时间不计入）。两项必须同时给出。
+- 每次都报告这一轮的累计值，不是新增的部分；重复发送或漏发一次都不会算错。
+- 可选：`--responses` 为回应次数，`--input-tokens`、`--cache-write`、`--cache-read` 为输入、缓存写入与缓存读取的 Token 数。给出的数字会列在速度的悬浮提示中，没有给出的不列出。
+- `--turn` 指定是哪一轮：开始新一轮的报告（带 `--state working` 和 `--title`）带上 `--turn` 时，这一轮就以它为编号；报告速度时不带 `--turn`，则记在会话的最后一轮上。
+- 只报告速度时可以省略 `--state`，会话的状态不变；也可以和状态一起报告，例如 `--state done` 加上这一轮最终的速度。
+- 会话或轮次不存在时，命令以退出码 2 结束并说明原因。
+- BrimDeck 自己从会话记录读出的速度，不会覆盖脚本或钩子报告的速度。
 
 需要在岛上审批时，用 `brim notify send` 发送带按钮并等待结果的通知，按输出的按钮键继续：
 

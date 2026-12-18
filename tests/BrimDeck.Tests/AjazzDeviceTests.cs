@@ -55,7 +55,8 @@ static class AjazzDeviceTests
         check("AK108 V2 and AK820 cable configurations use Shinetek keyboard status",
             new[] { 0xA143, 0xA128, 0xA206, 0xA207, 0xA208 }.All(p =>
                 BrandFamilies.Find(Shape(0x1A2C, p, 0xFF02, 2, input: 65, output: 65, outputIds: [0])) is { Ways.Count: 1 } f
-                && f.Ways[0].Name == "shinetek.status" && f.Ways[0].Parse([0xAA, 0x55, 0xCC, 0x33, 0x0E, 75, 1]) == new BatteryRead(75, true)));
+                && f.Ways[0].Name == "shinetek.status" && f.Ways[0].Parse([0xAA, 0x55, 0xCC, 0x33, 0x0E, 75, 1, 1]) == new BatteryRead(75, true)
+                && f.Ways[0].Parse([0xAA, 0x55, 0xCC, 0x33, 0x0E, 75, 1, 0]) == new BatteryRead(75)));
         check("MK87 / AK980 / AK820 cable configurations use the Huafenda device-info interface",
             new[] { 0x8039, 0x8047, 0x80C1, 0x8016, 0x8019 }.All(p =>
             {

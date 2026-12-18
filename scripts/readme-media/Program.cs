@@ -172,6 +172,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
         try
         {
             if (scenes.Contains("text-checks")) { await TextPages(folder, check: true); return; }
+            if (scenes.Contains("notice-open-check")) { await CheckNoticeOpening(); return; }
             if (scenes.Contains("text-pages")) await TextPages(folder);
             if (scenes.Contains("text-frames") || scenes.Contains("text-settings-frames") || scenes.Contains("text-grid-frames") || scenes.Contains("text-calendar")) await TextFrames(folder);
             if (scenes.Contains("text-perf")) await TextPerf();
@@ -229,6 +230,10 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("agent-icons")) await AgentIconsScene();
             // The agents' settings page in each state: the tools' table, the notice styles, and the dialog for other tools; for checking.
             if (scenes.Contains("agent-tools")) await AgentToolsScene();
+            // The off-peak week of an expanded application row in each of its states; for checking.
+            if (scenes.Contains("offpeak")) await OffPeakScene();
+            // The local lyrics page (音乐 › 本地歌词) in each of its states; for checking.
+            if (scenes.Contains("local-lyrics")) await LocalLyricsScene();
             if (scenes.Contains("agent-styles")) await AgentStylesScene();
             if (scenes.Contains("agent-connect")) await AgentConnectScene();
             // The same page with WSL distributions: those left out of the search, tools found in them, a stopped one; for checking.
@@ -247,6 +252,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("notice-sessions")) await NoticeSessionsScene();
             // The notices page's two columns: the focus's head, the list's share and its line, and the wheel; for checking.
             if (scenes.Contains("notice-columns")) await NoticeColumnsScene();
+            // The notices list unfolded and folded into its strip, with the focus's glow; for checking.
+            if (scenes.Contains("notice-fold")) await NoticeFoldScene();
             // The menu of a row of the notices list for each kind of source and state, and a conversation marked unread; for checking.
             if (scenes.Contains("notice-row-menu")) await NoticeRowMenuScene();
             // The notices page with a ringing call and its buttons that answer and decline it; for checking.
@@ -274,6 +281,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
             // The clipboard page's "表情" and "符号" in their sizes and states; for checking.
             if (scenes.Contains("picker")) await PickerScene();
             if (scenes.Contains("page-toolbar")) await PageToolbarScene();
+            if (scenes.Contains("notice-row-motion")) await NoticeRowMotionScene();
             // The notices page refreshed while its list is at the top: the scroll bar keeps its length; for checking.
             if (scenes.Contains("notice-refresh")) await NoticeRefreshScene();
             // The collapsed count of unread notices on each form, and where it is set; for checking.

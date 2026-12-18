@@ -327,6 +327,7 @@ public static class ConfigBackup
         foreach (var account in settings.MailAccounts.Where(account => keys.ContainsKey(account.Id))) account.Secret = Guid.NewGuid();
         // What belongs to this PC stays as it is here: the coding agents found and heard from (their hooks are in each tool's own
         // files), the rows whose message reading is turned on only after its confirmation here, and a pause of the notices.
+        settings.AgentDesktopOn = [.. current.AgentDesktopOn];
         settings.AgentHarnessesFound = [.. current.AgentHarnessesFound];
         settings.AgentWslFound = [.. current.AgentWslFound];
         settings.AgentHarnessesSeen = [.. current.AgentHarnessesSeen];

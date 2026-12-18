@@ -101,6 +101,31 @@ internal static partial class AgentHookTests
     {
         var paths = new AgentPaths(@"C:\Users\me", @"C:\Users\me\AppData\Roaming", @"C:\Users\me\AppData\Local", _ => null);
         const string brim = @"C:\B\brim.exe";
+        var cb = AgentHarnesses.Find("codebuddy")!;
+        var installed = JsonNode.Parse(AgentHarnesses.Installed(cb, null, brim)!)!;
+        AgentHookPlan CodeBuddy(string json) => AgentHook.Plan(cb.Format, cb.Id, cb.Name, Input(json), true);
+        check("CodeBuddy shares one settings file across CLI and IDEs with distinct answers",
+            cb.SettingsFile(paths) == @"C:\Users\me\.codebuddy\settings.json" && cb.Rows.Count == 3
+            && cb.Rows[0] is { Approvals: AgentAnswer.Choice, Questions: AgentAnswer.Notice }
+            && cb.Rows[1] is { Approvals: AgentAnswer.None, Questions: AgentAnswer.Notice }
+            && cb.Rows[2] is { Approvals: AgentAnswer.None, Questions: AgentAnswer.None }
+            && AgentHarnesses.Detected(cb, paths, p => p == Path.Combine(paths.Roaming, "CodeBuddy CN"))
+            && !AgentHarnesses.Detected(cb, paths, _ => false)
+            && (string?)installed["hooks"]!["PermissionRequest"]![0]!["hooks"]![0]!["command"] == "C:/B/brim.exe hook codebuddy --name CodeBuddy --id codebuddy"
+            && AgentHarnesses.State(cb, installed.ToJsonString(), brim) == HookState.Installed);
+        check("CodeBuddy holds CLI approvals, reports questions, silences cancelled turns and subagent stops",
+            CodeBuddy("""{"session_id":"s","hook_event_name":"PermissionRequest","tool_name":"Read","tool_input":{"file_path":"ok.txt"}}""").Ask is { Holds: true, Title: "请求读取文件" }
+            && CodeBuddy("""{"session_id":"s","hook_event_name":"Notification","notification_type":"permission_prompt","message":"needs your permission to use AskUserQuestion"}""") is { Notice.AppName: "CodeBuddy", Report.State: "question", Ask: null }
+            && CodeBuddy("""{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"ask_followup_question","tool_input":{"questions":[{"question":"A?"}]}}""") is { Report.State: "question", Ask: null }
+            && CodeBuddy("""{"session_id":"s","hook_event_name":"Stop","stop_reason":"cancelled"}""") is { Report.State: "idle", Notice: null }
+            && CodeBuddy("""{"session_id":"s","hook_event_name":"SubagentStop","agent_id":"agent-1"}""") is { Notice: null });
+        // A subagent that ends after its session's turn did leaves the turn finished.
+        var buddyTurn = new AgentSessions();
+        buddyTurn.Apply(CodeBuddy("""{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"go"}""").Report!, T0);
+        buddyTurn.Apply(CodeBuddy("""{"session_id":"s","hook_event_name":"Stop","last_assistant_message":"done"}""").Report!, T0.AddSeconds(5));
+        buddyTurn.Apply(CodeBuddy("""{"session_id":"s","hook_event_name":"SubagentStop","agent_id":"agent-1"}""").Report!, T0.AddSeconds(30));
+        check("CodeBuddy: a subagent stop after the turn finished does not start it again",
+            buddyTurn.Find("codebuddy", "s") is { State: AgentState.Done });
         var buddy = AgentHarnesses.Find("workbuddy")!;
         var buddyAi = AgentHarnesses.Find("workbuddy-ai")!;
         var buddyHooks = JsonNode.Parse(AgentHarnesses.Installed(buddy, null, brim)!)!["hooks"]!;

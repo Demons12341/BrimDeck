@@ -29,7 +29,7 @@ internal sealed partial class IslandNotice
 {
     private readonly ReboundBackdrop _reboundBackdrop = new();
     private readonly Canvas _reboundContentSlot = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
-    private readonly Image _returnImage = new() { IsHitTestVisible = false, Opacity = 0, Stretch = Stretch.Fill, Visibility = Visibility.Collapsed, RenderTransformOrigin = new Point(.5, .5) };
+    private readonly Image _returnImage = new() { IsHitTestVisible = false, Opacity = 0, Stretch = Stretch.Fill, Visibility = Visibility.Collapsed };
     private readonly RectangleGeometry _contentClip = new();
     private readonly RectangleGeometry _returnClip = new();
 
@@ -419,7 +419,9 @@ internal sealed partial class IslandNotice
         Canvas.SetTop(_returnImage, _restIsland.Y);
         _returnImage.Width = _restIsland.Width;
         _returnImage.Height = _restIsland.Height;
-        _returnImage.RenderTransform = Mirrors(_frame) ? FlipY : Transform.Identity;
+        // Not mirrored back with the words on the bottom edge (Mirrors): the picture holds the row turned as the panel's content
+        // is (MainWindow.CaptureCompactSnapshot), which the stage's own mirroring sets upright. Turned again, the row showed upside
+        // down as the notice came and went (issue 616).
         _returnImage.Opacity = 1;
         _returnImage.Visibility = Visibility.Visible;
     }

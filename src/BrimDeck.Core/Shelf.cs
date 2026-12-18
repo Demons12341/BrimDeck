@@ -84,6 +84,15 @@ public sealed class ShelfData
     public List<string> RecentSymbols { get; set; } = [];
     public List<string> Recent(PickerPage page) => page == PickerPage.Emoji ? RecentEmoji : RecentSymbols;
     public void SetRecent(PickerPage page, List<string> list) { if (page == PickerPage.Emoji) RecentEmoji = list; else RecentSymbols = list; }
+    public List<string> FavoriteEmoji { get; set; } = [];
+    public List<string> FavoriteSymbols { get; set; } = [];
+    public List<string> PickerFavorites(PickerPage page) => page == PickerPage.Emoji ? FavoriteEmoji : FavoriteSymbols;
+    public void SetPickerFavorite(PickerPage page, string text, bool favorite)
+    {
+        var list = PickerFavorites(page);
+        if (!favorite) list.Remove(text);
+        else if (!list.Contains(text)) list.Insert(0, text);
+    }
     public List<TransferFile> Files { get; set; } = [];
     public List<ShelfCategory> ClipCategories { get; set; } = [new ShelfCategory { Id = Favorites, Name = "常用" }];
     public List<ShelfCategory> FileCategories { get; set; } = [];
@@ -121,6 +130,8 @@ public sealed class ShelfData
         }),
         RecentEmoji = [.. RecentEmoji],
         RecentSymbols = [.. RecentSymbols],
+        FavoriteEmoji = [.. FavoriteEmoji],
+        FavoriteSymbols = [.. FavoriteSymbols],
         Files = Files.ConvertAll(file => new TransferFile
         {
             Id = file.Id,
@@ -161,6 +172,8 @@ public sealed class ShelfData
         data.FileCategories = [.. (data.FileCategories ?? []).Where(category => category is not null && category.Id != Favorites)];
         data.RecentEmoji = [.. (data.RecentEmoji ?? []).Where(text => !string.IsNullOrEmpty(text)).Distinct().Take(PickerCatalog.RecentKept)];
         data.RecentSymbols = [.. (data.RecentSymbols ?? []).Where(text => !string.IsNullOrEmpty(text)).Distinct().Take(PickerCatalog.RecentKept)];
+        data.FavoriteEmoji = [.. (data.FavoriteEmoji ?? []).Where(text => !string.IsNullOrEmpty(text)).Distinct()];
+        data.FavoriteSymbols = [.. (data.FavoriteSymbols ?? []).Where(text => !string.IsNullOrEmpty(text)).Distinct()];
         foreach (var category in data.ClipCategories.Concat(data.FileCategories))
             if (category.Rule is { } rule) rule.Conditions = [.. (rule.Conditions ?? []).Where(condition => condition is not null)];
         // "常用" comes first, also in history saved before it existed, and the phrases written then are in it.

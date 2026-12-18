@@ -207,7 +207,7 @@ internal sealed partial class NeteaseCdpConnection(NeteaseProcess process) : IMe
             CoverUrl: NeteaseLog.SafeCover(Text(data, "coverUrl")), PositionAt: now, TimelinePending: position is null,
             CanShuffle: modes, CanRepeat: modes, Shuffle: mode == "playRandom",
             Repeat: mode switch { "playCycle" => MediaRepeat.List, "playOneCycle" => MediaRepeat.Track, _ => MediaRepeat.None },
-            CanLike: Boolean(data, "canLike"), Liked: Boolean(data, "liked"));
+            Heartbeat: modes && mode == "playAi", CanLike: Boolean(data, "canLike"), Liked: Boolean(data, "liked"));
     }
     // Liking names the song, so a click that arrives after a skip cannot change the next song.
     public Task<DesktopCommandResult> CommandAsync(MediaCommand command, MediaState state) => command == MediaCommand.Like

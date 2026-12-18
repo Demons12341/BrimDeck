@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace BrimDeck.Core;
 
-public sealed class LogReader
+public sealed partial class LogReader
 {
     // Session logs only grow at the end. Each file remembers where its last complete line ended, together with the
     // Codex parser's running state, so a refresh parses only the lines written since. A shorter or rewritten file,
@@ -41,6 +41,12 @@ public sealed class LogReader
 
     // roots are data folders of the same tool; place names where they are, for the note shown with the statistics.
     public ProviderSnapshot Read(ProviderId id, IReadOnlyList<string> roots, DateTimeOffset now, DateTime? startDate = null, string? place = null)
+        => ReadLogs(id, roots, now, startDate, place, null);
+
+    internal ProviderSnapshot ReadCodeBuddy(string home, string local, DateTimeOffset now, DateTime? startDate = null)
+        => ReadLogs(ProviderId.CodeBuddy, [home], now, startDate, null, Path.Combine(local, "CodeBuddyExtension", "Data"));
+
+    private ProviderSnapshot ReadLogs(ProviderId id, IReadOnlyList<string> roots, DateTimeOffset now, DateTime? startDate, string? place, string? craftData)
     {
         var result = new ProviderSnapshot(id);
         var cutoff = new DateTimeOffset(startDate?.Date ?? now.LocalDateTime.Date.AddDays(-29));
@@ -103,6 +109,31 @@ public sealed class LogReader
                     { result.QuotaTime = time; latestQuota = cached.Quota; }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { errors++; changed |= cache.Remove(file); }
+            }
+        }
+        if (craftData is not null && Path.IsPathFullyQualified(craftData) && Directory.Exists(craftData))
+        {
+            foreach (var info in CraftIndexes(craftData))
+            {
+                result.UsageAvailable = true;
+                if (info.LastWriteTimeUtc < cutoff.UtcDateTime) continue;
+                string file = info.FullName;
+                visited.Add(file);
+                if (!cache.TryGetValue(file, out var cached) || cached.Length != info.Length ||
+                    cached.Modified != info.LastWriteTimeUtc || cutoff < cached.Cutoff)
+                {
+                    // Craft rewrites the index, including earlier requests. Replace the cached
+                    // entries together and retry a partially written index at the next refresh.
+                    try
+                    {
+                        cached = new CacheItem(cutoff) { Length = info.Length, Modified = info.LastWriteTimeUtc };
+                        ReadCraftIndex(file, cached);
+                        cache[file] = cached;
+                        changed = true;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { errors++; }
+                }
+                count++;
             }
         }
         foreach (var gone in cache.Keys.Where(file => !visited.Contains(file)).ToList()) { cache.Remove(gone); changed = true; }
@@ -172,7 +203,7 @@ public sealed class LogReader
     private static byte[][] KeysFor(ProviderId id) => id switch
     {
         ProviderId.Codex => CodexKeys,
-        ProviderId.WorkBuddy or ProviderId.WorkBuddyAi => WorkBuddyKeys,
+        ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy => WorkBuddyKeys,
         ProviderId.Qoder or ProviderId.QoderCn => QoderKeys,
         _ => UsageOnlyKeys
     };
@@ -235,9 +266,14 @@ public sealed class LogReader
     // (prompt_tokens_details.cached_tokens, also given as prompt_cache_hit_tokens) and writes (cache_creation_input_tokens), and
     // completion_tokens includes the reasoning. providerData.usage is WorkBuddy's own summary of the same counts, used when rawUsage is
     // missing. The credits WorkBuddy records are not dollars, so the cost is left to the model price table.
-    private static void ParseWorkBuddy(JsonElement obj, DateTimeOffset? time, CacheItem item, string prefix)
+    private static void ParseWorkBuddy(JsonElement obj, DateTimeOffset? time, CacheItem item, ProviderId id)
     {
-        if (obj.Get("type").Text() != "message" || obj.Get("role").Text() != "assistant" || time is null || time < item.Cutoff) return;
+        if (time is null || time < item.Cutoff) return;
+        // CodeBuddy records each tool invocation's own model step, separate from the final reply.
+        var type = obj.Get("type").Text();
+        if (!(type == "message" && obj.Get("role").Text() == "assistant") &&
+            !(id == ProviderId.CodeBuddy && type == "function_call")) return;
+        var prefix = id switch { ProviderId.CodeBuddy => "cb:", ProviderId.WorkBuddyAi => "wbai:", _ => "wb:" };
         var data = obj.Get("providerData");
         var raw = data.Get("rawUsage");
         long input, read, write, output;
@@ -323,9 +359,9 @@ public sealed class LogReader
             {
                 ParseCommandCode(obj, time, item);
             }
-            else if (id is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi)
+            else if (id is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy)
             {
-                ParseWorkBuddy(obj, time, item, id == ProviderId.WorkBuddyAi ? "wbai:" : "wb:");
+                ParseWorkBuddy(obj, time, item, id);
             }
             else if (id == ProviderId.Codex)
             {

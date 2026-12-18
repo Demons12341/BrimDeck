@@ -139,6 +139,55 @@ internal sealed partial class Renderer
         Program.SetField(_deck, "_resizeChanged", false);
         _deck.SetExpanded(false, true);
         await Settle();
+        _settings.NoticesWidth = 760; _settings.NoticesHeight = 350;
+        _settings.Animations = true;
+        _settings.AnimationDuration = 600;
+        Program.SetField(_deck, "_noticeUnread", false);
+        Refresh();
+        await Settle();
+        for (int run = 0; run < 5; run++)
+        {
+            Program.Call(_deck, "PrebuildNotices", []);
+            await Settle();
+            for (int wait = 0; wait < 20 && NoticeElements().Count() < 30; wait++) await Settle();
+            var kept = NoticeElements().ToHashSet();
+            int count = kept.Count;
+            Add("QQ", "New chat " + run, "合同我发你邮箱了", 0);
+            using var time = new AnimationTime(Dispatcher.CurrentDispatcher);
+            await time.At(0);
+            var samples = new List<double>();
+            for (int ms = 0; ms < 600; ms += 20)
+            {
+                clock.Restart();
+                if (ms == 0) _deck.SetExpanded(true);
+                else await time.At(ms / 1000d);
+                _stage.UpdateLayout();
+                var image = new RenderTargetBitmap((int)Math.Ceiling(_stage.ActualWidth), (int)Math.Ceiling(_stage.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                image.Render(_stage);
+                samples.Add(clock.Elapsed.TotalMilliseconds);
+                kept.UnionWith(NoticeElements());
+                if (ms == 0) await time.At(0);
+            }
+            Console.WriteLine($"kept +1 run {run} kept {count} first {samples[0]:0.00} longest later {samples.Skip(1).Max():0.00} rows built {kept.Count - count}");
+            await time.At(.6);
+            await time.At(.84);
+            await Settle();
+            var focus = hub.Notices[0];
+            clock.Restart();
+            Program.Call(_deck, "SwapFocusColumn", [typeof(Notice), center.GetType(), typeof(DateTimeOffset), typeof(bool)], focus, center, DateTimeOffset.UtcNow, false);
+            double build = clock.Elapsed.TotalMilliseconds;
+            _stage.UpdateLayout();
+            Console.WriteLine($"focus build {build:0.00} with layout {clock.Elapsed.TotalMilliseconds:0.00}");
+            _deck.SetExpanded(false, true);
+            await Settle();
+        }
+        _settings.Animations = false;
         SelectPage(DeckPage.Usage);
+    }
+
+    private IEnumerable<FrameworkElement> NoticeElements()
+    {
+        var scroll = (System.Windows.Controls.ScrollViewer)Program.Field(_deck, "_pageScroll")!;
+        return ((System.Windows.Controls.Panel)scroll.Content).Children.Cast<FrameworkElement>();
     }
 }

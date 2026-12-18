@@ -30,26 +30,28 @@ internal static class WindowsToastChecks
             Exec("""
                 CREATE TABLE NotificationHandler(RecordId INTEGER PRIMARY KEY, PrimaryId TEXT);
                 CREATE TABLE Notification(Id INTEGER PRIMARY KEY, HandlerId INTEGER, ArrivalTime INTEGER,
-                    DataVersion INTEGER, Payload BLOB, Type TEXT, ExpiryTime INTEGER);
+                    DataVersion INTEGER, Payload BLOB, Type TEXT, ExpiryTime INTEGER, Tag TEXT, [Group] TEXT);
                 CREATE TABLE NotificationData(NotificationId INTEGER, [Key] TEXT, Value TEXT);
                 INSERT INTO NotificationHandler VALUES (1,'Vendor.Sample');
-                INSERT INTO Notification VALUES
+                INSERT INTO Notification(Id, HandlerId, ArrivalTime, DataVersion, Payload, Type, ExpiryTime) VALUES
                     (1,1,133000000000000000,0,NULL,'tile',0),
                     (2,1,133000000000000000,0,NULL,'toastCondensed',0),
                     (3,1,133000000000000000,0,NULL,'toast',133000000000000100),
                     (4,1,133000000000000000,2,CAST('<toast launch="chat"><visual>
                         <binding template="Other"><text>wrong</text></binding>
                         <binding template="ToastGeneric"><text>A &amp; B</text><group><subgroup><text>{body}</text></subgroup></group>
-                        <text>{footer}</text></binding></visual><actions><action content="Ignore"/></actions></toast>' AS BLOB),'toast',0),
+                        <text>{footer}</text><progress value="{done}" status="下载中"/></binding></visual><actions><action content="Ignore"/></actions></toast>' AS BLOB),'toast',0),
                     (5,1,133000000000000001,0,'<toast','toast',NULL);
-                INSERT INTO NotificationData VALUES (4,'body','动态内容'), (4,'footer','end');
+                INSERT INTO NotificationData VALUES (4,'body','动态内容'), (4,'footer','end'), (4,'done','0.25');
+                UPDATE Notification SET Tag = 'task-7', [Group] = 'downloads' WHERE Id = 4;
                 """);
             var all = store.Read();
             if (all.Count != 2 || !store.Candidates(2).SetEquals([4u, 5u]) || store.One(3) != null || store.One(6) != null)
                 throw new Exception("Toast filtering or id lookup failed");
             using var source = new WindowsNoticeSource();
             var item = source.Read(store.One(4)!, 4);
-            if (item is not { Title: "A & B", Body: "动态内容\nend", AppId: "Vendor.Sample", WindowsVersion.DataVersion: 2 }
+            if (item is not { Title: "A & B", Body: "动态内容\nend", AppId: "Vendor.Sample", WindowsVersion.DataVersion: 2, Progress: 0.25 }
+                || item.ReplaceKey != NoticeReplacements.ToastKey("task-7", "downloads")
                 || item.Launch is null || item.CreatedAt?.ToFileTime() != 133000000000000000
                 || source.Read(all[0], 4)?.InstanceKey != item.InstanceKey || source.Read(all[1], 5) != null)
                 throw new Exception("Single and list reads must agree, resolve bindings and isolate malformed XML");

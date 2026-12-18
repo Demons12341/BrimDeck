@@ -11,7 +11,7 @@ namespace BrimDeck;
 // The notices page's reply to a WeChat chat (shown while WeChat's chat list is read, NoticeCenter.CanReply): a box above the
 // focus's buttons and a send button; Enter sends too. The words go to that chat through WeChat's own input box and send button
 // (WeChatReader.Send). The box of a chat is built once and kept while the chat has notices, so what was typed stays when the
-// page is drawn again; while it has the keyboard the page is not drawn again at all (ReplyKeepsPage), as with a question's box.
+// page is drawn again; while it has the keyboard the focus column stays in place.
 public partial class MainWindow
 {
     private sealed record ReplyBox(Grid Root, TextBox Box, TextBlock Note) { public bool Sending { get; set; } }
@@ -29,8 +29,8 @@ public partial class MainWindow
         return reply.Root;
     }
 
-    private bool ReplyKeepsPage(NoticeCenter center)
-        => FocusedNotice(center) is { } notice && ReplyKey(notice) is { } key && _replies.TryGetValue(key, out var reply) && (reply.Sending || reply.Root.IsKeyboardFocusWithin);
+    private bool EditingReply(Notice notice)
+        => ReplyKey(notice) is { } key && _replies.TryGetValue(key, out var reply) && (reply.Sending || reply.Root.IsKeyboardFocusWithin);
 
     private ReplyBox NewReply(string key, string chat)
     {

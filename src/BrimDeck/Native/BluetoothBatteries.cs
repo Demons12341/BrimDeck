@@ -13,7 +13,8 @@ namespace BrimDeck.Native;
 // watchers follow the paired devices (association endpoints, for the name, the kind and whether each is connected) and the
 // Bluetooth device nodes (for the level). Windows does not tell when a node's level changes (BlueGauge's notes), so the
 // connected devices' levels are read again from its cache every 5 seconds (DevicePolling.Cached), which reaches no device.
-// Windows leaves the last level on a node after the device disconnects, so only connected devices are listed. Every connected
+// Windows leaves the last level on a node after the device disconnects, so only connected devices are listed, and a dual-mode
+// device's level comes from the nodes of the link that is connected (Devices.BluetoothLevel). Every connected
 // LE device's own battery service (GattBattery) is followed too: its level where Windows has none, and whether it charges where
 // the device tells it (Battery Level Status), which Windows never keeps.
 internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSource, IReadOnlyList<DeviceBattery>> report) : IDeviceSource
@@ -291,7 +292,8 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
             if (!endpoint.Connected) continue;
             string? address = endpoint.Address;
             if (address is null) continue;
-            int? level = _nodes.Values.Where(node => node.Address == address && node.Level is not null).Select(node => node.Level).FirstOrDefault();
+            int? level = Devices.BluetoothLevel(_nodes.Where(node => node.Value.Address == address).Select(node => (node.Key, node.Value.Level)),
+                LinkConnected(address, lowEnergy: false), LinkConnected(address, lowEnergy: true));
             string? hardware = _nodes.Where(node => node.Value.Address == address).Select(node => Devices.HardwareIn(node.Key)).FirstOrDefault(found => found is not null);
             var kind = Devices.Kind(endpoint.Category, endpoint.Appearance, endpoint.Name);
             // A connected LE device is followed through its own battery service once the nodes are listed: its level where Windows
@@ -327,6 +329,15 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
         foreach (var gone in _gatt.Keys.Where(address => !wanted.Contains(address)).ToList()) { _gatt[gone].Dispose(); _gatt.Remove(gone); }
         report(DeviceSource.Bluetooth, plain);
         report(DeviceSource.Gatt, gatt);
+    }
+
+    // Whether the device's classic or LE link is connected, from its paired endpoints; null when it has no endpoint for that link.
+    private bool? LinkConnected(string address, bool lowEnergy)
+    {
+        bool? connected = null;
+        foreach (var endpoint in _endpoints.Values)
+            if (endpoint.Address == address && endpoint.LowEnergy == lowEnergy) connected = connected == true || endpoint.Connected;
+        return connected;
     }
 
     public void Dispose() => Stop();

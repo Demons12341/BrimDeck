@@ -41,6 +41,13 @@ internal sealed partial class Renderer
         void Windows(string id, string name, string title, string body, double minutesAgo)
             => Notice(new NoticeInput { Origin = NoticeOrigin.Windows, AppKey = NoticeKeys.Windows(id), AppName = name, AppId = id, InstanceKey = "", Title = title, Body = body, Capabilities = NoticeCapabilities.OpenApp }, minutesAgo);
 
+        // Gives the session's turns, the oldest first, their speeds.
+        void Speed(string harness, string id, params AgentSpeed[] speeds)
+        {
+            var session = sessions.Find(harness, id)!;
+            for (int i = 0; i < speeds.Length && i < session.Turns.Count; i++) sessions.Speed(AgentSessions.SpeedReport(session, session.Turns[i].Id!, speeds[i]));
+        }
+
         void Fill()
         {
             Make();
@@ -75,6 +82,12 @@ internal sealed partial class Renderer
             Report("opencode", "OpenCode", "d2", "done", 12, body: Loc.T("已按中文、英文两段整理 releases/1.3.4.md，合并了重复的条目。", "Wrote releases/1.3.4.md in two parts and merged the repeated items."));
             Report("antigravity", "Antigravity", "i1", "working", 37, Loc.T("检查 brim 转发程序现在指向哪个版本。", "Check which version the brim router points to."), project: "brim-router");
             sessions.Interrupted("antigravity", "i1", now.AddMinutes(-35));
+            // How fast the model wrote in each turn (AgentTurn.Speed), with figures taken from this PC's own transcripts (2026-12-16);
+            // the Cursor, OpenCode and Antigravity sessions have none, as their transcripts are not read.
+            Speed("claude", "d1", new(48, 129568, 2658075, 26582, 249100, 23), new(6, 2005, 544407, 933, 11100, 2), new(10, 15568, 698804, 3392, 34500, 4), new(6, 7073, 553580, 541, 7100, 2));
+            Speed("claude", "a", new AgentSpeed(8, 2761, 549209, 2480, 25100, 3));
+            Speed("codex", "r1", new AgentSpeed(14924, 0, 323841, 2851, 112200, 15));
+            Speed("claude", "r2", new AgentSpeed(46, 87028, 5334168, 13965, 131500, 22));
             // The hub lists the newest arrival first, as notices arrive in time.
             Windows("QQ", "QQ", Loc.T("随想AI中转站交流群2群", "AI relay group 2"), Loc.T("好：[动画表情]", "Hao: [sticker]"), 0.2);
         }
@@ -144,6 +157,10 @@ internal sealed partial class Renderer
             if (state != "working") Report(tools[t], names[t], "m" + i, state, 39 - i, body: state == "done" ? "Ok." : null);
         }
         sessions.Titled("claude", "m0", Loc.T("把设置窗口中所有页面的帮助图标、标题与说明文字的间距统一为 4 像素，并补齐英文界面中缺少的对应文字", "Make the spacing of every help icon, title and description in the settings window 4 pixels and add the missing English words"));
+        // The widest and the slowest speeds the rows may show.
+        Speed("claude", "m0", new AgentSpeed(0, 0, 0, 124020, 100000, 40));
+        Speed("codex", "m1", new AgentSpeed(0, 0, 0, 64, 10000, 1));
+        Speed("claude", "m5", new AgentSpeed(0, 0, 0, 1200, 12000, 3));
         Focus("agent-session:claude:m0");
         await Shot("sessions-many");
         Focus(null);

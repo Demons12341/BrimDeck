@@ -107,6 +107,10 @@ public sealed class UsageLastSeen(string path, Func<DateTimeOffset>? clock = nul
             List<StoredProvider> all;
             try
             {
+                // The aggregate metrics contain enterprise names and account-specific IDs.
+                // Keep only the shared local usage in this unencrypted file, including on a
+                // transition from the old single-account format or after sign-out.
+                var privateQuotas = round.Where(s => s.OmitSavedQuota).Select(s => s.Id).ToHashSet();
                 var fresh = round.Select(snapshot => Slim(snapshot, now)).OfType<StoredProvider>().Where(stored => Relevant(settings, stored)).ToList();
                 // A part that was not read this round (the quotas failed while the local records were read, or the other way round)
                 // keeps its earlier reading, with that reading's own time.
@@ -114,7 +118,8 @@ public sealed class UsageLastSeen(string path, Func<DateTimeOffset>? clock = nul
                 var have = fresh.Select(KeyOf).ToHashSet();
                 all = new List<StoredProvider>(fresh);
                 all.AddRange(_current.Where(old => !have.Contains(KeyOf(old)) && Relevant(settings, old)).Select(old => Live(old, now)).OfType<StoredProvider>());
-                all = [.. all.Select(stored => FilterCli(stored, settings))];
+                all = [.. all.Select(stored => privateQuotas.Contains(stored.Id)
+                    ? stored with { Metrics = [], Plan = "" } : FilterCli(stored, settings))];
                 sameHash = HashSame(all);
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { return false; }
@@ -288,17 +293,21 @@ public sealed class QuotaLevels
         bool fresh = false;
         foreach (var entry in settings.EnabledApps)
         {
-            var snapshot = DashboardUsage.Quota(entry, snapshots);
-            if (snapshot.IsStale || snapshot.LastSeenAt is not null || !snapshot.LiveQuota) continue;
-            foreach (var quota in snapshot.Metrics)
+            var source = DashboardUsage.Quota(entry, snapshots);
+            foreach (var snapshot in source.AccountQuotas.Count > 0 ? source.AccountQuotas : [source])
             {
-                if (quota.UsedPercent is not { } used) continue;
-                fresh = true;
-                var key = $"{entry.InstanceId}:{entry.ConfigurationKey}:{quota.Id}";
-                int level = AppPresets.Level(used);
-                bool rose = _seeded && _levels.TryGetValue(key, out var previous) && level > previous;
-                _levels[key] = level;
-                if (rose && level > 0 && (risen is null || used > risen.Used)) risen = new Rise(entry, quota, used);
+                if (snapshot.IsStale || snapshot.LastSeenAt is not null || !snapshot.LiveQuota) continue;
+                foreach (var quota in snapshot.Metrics)
+                {
+                    if (quota.UsedPercent is not { } used) continue;
+                    fresh = true;
+                    var key = $"{entry.InstanceId}:{entry.ConfigurationKey}:{snapshot.AccountKey}:{quota.Id}";
+                    int level = AppPresets.Level(used);
+                    bool rose = _seeded && _levels.TryGetValue(key, out var previous) && level > previous;
+                    _levels[key] = level;
+                    if (rose && level > 0 && (risen is null || used > risen.Used)) risen = new Rise(entry,
+                        snapshot.AccountTitle.Length > 0 ? quota with { Label = snapshot.AccountTitle + " · " + Loc.Label(quota.Label) } : quota, used);
+                }
             }
         }
         if (fresh) _seeded = true;

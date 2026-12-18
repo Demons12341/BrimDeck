@@ -64,6 +64,9 @@ internal sealed class MediaSessions : IDisposable
     private (int Pid, string AppId) _cloudyOwner;
     public bool CloudyFullControl { get => Cloudy.Enabled; set => Cloudy.Enabled = value; }
     public bool CloudyControlsWanted { set => Cloudy.ControlsWanted = value; }
+    private readonly BodianConnection _bodian = new();
+    // Bodian Music's progress bar is read and clicked (BodianProgress) only with its full control on.
+    public bool BodianFullControl { get => _bodian.FullControl; set => _bodian.FullControl = value; }
     private readonly AppleMusicControls _appleMusic;
     // Each attempt bounds itself (CoverAttempt); this only has to outlast one.
     private readonly HttpClient _coverHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
@@ -217,7 +220,7 @@ internal sealed class MediaSessions : IDisposable
     {
         _dispatcher = dispatcher;
         Netease = new NeteaseSource(); Kugou = new KugouCdpConnection();
-        _connections = [Netease, new QqMediaConnection(), Kugou, Cloudy];
+        _connections = [Netease, new QqMediaConnection(), Kugou, Cloudy, _bodian];
         _debounce = new PromptTimer(dispatcher, async () => { _debounce!.Stop(); await RefreshAsync(); }) { Interval = TimeSpan.FromMilliseconds(100) };
         _poll = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background,
             async (_, _) => await RefreshAsync(), dispatcher);
@@ -570,7 +573,7 @@ internal sealed class MediaSessions : IDisposable
         {
             if (connection.ProcessId is not { } pid || connection.Snapshot is not { } snapshot) continue;
             bool netease = connection is NeteaseSource;
-            string name = connection switch { NeteaseSource => "cloudmusic", KugouCdpConnection => "kugou", CloudyMediaConnection => "Cloudy", _ => "QQMusic" };
+            string name = connection switch { NeteaseSource => "cloudmusic", KugouCdpConnection => "kugou", CloudyMediaConnection => "Cloudy", BodianConnection => "bodian_pc", _ => "QQMusic" };
             var systems = _sessions.Values.Where(s => connection == Cloudy ? IsCloudySession(s.App) : MediaAppTarget.SessionOf(s.App, name)).ToArray();
             SystemSource? system;
             if (connection == Cloudy)
@@ -583,7 +586,7 @@ internal sealed class MediaSessions : IDisposable
                 if (connection is QqMediaConnection { Ready: false } && system is not null) continue;
                 consumed.UnionWith(systems);
             }
-            string identity = connection switch { NeteaseSource ns => ns.Identity, KugouCdpConnection kugou => kugou.Identity, CloudyMediaConnection => $"cloudy:{pid}", _ => ((QqMediaConnection)connection).Identity };
+            string identity = connection switch { NeteaseSource ns => ns.Identity, KugouCdpConnection kugou => kugou.Identity, CloudyMediaConnection => $"cloudy:{pid}", BodianConnection bodian => bodian.Identity, _ => ((QqMediaConnection)connection).Identity };
             routes.Add(new(identity, name, system, connection, netease && snapshot.IsNeteaseLog));
         }
         foreach (var source in _sessions.Values.Where(s => !consumed.Contains(s)))
@@ -803,12 +806,12 @@ internal sealed class MediaSessions : IDisposable
     {
         Title = snapshot.Title, Artist = snapshot.Artist, Album = snapshot.Album, State = snapshot.State ?? MediaState.Unknown,
         PositionKnown = snapshot.Position is { } position && snapshot.Duration is { } duration && duration > TimeSpan.Zero && position >= TimeSpan.Zero && position <= duration,
-        TimelinePending = snapshot.TimelinePending, Rate = snapshot.Rate, IsNeteaseLog = snapshot.IsNeteaseLog, PreviousRestricted = snapshot.PreviousRestricted,
+        TimelinePending = snapshot.TimelinePending, Rate = snapshot.Rate, IsNeteaseLog = snapshot.IsNeteaseLog,
         End = snapshot.Duration ?? TimeSpan.Zero, ReportedPosition = snapshot.Position ?? TimeSpan.Zero, PositionAt = snapshot.PositionAt ?? DateTimeOffset.UtcNow,
         SongId = snapshot.SongId ?? "", EmbeddedLyrics = snapshot.SyncedLyrics ?? "", CurrentLyric = snapshot.CurrentLyric, CurrentLyricStart = snapshot.CurrentLyricStart,
         CanToggle = snapshot.CanToggle, CanPrevious = snapshot.CanPrevious, CanNext = snapshot.CanNext, CanSeek = snapshot.CanSeek,
         CanShuffle = snapshot.CanShuffle, CanRepeat = snapshot.CanRepeat, Shuffle = snapshot.Shuffle == true, Repeat = snapshot.Repeat ?? MediaRepeat.None,
-        CanLike = snapshot.CanLike, Liked = snapshot.CanLike && snapshot.Liked
+        Heartbeat = snapshot.Heartbeat, CanLike = snapshot.CanLike, Liked = snapshot.CanLike && snapshot.Liked
     };
     // The size every cover is decoded at, and asked for from NetEase's image CDN. It also caps the artwork of the other
     // players and of SMTC sessions, so it stays large enough for the music page's biggest cover at the common scales.
