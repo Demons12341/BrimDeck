@@ -36,6 +36,8 @@ internal static class RoundMarkChecks
                 ("event", CompactStacks.Icon(null, diameter, s, look, "E", Colors.Orange, "glyph:calendar")),
                 ("warning", CompactStacks.Icon(null, diameter, s, look, "W", Colors.Orange, "glyph:warning:orange")),
                 ("rain", CompactStacks.Icon(null, diameter, s, look, "R", Colors.Orange, "glyph:cloud")),
+                ("snow", CompactStacks.Icon(null, diameter, s, look, "S", Colors.Orange, "glyph:cloud:snow")),
+                ("sleet", CompactStacks.Icon(null, diameter, s, look, "S", Colors.Orange, "glyph:cloud:sleet")),
             };
             foreach (var state in Enum.GetValues<AgentState>())
                 marks.Add(($"agent {state}", CompactStacks.State(CompactStacks.Icon(null, diameter, s, look, "C", Colors.DodgerBlue), state, s, look, false)));

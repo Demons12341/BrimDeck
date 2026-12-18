@@ -77,6 +77,22 @@ static class WeatherPageTests
             && new[] { .1, .625, .63, 1.9, 1.91 }.Select(amount => RainLevels.Of(abroad, amount)).SequenceEqual([0, 0, 1, 1, 2])
             && WeatherSummary.Outlook(dry, Now) is { Any: false } && WeatherSummary.Outlook(Snapshot(), Now) is null
             && WeatherSummary.Outlook(ongoing, Now) is { Raining: true, StopsIn: 15 });
+
+        // The rain alert's list text by the clock: 14:20 now, rain from 14:45 to 15:45, its heaviest five minutes 0.6 mm (大雨 in
+        // China's 5-minute grades, 0.5 to 0.99); the end left out where the minutes do not see it; snow and sleet without a grade.
+        var spell = Snapshot(); spell.Minutes = Minutes(i => i >= 5 && i < 17 ? i == 9 ? .6 : .2 : 0);
+        var endless = Snapshot(); endless.Minutes = Minutes(i => i >= 5 ? .2 : 0);
+        string? Body(WeatherSnapshot s, bool china) => WeatherSummary.Outlook(s, Now) is { } rain ? WeatherSummary.RainAlertBody(rain, Now, china) : null;
+        string snow = WeatherSummary.RainAlertBody(new RainOutlook([0, 0, .3, .3], 10, null, true), Now, true);
+        string sleet = WeatherSummary.RainAlertBody(new RainOutlook([0, 0, .3, 0], 10, 15, false, Sleet: true), Now, true);
+        check("Rain alert body: start and end by the clock, heaviest grade until the end, snow and sleet ungraded",
+            Body(spell, true) == "预计 14:45 开始下雨，15:45 前后停，最大为大雨" && Body(spell, false) == "预计 14:45 开始下雨，15:45 前后停，最大为中雨"
+            && Body(endless, true) == "预计 14:45 开始下雨，最大为小雨" && snow == "预计 14:30 开始下雪" && sleet == "预计 14:30 开始下雨夹雪，14:35 前后停"
+            // By the nearest five minutes: 14:22 plus 25 is 14:47, said as 14:45.
+            && WeatherSummary.RainAlertBody(new RainOutlook([0, 0, 0, 0, 0, .1, .1], 25, null, false), Now.AddMinutes(2), true) == "预计 14:45 开始下雨，最大为小雨");
+        check("Weather notice place: Chinese from the larger level without a separator, other names from the smaller with commas, two levels at most",
+            City.NoticePlaceOf("五常街道 · 余杭区 · 杭州市 · 浙江省 · 中国") == "余杭区五常街道" && City.NoticePlaceOf("武汉市 · 湖北省 · 中国") == "湖北省武汉市"
+            && City.NoticePlaceOf("北京市") == "北京市" && City.NoticePlaceOf("Brooklyn · New York · United States") == "Brooklyn, New York" && City.NoticePlaceOf("") == "");
     }
 
     private static void Text(Action<string, bool> check)

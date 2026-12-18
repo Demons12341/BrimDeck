@@ -121,6 +121,15 @@ public sealed record City(string Name, double Latitude, double Longitude, string
         var levels = SplitLevels(full);
         return levels.Length <= 2 ? full : string.Join(Separator, levels[..2]);
     }
+    // The place a weather notice names: Brief's two levels written as a place is in its own script, so that they do not run into
+    // the " · " between the source, the place and the time. Chinese goes from the larger to the smaller without a separator
+    // ("五常街道 · 余杭区" → "余杭区五常街道"); other names from the smaller, with commas ("Brooklyn · New York" → "Brooklyn, New York").
+    public static string NoticePlaceOf(string full)
+    {
+        var levels = SplitLevels(full);
+        if (levels.Length > 2) levels = levels[..2];
+        return levels.Any(level => level.Any(c => c is >= '\u3400' and <= '\u9FFF')) ? string.Concat(Enumerable.Reverse(levels)) : string.Join(", ", levels);
+    }
     public static string FirstOf(string full)
     {
         var levels = SplitLevels(full);

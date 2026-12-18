@@ -383,9 +383,7 @@ internal sealed partial class WeatherView
     // shown: the grade above the heaviest, so a bar shows how far it is from it. Not graded for snow, or without a wet bar.
     private static (RainLevels.Level[] Levels, int Low, int High, int Top, bool Graded) Grading(WeatherSnapshot s, RainOutlook rain)
     {
-        // A place that could not be named ("当前位置") says nothing of its country; China's time zone does.
-        bool china = Geo.IsChina(new City(s.Name, 0, 0)) || City.FirstOf(s.Name) is "" or "当前位置" && s.TimeZoneId is "Asia/Shanghai" or "Asia/Urumqi";
-        var levels = RainLevels.For(china, rain.BarMinutes);
+        var levels = RainLevels.For(RainLevels.InChina(s), rain.BarMinutes);
         var wet = rain.Bars.Where(value => value > 0).ToArray();
         if (rain.Snow || wet.Length == 0) return (levels, 0, 0, 0, false);
         int low = RainLevels.Of(levels, wet.Min()), high = RainLevels.Of(levels, wet.Max()), top = Math.Min(high + 1, levels.Length - 1);

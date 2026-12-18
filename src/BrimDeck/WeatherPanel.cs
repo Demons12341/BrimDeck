@@ -220,6 +220,21 @@ public partial class MainWindow
         _weatherView?.OpenWarningFor(notice.Title);
     }
 
+    // From a rain alert on the island: the weather page, where the next two hours' bars are, or the notice on the notices page when
+    // the weather page is not shown.
+    internal void OpenWeatherRainPage(bool byKey, BrimDeck.Core.Notices.Notice notice)
+    {
+        _app.Notices.Hub.MarkViewed(notice.Id);
+        if (!DeckPages.Shown(Settings, DeckPage.Weather)) { OpenNoticesPage(byKey, notice.Id); return; }
+        if (!_expanded)
+        {
+            SelectPage(DeckPage.Weather, remember: false);
+            _keepPageOnOpen = true;
+            try { OpenFromHotkey(byKey: byKey); } finally { _keepPageOnOpen = false; }
+        }
+        else SelectPage(DeckPage.Weather);
+    }
+
     internal void ShowWeatherMenu(Button anchor, ContextMenu menu)
     {
         if (ReferenceEquals(anchor.ContextMenu, _toolbarMenu) && ToolbarMenuOpen) { CloseSourceMenu(); return; }

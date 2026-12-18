@@ -244,6 +244,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("notice-glow")) await NoticeGlowScene();
             // The notices page with conversations of several messages, and the notices settings page; for checking.
             if (scenes.Contains("notices-page")) await NoticesPageScene();
+            // The rain alert as a listed notice: rain, snow and sleet in the focus, a long place, the narrowest page; for checking.
+            if (scenes.Contains("rain-notice")) await RainNoticeScene();
             // The notices page's source filter and search at each width and in each state; for checking.
             if (scenes.Contains("notices-filter")) await NoticeFilterScene();
             // The tools of the notices list's head (unread, all read, the more button's menu) in each state, and "未读" measured at each

@@ -515,6 +515,7 @@ internal sealed partial class IslandNotice : Window
         if (Track is not null) { _deck.OpenFromHotkey(byKey: byKey); return; }
         if (ClipboardNotices.Owns(Notice)) { _deck.OpenClipboardPage(byKey); return; }
         if (WeatherNotices.Owns(Notice)) { _deck.OpenWeatherWarningPage(byKey, Notice!); return; }
+        if (WeatherNotices.OwnsRain(Notice)) { _deck.OpenWeatherRainPage(byKey, Notice!); return; }
         // A release of memory's notice is in no list and has no page: a click ends it.
         if (MemoryNotice.Owns(Notice)) { Center.Dismiss(_deck, reportToSource: false); return; }
         // The notice owns the pointer even when this display only shows notices in its collapsed form.
