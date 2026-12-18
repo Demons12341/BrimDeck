@@ -102,6 +102,31 @@ internal static class BodianTests
             !started && first.Track is { Playing: true } && resume == text.Length && second.Toggles == 1 && second.Track is { Playing: true }
             && after == text.Length + System.Text.Encoding.UTF8.GetByteCount(toggle));
 
+        // The logger writes to the highest numbered log_<n>.log and goes on to the next when one is full (#625).
+        check("Bodian's log files are the log_<n>.log ones, by number, the last the one written to",
+            BodianLog.LogFiles([@"C:\l\log_10.log", @"C:\l\log_2.log", @"C:\l\log_.log", @"C:\l\log_a.log", @"C:\l\old.log", @"C:\l\log_0.log"])
+                is [@"C:\l\log_0.log", @"C:\l\log_2.log", @"C:\l\log_10.log"]
+            && BodianLog.Number("log_7.log") == 7 && BodianLog.Number("log_7.log.bak") == -1);
+        static MemoryStream Lines(string text) => new(System.Text.Encoding.UTF8.GetBytes(text));
+        string play = "2026-12-17 20:43:24.000 [I] mpv playing event=true\n", pause = "2026-12-17 20:43:30.000 [I] mpv playing event=false\n";
+        string filler = string.Concat(Enumerable.Repeat("2026-12-17 20:43:25.000 [I] debugPrint/ something else\n", 40));
+        using (MemoryStream older = Lines(SongLine + "\n" + play), newer = Lines(filler + pause))
+        {
+            var (replayed, end) = await BodianLog.ReplayAsync([older, newer], new(), 256, 1 << 20, CancellationToken.None);
+            check("A song loaded before the player went on to its newest log file is found in the file before, and the newest's lines follow",
+                replayed.Track is { SongId: "bodian:51387397", Playing: false, Played.TotalSeconds: 6 } && end == newer.Length && replayed.Songs == 1);
+        }
+        using (MemoryStream older = Lines(SongLine + "\n" + play), newer = Lines("2026-12-17 20:56:41.700 [I] debugPrint/ [main.<fn>.<fn>:94] initLogger init finish\n" + filler))
+        {
+            var (restarted, _) = await BodianLog.ReplayAsync([older, newer], new(), 256, 1 << 20, CancellationToken.None);
+            check("A start of the player in the newest log file ends the song of the file before", restarted.Track is null);
+        }
+        using (MemoryStream older = Lines(SongLine + "\n" + play), newer = Lines(filler))
+        {
+            var (cut, end) = await BodianLog.ReplayAsync([older, newer], new(), 256, newer.Length, CancellationToken.None);
+            check("The files before the newest are looked in only within the budget", cut.Track is null && end == newer.Length);
+        }
+
         check("Bodian's process is shown as 波点音乐",
             MediaAppTarget.DisplayName("bodian_pc", _ => null) == "波点音乐" && MediaAppTarget.DisplayName("bodian_pc.exe", _ => null) == "波点音乐"
             && MediaAppTarget.ProcessName("bodian_pc.exe") == "bodian_pc");

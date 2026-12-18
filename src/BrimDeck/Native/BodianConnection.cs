@@ -16,7 +16,8 @@ namespace BrimDeck.Native;
 // to the previous one, 5 to 8 did nothing). A number the plugin no longer holds does nothing, so turning the setting off and on in
 // the player, which registers the keys again under the next four numbers, is followed by trying the next four (Command).
 // An instance started with administrator rights (as by its installer) refuses the message (ERROR_ACCESS_DENIED); it is still read.
-// The log is opened for each poll only, so the player can always replace it. A seek is not logged: with full control on
+// The log is opened for each poll only, so the player can always replace it. The file followed is the one the player writes to,
+// the highest numbered (BodianLog.LogFiles); when it goes on to the next, the rest of the one followed and the new one are read. A seek is not logged: with full control on
 // (FullControl, the setting BodianFullControl), the player's progress bar (BodianProgress) puts the position right and takes the
 // seeks of the panel; without it a seek in the player is not followed and the panel cannot seek.
 internal sealed class BodianConnection : IMediaPlayerConnection
@@ -33,13 +34,15 @@ internal sealed class BodianConnection : IMediaPlayerConnection
     private const int Groups = 4;
     private const int WmHotkey = 0x0312;
 
-    private readonly string _path;
+    private readonly string _folder;
     private readonly CancellationTokenSource _stop = new();
     private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
     private readonly SemaphoreSlim _command = new(1, 1);
     private Task? _worker;
     private int? _pid;
     private long _offset = -1;
+    // The log file followed, and its identity: _offset is a place in it.
+    private string? _current;
     private (uint Volume, uint High, uint Low)? _file;
     private BodianLogState _state = new();
     private DesktopMediaSnapshot? _snapshot;
@@ -50,7 +53,7 @@ internal sealed class BodianConnection : IMediaPlayerConnection
     // Values of the progress bar, and the panel's seeks, not yet applied, in the order they came.
     private readonly ConcurrentQueue<(int Percent, TimeSpan? Seek, DateTimeOffset At)> _bar = new();
 
-    public BodianConnection(string? path = null) => _path = path ?? BodianLog.DefaultPath();
+    public BodianConnection(string? folder = null) => _folder = folder ?? BodianLog.DefaultFolder();
 
     public event Action? Changed;
     public DesktopMediaSnapshot? Snapshot => Volatile.Read(ref _snapshot);
@@ -120,34 +123,64 @@ internal sealed class BodianConnection : IMediaPlayerConnection
 
     private async Task ReadAsync(CancellationToken token)
     {
-        if (!File.Exists(_path)) { _offset = -1; Apply(new()); return; }
-        await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 16384, FileOptions.Asynchronous);
-        var identity = GetFileInformationByHandle(stream.SafeFileHandle, out var info) ? (info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow) : ((uint, uint, uint)?)null;
+        IReadOnlyList<string> files;
+        try { files = BodianLog.LogFiles(Directory.EnumerateFiles(_folder, "log_*.log")); }
+        catch (DirectoryNotFoundException) { files = []; }
+        if (files.Count == 0 || Open(files[^1]) is not { } stream) { _offset = -1; _current = null; Apply(new()); return; }
+        await using var held = stream;
+        string newest = files[^1];
+        var identity = FileIdentity(stream);
         long length = stream.Length;
-        if (length == _offset && identity == _file) return;
-        if (_offset < 0 || length < _offset || identity != _file)
+        if (newest == _current && identity == _file && _offset >= 0 && length >= _offset)
         {
-            _file = identity;
-            // The song the player is on may have been loaded long ago: the window read from the end doubles until it holds the
-            // song or the start of the player, or reaches the file's start or the most read.
-            for (long window = TailBytes; ; window = Math.Min(window * 2, MaxReplayBytes))
+            if (length == _offset) return;
+            var (read, _, after) = await BodianLog.ReadLinesAsync(stream, _offset, length, false, _state, token).ConfigureAwait(false);
+            _offset = after; Apply(read); return;
+        }
+        (BodianLogState State, long Next)? found = null;
+        // The player went on to a new file: the rest of the one followed, then each file after it from its start.
+        if (_current is { } current && _offset >= 0 && BodianLog.Number(newest) > BodianLog.Number(current) && Open(current) is { } left)
+        {
+            await using (left)
             {
-                long start = Math.Max(0, length - window);
-                var (state, started, next) = await BodianLog.ReadLinesAsync(stream, start, length, true, new() { Toggles = _state.Toggles, Songs = _state.Songs }, token).ConfigureAwait(false);
-                if (state.Track is not null || started || start == 0 || window >= MaxReplayBytes)
+                if (FileIdentity(left) == _file && left.Length >= _offset)
                 {
-                    // The bar's last value puts the position read again from the log right, as it did before.
-                    if (_state.Slider is { } bar) state = state.ApplySlider(bar.Percent, bar.At);
-                    _offset = next; Apply(state); break;
+                    var (state, _, next) = await BodianLog.ReadLinesAsync(left, _offset, left.Length, false, _state, token).ConfigureAwait(false);
+                    foreach (var path in files.Where(path => BodianLog.Number(path) > BodianLog.Number(current) && path != newest))
+                        if (Open(path) is { } between)
+                            await using (between) (state, _, _) = await BodianLog.ReadLinesAsync(between, 0, between.Length, false, state, token).ConfigureAwait(false);
+                    (state, _, next) = await BodianLog.ReadLinesAsync(stream, 0, length, false, state, token).ConfigureAwait(false);
+                    found = (state, next);
                 }
             }
         }
-        else
+        if (found is null)
         {
-            var (state, _, next) = await BodianLog.ReadLinesAsync(stream, _offset, length, false, _state, token).ConfigureAwait(false);
-            _offset = next; Apply(state);
+            // The song the player is on may have been loaded long ago, before the file it writes to now was started.
+            var streams = new List<Stream>();
+            try
+            {
+                foreach (var path in files.Take(files.Count - 1)) if (Open(path) is { } older) streams.Add(older);
+                streams.Add(stream);
+                var (state, next) = await BodianLog.ReplayAsync(streams, new() { Toggles = _state.Toggles, Songs = _state.Songs }, TailBytes, MaxReplayBytes, token).ConfigureAwait(false);
+                // The bar's last value puts the position read again from the log right, as it did before.
+                if (_state.Slider is { } bar) state = state.ApplySlider(bar.Percent, bar.At);
+                found = (state, next);
+            }
+            finally { foreach (var older in streams.Take(streams.Count - 1)) await older.DisposeAsync().ConfigureAwait(false); }
         }
+        _current = newest; _file = identity; _offset = found.Value.Next; Apply(found.Value.State);
     }
+
+    // A log file opened for reading, which the player can still write, rename or delete; null when it is gone.
+    private static FileStream? Open(string path)
+    {
+        try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 16384, FileOptions.Asynchronous); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
+
+    private static (uint Volume, uint High, uint Low)? FileIdentity(FileStream stream) =>
+        GetFileInformationByHandle(stream.SafeFileHandle, out var info) ? (info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow) : null;
 
     private void Apply(BodianLogState state)
     {
