@@ -58,6 +58,8 @@
     <Compile Include="..\..\src\BrimDeck\Native\BluetoothBatteries.cs" Link="BluetoothBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\GamingBatteries.cs" Link="GamingBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\AppleBatteries.cs" Link="AppleBatteries.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\BudsAdvertBatteries.cs" Link="BudsAdvertBatteries.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\BudsLinkBatteries.cs" Link="BudsLinkBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\DeviceBatteries.cs" Link="DeviceBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\DeviceUse.cs" Link="DeviceUse.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\EncoDeckBatteries.cs" Link="EncoDeckBatteries.cs" />
