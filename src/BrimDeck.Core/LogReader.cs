@@ -67,7 +67,11 @@ public sealed partial class LogReader
             if (!Directory.Exists(folder)) continue;
             result.UsageAvailable = true;
             // The enumeration already carries each file's size and time, so no file is asked for them again.
-            foreach (var info in new DirectoryInfo(folder).EnumerateFiles("*.jsonl", options))
+            // Codex compresses older sessions to .jsonl.zst; their records count as those of any other session.
+            var files = id == ProviderId.Codex
+                ? new DirectoryInfo(folder).EnumerateFiles("*.jsonl*", options).Where(f => f.Name.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase) || IsCompressed(f.Name))
+                : new DirectoryInfo(folder).EnumerateFiles("*.jsonl", options);
+            foreach (var info in files)
             {
                 string file = info.FullName;
                 try
@@ -75,8 +79,10 @@ public sealed partial class LogReader
                     if (info.LastWriteTimeUtc < cutoff.UtcDateTime) continue;
                     visited.Add(file);
                     bool known = cache.TryGetValue(file, out var cached);
+                    // A compressed file cannot be read from where its last read ended, so any change reads it again from its start.
                     if (cached is null || cutoff < cached.Cutoff || info.Length < cached.Length ||
-                        info.Length == cached.Length && info.LastWriteTimeUtc != cached.Modified)
+                        info.Length == cached.Length && info.LastWriteTimeUtc != cached.Modified ||
+                        IsCompressed(file) && info.Length != cached.Length)
                     {
                         changed |= known;
                         cache[file] = cached = new CacheItem(cutoff);
@@ -110,7 +116,7 @@ public sealed partial class LogReader
                     if (cached.QuotaTime is { } time && (result.QuotaTime is null || time > result.QuotaTime))
                     { result.QuotaTime = time; latestQuota = cached.Quota; }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { errors++; changed |= cache.Remove(file); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ZstdSharp.ZstdException) { errors++; changed |= cache.Remove(file); }
             }
         }
         if (craftData is not null && Path.IsPathFullyQualified(craftData) && Directory.Exists(craftData))
@@ -180,12 +186,15 @@ public sealed partial class LogReader
         return result;
     }
 
+    private static bool IsCompressed(string file) => file.EndsWith(".jsonl.zst", StringComparison.OrdinalIgnoreCase);
+
     // Reads the complete lines after the remembered offset (AppendedLines). Of the lines over the limit, only one that held
     // usage counts as unreadable; others, such as a large tool result or an attached file, are dropped quietly.
     private void Parse(string file, ProviderId id, CacheItem item, FileInfo info, AppendedLines.Scratch scratch)
     {
         var keys = KeysFor(id);
-        using var stream = SharedFile.Open(file);
+        using var raw = SharedFile.Open(file);
+        using var stream = IsCompressed(file) ? new ZstdSharp.DecompressionStream(raw) : (Stream)raw;
         AppendedLines.Read(stream, ref item.Offset, Chunk, _maxLine, keys, line => ParseLine(line, id, item, keys), () => item.Errors++, scratch);
         item.Length = info.Length; item.Modified = info.LastWriteTimeUtc;
         // Trimming to the exact count doubles and then shrinks a long session's entire

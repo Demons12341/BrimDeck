@@ -38,6 +38,28 @@ internal static class UsageLogTests
         check("Codex requests are fast while the thread's service tier is priority or fast",
             new LogReader().Read(ProviderId.Codex, tierRoot, now).Entries.Select(e => e.Fast).SequenceEqual([false, true, false, true]));
 
+        // Codex compresses older sessions to .jsonl.zst. A session can be found both ways while it is being compressed.
+        var zstRoot = Path.Combine(root, "codex-zst"); var zstSessions = Path.Combine(zstRoot, "sessions", "2026", "12"); Directory.CreateDirectory(zstSessions);
+        static void Compress(string path, IEnumerable<string> lines)
+        {
+            using var compressor = new ZstdSharp.Compressor();
+            File.WriteAllBytes(path, compressor.Wrap(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", lines) + "\n")).ToArray());
+        }
+        string[] zstLines = [context, Event(now.AddMinutes(-20), 120, 100, 80, 20), Event(now.AddMinutes(-19), 240, 110, 90, 30)];
+        Compress(Path.Combine(zstSessions, "rollout-a.jsonl.zst"), zstLines);
+        File.WriteAllLines(Path.Combine(zstSessions, "rollout-a.jsonl"), zstLines);
+        var zstLogs = new LogReader();
+        var zst = zstLogs.Read(ProviderId.Codex, zstRoot, now);
+        File.Delete(Path.Combine(zstSessions, "rollout-a.jsonl"));
+        Compress(Path.Combine(zstSessions, "rollout-a.jsonl.zst"), [.. zstLines, Event(now.AddMinutes(-18), 360, 100, 80, 40)]);
+        var regrown = zstLogs.Read(ProviderId.Codex, zstRoot, now);
+        File.WriteAllBytes(Path.Combine(zstSessions, "broken.jsonl.zst"), [0x28, 0xB5, 0x2F, 0xFD, 1, 2, 3]);
+        var broken = zstLogs.Read(ProviderId.Codex, zstRoot, now);
+        check("Codex compressed sessions are read, counted once beside their uncompressed copy, and read again from the start when they change",
+            zst.Entries.Count == 2 && zst.Entries.Sum(e => e.Output) == 50 && zst.UsageComplete
+            && regrown.Entries.Count == 3 && regrown.Entries.Sum(e => e.Output) == 90
+            && broken.Entries.Count == 3 && !broken.UsageComplete);
+
         var older = Event(now.AddDays(-45), 90, 30, 10, 5);
         var oldFile = Path.Combine(sessions, "older.jsonl");
         File.WriteAllLines(oldFile, [context, older]);
