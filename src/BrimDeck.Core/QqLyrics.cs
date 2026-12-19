@@ -97,7 +97,10 @@ public sealed partial class LyricsService
             try
             {
                 string text = Encoding.UTF8.GetString(Convert.FromBase64String(Str(content, "lyric")));
-                var parsed = ParseQq(text, track);
+                string trans = "";
+                try { if (Str(content, "trans") is { Length: > 0 } encoded) trans = Encoding.UTF8.GetString(Convert.FromBase64String(encoded)); }
+                catch (FormatException) { }
+                var parsed = Lyrics.WithTranslations(ParseQq(text, track), WebUtility.HtmlDecode(trans));
                 if (parsed.Lines.Count > 0 || parsed.Instrumental) return parsed with { QqPreview = preview, QqPreviewStart = previewStart };
             }
             catch (FormatException) { }
@@ -105,7 +108,7 @@ public sealed partial class LyricsService
         // The legacy endpoint uses the same QQ song identity and catalog, never another provider.
         if (mid is null) return Lyrics.Empty;
         var legacy = await Get($"https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid={mid}&format=json&nobase64=1", token);
-        return legacy is { } old && QqSucceeded(old) ? ParseQq(Str(old, "lyric"), track) with { QqPreview = preview, QqPreviewStart = previewStart } : Lyrics.Empty;
+        return legacy is { } old && QqSucceeded(old) ? Lyrics.WithTranslations(ParseQq(Str(old, "lyric"), track), WebUtility.HtmlDecode(Str(old, "trans"))) with { QqPreview = preview, QqPreviewStart = previewStart } : Lyrics.Empty;
     }
 
     // QQ reports the clips it can play; the one as long as the player's reported duration is the one on air. Its start is what

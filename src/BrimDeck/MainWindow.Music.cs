@@ -71,6 +71,25 @@ public partial class MainWindow
     private double _seekPreviewMutedX;
     // The collapsed lyric and the page's lines share one hold, so they never show different lines (LyricHold).
     private LyricHold _lyricHold = new();
+    private readonly KugouLyricClock _kugouClock = new();
+    private DateTimeOffset _nextKugouRead;
+    private bool _readingKugou;
+    private bool UsesKugouClock => _kugouClock.Active && _lyrics.Synced && _lyrics.Lines.Count > 0;
+
+    private async void RefreshKugouPosition(DateTimeOffset now)
+    {
+        if (!(NeedsLyrics || Settings.MusicPage) || !_kugouClock.Active || _readingKugou || now < _nextKugouRead || _mediaTrack is not { } song) return;
+        _readingKugou = true;
+        _nextKugouRead = now.AddSeconds(1);
+        var since = _kugouClock.LastRead;
+        try
+        {
+            var sample = await Task.Run(() => KugouLyricClock.Read(since));
+            if (sample is { } checkpoint && _mediaTrack is { } current && current.Id == song.Id && SameMediaSong(song, current)
+                && _kugouClock.Correct(current, checkpoint, DateTimeOffset.UtcNow)) UpdateMusicPosition();
+        }
+        finally { _readingKugou = false; }
+    }
     // Whether the collapsed row is showing a word-timed lyric, so the frame loop knows whose sweep to drive.
     private bool _karaokeCompact;
     // Whether the sweep's frames run at the open page's rate rather than the collapsed row's (KaraokeFrame).
@@ -100,7 +119,7 @@ public partial class MainWindow
     private (MediaCommand Id, long At)? _musicPointerClick;
     // The player's own volume: the speaker at the right end of the transport row, the wheel over it, and the lever resting on
     // it opens.
-    private MusicControlButton? _musicVolume;
+    private MusicControlButton? _musicVolume, _musicTranslation;
     private float? _volumeLevel;
     private string _volumeIconKey = "";
     private double _volumeSize;
@@ -220,6 +239,8 @@ public partial class MainWindow
         var old = _mediaTrack;
         _mediaTrack = track; _mediaTracks = tracks;
         var now = DateTimeOffset.UtcNow;
+        _kugouClock.Observe(track, changedSong, now);
+        if (changedSong || old?.State != track?.State) _nextKugouRead = default;
         _seekPreview.Observe(track, now);
         _timelineHold.Observe(track, now); ScheduleTimelineHoldEnd(now);
         bool coverChanged = _mediaCover != cover;
@@ -400,7 +421,8 @@ public partial class MainWindow
     };
     // What of the lyrics the page is built from (RenderMusic): timed lyrics fill its lines as the song plays, so other timed
     // lyrics build no new page; untimed lyrics are shown whole.
-    private static object LyricsForm(Lyrics lyrics) => lyrics.Synced && lyrics.Lines.Count > 0 ? "timed" : lyrics;
+    private object LyricsForm(Lyrics lyrics) => lyrics.Synced && lyrics.Lines.Count > 0 && (_mediaTrack?.HasTimeline == true || _kugouClock.Active)
+        ? (lyrics.HasTranslations ? "bilingual" : "timed") : lyrics;
     private void LocalLyricsWritten() => Dispatcher.BeginInvoke(() => _localLyricsWritten?.TrySetResult());
     // The lyric file the last lookup found in the user's folders (null: none).
     private LocalLyricEntry? _localLyric;
@@ -638,7 +660,7 @@ public partial class MainWindow
             : _media?.Error ?? (track is { IsKugou: true } && _media?.KugouError is { } kugouError ? Loc.T("未能启用酷狗完整控制：", "KuGou full control could not be enabled: ") + kugouError : "");
         var modes = track is null ? [] : MusicPlaybackModes.Supported(track);
         // While the timeline is held (MusicTimelineHold) the bar stays in its place, empty and without times.
-        bool timeline = track?.HasTimeline == true || track is not null && _timelineHold.Holds(DateTimeOffset.UtcNow);
+        bool timeline = track?.HasTimeline == true || track is not null && (_kugouClock.Active || _timelineHold.Holds(DateTimeOffset.UtcNow));
         var layout = MusicLayout.Calculate(w, h, lyricsArea, timeline, message.Length > 0, logMode || appleEntry || cloudyEntry || bodianEntry || kugouEntry, transport: !showSmtcHint,
             lyricsExpected: Settings.LyricsEnabled);
         var c = layout.Metrics;
@@ -650,9 +672,16 @@ public partial class MainWindow
         // equalizer under them, as the column layout draws them without a lyrics column (bare).
         bool bare = !Settings.MusicPageCover && !Settings.LyricsEnabled;
         bool splitLyrics = Settings.MusicLyricsLayout == MusicLyricsLayout.Columns && !bare;
+        bool bilingual = hasLyrics && Settings.MusicLyricsTranslation && _lyrics.HasTranslations;
+        if (bilingual && !splitLyrics)
+        {
+            layout = layout.WithTranslationRoom();
+            // At the minimum height even a merged title may leave less than two rows.
+            splitLyrics = layout.MiddleHeight < MusicLayout.CurrentLyricMetrics(c, layout.Cover, true).Line + c.LyricLine;
+        }
         bool lyricColumn = splitLyrics && (lyricsArea || message.Length > 0);
         bool albumPending = (splitLyrics || bare) && track is not null && AlbumPending(track);
-        string key = $"{track?.Id}|{albumPending}|{track?.SongCacheKey}|{logMode}|{appleEntry}|{cloudyEntry}|{bodianEntry}|{kugouEntry}|{_media?.RestartingNetease}|{_media?.RestartingKugou}|{track?.State}|{track?.CanToggle}|{track?.CanPrevious}|{track?.CanNext}|{track?.CanSeek}|{track?.CanRepeat}|{track?.CanShuffle}|{track?.Shuffle}|{track?.Repeat}|{track?.CanLike}|{track?.Liked}|{track?.HasTimeline}|{timeline}|{playerLyrics}|{hasPlayerLyric}|{_lyricsState}|{w}|{h}|{LyricsForm(_lyrics).GetHashCode()}|{(track is null ? false : LyricsAwaitTimeline(track))}|{_mediaCover?.GetHashCode()}|{_media?.Error}|{_media?.KugouError}|{Settings.LyricsEnabled}|{Settings.MusicPageCover}|{Settings.MusicLyricsLayout}|{Settings.MusicLyricsAlign}|{Settings.MusicCaptionOrder}|{Settings.EqualizerColor}|{Settings.EqualizerCustomColor}|{Settings.MusicLyricColor}|{Settings.MusicLyricCustomColor}|{Settings.MusicEqualizerBars}|{Settings.UiFont}|{Loc.Language}|{animate}";
+        string key = $"{track?.Id}|{albumPending}|{track?.SongCacheKey}|{logMode}|{appleEntry}|{cloudyEntry}|{bodianEntry}|{kugouEntry}|{_media?.RestartingNetease}|{_media?.RestartingKugou}|{track?.State}|{track?.CanToggle}|{track?.CanPrevious}|{track?.CanNext}|{track?.CanSeek}|{track?.CanRepeat}|{track?.CanShuffle}|{track?.Shuffle}|{track?.Repeat}|{track?.CanLike}|{track?.Liked}|{track?.HasTimeline}|{timeline}|{playerLyrics}|{hasPlayerLyric}|{_lyricsState}|{w}|{h}|{LyricsForm(_lyrics).GetHashCode()}|{(track is null ? false : LyricsAwaitTimeline(track))}|{_mediaCover?.GetHashCode()}|{_media?.Error}|{_media?.KugouError}|{Settings.LyricsEnabled}|{Settings.MusicPageCover}|{Settings.MusicLyricsLayout}|{Settings.MusicLyricsAlign}|{Settings.MusicLyricsTranslation}|{Settings.MusicCaptionOrder}|{Settings.EqualizerColor}|{Settings.EqualizerCustomColor}|{Settings.MusicLyricColor}|{Settings.MusicLyricCustomColor}|{Settings.MusicEqualizerBars}|{Settings.UiFont}|{Loc.Language}|{animate}";
         // The page is otherwise the same, but the player's volume moves while the page is folded, where its notices only keep
         // the state: the speaker and its lever are brought up to it here, as this is where the page comes back into view.
         if (_musicRenderKey == key)
@@ -696,7 +725,7 @@ public partial class MainWindow
         // Keep the transport layer attached: replacing a hovered button restarts
         // hit testing and its fade-in on every metadata, artwork or lyric update.
         _handover.Hold(MusicContent, keep: _musicControls);
-        _musicSeek = null; _musicElapsed = null; _musicDuration = null; _lastElapsedSec = _lastDurationSec = -1; _musicEqualizer = null; _musicTitle = null; _lyricCurrent = null; _lyricNext = null; _lyricBefore.Clear(); _lyricAfter.Clear(); _lyricView = null; _lyricStack = null; _lyricLeaving = null; _musicMessage = null; _musicInfo = null;
+        _musicSeek = null; _musicElapsed = null; _musicDuration = null; _lastElapsedSec = _lastDurationSec = -1; _musicEqualizer = null; _musicTitle = null; _lyricCurrent = null; _lyricTranslation = null; _lyricNext = null; _lyricBefore.Clear(); _lyricAfter.Clear(); _lyricView = null; _lyricStack = null; _lyricLeaving = null; _musicMessage = null; _musicInfo = null;
         // The page is laid out from its top (MusicLayout), so the bottom margin only sets how far the content area reaches. The
         // transport's ink ends at the body's bottom, but the buttons' hover circles reach below it into the margin; the area
         // therefore reaches the panel's bottom, so a picture or clip of the area keeps the circles whole. The empty page is
@@ -705,7 +734,7 @@ public partial class MainWindow
         if (track is null)
         {
             MusicContent.Children.Clear(); _musicControls = null; _musicFullControl = null; _musicSmtcHint = null; _musicControlButtons.Clear();
-            _musicVolume = null; CloseVolumeLever(); _volumeLeverBuilt = default;
+            _musicVolume = null; _musicTranslation = null; CloseVolumeLever(); _volumeLeverBuilt = default;
             var empty = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = Math.Max(200, w - 60) };
             // The installed players take the top spot that the music icon used to hold; without any, the icon stays in its place.
             if (!AddMusicLaunchers(empty))
@@ -720,7 +749,7 @@ public partial class MainWindow
             MusicContent.Children.Add(empty); _handover.Release(empty, motion); return;
         }
         var body = new Grid();
-        bool synchronized = playerLyrics || _lyrics.CanSynchronize(track) || LyricsAwaitTimeline(track);
+        bool synchronized = playerLyrics || _lyrics.CanSynchronize(track) || UsesKugouClock || LyricsAwaitTimeline(track);
         if (splitLyrics || bare) MusicColumns(body, layout, track, lyricColumn, hasLyrics, synchronized, playerLyrics, message, lyricsStatus, shown && songChanging, lyricsArrive);
         else
         {
@@ -784,15 +813,13 @@ public partial class MainWindow
             {
                 var align = centered ? TextAlignment.Center : TextAlignment.Left;
                 // The lyrics take the room under the titles, as MusicLayout.Calculate counts their lines.
-                double room = layout.MiddleHeight - c.MiddleGap;
+                double room = layout.MiddleHeight - (bilingual ? 0 : c.MiddleGap);
                 var (font, line, wrap) = MusicLayout.CurrentLyricMetrics(c, room, lyrics: true);
                 middle.Children.Add(BuildTimedLyrics(c, font, line, wrap, room, align, layout.ShowMessage ? Visibility.Collapsed : Visibility.Visible));
             }
             else if (hasLyrics && lyricLines > 0)
             {
-                var text = UI.Line(_lyrics.Instrumental && _lyrics.Lines.Count == 0 ? "♪" : string.Join("\n", _lyrics.Lines.Select(line => line.Text)), c.Lyric, Look.Secondary);
-                text.TextWrapping = TextWrapping.Wrap; text.TextAlignment = centered ? TextAlignment.Center : TextAlignment.Left;
-                text.LineHeight = c.LyricLine; text.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+                var text = UntimedLyricsText(c.Lyric, c.LyricLine, centered ? TextAlignment.Center : TextAlignment.Left);
                 var lyrics = new ScrollViewer { Content = text, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                     VerticalAlignment = VerticalAlignment.Center, Height = lyricLines * c.LyricLine, CanContentScroll = false, Visibility = layout.ShowMessage ? Visibility.Collapsed : Visibility.Visible };
                 AutomationProperties.SetName(lyrics, Loc.T("歌词", "Lyrics")); middle.Children.Add(lyrics);
@@ -823,7 +850,7 @@ public partial class MainWindow
             _musicSeek = new MusicSeekSlider { Style = (Style)FindResource("MusicSeek"), RestHeight = c.Bar, HoverHeight = c.BarHover, BarHeight = c.Bar,
                 Accent = ((SolidColorBrush)_musicAccent).Color, DurationSeconds = track.Duration.TotalSeconds, Height = c.SeekRow, AnimationsEnabled = animate, IsEnabled = track.CanSeek && track.HasTimeline,
                 VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, layout.ProgressY, 0, 0) };
-            AutomationProperties.SetName(_musicSeek, Loc.T("播放进度", "Playback position"));
+            AutomationProperties.SetName(_musicSeek, _kugouClock.Active ? Loc.T("估算播放进度（只读）", "Estimated playback position (read only)") : Loc.T("播放进度", "Playback position"));
             // Slider handles move-to-point before instance handlers; observe that handled event too.
             _musicSeek.AddHandler(PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler((sender, _) =>
             {
@@ -925,23 +952,9 @@ public partial class MainWindow
         }
         // The player's own volume ends the transport row: a speaker carrying one more wave for each level of three. The wheel
         // over it turns the player's sessions down or up, and resting on it opens a lever.
-        double likeX = layout.TripletX + layout.TripletWidth + (layout.TripletX - layout.ModeX - c.Mode);
-        // The like button needs full control; the entry asks for it, so the two never show together. When there is no like,
-        // the speaker takes that slot rather than being pushed to the right edge, where it would cover the entry and leave a
-        // wide gap after the transport. The clamp still keeps it inside the body on the narrowest panel.
-        // The slot on that side carries the heart, or the repeat switch where the player keeps two switches (SeparateModes):
-        // the speaker goes after whichever of them shows, so neither is covered.
-        bool likeShown = !showSmtcHint && track is { CanLike: true };
-        bool rightSlot = likeShown || !showSmtcHint && track is { SeparateModes: true };
-        // After the heart or the repeat switch, the speaker is a little smaller than that glyph and stands in the room left between
-        // it and the body's right edge, three fifths of the spare room after it: a full transport gap after it put the speaker
-        // against the edge. Alone in the slot, next to the larger transport glyphs, it is drawn a quarter larger than the mode
-        // glyphs and keeps the slot's centre.
-        double volumeSize = rightSlot ? Math.Round(c.Mode * .88) : Math.Round(c.Mode * 1.25);
-        double volumeX = rightSlot
-            ? likeX + c.Mode + Math.Round((layout.BodyWidth - likeX - c.Mode - volumeSize) * .6)
-            : likeX + Math.Round((c.Mode - volumeSize) / 2);
-        volumeX = Math.Min(volumeX, layout.BodyWidth - volumeSize / 2 - 8);
+        bool translationAvailable = !showSmtcHint && hasLyrics && _lyrics.HasTranslations;
+        bool rightSlot = !showSmtcHint && (track.CanLike || track.SeparateModes);
+        var (volumeX, volumeSize, translationX, modeX) = layout.SideButtons(rightSlot, translationAvailable);
         if (_musicVolume is null)
         {
             var created = new MusicControlButton { Style = (Style)FindResource("MusicControl") };
@@ -961,6 +974,30 @@ public partial class MainWindow
         _musicVolume.IsEnabled = _volumeLevel is not null;
         PageHandover.Glide(_musicVolume, Canvas.LeftProperty, volumeX - 8, glide);
         PageHandover.Glide(_musicVolume, Canvas.TopProperty, (c.Play - volumeSize) / 2 - 8, glide);
+        if (showVolume && translationAvailable)
+        {
+            if (_musicTranslation is null)
+            {
+                _musicTranslation = new MusicControlButton { Style = (Style)FindResource("MusicControl") };
+                _musicTranslation.Click += (_, _) =>
+                {
+                    Settings.MusicLyricsTranslation = !Settings.MusicLyricsTranslation;
+                    _app.PanelSettingsEdited(this);
+                    RenderMusic();
+                };
+                controls.Children.Add(_musicTranslation);
+            }
+            bool on = Settings.MusicLyricsTranslation;
+            var button = _musicTranslation;
+            button.Visibility = Visibility.Visible;
+            button.AnimationsEnabled = animate;
+            button.Width = button.Height = volumeSize + 16;
+            button.Content = MusicVisuals.Icon("translate", volumeSize, on ? _musicAccent : UI.Brush(Look.Secondary), Look);
+            AutomationProperties.SetName(button, on ? Loc.T("隐藏歌词翻译", "Hide lyrics translation") : Loc.T("显示歌词翻译", "Show lyrics translation"));
+            PageHandover.Glide(button, Canvas.LeftProperty, translationX - 8, glide && button.IsVisible);
+            PageHandover.Glide(button, Canvas.TopProperty, (c.Play - volumeSize) / 2 - 8, glide && button.IsVisible);
+        }
+        else if (_musicTranslation is not null) _musicTranslation.Visibility = Visibility.Collapsed;
         if (track is { SeparateModes: true })
         {
             // Two switches instead of the mode button: shuffle in its place left of previous, repeat in the heart's place
@@ -969,7 +1006,7 @@ public partial class MainWindow
             string On(bool on) => on ? Look.Primary : Look.Tertiary;
             if (track.CanShuffle)
                 Add(MediaCommand.Shuffle, Loc.T("随机播放 · ", "Shuffle · ") + (track.Shuffle ? Loc.T("开", "on") : Loc.T("关", "off")), "shuffle",
-                    c.Mode, layout.ModeX, true, () => RunMediaCommand(track, MediaCommand.Shuffle), true, color: On(track.Shuffle));
+                    c.Mode, modeX, true, () => RunMediaCommand(track, MediaCommand.Shuffle), true, color: On(track.Shuffle));
             if (track.CanRepeat)
                 Add(MediaCommand.Repeat, Loc.T("重复 · ", "Repeat · ") + (track.Repeat switch
                     { MediaRepeat.List => Loc.T("全部", "all"), MediaRepeat.Track => Loc.T("单曲", "one"), _ => Loc.T("关", "off") }), "repeat",
@@ -981,7 +1018,7 @@ public partial class MainWindow
             var mode = MusicPlaybackModes.Current(track);
             Add(MediaCommand.Repeat, Loc.T("播放模式 · ", "Playback mode · ") + MusicPlaybackModes.Label(mode),
                 mode switch { MusicPlaybackMode.Shuffle => "shuffle", MusicPlaybackMode.Order => "sequential", MusicPlaybackMode.Heartbeat => "heartbeat", _ => "repeat" },
-                c.Mode, layout.ModeX, true, () => CyclePlaybackMode(track), true, mode == MusicPlaybackMode.Track);
+                c.Mode, modeX, true, () => CyclePlaybackMode(track), true, mode == MusicPlaybackMode.Track);
         }
         // The full-control entry never moves the transport. It shortens its label step by step to the room it is given.
         double EntryWidth(string label)
@@ -1621,8 +1658,7 @@ public partial class MainWindow
         }
         else if (hasLyrics)
         {
-            var text = UI.Line(_lyrics.Instrumental && _lyrics.Lines.Count == 0 ? "♪" : string.Join("\n", _lyrics.Lines.Select(line => line.Text)), c.Lyric, Look.Secondary);
-            text.TextWrapping = TextWrapping.Wrap; text.LineHeight = c.LyricLine; text.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            var text = UntimedLyricsText(c.Lyric, c.LyricLine, TextAlignment.Left);
             var lyrics = new ScrollViewer { Content = text, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalAlignment = VerticalAlignment.Center, Height = Math.Max(1, Math.Floor(columns.Height / c.LyricLine)) * c.LyricLine, CanContentScroll = false, Visibility = lyricsVisibility };
             AutomationProperties.SetName(lyrics, Loc.T("歌词", "Lyrics")); middle.Children.Add(lyrics);
@@ -1793,20 +1829,24 @@ public partial class MainWindow
     }
     private void UpdateSeekLabels(double fraction)
     {
-        if (_mediaTrack is not { HasTimeline: true } track || _musicElapsed is null || _musicDuration is null) return;
-        var position = TimeSpan.FromSeconds(track.Duration.TotalSeconds * fraction);
+        if (_mediaTrack is not { HasTimeline: true } track) return;
+        ShowMusicTimes(TimeSpan.FromSeconds(track.Duration.TotalSeconds * fraction), track.Duration, false);
+    }
+    private void ShowMusicTimes(TimeSpan position, TimeSpan duration, bool estimated)
+    {
+        if (_musicElapsed is null || _musicDuration is null) return;
         int elapsedSec = (int)Math.Max(0, position.TotalSeconds);
-        int durationSec = (int)Math.Max(0, track.Duration.TotalSeconds);
+        int durationSec = (int)Math.Max(0, duration.TotalSeconds);
         if (elapsedSec != _lastElapsedSec)
         {
             _lastElapsedSec = elapsedSec;
             _musicElapsed.Text = MusicTime(position);
             AutomationProperties.SetName(_musicElapsed, Loc.T("已播放 ", "Elapsed ") + _musicElapsed.Text);
         }
-        if (durationSec != _lastDurationSec)
+        if (durationSec != _lastDurationSec || estimated != _musicDuration.Text.StartsWith('≈'))
         {
             _lastDurationSec = durationSec;
-            _musicDuration.Text = MusicTime(track.Duration);
+            _musicDuration.Text = durationSec == 0 ? "–:––" : (estimated ? "≈ " : "") + MusicTime(duration);
             AutomationProperties.SetName(_musicDuration, Loc.T("总时长 ", "Duration ") + _musicDuration.Text);
         }
     }
@@ -1860,15 +1900,28 @@ public partial class MainWindow
 #if MEM_BENCH
         if ((MemBench.Hold & 8) == 0)
 #endif
-        if (page && !_seeking && _musicSeek is not null) MoveSeek(track.Duration > TimeSpan.Zero ? position.TotalSeconds / track.Duration.TotalSeconds : 0);
+        if (page && !_seeking && _musicSeek is not null)
+        {
+            if (_kugouClock.Active)
+            {
+                double elapsed = _kugouClock.Position(now);
+                var (duration, estimated) = KugouLyricClock.Duration(track, _lyrics);
+                _updatingSeek = true;
+                _musicSeek.Value = duration > 0 ? Math.Clamp(elapsed / duration, 0, 1) : 0;
+                _updatingSeek = false;
+                ShowMusicTimes(TimeSpan.FromSeconds(elapsed), TimeSpan.FromSeconds(duration), estimated);
+            }
+            else MoveSeek(track.Duration > TimeSpan.Zero ? position.TotalSeconds / track.Duration.TotalSeconds : 0);
+        }
         // How far the current line is sung (Karaoke): the lyric area lights each character up as it is sung, sweeping through
         // them, in the open page's line and in the collapsed row's middle text.
         // While the pointer rests on the progress bar, the lyrics show the line at its time rather than the one playing: a look
         // at the song, with no sweep and no move, as no line has changed.
+        RefreshKugouPosition(now);
         var preview = _seekPreviewAt;
         var (words, sweep) = preview is { } at
             ? _lyrics.Karaoke(track, TimeSpan.FromSeconds(at), null, Settings.MusicSimulatedKaraoke)
-            : _lyrics.Karaoke(track, position, _lyricHold, Settings.MusicSimulatedKaraoke);
+            : LyricSweepAt(track, now, position);
         _karaokeWords = words;
         string currentLine;
         if (page && _lyricCurrent is not null)
@@ -1884,7 +1937,7 @@ public partial class MainWindow
 #if MEM_BENCH
             if ((MemBench.Hold & 16) == 0)
 #endif
-            UpdateTimedLyrics(window.Current, window.Before, window.After, words, preview is null ? Animated(sweep) : sweep with { Rate = 0 });
+            UpdateTimedLyrics(window.Current, window.Before, window.After, Settings.MusicLyricsTranslation ? window.Translation : "", words, preview is null ? Animated(sweep) : sweep with { Rate = 0 });
         }
         else currentLine = CurrentLyrics(track).Current;
         // While a track change's title shows in the lyric's place (_trackInPart), the line waits; the row is built again when it ends.
@@ -1993,7 +2046,8 @@ public partial class MainWindow
         // A tick that comes right after the last one (a late tick and the one on time) moves nothing anyone would see.
         if (now - _karaokeFrameAt < .008) return true;
         _karaokeFrameAt = now;
-        var (words, sweep) = _lyrics.Karaoke(track, _seekPreview.Position(track, DateTimeOffset.UtcNow), _lyricHold, Settings.MusicSimulatedKaraoke);
+        var frameAt = DateTimeOffset.UtcNow;
+        var (words, sweep) = LyricSweepAt(track, frameAt, _seekPreview.Position(track, frameAt));
         // The next line started between position updates (TickMusic, at most four a second): move the lines on now. Its words
         // handed to the line still on show lit that line again from its first character until the update came.
         if (!ReferenceEquals(words, _karaokeWords)) { UpdateMusicPosition(); return words is not null; }
@@ -2006,11 +2060,18 @@ public partial class MainWindow
         // Stop once the sweep rests at the end of a word/line (Rate == 0 and eased target reached).
         return sweep.Rate > 0 || !target.SweepSettled;
     }
+    private (IReadOnlyList<LyricWord>? Words, LyricSweep Sweep) LyricSweepAt(MediaTrack track, DateTimeOffset now, TimeSpan position)
+    {
+        if (!UsesKugouClock) return _lyrics.Karaoke(track, position, _lyricHold, Settings.MusicSimulatedKaraoke);
+        var (words, sweep) = _lyrics.Karaoke(_kugouClock.Position(now), _lyricHold, Settings.MusicSimulatedKaraoke, KugouLyricClock.Duration(track, _lyrics).Seconds);
+        return (words, track.State == MediaState.Playing ? sweep : sweep with { Rate = 0 });
+    }
     private (string Previous, string Current, string Next) CurrentLyrics(MediaTrack track)
     {
         if (!NeedsLyrics || track.State == MediaState.Stopped) return ("", "", "");
         if (track.IsQqMusic && _lyrics.Lines.Count == 0 && !_lyrics.Instrumental) return ("", track.CurrentLyric ?? "", "");
         var now = DateTimeOffset.UtcNow;
+        if (UsesKugouClock) return _lyrics.At(_kugouClock.Position(now), _lyricHold);
         if (_seekPreview.Pending is not null)
             return ("", CurrentLyricWindow(track, _seekPreview.Position(track, now), 0, 0).Current, "");
         return _lyrics.At(track, now, _lyricHold);
@@ -2040,7 +2101,9 @@ public partial class MainWindow
         if (_lyricRoomFor == (text, size)) return Math.Max(own, _lyricRoom);
         double room = own;
         if (own < _lyricRoom && _lyricRoomFor.Size == size && CompactLyrics && !_trackInPart && text.Length > 0 && text == _compactLyric
-            && _seekPreview.Pending is null && _mediaTrack is { State: MediaState.Playing } track && _lyrics.Following(track, DateTimeOffset.UtcNow, _lyricHold) is { } next && next.In <= BriefLine)
+            && _seekPreview.Pending is null && _mediaTrack is { State: MediaState.Playing } track && (UsesKugouClock
+                ? _lyrics.Following(_kugouClock.Position(DateTimeOffset.UtcNow), _lyricHold)
+                : _lyrics.Following(track, DateTimeOffset.UtcNow, _lyricHold)) is { } next && next.In <= BriefLine)
         {
             double coming = CompactTextWidth(next.Text, size);
             if (coming > own) room = Math.Min(_lyricRoom, coming);
@@ -2104,6 +2167,7 @@ public partial class MainWindow
     {
         if (!NeedsLyrics || track.State == MediaState.Stopped) return LyricWindow.Empty;
         if (track.IsQqMusic && _lyrics.Lines.Count == 0 && !_lyrics.Instrumental) return LyricWindow.Only(track.CurrentLyric ?? "");
+        if (UsesKugouClock) return _lyrics.Around(_kugouClock.Position(DateTimeOffset.UtcNow), before, after, _lyricHold);
         if (LyricsAwaitTimeline(track)) return _lyrics.Around(0, before, after);
         return _lyrics.Around(track, position, before, after, _lyricHold);
     }
