@@ -59,6 +59,14 @@ internal static class MusicTests
         var lastLine = Lyrics.Parse("[00:00]一二\n[00:02]三四", null, 60, "test");
         check("Simulated karaoke sweeps the last line at the song's pace, not until the song ends",
             lastLine.Karaoke(PlayingAt(3), now, simulate: true).Sweep is { Rate: 1 } && lastLine.Karaoke(PlayingAt(10), now, simulate: true).Sweep is { Sung: 2, Rate: 0 });
+        var phrases = Lyrics.Parse("[00:00]作曲：甲\n[00:00.25]作词：乙\n[00:00.50]编曲：丙\n[00:01]一二三四\n[00:03]五六七八\n[00:05]甲乙丙丁戊\n[00:08.47]下一句", null, 40, "test");
+        check("Credits do not accelerate simulated lyrics and a slower phrase uses its own line interval",
+            Math.Abs(phrases.CharacterSeconds() - .5) < .001
+            && Math.Abs(phrases.Karaoke(PlayingAt(6.735), now, simulate: true).Sweep.Sung - 2.5) < .001
+            && phrases.Karaoke(PlayingAt(8), now, simulate: true).Sweep is { Sung: > 4 and < 5, Rate: > 0 });
+        var slower = Lyrics.Parse("[00:00]甲乙丙丁\n[00:02]甲乙丙丁\n[00:04]甲乙丙丁\n[00:06]甲乙丙丁\n[00:08]甲乙丙丁\n[00:12]甲乙丙丁\n[00:16]甲乙丙丁\n[00:20]下一句", null, 40, "test");
+        check("A run of slower lines follows the local pace even when the rest of the song is twice as fast",
+            slower.CharacterSeconds() == .5 && slower.Karaoke(PlayingAt(11), now, simulate: true).Sweep.Sung == 3);
 
         var track = new MediaTrack { Title = "测试曲目", Artist = "测试歌手", Start = TimeSpan.FromSeconds(10), End = TimeSpan.FromSeconds(210), ReportedPosition = TimeSpan.FromSeconds(20), PositionAt = now, State = MediaState.Playing, Rate = 2 };
         check("Playback position applies rate and origin, freezes on pause, and clamps at duration",
@@ -253,6 +261,14 @@ internal static class MusicTests
         var track = new MediaTrack { Id = "qq", SongId = "qq:one", Title = "Song", Artist = "Artist", State = MediaState.Playing,
             CanSeek = true, End = TimeSpan.FromSeconds(200), ReportedPosition = TimeSpan.FromSeconds(60), PositionAt = now.AddSeconds(-1) };
         var preview = new MediaSeekPreview();
+        var neteaseTrack = track with { Source = "网易云音乐", SongId = "netease:42" };
+        var sought = neteaseTrack with { ReportedPosition = TimeSpan.FromSeconds(90), PositionAt = now.AddMilliseconds(350), Rate = 0 };
+        var advancing = sought with { ReportedPosition = TimeSpan.FromSeconds(90.05), PositionAt = now.AddMilliseconds(600), Rate = 1 };
+        preview.Begin(neteaseTrack, .45, now);
+        check("NetEase full control holds the seek target through dispatch and buffering, then follows the moving sample",
+            preview.Position(neteaseTrack, now.AddMilliseconds(300)).TotalSeconds == 90 && preview.Pending is not null
+            && preview.Position(sought, now.AddMilliseconds(500)).TotalSeconds == 90 && preview.Pending is null
+            && Math.Abs(preview.Position(advancing, now.AddMilliseconds(800)).TotalSeconds - 90.25) < .001);
         preview.Begin(track, .45, now);
         var stale = track with { ReportedPosition = TimeSpan.FromSeconds(61), PositionAt = now.AddSeconds(1) };
         var oldTarget = track with { ReportedPosition = TimeSpan.FromSeconds(90) };

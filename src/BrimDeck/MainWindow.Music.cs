@@ -70,7 +70,7 @@ public partial class MainWindow
     private bool _seekPreviewMuted;
     private double _seekPreviewMutedX;
     // The collapsed lyric and the page's lines share one hold, so they never show different lines (LyricHold).
-    private readonly LyricHold _lyricHold = new();
+    private LyricHold _lyricHold = new();
     // Whether the collapsed row is showing a word-timed lyric, so the frame loop knows whose sweep to drive.
     private bool _karaokeCompact;
     // Whether the sweep's frames run at the open page's rate rather than the collapsed row's (KaraokeFrame).
@@ -1725,9 +1725,9 @@ public partial class MainWindow
         if (_musicSeek is MusicSeekSlider musicSeek) musicSeek.Seeking = false;
         var media = _media;
         bool same = track is not null && track.Id == _mediaTrack?.Id && SameMediaSong(track, _mediaTrack);
-        // The target leads before the look ends: the lyrics stay on the line they were looking at and play on from there, rather
-        // than dropping back to where the player still reports for a frame.
+        // A deliberate short seek backwards must also be able to return to the preceding line.
         var request = same && media is not null ? _seekPreview.Begin(track!, value, DateTimeOffset.UtcNow) : null;
+        if (request is not null) _lyricHold = new();
         ClearSeekPreview(instant: false);
         // The pointer is still over the bar: the lyrics follow the song from here rather than looking at lines under it, until
         // the pointer moves along the bar again.
@@ -2010,7 +2010,10 @@ public partial class MainWindow
     {
         if (!NeedsLyrics || track.State == MediaState.Stopped) return ("", "", "");
         if (track.IsQqMusic && _lyrics.Lines.Count == 0 && !_lyrics.Instrumental) return ("", track.CurrentLyric ?? "", "");
-        return _lyrics.At(track, DateTimeOffset.UtcNow, _lyricHold);
+        var now = DateTimeOffset.UtcNow;
+        if (_seekPreview.Pending is not null)
+            return ("", CurrentLyricWindow(track, _seekPreview.Position(track, now), 0, 0).Current, "");
+        return _lyrics.At(track, now, _lyricHold);
     }
     // The collapsed middle text's room follows the length of what it shows: the lyric's with MusicLyricAutoWidth, the title's with
     // MusicTitleAutoWidth, each only while it is the chosen middle text. Only with auto width, and not for a notch on a side edge,
@@ -2037,7 +2040,7 @@ public partial class MainWindow
         if (_lyricRoomFor == (text, size)) return Math.Max(own, _lyricRoom);
         double room = own;
         if (own < _lyricRoom && _lyricRoomFor.Size == size && CompactLyrics && !_trackInPart && text.Length > 0 && text == _compactLyric
-            && _mediaTrack is { State: MediaState.Playing } track && _lyrics.Following(track, DateTimeOffset.UtcNow, _lyricHold) is { } next && next.In <= BriefLine)
+            && _seekPreview.Pending is null && _mediaTrack is { State: MediaState.Playing } track && _lyrics.Following(track, DateTimeOffset.UtcNow, _lyricHold) is { } next && next.In <= BriefLine)
         {
             double coming = CompactTextWidth(next.Text, size);
             if (coming > own) room = Math.Min(_lyricRoom, coming);
