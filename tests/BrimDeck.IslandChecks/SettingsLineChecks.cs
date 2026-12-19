@@ -2,6 +2,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -59,6 +60,23 @@ internal static class SettingsLineChecks
         return failures == 0 ? 0 : 1;
     }
 
+    private static int CheckNavigation(SettingsWindow window)
+    {
+        var navigation = (Panel)typeof(SettingsWindow).GetField("_navigation", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+        var items = navigation.Children.Cast<UIElement>().ToArray();
+        var buttons = items.OfType<Button>().ToArray();
+        var gestures = buttons.Single(b => AutomationProperties.GetName(b) == Loc.T("快捷操作", "Quick actions"));
+        foreach (var target in new[] { gestures, gestures, buttons[0] })
+        {
+            target.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (items.SequenceEqual(navigation.Children.Cast<UIElement>()) &&
+                buttons.Where(b => b.Tag is "Selected").SequenceEqual([target])) continue;
+            Console.Error.WriteLine($"Navigation was rebuilt or selected the wrong button for {AutomationProperties.GetName(target)}.");
+            return 1;
+        }
+        return 0;
+    }
+
     private static int CheckPickChips(string? folder)
     {
         const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
@@ -80,6 +98,7 @@ internal static class SettingsLineChecks
             var window = new SettingsWindow(fakeApp);
             try
             {
+                failures += CheckNavigation(window);
                 var palette = new SettingsPalette(dark);
                 foreach (double dpi in new[] { 1d, 1.25, 1.5, 1.75, 2 })
                 {

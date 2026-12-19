@@ -37,6 +37,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     // pages (the layout first), the devices' page and the notices pages (NoticesSettingsPage, NoticeAppsSettingsPage, the coding agents and the mailboxes) and the planner's page (AgendaSettingsPage), before About. The profiles page
     // (ProfilesPage) closes the basic pages.
     private static readonly int[] PageOrder = [0, 1, 2, ThemePage, HotkeysPage, ProfilesPage, 3, 4, 5, 6, LocalLyricsPage, MusicGesturesPage, MonitorSettingsPage, SensorsPage, ShelfLayoutSettingsPage, ClipboardSettingsPage, TransferSettingsPage, ClipboardSyncSettingsPage, DevicesSettingsPage, NoticesSettingsPage, NoticeAppsSettingsPage, AgentsSettingsPage, MailSettingsPage, AgendaSettingsPage, WeatherSettingsPage, 7];
+    private readonly (Button Button, Path Icon, TextBlock Label)[] _navigationItems = new (Button, Path, TextBlock)[PageOrder.Length];
     private int _page;
     private bool _preview;
     private StackPanel? _appRows;
@@ -159,7 +160,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     internal void RebuildTheme() { using (OwnFonts()) { Fonts.Publish(Resources); RebuildThemeCore(); } }
     private void RebuildThemeCore()
     {
-        RememberFocus();
+        RememberFocus(rebuildingNavigation: true);
         EndAppDrag(false, false);
         _keptOffset = _scroll?.VerticalOffset ?? 0;
         // A language change rebuilds the window the same way.
@@ -181,6 +182,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         // selected one's background keep their width when the bar appears. The scroll area clips at its edges, so the list keeps a
         // 4 DIP inset at the top, left and right for the keyboard focus outline, which reaches 2 DIP past a button; the scroll
         // area's own margin gives the top and left back, and the buttons stay where they were.
+        BuildNavigation();
         _navigation.Margin = new Thickness(8, 4, 4, 12);
         var navigationScroll = new ScrollViewer { Style = (Style)FindResource("SettingsPageScrollViewer"), Content = _navigation, Focusable = false,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(4, -4, 0, 0) };
@@ -309,10 +311,10 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
             foreach (var item in Descendants(child)) yield return item;
     }
-    private void RememberFocus()
+    private void RememberFocus(bool rebuildingNavigation = false)
     {
         if (_focusToRestore is not null || Keyboard.FocusedElement is not FrameworkElement focused) return;
-        if (!_navigation.IsAncestorOf(focused) && !_content.IsAncestorOf(focused)) return;
+        if (!_content.IsAncestorOf(focused) && !(rebuildingNavigation && _navigation.IsAncestorOf(focused))) return;
         var key = FocusKey(focused);
         if (key.Length == 0) return;
         int index = FocusCandidates(key).ToList().IndexOf(focused);
@@ -327,6 +329,44 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             if (Keyboard.FocusedElement is FrameworkElement current && IsAncestorOf(current)) return;
             FocusCandidates(target.Key).Where(e => e.IsVisible && e.IsEnabled).ElementAtOrDefault(target.Index)?.Focus();
         }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void BuildNavigation()
+    {
+        var pages = _pages;
+        foreach (int i in PageOrder)
+        {
+            if (i is 0 or 3 or 5 or 7 or MonitorSettingsPage or ShelfLayoutSettingsPage or DevicesSettingsPage or NoticesSettingsPage or AgendaSettingsPage)
+            {
+                var group = TextLine(i switch { 0 => Loc.T("基础设置", "Basics"), 3 => Loc.T("AI 用量", "AI usage"), MonitorSettingsPage => Loc.T("系统监控", "System monitor"), ShelfLayoutSettingsPage => Loc.T("中转站", "Shelf"), DevicesSettingsPage => Loc.T("设备电量", "Device batteries"), NoticesSettingsPage => Loc.T("通知", "Notices"), AgendaSettingsPage => Loc.T("计划", "Planner"), 5 => Loc.T("音乐", "Music"), _ => Loc.T("关于", "About") },10.5,TextTertiary);
+                group.Margin = new Thickness(12, i == 0 ? 0 : 24, 0, 8); _navigation.Children.Add(group);
+            }
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var icon = NavigationIcon(i, TextSecondary);
+            var label = TextLine(i == 7 ? "BrimDeck" : pages[i], 12.5, TextSecondary, FontWeights.Normal);
+            row.Children.Add(new MarkedLine(icon, label, 10));
+            if (i == 7) { _updateBadge = UpdateBadge(); row.Children.Add(_updateBadge); }
+            var button = new Button { Style = (Style)FindResource("SettingsNav"), Content = row, Margin = new Thickness(0, 0, 0, 4) };
+            button.Click += (_, _) => ShowPage(i);
+            AutomationProperties.SetName(button, pages[i]);
+            _navigation.Children.Add(button);
+            _navigationItems[i] = (button, icon, label);
+        }
+        SetNavigationSelected(_page, true);
+    }
+
+    private void SetNavigationSelected(int page, bool selected)
+    {
+        var (button, icon, label) = _navigationItems[page];
+        button.Tag = selected ? "Selected" : null;
+        icon.Stroke = UI.Brush(selected ? TextPrimary : TextSecondary);
+        label.SetResourceReference(TextBlock.ForegroundProperty, selected ? "SettingsTextPrimary" : "SettingsTextSecondary");
+        label.FontWeight = selected ? FontWeights.Medium : FontWeights.Normal;
+        // A page opened from the tray or a link may be outside the visible part of the list.
+        if (selected) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            if (button.IsLoaded && _page == page) button.BringIntoView();
+        });
     }
 
     public void ShowPage(int page) { using (OwnFonts()) ShowPageCore(page); }
@@ -351,25 +391,13 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         _scroll.ScrollChanged -= ExceptionsScrollChanged;
         _refreshSensors = null;
         _categories = _favorites = null;
-        _page = page; _navigation.Children.Clear(); _content.Children.Clear(); _aboutUpdateView = null; _scroll.ScrollToTop();
-        foreach (int i in PageOrder)
+        if (page != _page)
         {
-            if (i is 0 or 3 or 5 or 7 or MonitorSettingsPage or ShelfLayoutSettingsPage or DevicesSettingsPage or NoticesSettingsPage or AgendaSettingsPage)
-            {
-                var group = TextLine(i switch { 0 => Loc.T("基础设置", "Basics"), 3 => Loc.T("AI 用量", "AI usage"), MonitorSettingsPage => Loc.T("系统监控", "System monitor"), ShelfLayoutSettingsPage => Loc.T("中转站", "Shelf"), DevicesSettingsPage => Loc.T("设备电量", "Device batteries"), NoticesSettingsPage => Loc.T("通知", "Notices"), AgendaSettingsPage => Loc.T("计划", "Planner"), 5 => Loc.T("音乐", "Music"), _ => Loc.T("关于", "About") },10.5,TextTertiary);
-                group.Margin = new Thickness(12, i == 0 ? 0 : 24, 0, 8); _navigation.Children.Add(group);
-            }
-            int target=i; bool selected=page==i;
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
-            var icon = NavigationIcon(i, selected ? TextPrimary : TextSecondary);
-            var label = TextLine(i == 7 ? "BrimDeck" : _pages[i], 12.5, selected ? TextPrimary : TextSecondary, selected ? FontWeights.Medium : FontWeights.Normal);
-            row.Children.Add(new MarkedLine(icon, label, 10));
-            if (i == 7) { _updateBadge = UpdateBadge(); row.Children.Add(_updateBadge); }
-            var button=new Button { Style=(Style)FindResource("SettingsNav"),Content=row,Margin=new Thickness(0,0,0,4),Tag=selected ? "Selected" : null };
-            button.Click+=(_,_)=>ShowPage(target); AutomationProperties.SetName(button,_pages[i]); _navigation.Children.Add(button);
-            // The rebuilt list keeps its scroll position; a page opened from elsewhere (the tray, a link) is brought into view.
-            if (selected) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => { if (button.IsLoaded) button.BringIntoView(); });
+            SetNavigationSelected(_page, false);
+            _page = page;
+            SetNavigationSelected(page, true);
         }
+        _content.Children.Clear(); _aboutUpdateView = null; _scroll.ScrollToTop();
         // The About page is titled by the wordmark itself, so the name does not appear twice.
         var head = new DockPanel { Margin = new Thickness(0,0,0,page == 7 ? 10 : 20) };
         if (page is < 4 or 5 or 6 or ThemePage or MonitorSettingsPage or HotkeysPage or DevicesSettingsPage or ClipboardSettingsPage or ShelfLayoutSettingsPage or MusicGesturesPage or NoticesSettingsPage or NoticeAppsSettingsPage or AgendaSettingsPage or AgentsSettingsPage)
