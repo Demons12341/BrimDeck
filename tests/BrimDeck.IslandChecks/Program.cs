@@ -26,6 +26,8 @@ internal static class Checks
         // "rings": the round marks' circles and faces at their middles (RoundMarkChecks).
         if (args is ["rings", ..]) return RoundMarkChecks.Run(args.Length > 1 ? args[1] : null);
         if (args is ["weather-preview", ..]) return WeatherPreviewChecks.Run(args.Length > 1 ? args[1] : null);
+        if (args is ["theme-interaction"]) return ThemeInteractionChecks.Run();
+        if (args is ["theme-interaction-editor"]) return ThemeInteractionChecks.Editor();
         // "placement": a DirectWrite text is drawn again when a parent moves it to a new device-pixel phase (TextPlacementChecks).
         if (args is ["placement"]) return TextPlacementChecks.Run();
         // "clips": compare layout and pixel clips off screen, including scroll viewports.

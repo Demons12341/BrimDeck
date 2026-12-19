@@ -14,6 +14,8 @@ internal sealed partial class FxSurface
 {
     private Brush _main = Brushes.Transparent, _second = Brushes.Transparent, _liftBrush = Brushes.Transparent, _revealEdgeBrush = Brushes.Transparent;
     private Pen _liftLine = new(), _revealEdge = new(), _lightLine = new();
+    private Pen _mainLine = new(), _secondLine = new(), _boldLine = new();
+    private Brush _sparkle = Brushes.Transparent, _ember = Brushes.Transparent;
     private double _line = 1, _dressedDpi;
     private bool _darkSurface;
 
@@ -25,6 +27,8 @@ internal sealed partial class FxSurface
         _main = Solid(main); _second = Solid(second);
         _revealEdgeBrush = Vertical(main, 1, .3);
         _liftBrush = Vertical(second, 0, 1);
+        _sparkle = Vertical(main, 1, .08);
+        _ember = Vertical(second, .08, 1);
         DressPens();
     }
 
@@ -39,6 +43,9 @@ internal sealed partial class FxSurface
         _lightLine = Pen(Brushes.White, _line);
         // A shadow falls below: its edge fades out toward the top, so it never reads as an outline.
         _liftLine = Pen(_liftBrush, _line);
+        _mainLine = Pen(_main, _line);
+        _secondLine = Pen(_second, _line);
+        _boldLine = Pen(_main, 2 * _line);
     }
 
     private static Color Alpha(Color color, double alpha) => Color.FromArgb((byte)Math.Round(255 * Math.Clamp(alpha, 0, 1)), color.R, color.G, color.B);
@@ -89,6 +96,8 @@ internal sealed partial class FxSurface
             var box = Drawn(hover, now, out double radius);
             DrawMark(dc, hover, box, radius, hover.Timeline.Presence(now, _timing));
         }
+        if (_pressed is { Valid: true } pressed) DrawActionMark(dc, pressed, now, focus: false);
+        if (_focused is { Valid: true } focused) DrawActionMark(dc, focused, now, focus: true);
     }
 
     private void DrawMark(DrawingContext dc, FxMark mark, Rect r, double radius, double h)
