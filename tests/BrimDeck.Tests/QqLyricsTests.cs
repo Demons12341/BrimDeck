@@ -10,7 +10,9 @@ internal static class QqLyricsTests
     // The lines a clip that starts 40 s into the song passes: the timings are the whole song's, so a position inside the clip
     // lands on one of its own lines.
     private const string ClipLrc = "[00:40.00]片段第一句\n[00:48.00]片段第二句\n[00:56.00]片段第三句\n[00:62.00]片段第四句";
-    private static string Rpc(string text = Lrc) => JsonSerializer.Serialize(new { code = 0, lyric = new { code = 0, data = new { lyric = Convert.ToBase64String(Encoding.UTF8.GetBytes(text)) } } });
+    private static string Rpc(string text = Lrc) => JsonSerializer.Serialize(new { code = 0, lyric = new { code = 0, data = new {
+        lyric = Convert.ToBase64String(Encoding.UTF8.GetBytes(text)),
+        trans = Convert.ToBase64String(Encoding.UTF8.GetBytes("[00:08]One &amp; two")) } } });
     private static object Song(string mid = Mid, string title = "Song", string artist = "Guest", string album = "Album", int duration = 140)
         => new { songmid = mid, songname = title, singer = new[] { new { name = "Artist" }, new { name = artist } }, albumname = album, interval = duration };
     private static string Search(params object[] songs) => JsonSerializer.Serialize(new { code = 0, data = new { song = new { list = songs } } });
@@ -35,6 +37,7 @@ internal static class QqLyricsTests
             waitsForDuration && handler.Urls.Count == 2 && handler.Parameters.Single().GetProperty("songMID").GetString() == Mid
             && lyrics.Source == "QQ 音乐" && lyrics.Lines.Count == 4 && lyrics.At(10) == ("前一句", "当前 & 歌词", "后一句")
             && lyrics.Lines[^1].Seconds == 135.75 && handler.HeadersCorrect);
+        check("QQ decodes and attaches its translated line", lyrics.Around(10, 0, 0).Translation == "One & two");
         await service.FindAsync(track with { CurrentLyric = "新管道单句", ReportedPosition = TimeSpan.FromSeconds(20) }, true, default);
         check("QQ line and position changes reuse the complete lyric cache", handler.Urls.Count == 2);
 
