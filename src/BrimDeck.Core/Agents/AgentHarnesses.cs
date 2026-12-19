@@ -146,6 +146,9 @@ public sealed record AgentPaths(string Home, string Roaming, string Local, Func<
     internal string OpenCodeConfig => DataLocations.AbsolutePath(Variable("OPENCODE_CONFIG_DIR"))
         ?? Under("XDG_CONFIG_HOME", ".config", "opencode");
 
+    // GEMINI_CLI_HOME replaces the home directory, not the .gemini folder inside it.
+    internal string GeminiCliSettings => Path.Combine(DataLocations.AbsolutePath(Variable("GEMINI_CLI_HOME")) ?? Home, ".gemini", "settings.json");
+
     internal string MiMoConfig => DataLocations.AbsolutePath(Variable("MIMOCODE_HOME")) is { } home
         ? Path.Combine(home, "config") : Under("XDG_CONFIG_HOME", ".config", "mimocode");
 
@@ -373,8 +376,8 @@ public static class AgentHarnesses
             p => [Path.Combine(p.Home, ".codeium", "windsurf"), Path.Combine(p.EditorData("Windsurf"), "User", "globalStorage", "state.vscdb"), Path.Combine(p.Local, "Programs", "Windsurf", "Windsurf.exe")],
             HookFileShape.Flat, HookCommandStyle.PowerShell, WindsurfHooks, Approvals: true, Questions: false),
         new("gemini-cli", "Gemini CLI", AgentHookFormats.GeminiCli, () => Loc.T("命令行", "CLI"),
-            p => Path.Combine(p.Under("GEMINI_CLI_HOME", ".gemini"), "settings.json"),
-            p => [Path.Combine(p.Under("GEMINI_CLI_HOME", ".gemini"), "settings.json"), .. p.OnPath("gemini.cmd"), .. p.OnPath("gemini.exe")],
+            p => p.GeminiCliSettings,
+            p => [p.GeminiCliSettings, .. p.OnPath("gemini.cmd"), .. p.OnPath("gemini.exe")],
             HookFileShape.Nested, HookCommandStyle.Cmd, GeminiCliHooks, Approvals: true, Questions: false, Async: false, TimeoutInMilliseconds: true),
         new("augment", "Augment Code", AgentHookFormats.Augment, () => Loc.T("IDE 扩展、命令行", "IDE extensions, CLI"),
             p => Path.Combine(p.Home, ".augment", "settings.json"),

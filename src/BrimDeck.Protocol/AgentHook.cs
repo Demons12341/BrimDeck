@@ -81,7 +81,7 @@ public sealed record AgentCallWatch(string File, string Tool, string Call, Notic
 // Reads a coding agent's hook input (the JSON on standard input) and plans what "brim hook" sends BrimDeck and prints back.
 // Nothing here blocks the tool for long without the user: only approvals and questions wait, and every way they end without an
 // answer here prints nothing, which leaves the tool to its own dialog.
-public static class AgentHook
+public static partial class AgentHook
 {
     // The keys of an approval's buttons, and of the button that hands it back to the tool's own prompt.
     public const string Allow = "allow", AlwaysAllow = "always", Deny = "deny", Terminal = "terminal";
@@ -939,16 +939,28 @@ public static class AgentHook
             case "sessionend": return new() { Report = scope.State(AgentSessionStates.Ended) };
             case "userpromptsubmitted" or "userpromptsubmit":
                 return new() { Report = scope.State(AgentSessionStates.Working, OneLine(Text(input, "prompt") ?? "", 200)) };
-            case "subagentstart":
-                return new() { Report = scope.State(AgentSessionStates.Working, activeTool: "Subagent", toolSummary: Text(input, "agentName") ?? Text(input, "agent_type") ?? "subagent", subagentId: Text(input, "subagentId") ?? Text(input, "agent_id")) };
-            case "subagentstop":
-                return new() { Report = scope.State(AgentSessionStates.Working, subagentId: Text(input, "subagentId") ?? Text(input, "agent_id")) };
+            case "subagentstart" or "subagentstop":
+            {
+                string? agent = Text(input, "agentId") ?? Text(input, "subagentId") ?? Text(input, "agent_id");
+                string? kind = Text(input, "agentType") ?? Text(input, "agent_type") ?? Text(input, "agentName");
+                // An unmarked Working report would clear unrelated pending approvals.
+                if (evt == "subagentstop" && agent is null && kind is null) return new();
+                return new() { Report = scope.State(AgentSessionStates.Working,
+                    activeTool: evt == "subagentstart" ? "Subagent" : null,
+                    toolSummary: evt == "subagentstart" ? Text(input, "agentName") ?? kind ?? "subagent" : null,
+                    subagentId: agent, subagentType: kind) };
+            }
             case "posttooluse" or "posttoolusefailure" or "onposttooluse":
                 return new() { Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args), activeTool: tool, toolSummary: ToolPreview(tool, args), requestId: RequestIdOf(input)) };
             case "agentstop" or "stop":
                 return scope.Finished(false, Text(input, "lastMessage") ?? Text(input, "last_assistant_message") ?? Text(input, "reason"));
             case "erroroccurred":
-                return scope.Finished(true, Text(input, "error") ?? Text(input, "message") ?? T("执行发生错误", "An error occurred"));
+            {
+                if (Flag(input, "recoverable") == true) return new();
+                input.TryGetProperty("error", out var error);
+                return scope.Finished(true, Text(error, "message") ?? Text(input, "error") ?? Text(input, "message")
+                    ?? Text(error, "name") ?? T("执行发生错误", "An error occurred"));
+            }
             case "pretooluse" or "onpretooluse":
             {
                 string toolName = tool ?? "Tool";
@@ -1097,7 +1109,11 @@ public static class AgentHook
             case "posttooluse" or "posttoolusefailure":
                 return new() { Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args), activeTool: tool, toolSummary: ToolPreview(tool, args)) };
             case "stop":
-                return scope.Finished(Text(input, "status") is "error", Text(input, "last_assistant_message") ?? Text(input, "response"));
+            {
+                string? cause = Text(input, "agent_stop_cause") ?? Text(input, "status");
+                if (cause == "interrupted") return new() { Report = scope.State(AgentSessionStates.Interrupted) };
+                return scope.Finished(cause == "error", Text(input, "last_assistant_message") ?? Text(input, "response"));
+            }
             case "pretooluse":
             {
                 string toolName = tool ?? "Tool";
@@ -1149,7 +1165,7 @@ public static class AgentHook
         var scope = new Scope(AgentHookFormats.Acp, id, name, session, ProjectFromWorkspace(workspace), workspace, null, T);
         string? updateKind = Normalize(Text(payload, "updateType") ?? (payload.TryGetProperty("update", out var u) && u.ValueKind == JsonValueKind.Object ? Text(u, "sessionUpdate") ?? "" : ""));
         if (method is "sessionnew" or "sessionload") return new() { Report = scope.State(AgentSessionStates.Started) };
-        if (method is "sessionprompt") return new() { Report = scope.State(AgentSessionStates.Working, OneLine(Text(payload, "prompt") ?? Text(payload, "text") ?? "", 200)) };
+        if (method is "sessionprompt") return new() { Report = scope.State(AgentSessionStates.Working, AcpPrompt(payload)) };
         if (method is "sessioncancel") return new() { Report = scope.State(AgentSessionStates.Interrupted) };
         if (method is "sessionrequestpermission")
         {
@@ -1158,7 +1174,8 @@ public static class AgentHook
             var rawIn = tc.TryGetProperty("rawInput", out var ri) && ri.ValueKind == JsonValueKind.Object ? ri : tc;
             string tool = Text(tc, "title") ?? Text(tc, "kind") ?? Text(payload, "toolName") ?? Text(payload, "title") ?? "Tool";
             string code = Text(rawIn, "command") ?? Text(rawIn, "path") ?? Text(rawIn, "file_path") ?? Text(payload, "command") ?? Text(payload, "summary") ?? tool;
-            string? reqId = Text(tc, "toolCallId") ?? RequestIdOf(payload) ?? (input.TryGetProperty("id", out var rpcId) ? rpcId.ToString() : null);
+            string? reqId = AgentKeysWire.Request(Text(tc, "toolCallId")) ?? RequestIdOf(payload)
+                ?? (input.TryGetProperty("id", out var rpcId) ? AgentKeysWire.Request(rpcId.ToString()) : null);
             return scope.Told(AgentSessionStates.Approval, T($"请求使用 {tool}", $"Wants to use {tool}"), Text(payload, "description"), code, Stamp(tool, rawIn), activeTool: tool, requestId: reqId);
         }
         if (method is "sessionupdate")
@@ -1166,7 +1183,7 @@ public static class AgentHook
             if (updateKind is "toolcall" or "toolcallupdate")
             {
                 var upd = payload.TryGetProperty("update", out var updObj) && updObj.ValueKind == JsonValueKind.Object ? updObj : payload;
-                string? toolCallId = Text(upd, "toolCallId") ?? Text(payload, "toolCallId");
+                string? toolCallId = AgentKeysWire.Request(Text(upd, "toolCallId") ?? Text(payload, "toolCallId"));
                 string status = Normalize(Text(upd, "status") ?? Text(payload, "status") ?? "");
                 // Only settle the specific tool call when ACP reports a terminal tool_call_update with its toolCallId;
                 // sibling in_progress updates must never clear an unrelated pending session/requestPermission approval.

@@ -78,7 +78,7 @@ Cline、Roo Code 和 Kilo Code 的审批与提问需要在编辑器内处理。C
 | Cursor（编辑器、CLI） | `%USERPROFILE%\.cursor\hooks.json` | 显示状态、子代理活动、完成通知、审批（允许、拒绝；需打开开关） |
 | GitHub Copilot（桌面版、CLI、VS Code） | `%USERPROFILE%\.copilot\hooks\brimdeck.json`（或 `COPILOT_HOME`） | 显示状态、子代理活动、完成/出错通知、审批（允许、拒绝；需打开开关） |
 | Windsurf（Cascade） | `%USERPROFILE%\.codeium\windsurf\hooks.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
-| Gemini CLI | `%USERPROFILE%\.gemini\settings.json`（或 `GEMINI_CLI_HOME`） | 显示状态、完成通知、审批（允许、拒绝；需打开开关） |
+| Gemini CLI | `%USERPROFILE%\.gemini\settings.json`（或 `%GEMINI_CLI_HOME%\.gemini\settings.json`） | 显示状态、完成通知、审批（允许、拒绝；需打开开关） |
 | Augment Code（IDE 扩展、CLI） | `%USERPROFILE%\.augment\settings.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
 | Kiro（编辑器、CLI） | 独立钩子文件 `%USERPROFILE%\.kiro\hooks\brimdeck.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
 | CodeAgent CLI | `%USERPROFILE%\.cac\settings.json`（或 `CODEAGENT3_CONFIG_DIR`） | 显示状态、完成通知、审批、回答提问（需打开开关） |
@@ -109,7 +109,7 @@ Cline、Roo Code 和 Kilo Code 的审批与提问需要在编辑器内处理。C
 - **Cursor** 通过 `beforeShellExecution` 钩子支持命令允许/拒绝审批（需在设置中打开“仅在岛上审批”，交回或超时返回 `{"permission":"ask"}`），并通过 `postToolUse`、`afterFileEdit`、`afterShellExecution`、`afterMCPExecution`、`subagentStart`、`subagentStop` 上报执行与子代理活动。
 - **GitHub Copilot** 使用 `~/.copilot/hooks/brimdeck.json`。开启后请新建会话。桌面版、Copilot CLI 和 VS Code 的 Copilot 模式会自动加载用户钩子。使用 VS Code 本地模式时，可在 `chat.hookFilesLocations` 中加入 `~/.copilot/hooks`。
 - **Windsurf、Augment Code、Kiro** 的执行前钩子通过退出码 `2` 拒绝操作（关闭或超时时采用 fail-closed 退出码 `2` 直接拦截，不会误放行，也不提供“在工具中处理”交回按钮）；**Gemini CLI** 严格通过 stdout JSON 返回 `{"decision":"allow|deny"}`（拒绝会立即拦截，通过钩子不覆盖 Gemini CLI 原生 `ASK_USER` 终端确认策略）。四者均默认“仅提醒”，勾选后在岛上审批。
-- **ACP 协议代理**（Zed、JetBrains Junie `--acp`、Goose 等）可通过 `brim hook acp` 接入标准 JSON-RPC 2.0 会话事件。
+- **ACP** 需要编辑器或插件将同一条连接中双向传递的消息复制给同一个 `brim hook acp` 进程。通过标准输入按原顺序写入，每行一条 UTF-8 编码的 JSON-RPC 消息。BrimDeck 根据请求编号匹配会话创建和任务结束的回复。审批只在岛上提醒，仍由原工具处理。仅需上报会话状态时，也可以使用下文的 `brim agent report`。
 - **Cursor** 默认还会运行 Claude Code 设置文件中的钩子。BrimDeck 只按 Cursor 自己的钩子显示它的会话，所以要显示 Cursor 的会话，需要安装 Cursor 一行的钩子。
 - **CodeAgent、Qoder、Qoder CN** 的钩子格式与 Claude Code 相同，BrimDeck 按 Claude Code 的格式安装和回复。Qoder 与 Qoder CN 的命令行在提问时，自己的提问框与岛上同时有效；桌面版与 CodeAgent 在岛上等待期间不显示提问框。开启 Qoder 或 Qoder CN 时，BrimDeck 还会为当前用户设置环境变量 `QODER_EXPOSE_TOKEN_USAGE=1`（Qoder CN 为 `QODERCN_EXPOSE_TOKEN_USAGE=1`），也就是 设置 › 配额与统计 中的“CLI 与桌面版 Token”开关，让命令行和桌面版记录 Token 数，用于会话的输出速度和 Token 统计；关闭时不改动这个开关。开启时已经在运行的 Qoder 命令行和桌面版需要重新打开才开始记录，命令行要在新打开的终端中启动。
 - **Qoder IDE、Qoder CN IDE** 与桌面版读取同一个设置文件，但钩子行为不同：IDE 先等待钩子返回，再显示自己的审批卡片和提问，所以审批默认只在岛上提醒，打开“在岛上审批（Qoder IDE）”后在岛上审批；提问时岛上只提醒，在 IDE 中回答。IDE 每轮结束都会结束会话，岛上的会话保留为空闲。

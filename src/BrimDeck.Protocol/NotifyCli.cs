@@ -107,15 +107,22 @@ public static class NotifyCli
     // A hook's input at most (a file write's whole text comes with its approval).
     private const int MaxHookInput = 8 * 1024 * 1024;
 
-    // brim hook: the tool's hook input from standard input, planned by AgentHook. It always exits with 0 and prints only an
-    // answer given in BrimDeck (or, for a tool that reads an object from every hook, an empty one): unreadable input, BrimDeck not
-    // running, a question dismissed, timed out or sent back to the terminal all leave the tool to its own flow.
+    // Ordinary hooks read one JSON document. ACP observes a copy of a connection, one message per line.
     private static async Task<int> HookAsync(AgentHookCommand hook, NotifySender sender)
     {
+        bool chinese = System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
         System.Text.Json.JsonElement input;
         try
         {
             using var stream = sender.Input?.Invoke() ?? Console.OpenStandardInput();
+            if (hook.Format == AgentHookFormats.Acp)
+            {
+                var connection = new AgentHook.AcpStream(hook, chinese);
+                var host = ProcessAncestry.DetectCurrent();
+                await foreach (var plan in connection.ReadAsync(stream, MaxHookInput))
+                    await SendHookAsync(hook, sender, plan, host);
+                return 0;
+            }
             using var buffer = new MemoryStream();
             var chunk = new byte[16384];
             int n;
@@ -131,10 +138,13 @@ public static class NotifyCli
             input = document.RootElement.Clone();
         }
         catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { return Print(AgentHook.Quiet(hook.Format, "")); }
-        bool chinese = System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-        var plan = AgentHook.Plan(hook.Format, hook.Id, hook.Name, input, chinese, hook.Event);
+        return await SendHookAsync(hook, sender, AgentHook.Plan(hook.Format, hook.Id, hook.Name, input, chinese, hook.Event), ProcessAncestry.DetectCurrent());
+    }
+
+    private static async Task<int> SendHookAsync(AgentHookCommand hook, NotifySender sender, AgentHookPlan plan, HostAttribution? host)
+    {
         if (hook.Icon is { } icon) Stamp(plan, icon);
-        StampHost(plan, ProcessAncestry.DetectCurrent());
+        StampHost(plan, host);
         var quick = sender.SendQuick ?? sender.Send;
         // BrimDeck is not running: nothing more is tried, so the tool waits for nothing.
         if (plan.Report is { } report && await quick(report) is null) return Print(plan.Quiet);
