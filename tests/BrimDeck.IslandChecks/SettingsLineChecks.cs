@@ -56,8 +56,38 @@ internal static class SettingsLineChecks
             }
         }
         failures += CheckPickChips(folder);
+        failures += CheckLoginFiles();
         Console.WriteLine($"Settings status lines: {failures} failures");
         return failures == 0 ? 0 : 1;
+    }
+
+    private static int CheckLoginFiles()
+    {
+        var folder = Directory.CreateTempSubdirectory("BrimDeck-LoginRows-");
+        try
+        {
+            var row = Guid.NewGuid();
+            var mimo = new BrimDeck.Native.MiMoAccount(folder.FullName);
+            BrimDeck.Native.ProtectedFile.WriteText(System.IO.Path.Combine(folder.FullName, "mimo-session.dat"), "original");
+            BrimDeck.Native.ProtectedFile.WriteText(System.IO.Path.Combine(folder.FullName, $"mimo-session-{row:N}.dat"), "another");
+            mimo.Renew(row, "renewed");
+            if (mimo.Read(row) != "renewed" || mimo.Read(Guid.Empty) != "original") return 1;
+            mimo.SignOut(row);
+            mimo.Renew(row, "late");
+            if (mimo.SignedIn(row) || mimo.Read(Guid.Empty) != "original") return 1;
+            var doubao = new BrimDeck.Native.DoubaoQuotaAccount(folder.FullName);
+            foreach (var id in new[] { ProviderId.Doubao, ProviderId.Dola })
+            {
+                doubao.Save(id, Guid.Empty, "original");
+                doubao.Save(id, row, "another");
+                if (doubao.Read(id, row) != "another" || doubao.Read(id, Guid.Empty) != "original") return 1;
+                doubao.SignOut(id, Guid.Empty);
+                if (doubao.SignedIn(id, Guid.Empty) || doubao.Read(id, row) != "another") return 1;
+            }
+            Console.WriteLine("Independent MiMo, Doubao and Dola protected login files passed.");
+            return 0;
+        }
+        finally { folder.Delete(true); }
     }
 
     private static int CheckNavigation(SettingsWindow window)
@@ -102,8 +132,8 @@ internal static class SettingsLineChecks
                 var copilot = typeof(SettingsWindow).GetMethod("CopilotAccountDetails", Any)!;
                 foreach (bool signedIn in new[] { false, true, false })
                 {
-                    settings.CopilotAccountId = signedIn ? "selected" : "";
-                    var details = (Grid)copilot.Invoke(window, null)!;
+                    var accountRow = new AppEntry { QuotaSource = ProviderId.Copilot, CopilotAccountId = signedIn ? "selected" : "" };
+                    var details = (Grid)copilot.Invoke(window, [accountRow])!;
                     var button = details.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().Single();
                     string expected = signedIn ? Loc.T("退出登录", "Sign out") : Loc.T("登录 Copilot", "Sign in to Copilot");
                     if (button.Content as string == expected) continue;

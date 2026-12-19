@@ -39,6 +39,7 @@ public static class ConfigBackup
     {
         var copy = settings.Copy();
         copy.CopilotAccountId = "";
+        foreach (var app in copy.Apps) { app.CopilotAccountId = ""; app.LoginRevision = Guid.Empty; }
         return new SettingsStore(Path.GetTempPath(), version).Serialize(copy);
     }
 
@@ -323,6 +324,13 @@ public static class ConfigBackup
         var keys = package.Keys;
         foreach (var app in settings.Apps)
         {
+            var local = current.Entry(app.InstanceId);
+            if (ProviderCatalog.HasLogin(app.QuotaSource))
+            {
+                if (local?.QuotaSource != app.QuotaSource) local = null;
+                app.LoginRevision = local?.LoginRevision ?? Guid.NewGuid();
+                app.CopilotAccountId = local?.CopilotAccountId ?? "";
+            }
             if (keys.ContainsKey(app.InstanceId)) { if (app.SecretRevision == Guid.Empty) app.SecretRevision = Guid.NewGuid(); continue; }
             var here = current.Entry(app.InstanceId);
             app.SecretRevision = here is not null && here.QuotaSource == app.QuotaSource && here.SecretRevision != Guid.Empty && keptKey(here) ? here.SecretRevision : Guid.Empty;
@@ -331,7 +339,7 @@ public static class ConfigBackup
         foreach (var account in settings.MailAccounts.Where(account => keys.ContainsKey(account.Id))) account.Secret = Guid.NewGuid();
         // What belongs to this PC stays as it is here: the coding agents found and heard from (their hooks are in each tool's own
         // files), the rows whose message reading is turned on only after its confirmation here, and a pause of the notices.
-        settings.CopilotAccountId = current.CopilotAccountId;
+        settings.CopilotAccountId = "";
         settings.AgentDesktopOn = [.. current.AgentDesktopOn];
         settings.AgentHarnessesFound = [.. current.AgentHarnessesFound];
         settings.AgentWslFound = [.. current.AgentWslFound];

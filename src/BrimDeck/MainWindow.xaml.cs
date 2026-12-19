@@ -980,17 +980,9 @@ public partial class MainWindow : Window
         RenderCompact(); RenderUsage();
     }
     // partial: a first-round list that holds only the sources read so far; the ones still being read keep their waiting look.
-    internal void HidePreviousCopilotQuota()
-    {
-        if (Snapshots.Any(s => s.Id == ProviderId.Copilot))
-            SetSnapshots(Snapshots.Where(s => s.Id != ProviderId.Copilot).ToArray(), partial: true);
-    }
-
     public void SetSnapshots(IReadOnlyList<ProviderSnapshot> snapshots, bool partial = false)
     {
-        // A refresh started before a Copilot account switch may finish after it.
-        if (snapshots.Any(s => s.Id == ProviderId.Copilot && s.Metrics.Count > 0 && !s.Configurations.Contains(Settings.CopilotAccountId ?? "")))
-            snapshots = snapshots.Where(s => s.Id != ProviderId.Copilot).ToArray();
+        // DashboardUsage selects the matching login revision even when an earlier refresh finishes late.
         var previous = Snapshots;
         Snapshots = snapshots; _updatedAt = DateTimeOffset.Now;
         if (!partial) FirstReadEnded();

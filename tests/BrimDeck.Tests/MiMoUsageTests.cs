@@ -84,6 +84,20 @@ static class MiMoUsageTests
             && h1.Cookies.SequenceEqual(["serviceToken=st"]) && dLive is { LiveQuota: true, Quotas.Count: 1 }
             && dNone.StatusLabel == Loc.T("未订阅会员", "No membership") && d401.StatusLabel == Loc.T("登录已失效", "Sign-in expired"));
 
+        var secondRow = new AppEntry { QuotaSource = ProviderId.MiMo, LoginRevision = Guid.NewGuid() };
+        settings.Apps.Add(secondRow);
+        var desktop = new Desktop(signedIn);
+        desktop.Sessions[secondRow.LoginKey] = new MiMoUsage.MiMoSession("serviceToken=second", "").Serialize();
+        var api = new DesktopApi(HttpStatusCode.OK, Member);
+        using (var client = new HttpClient(api))
+        using (var multi = new UsageService(desktop, new DataLocations("", "", "", "", "") { MiMoDatabase = Path.Combine(root, "mimo-none", "mimocode.db") }, client, () => now))
+        {
+            var results = await multi.RefreshAsync(settings);
+            check("MiMo reads each row's cookies and stores a replacement cookie only for the issuing session",
+                results.Count(s => s.LiveQuota) == 2 && api.Cookies.Order().SequenceEqual(["serviceToken=second", "serviceToken=st"])
+                && MiMoUsage.MiMoSession.Parse(desktop.Sessions[secondRow.LoginKey])?.Cookie == "serviceToken=replaced"
+                && desktop.ReadMiMoSession(Guid.Empty) == signedIn);
+        }
         await ApiAndLinked(root, check);
     }
 
@@ -184,8 +198,11 @@ static class MiMoUsageTests
         public readonly List<string> Cookies = [];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Cookies.Add(request.Headers.TryGetValues("Cookie", out var values) ? string.Join("; ", values) : "");
-            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
+            var cookie = request.Headers.TryGetValues("Cookie", out var values) ? string.Join("; ", values) : "";
+            lock (Cookies) Cookies.Add(cookie);
+            var response = new HttpResponseMessage(status) { Content = new StringContent(body) };
+            if (cookie == "serviceToken=second") response.Headers.TryAddWithoutValidation("Set-Cookie", "serviceToken=replaced; Path=/");
+            return Task.FromResult(response);
         }
     }
     sealed class PlatformApi : HttpMessageHandler
@@ -211,8 +228,9 @@ static class MiMoUsageTests
     sealed class Desktop(string? session) : IDesktopSources
     {
         public List<string?[]> Rows = [];
-        public string? ReadMiMoSession() => session;
-        public void SaveMiMoSession(string value) { }
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, string> Sessions = new();
+        public string? ReadMiMoSession(Guid login) => Sessions.TryGetValue(login, out var saved) ? saved : login == Guid.Empty ? session : null;
+        public void SaveMiMoSession(Guid login, string value) => Sessions[login] = value;
         public IReadOnlyList<string?[]>? QueryDatabase(string database, string sql) => Rows;
         public string? ReadCursorToken(string database) => throw new InvalidOperationException("Unexpected credential read");
         public Task<IReadOnlyList<LocalEndpoint>> FindAntigravityAsync(CancellationToken cancellation) => throw new InvalidOperationException("Unexpected service discovery");

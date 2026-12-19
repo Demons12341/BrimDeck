@@ -407,6 +407,30 @@ public partial class App : Application
         _settingsWindow.FrontDialog();
         _ = notes ? _settingsWindow.ShowReleaseNotesAsync() : update ? _settingsWindow.ShowUpdateNoticeAsync() : _settingsWindow.CheckUpdatesOnOpenAsync();
     }
+    internal void RemoveQuotaLogin(AppEntry row)
+    {
+        var id = row.QuotaSource;
+        var key = row.LoginKey;
+        switch (id)
+        {
+            case ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy or ProviderId.CodeBuddyCn:
+                Usage.DisconnectWorkBuddy(id, key);
+                break;
+            case ProviderId.Qianwen or ProviderId.QwenCloud:
+                Usage.DisconnectQianwen(id, key);
+                break;
+            case ProviderId.VolcengineArk or ProviderId.BytePlusArk:
+                Usage.DisconnectVolcengine(id, key);
+                break;
+            case ProviderId.MiMo:
+                MiMo.SignOut(key);
+                break;
+            case ProviderId.Doubao or ProviderId.Dola:
+                DoubaoQuota.SignOut(id, key);
+                break;
+        }
+    }
+
     public void UpdateSettings(DeckSettings settings) => UpdateSettings(settings, DeckRefresh.All);
     internal void UpdateSettings(DeckSettings settings, DeckRefresh refresh)
     {
@@ -442,6 +466,13 @@ public partial class App : Application
         if (switched) Devices?.Refresh();
         // Kept now, off the UI thread: the worker may not run again before the app ends (the page closed).
         if (resumed.Count > 0 || DeviceReadStore.Book.Dirty) ThreadPool.QueueUserWorkItem(_ => DeviceReadStore.Save());
+        // An upgraded session may still serve other rows, including disabled ones.
+        foreach (var unused in Settings.UnusedLogins(settings))
+        {
+            try { RemoveQuotaLogin(unused); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            { _settingsWindow?.SaveStatus(Loc.T("无法删除原登录凭据，请检查本机设置目录。", "Could not remove the previous login. Check the local settings folder."), true); }
+        }
         Settings = settings;
         // Every other profile's settings are made again from the new ones as panels ask for them.
         _profileSettings.Clear();

@@ -139,6 +139,7 @@ public static class QianwenUsage
     // Cached cs-data console tokens keyed by (edition, access token) to avoid a GenerateCLIAccessToken round-trip on every refresh.
     private static readonly ConcurrentDictionary<(ProviderId Edition, string AccessToken), string> ConsoleTokens = new();
     internal static void ClearConsoleTokens() => ConsoleTokens.Clear();
+    internal static void ClearConsoleToken(ProviderId edition, string token) => ConsoleTokens.TryRemove((edition, token), out _);
     internal static void ClearConsoleToken(ProviderId edition)
     {
         foreach (var key in ConsoleTokens.Keys)

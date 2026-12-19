@@ -361,7 +361,7 @@ internal sealed class ScriptSession(HttpClient http, AppEntry entry, string secr
     // personal Agent Plan, team/enterprise seats, and account balance with Volcengine / BytePlus V4 HMAC-SHA256 signing.
     private async Task<ProviderResult> RunVolcengineArkAsync()
     {
-        var edition = VolcengineArkUsage.For(entry.QuotaSource);
+        var edition = UsageService.VolcengineEdition(entry.QuotaSource, entry.LoginKey);
         var name = ProviderCatalog.Name(entry.QuotaSource);
         // The AccessKey of the row is tried first; the sign-in from settings is used without one, or when the AccessKey is refused.
         var keys = VolcengineArkUsage.ParseStaticSecret(secret);
@@ -379,7 +379,20 @@ internal sealed class ScriptSession(HttpClient http, AppEntry entry, string secr
             catch (VolcengineArkUsage.RejectedException) { refused = true; }
         }
         if (reading is null && signIn is not null)
-            reading = await VolcengineArkUsage.ReadSignedInAsync(http, edition, signIn, renewed => secrets?.Write(edition.SessionKey, renewed.Serialize()), now, cancellation);
+        {
+            // A renewal that finishes after sign-out must not recreate the deleted grant.
+            void Save(VolcengineArkUsage.Session renewed)
+            {
+                if (secrets is null) return;
+                lock (secrets)
+                {
+                    if (VolcengineArkUsage.Session.Parse(secrets.Read(edition.SessionKey)) != signIn) return;
+                    secrets.Write(edition.SessionKey, renewed.Serialize());
+                    signIn = renewed;
+                }
+            }
+            reading = await VolcengineArkUsage.ReadSignedInAsync(http, edition, signIn, Save, now, cancellation);
+        }
         if (reading is null)
         {
             _statuses.Enqueue(401);
@@ -471,9 +484,9 @@ public sealed class ConfiguredProviders : IDisposable
         });
         return (await Task.WhenAll(tasks)).ToList();
     }
-    private bool SignedInToArk(ProviderId id)
+    private bool SignedInToArk(AppEntry entry)
     {
-        try { return VolcengineArkUsage.Session.Parse(_secrets?.Read(VolcengineArkUsage.For(id).SessionKey)) is not null; }
+        try { return VolcengineArkUsage.Session.Parse(_secrets?.Read(UsageService.VolcengineEdition(entry.QuotaSource, entry.LoginKey).SessionKey)) is not null; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or JsonException or FormatException)
         { return false; }
     }
@@ -505,7 +518,7 @@ public sealed class ConfiguredProviders : IDisposable
                 {
                     if (RetryUntil(requestKey, now) is { } retry) throw new ProviderReadException(Loc.T("请求频繁", "Too many requests"), Loc.T($"站点要求在 {retry.LocalDateTime:HH:mm:ss} 后重试。", $"The site asks to retry after {retry.LocalDateTime:HH:mm:ss}."));
                     // A Volcengine Ark row can read with the sign-in from settings alone (ScriptSession.RunVolcengineArkAsync).
-                    if (secret.Length == 0 && entry.QuotaSource != ProviderId.Custom && !(ProviderCatalog.NeedsAkSk(entry.QuotaSource) && SignedInToArk(entry.QuotaSource)))
+                    if (secret.Length == 0 && entry.QuotaSource != ProviderId.Custom && !(ProviderCatalog.NeedsAkSk(entry.QuotaSource) && SignedInToArk(entry)))
                         throw new ProviderReadException(Loc.T("未配置", "Not configured"), ProviderCatalog.NeedsAkSk(entry.QuotaSource)
                             ? Loc.T($"请在设置中填写 AccessKey ID 和 Secret Access Key，或登录 {ProviderCatalog.Name(entry.QuotaSource)}。",
                                 $"Enter the AccessKey ID and Secret Access Key, or sign in to {ProviderCatalog.Name(entry.QuotaSource)}, in settings.")

@@ -143,7 +143,15 @@ internal static class VolcengineArkUsageTests
                 using var signedIn = new ConfiguredProviders(secrets, oauthHttp, () => now);
                 var snap = (await signedIn.TestAsync(new AppEntry { Id = ProviderId.VolcengineArk })).Snapshot;
                 var savedAfter = VolcengineArkUsage.Session.Parse(secrets.Read(VolcengineArkUsage.China.SessionKey));
+                var legacyRow = new AppEntry { Id = ProviderId.VolcengineArk };
+                var otherRow = new AppEntry { Id = ProviderId.VolcengineArk, LoginRevision = Guid.NewGuid() };
+                var pair = await signedIn.RefreshAsync([legacyRow, otherRow], default);
+                check("Ark isolates OAuth request groups and caches even with two empty AK/SK fields",
+                    pair.Count == 2 && DashboardUsage.Quota(legacyRow, pair).LiveQuota && !DashboardUsage.Quota(otherRow, pair).LiveQuota);
+                secrets.Write(otherRow.LoginKey, savedAfter!.Serialize());
                 service.DisconnectVolcengine(ProviderId.VolcengineArk);
+                check("Ark sign-out leaves the second row's independent grant intact",
+                    service.VolcengineConnected(ProviderId.VolcengineArk, otherRow.LoginKey));
                 check("Volcengine OAuth device flow shows code before browser, auto-refreshes expiring STS, and disconnects cleanly",
                     connected && openedUrl.StartsWith("https://signin.volcengine.com/") && codeWhenOpened == "ABCD-1234"
                     && refreshedCalled && snap.LiveQuota && savedAfter is { AccessKeyId: "AK_NEW", RefreshToken: "RT_NEW" }

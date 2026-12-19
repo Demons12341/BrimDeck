@@ -117,13 +117,16 @@ public static class ProviderCatalog
     // Sources billed per API call whose account balance comes without a total; their rows can set a target balance
     // (AppEntry.BalanceTarget) that gives the balance a used share.
     public static bool HasAccountBalance(ProviderId id) => id is ProviderId.Dsh or ProviderId.DeepSeek or ProviderId.KimiPlatform or ProviderId.MiMoApi or ProviderId.MiMoLinked or ProviderId.Qianwen or ProviderId.VolcengineArk or ProviderId.BytePlusArk or ProviderId.OpenRouter or ProviderId.NewApi or ProviderId.Sub2Api;
+    public static bool HasLogin(ProviderId id) => id is ProviderId.Copilot or ProviderId.MiMo or ProviderId.Doubao or ProviderId.Dola
+        or ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy or ProviderId.CodeBuddyCn
+        or ProviderId.Qianwen or ProviderId.QwenCloud || NeedsAkSk(id);
     public static bool NeedsAkSk(ProviderId id) => id is ProviderId.VolcengineArk or ProviderId.BytePlusArk;
     public static bool IsAccountBalance(UsageMetric metric) => metric is { Kind: MetricKind.Balance, Label: "账户余额", Total: null };
     // Rows that allow HTTP are read apart from otherwise identical rows that do not; the keys of other rows stay as they were.
     public static string ConfigurationKey(AppEntry entry) => Hash(JsonSerializer.Serialize(new { entry.QuotaSource, entry.Site, entry.Script, entry.SecretRevision }))
-        + (ReadsLocalQuota(entry) ? ":" + LocalQuota : "") + (entry.AllowHttp ? ":" + HttpAllowed : "");
+        + (ReadsLocalQuota(entry) ? ":" + LocalQuota : "") + (entry.AllowHttp ? ":" + HttpAllowed : "") + (HasLogin(entry.QuotaSource) ? ":" + entry.LoginKey.ToString("N") : "");
     public static string RequestKey(AppEntry entry, string secret) => Hash(JsonSerializer.Serialize(new { entry.QuotaSource, entry.Site, entry.Script, secret }))
-        + (entry.AllowHttp ? ":" + HttpAllowed : "");
+        + (entry.AllowHttp ? ":" + HttpAllowed : "") + (HasLogin(entry.QuotaSource) ? ":" + entry.LoginKey.ToString("N") : "");
     private const string HttpAllowed = "http";
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     // Console pages people copy from the address bar; everything from the first such segment on is dropped.

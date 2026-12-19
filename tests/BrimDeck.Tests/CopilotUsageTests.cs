@@ -84,20 +84,57 @@ static class CopilotUsageTests
         account = desktopAccount;
         read = (await service.RefreshAsync(settings)).Single();
         check("Copilot desktop precedes CLI", read.LiveQuota && read.Metrics.Count == 2);
-        settings.CopilotAccountId = "selected";
+        settings.Apps[0].CopilotAccountId = "selected";
         int before = calls;
         read = (await service.RefreshAsync(settings)).Single();
         check("Copilot manual account bypasses the desktop", calls == before && read.Metrics.Single().Used == 40);
         cli = null;
         read = (await service.RefreshAsync(settings)).Single();
         check("Copilot selected accounts cannot silently fall back to the shared cache", read.Metrics.Count == 0);
-        settings.CopilotAccountId = "";
+        settings.Apps[0].CopilotAccountId = "";
         read = (await service.RefreshAsync(settings)).Single();
         check("Signing out of Copilot restores automatic detection starting with the desktop account",
             calls == before + 1 && read.LiveQuota && read.Metrics.Count == 2);
         File.WriteAllText(cache, File.ReadAllText(cache).Replace("EXAMPLE", "other"));
         check("Copilot never merges multiple cached accounts", CopilotUsage.Cached(root, now, "track") is null);
         File.Delete(cache);
+
+        // Settings saved by the single-selector version, including a hidden row.
+        var legacy = SettingsMigrations.Read($$"""
+            {"CopilotAccountId":"old-account","Apps":[{"QuotaSource":{{(int)ProviderId.Copilot}}},{"QuotaSource":{{(int)ProviderId.Copilot}},"Enabled":false}]}
+            """);
+        check("Copilot upgrade keeps the selection on every existing row including hidden rows",
+            legacy.Apps.Count == 2 && legacy.Apps.All(a => a.CopilotAccountId == "old-account") && legacy.CopilotAccountId == "");
+        var independent = legacy.Copy();
+        var second = independent.Apps[1];
+        second.Enabled = true;
+        second.LoginRevision = Guid.NewGuid();
+        second.CopilotAccountId = "other-account";
+        using var accounts = new UsageService(new Desktop(), locations, clock: () => now)
+        {
+            CopilotCli = (id, _) => Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+            {
+                login = id, quotaSnapshots = new { chat = new { entitlementRequests = 100, usedRequests = id == "old-account" ? 17 : 63 } }
+            }))
+        };
+        var separate = await accounts.RefreshAsync(independent);
+        var columns = DashboardUsage.Columns(independent, separate);
+        check("Copilot two account selectors produce separate quotas with one shared local usage history",
+            columns.Count == 2 && columns[0].Quota.Metrics.Single().Used == 17 && columns[1].Quota.Metrics.Single().Used == 63
+            && ReferenceEquals(columns[0].Usage, columns[1].Usage) && DashboardUsage.Statistics(independent, separate).Count == 1);
+        var store = new SettingsStore(Path.Combine(root, "login-rows"));
+        store.Save(independent);
+        var reopened = store.Load();
+        reopened.Apps.Reverse();
+        check("Copilot selections survive restart and reordering and are omitted from configuration exports",
+            reopened.Apps[0].CopilotAccountId == "other-account" && reopened.Apps[1].CopilotAccountId == "old-account"
+            && DashboardUsage.Quota(reopened.Apps[0], separate).Metrics.Single().Used == 63
+            && !ConfigBackup.SettingsText(reopened).Contains("-account\""));
+        reopened.Apps[0].LoginRevision = Guid.NewGuid();
+        reopened.Apps[0].CopilotAccountId = "";
+        check("An in-flight Copilot read from the previous selection cannot appear after sign-out",
+            DashboardUsage.Quota(reopened.Apps[0], separate).Metrics.Count == 0
+            && DashboardUsage.Quota(reopened.Apps[1], separate).Metrics.Single().Used == 17);
         check("Copilot OAuth limits browser URLs to the official authorization page",
             CopilotRuntime.IsAuthorizationUrl("https://github.com/login/oauth/authorize?client_id=example")
             && !CopilotRuntime.IsAuthorizationUrl("https://github.com.evil.invalid/login/oauth/authorize")

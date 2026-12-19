@@ -124,6 +124,16 @@ static class QianwenUsageTests
         account = "both"; var both = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.Qianwen);
         account = "full"; await service.RefreshAsync(settings);
         failing = "GetFundAccountAvailableAmount"; var part = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.Qianwen);
+        var other = new AppEntry { QuotaSource = ProviderId.Qianwen, LoginRevision = Guid.NewGuid() };
+        var otherSettings = settings.Copy();
+        otherSettings.Apps[0].Enabled = false;
+        otherSettings.Apps.Add(other);
+        secrets.Write(other.LoginKey, new QianwenUsage.Session("access", null, "me@example.com").Serialize());
+        var noPrior = (await service.RefreshAsync(otherSettings)).Single(s => s.Id == ProviderId.Qianwen);
+        service.DisconnectQianwen(ProviderId.Qianwen, other.LoginKey);
+        check("Qianwen a failed part cannot borrow the balance cached for a different row even for the same account",
+            noPrior.LiveQuota && !noPrior.Metrics.Any(m => m.Label == "账户余额")
+            && service.QianwenConnected(ProviderId.Qianwen) && !service.QianwenConnected(ProviderId.Qianwen, other.LoginKey));
         failing = "*"; var allFail = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.Qianwen);
         failing = null; signInRefused = true; calls.Clear();
         var expired = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.Qianwen);

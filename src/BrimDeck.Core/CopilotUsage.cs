@@ -134,12 +134,11 @@ public sealed partial class UsageService
     internal Func<CancellationToken, Task<JsonElement?>>? CopilotAccount { get; init; }
     internal Func<string?, CancellationToken, Task<JsonElement?>>? CopilotCli { get; init; }
 
-    private async Task ReadCopilotAsync(ProviderSnapshot snapshot, DateTimeOffset now, CancellationToken ct)
+    private async Task ReadCopilotAsync(ProviderSnapshot snapshot, string? accountId, DateTimeOffset now, CancellationToken ct)
     {
         // The on-disk totals are machine-wide, but a previous account's quota must not follow an account switch.
         snapshot.OmitSavedQuota = true;
-        snapshot.Configurations.Add(_copilotAccountId ?? "");
-        bool selected = !string.IsNullOrEmpty(_copilotAccountId);
+        bool selected = !string.IsNullOrEmpty(accountId);
         bool failed = false;
         async Task<bool> TryRead(string source, Func<Task<JsonElement?>> read, DateTimeOffset? cachedAt = null)
         {
@@ -172,9 +171,9 @@ public sealed partial class UsageService
 
         if (await TryRead(selected ? Loc.T("手动登录的 Copilot 账户", "Selected Copilot account") : "Copilot CLI", () =>
         {
-            if (CopilotCli is not null) return CopilotCli(_copilotAccountId, ct);
+            if (CopilotCli is not null) return CopilotCli(accountId, ct);
             return CopilotRuntime.Find(_locations, AgentPaths.Current()) is { } path
-                ? CopilotRuntime.QuotaAsync(path, _copilotAccountId, ct) : Task.FromResult<JsonElement?>(null);
+                ? CopilotRuntime.QuotaAsync(path, accountId, ct) : Task.FromResult<JsonElement?>(null);
         })) return;
 
         if (!selected && CopilotUsage.VsCode(_locations, desktop, now) is { } cache &&

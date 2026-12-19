@@ -204,9 +204,20 @@ static class WorkBuddyUsageTests
             partial.AccountQuotas[1] is { IsStale: true, Metrics.Count: 2 } && renewals == 1);
         enterpriseOnly = true;
         unavailable = false;
+        var otherRow = new AppEntry { Id = cn.Id, LoginRevision = Guid.NewGuid() };
+        bool otherConnected = await service.ConnectWorkBuddyAsync(cn.Id, _ => true, CancellationToken.None, otherRow.LoginKey);
+        var otherSettings = new DeckSettings { Apps = [otherRow] };
+        var otherReading = (await service.RefreshAsync(otherSettings)).Single();
+        check("WorkBuddy a second row can sign in to a separate enterprise without replacing the upgraded grant",
+            otherConnected && otherReading.AccountQuotas.Single().LiveQuota
+            && WorkBuddyUsage.Sessions(store.Read(cn.SessionKey)).Single().AccessToken == "new"
+            && WorkBuddyUsage.Sessions(store.Read(otherRow.LoginKey)).Single().AccessToken == "separate");
+        service.DisconnectWorkBuddy(cn.Id, otherRow.LoginKey);
+        check("WorkBuddy disconnecting the second row only removes its own grant",
+            service.WorkBuddyConnected(cn.Id) && !service.WorkBuddyConnected(cn.Id, otherRow.LoginKey));
         var connected = await service.ConnectWorkBuddyAsync(cn.Id, _ => true, CancellationToken.None);
         var appended = await Read();
-        check("WorkBuddy keeps one sign-in: a new one replaces the previous account and its columns",
+        check("WorkBuddy a new sign-in replaces the previous account and its columns within a single login",
             connected && appended.AccountQuotas.Single() is { LiveQuota: true, IsStale: false }
             && WorkBuddyUsage.Sessions(store.Read(cn.SessionKey)).Single().AccessToken == "separate"
             && !store.Read(cn.SessionKey).TrimStart().StartsWith('['));

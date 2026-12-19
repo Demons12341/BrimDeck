@@ -307,6 +307,13 @@ public sealed class AppEntry
     public string Site { get; set; } = "";
     public string Script { get; set; } = "";
     public Guid SecretRevision { get; set; }
+    // A new login gets a new storage key and cache lifetime, separate from any API key on the row.
+    // Empty keeps the old shared session until this particular row signs in or out.
+    // Sharing the original grant avoids renewing the same refresh token twice.
+    public Guid LoginRevision { get; set; }
+    public string CopilotAccountId { get; set; } = "";
+    [JsonIgnore] public Guid LoginKey => LoginRevision == Guid.Empty ? Guid.Empty : new Guid(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"quota/{QuotaSource}/{InstanceId:N}/{LoginRevision:N}")).AsSpan(0, 16));
     // Claude and Grok Bot rows only: read the quota from the account API. When off, the row sends no request and shows the
     // quota the desktop app (Claude or Grok Bot) recorded on this PC. Each row has its own choice.
     public bool QuotaOnline { get; set; } = true;
@@ -886,7 +893,7 @@ public sealed class DeckSettings
     // Kept while Display is Primary, so that choosing displays again restores them.
     public List<ChosenDisplay> DisplayMonitors { get; set; } = [];
     public bool UsagePage { get; set; } = true;
-    // Opaque Copilot SDK account selector. Empty uses automatic detection.
+    // Previous versions stored one Copilot selector here. Normalize transfers it to every existing Copilot row.
     public string CopilotAccountId { get; set; } = "";
     // The system monitor page; it reads the system only while it is open on screen.
     public bool MonitorPage { get; set; } = true;
@@ -1303,13 +1310,20 @@ public sealed class DeckSettings
     }
     // The quick size whose width and height equal the current ones, if any.
     [JsonIgnore] public PanelSize? CurrentPreset => Enum.GetValues<PanelSize>().Cast<PanelSize?>().FirstOrDefault(size => PresetSize(size!.Value) == (Width, Height));
+    public IEnumerable<AppEntry> UnusedLogins(DeckSettings next)
+    {
+        var kept = next.Apps.Select(a => (a.QuotaSource, a.LoginKey)).ToHashSet();
+        return Apps.Where(a => ProviderCatalog.HasLogin(a.QuotaSource) && !kept.Contains((a.QuotaSource, a.LoginKey)))
+            .DistinctBy(a => (a.QuotaSource, a.LoginKey));
+    }
+
     public AppEntry? Entry(ProviderId id) => Apps.FirstOrDefault(app => app.QuotaSource == id);
     public AppEntry? Entry(Guid instanceId) => Apps.FirstOrDefault(app => app.InstanceId == instanceId);
     public bool Enabled(ProviderId id) => RequiredProviders.Contains(id);
     public void SetEnabled(ProviderId id, bool enabled)
     {
         var entries = Apps.Where(app => app.QuotaSource == id || app.UsageSource == id).ToList();
-        if (entries.Count == 0) { if (enabled) Apps.Add(new AppEntry { QuotaSource = id, UsageSource = id, Enabled = !ShownAppsFull }); }
+        if (entries.Count == 0) { if (enabled) Apps.Add(new AppEntry { QuotaSource = id, UsageSource = id, LoginRevision = ProviderCatalog.HasLogin(id) ? Guid.NewGuid() : Guid.Empty, Enabled = !ShownAppsFull }); }
         else foreach (var entry in entries) entry.Enabled = enabled;
     }
     // The behavior a context calls for: the app's own rule first, where it chooses one for that context, and the global
@@ -1408,7 +1422,14 @@ public sealed class DeckSettings
             {
                 do { app.InstanceId = Guid.NewGuid(); } while (!seen.Add(app.InstanceId));
             }
+            if (app.QuotaSource != ProviderId.Copilot) app.CopilotAccountId = "";
             app.Normalize();
+        }
+        if (!string.IsNullOrEmpty(CopilotAccountId))
+        {
+            foreach (var copilot in Apps.Where(a => a.QuotaSource == ProviderId.Copilot && a.LoginRevision == Guid.Empty))
+                copilot.CopilotAccountId = CopilotAccountId;
+            CopilotAccountId = "";
         }
         Width = double.IsFinite(Width) ? Math.Clamp(Width, DeckPages.MinWidth, DeckPages.MaxWidth) : 760;
         Width = Math.Max(Width, MinimumWidth);

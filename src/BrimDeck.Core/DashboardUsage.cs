@@ -36,7 +36,8 @@ public static class DashboardUsage
 
     // The local Claude snapshot serves only the rows that chose it; statistics and online rows use the main snapshot.
     private static ProviderSnapshot Find(IReadOnlyList<ProviderSnapshot> snapshots, ProviderId id)
-        => snapshots.FirstOrDefault(snapshot => snapshot.Id == id && !snapshot.Configurations.Contains(ProviderCatalog.LocalQuota)) ?? new ProviderSnapshot(id);
+        => snapshots.FirstOrDefault(snapshot => snapshot.Id == id && snapshot.UsageAvailable && !snapshot.Configurations.Contains(ProviderCatalog.LocalQuota))
+            ?? snapshots.FirstOrDefault(snapshot => snapshot.Id == id && !snapshot.Configurations.Contains(ProviderCatalog.LocalQuota)) ?? new ProviderSnapshot(id);
 
     public static ProviderSnapshot Quota(AppEntry entry, IReadOnlyList<ProviderSnapshot> snapshots) => WithBalanceTarget(entry, Find(entry, snapshots));
 
@@ -58,6 +59,8 @@ public static class DashboardUsage
     private static ProviderSnapshot Find(AppEntry entry, IReadOnlyList<ProviderSnapshot> snapshots)
         => ProviderCatalog.ReadsLocalQuota(entry)
             ? snapshots.FirstOrDefault(snapshot => snapshot.Id == entry.QuotaSource && snapshot.Configurations.Contains(ProviderCatalog.LocalQuota)) ?? new ProviderSnapshot(entry.QuotaSource)
+            : ProviderCatalog.IsBuiltIn(entry.QuotaSource) && ProviderCatalog.HasLogin(entry.QuotaSource)
+                ? snapshots.FirstOrDefault(snapshot => snapshot.Id == entry.QuotaSource && snapshot.LoginKey == entry.LoginKey) ?? new ProviderSnapshot(entry.QuotaSource)
             : ProviderCatalog.IsBuiltIn(entry.QuotaSource) ? Find(snapshots, entry.QuotaSource)
             : snapshots.FirstOrDefault(snapshot => snapshot.Id == entry.QuotaSource && snapshot.Configurations.Contains(entry.ConfigurationKey))
                 ?? new ProviderSnapshot(entry.QuotaSource);

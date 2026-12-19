@@ -910,8 +910,8 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         addContent.Children.Add(Stroke("M 5,0 L 5,10 M 0,5 L 10,5", 10, 10, TextSecondary));
         var addLabel = TextLine(Loc.T("添加应用", "Add app"), 12.5, TextSecondary); addLabel.Margin = new Thickness(8, 0, 0, 0); addLabel.VerticalAlignment = VerticalAlignment.Center; addContent.Children.Add(addLabel);
         add.Content = addContent; add.HorizontalAlignment = HorizontalAlignment.Left; add.Margin = new Thickness(10, 6, 0, 6); add.Padding = new Thickness(10, 6, 12, 6);
-        add.ToolTip = Loc.T($"同一配额来源或统计应用可以重复选择。已显示 {AppPresets.MaximumShownApps} 个应用时，新添加的应用默认不显示。",
-            $"The same quota source or usage app can be chosen more than once. With {AppPresets.MaximumShownApps} apps shown, a new app is added switched off.");
+        add.ToolTip = Loc.T($"同一配额来源或统计应用可以重复选择。在 BrimDeck 中登录的账号可以逐行设置。已显示 {AppPresets.MaximumShownApps} 个应用时，新添加的应用默认不显示。",
+            $"You can use the same quota source or usage app more than once. Each row can sign in to a different account in BrimDeck. With {AppPresets.MaximumShownApps} apps shown, a new app is added switched off.");
         AutomationProperties.SetName(add, Loc.T("添加应用", "Add app"));
         list.Children.Add(add);
         _content.Children.Add(list);
@@ -1042,6 +1042,8 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
                     var current = s.Entry(entry.InstanceId)!;
                     if (quota)
                     {
+                        current.LoginRevision = ProviderCatalog.HasLogin(id) ? Guid.NewGuid() : Guid.Empty;
+                        current.CopilotAccountId = "";
                         current.QuotaSource = id; current.Site = ""; current.Script = id == ProviderId.Custom ? ProviderScripts.Example : ""; current.SecretRevision = Guid.Empty;
                     }
                     else current.UsageSource = id;

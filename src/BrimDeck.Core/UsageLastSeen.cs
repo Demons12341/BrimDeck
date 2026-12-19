@@ -38,6 +38,7 @@ public sealed class UsageLastSeen(string path, Func<DateTimeOffset>? clock = nul
         bool UsageAvailable, bool UsageComplete, DateTime? UsageStart, List<StoredDay>? Days)
     {
         // When the quotas were read, where that is not when the rest was (a quota that failed this round keeps its earlier reading); null: ReadAt.
+        public Guid LoginKey { get; init; }
         public bool AntigravityCli { get; init; }
         public DateTimeOffset? QuotaAt { get; init; }
     }
@@ -54,8 +55,8 @@ public sealed class UsageLastSeen(string path, Func<DateTimeOffset>? clock = nul
     // Whether a source's snapshot is kept: the built-in and statistics sources, not the custom ones.
     private static bool Persistable(ProviderId id) => ProviderCatalog.IsBuiltIn(id) || ProviderCatalog.IsUsageSource(id);
     private static bool Local(IEnumerable<string>? configurations) => configurations?.Contains(ProviderCatalog.LocalQuota) == true;
-    private static (ProviderId, bool) KeyOf(StoredProvider stored) => (stored.Id, Local(stored.Configurations));
-    private static (ProviderId, bool) KeyOf(ProviderSnapshot snapshot) => (snapshot.Id, Local(snapshot.Configurations));
+    private static (ProviderId, bool, Guid) KeyOf(StoredProvider stored) => (stored.Id, Local(stored.Configurations), stored.LoginKey);
+    private static (ProviderId, bool, Guid) KeyOf(ProviderSnapshot snapshot) => (snapshot.Id, Local(snapshot.Configurations), snapshot.LoginKey);
 
     // The snapshots the file holds that are still worth showing for these settings, marked as the previous run's (LastSeenAt).
     public List<ProviderSnapshot> Load(DeckSettings settings)
@@ -113,7 +114,7 @@ public sealed class UsageLastSeen(string path, Func<DateTimeOffset>? clock = nul
                 // The aggregate metrics contain enterprise names and account-specific IDs.
                 // Keep only the shared local usage in this unencrypted file, including on a
                 // transition from the old single-account format or after sign-out.
-                var privateQuotas = round.Where(s => s.OmitSavedQuota).Select(s => s.Id).ToHashSet();
+                var privateQuotas = round.Where(s => s.OmitSavedQuota).Select(KeyOf).ToHashSet();
                 var fresh = round.Select(snapshot => Slim(snapshot, now)).OfType<StoredProvider>().Where(stored => Relevant(settings, stored)).ToList();
                 // A part that was not read this round (the quotas failed while the local records were read, or the other way round)
                 // keeps its earlier reading, with that reading's own time.
@@ -121,7 +122,7 @@ public sealed class UsageLastSeen(string path, Func<DateTimeOffset>? clock = nul
                 var have = fresh.Select(KeyOf).ToHashSet();
                 all = new List<StoredProvider>(fresh);
                 all.AddRange(_current.Where(old => !have.Contains(KeyOf(old)) && Relevant(settings, old)).Select(old => Live(old, now)).OfType<StoredProvider>());
-                all = [.. all.Select(stored => privateQuotas.Contains(stored.Id)
+                all = [.. all.Select(stored => privateQuotas.Contains(KeyOf(stored))
                     ? stored with { Metrics = [], Plan = "" } : FilterCli(stored, settings))];
                 sameHash = HashSame(all);
             }
@@ -184,7 +185,9 @@ public sealed class UsageLastSeen(string path, Func<DateTimeOffset>? clock = nul
         return usage ? stored with { Metrics = metrics } : stored with { Metrics = metrics, UsageAvailable = false, UsageStart = null, Days = [] };
     }
 
-    private static bool Relevant(DeckSettings settings, StoredProvider stored) => settings.RequiredProviders.Contains(stored.Id);
+    private static bool Relevant(DeckSettings settings, StoredProvider stored) => settings.RequiredProviders.Contains(stored.Id)
+        && (!ProviderCatalog.HasLogin(stored.Id) || settings.EnabledApps.Any(a => a.QuotaSource == stored.Id && a.LoginKey == stored.LoginKey)
+            || (stored.LoginKey == Guid.Empty && !settings.EnabledApps.Any(a => a.QuotaSource == stored.Id) && stored.Metrics is not { Count: > 0 }));
     private static bool InRange(DateTimeOffset at, DateTimeOffset now) => at <= now.AddMinutes(5) && now - at <= MaxAge;
     // A source is worth reading while either part is recent enough; Live then leaves out the part that is not.
     private static bool Fresh(StoredProvider stored, DateTimeOffset now) => InRange(stored.ReadAt, now) || InRange(stored.QuotaAt ?? stored.ReadAt, now);
@@ -204,7 +207,7 @@ public sealed class UsageLastSeen(string path, Func<DateTimeOffset>? clock = nul
             if (!info.Exists || info.Length > MaxFileBytes) return [];
             var file = JsonSerializer.Deserialize<StoredFile>(File.ReadAllText(path), Options);
             if (file is null || file.Version != Version || file.Providers is null) return [];
-            var seen = new HashSet<(ProviderId, bool)>();
+            var seen = new HashSet<(ProviderId, bool, Guid)>();
             return [.. file.Providers.OfType<StoredProvider>().Where(stored => Persistable(stored.Id) && Fresh(stored, now) && seen.Add(KeyOf(stored)))];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException) { return []; }
@@ -244,7 +247,7 @@ public sealed class UsageLastSeen(string path, Func<DateTimeOffset>? clock = nul
         // The plan comes with the quotas; the time is when they were read (a quota kept from earlier keeps its own time).
         var quotaAt = snapshot.IsStale && snapshot.QuotaTime is { } quotaTime ? quotaTime : now;
         return new StoredProvider(snapshot.Id, Local(snapshot.Configurations) ? [ProviderCatalog.LocalQuota] : [], usage ? now : quotaAt, Text(snapshot.Plan), metrics,
-            usage, snapshot.UsageComplete, usageStart, days) { QuotaAt = quotaAt, AntigravityCli = snapshot.Id == ProviderId.Antigravity && snapshot.Source == "Antigravity CLI" };
+            usage, snapshot.UsageComplete, usageStart, days) { LoginKey = snapshot.LoginKey, QuotaAt = quotaAt, AntigravityCli = snapshot.Id == ProviderId.Antigravity && snapshot.Source == "Antigravity CLI" };
     }
 
     private static ProviderSnapshot Restore(StoredProvider stored, DateTimeOffset now)
@@ -265,6 +268,7 @@ public sealed class UsageLastSeen(string path, Func<DateTimeOffset>? clock = nul
                 Text(day.Model), day.Input, day.CacheRead, day.CacheWrite, day.CacheWriteHour, day.Output, day.Cost, day.Fitted) { PriceModel = day.PriceModel }).ToList();
         return new ProviderSnapshot(stored.Id)
         {
+            LoginKey = stored.LoginKey,
             Configurations = [.. stored.Configurations ?? []],
             Source = stored.AntigravityCli ? "Antigravity CLI" : "", Metrics = metrics, Quotas = [], Plan = Text(stored.Plan), Entries = entries,
             UsageAvailable = stored.UsageAvailable, UsageComplete = stored.UsageComplete, UsageStart = stored.UsageStart,

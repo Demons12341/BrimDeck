@@ -33,6 +33,8 @@ public sealed class ProviderSnapshot(ProviderId id)
     // Separate dashboard columns for identities sharing one local usage history.
     internal List<ProviderSnapshot> AccountQuotas { get; set; } = [];
     internal string AccountKey { get; set; } = "";
+    public Guid LoginKey { get; internal set; }
+    internal (ProviderId Id, Guid Login) ReadingKey => (Id, LoginKey);
     internal bool OmitSavedQuota { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string AccountTitle { get; internal set; } = "";
     public HashSet<string> Configurations { get; set; } = [];
