@@ -42,6 +42,22 @@ internal static class ThemeMotionTests
             && PanelThemes.Warnings(interaction) is { Count: 1 });
         check("A press-only theme with zero strength subscribes to no motion",
             !Custom("""{ "motion": { "press": "sink", "pressStrength": 0 } }""").Motion.AnyInteraction);
+        var actions = ThemeMotion.Default with { Press = PressFx.Shade, Focus = FocusFx.Ring };
+        check("Press and focus follow BrimDeck animations and high contrast independently of Windows animation effects",
+            MotionGate.Interaction(MotionConditions.Allowed(true, false), actions)
+            && !MotionGate.Interaction(MotionConditions.Allowed(false, false), actions)
+            && !MotionGate.Interaction(MotionConditions.Allowed(true, true), actions));
+
+        var overflow = PanelThemes.Parse("""
+            { "motion": { "press": "sink", "pressStrength": 1e400, "pace": -1e400, "hoverStrength": 1e400 },
+              "night": { "motion": { "pressStrength": -1e400 } } }
+            """);
+        var edit = new PanelThemeDraft("overflow");
+        edit.SetMotionStyle(overflow, "focus", "glow");
+        check("Overflowing motion numbers warn, inherit defaults and leave the theme editable",
+            PanelThemes.Warnings(overflow).Count == 4
+            && PanelThemes.Build("overflow", PanelThemes.ApplyDraft(overflow, edit), night: true).Motion
+                == (ThemeMotion.Default with { Press = PressFx.Sink, Focus = FocusFx.Glow }));
 
         var nightSource = PanelThemes.Parse("""{ "base": "github-dark", "night": { "motion": { "hover": "reveal", "hoverStrength": 0.2 } } }""");
         var nightCopy = PanelThemes.Parse(PanelThemes.FillTemplate("copy", Palette("github-dark"), "github-dark", nightSource));

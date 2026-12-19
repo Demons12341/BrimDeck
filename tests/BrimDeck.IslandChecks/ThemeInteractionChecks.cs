@@ -115,10 +115,37 @@ internal static class ThemeInteractionChecks
                 now++;
             }
             Style("""{ "motion": { "press": "shade", "focus": "ring" } }""");
+            // A window handler (e.g. MenuDismissal) consumed this click before it reached the island.
+            target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = Mouse.PreviewMouseDownEvent, Handled = true });
+            surface.Frame(Eased.Now + .15);
+            Check("a click consumed by a menu never starts press feedback", !Paints());
+            surface.Reset();
             target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
                 { RoutedEvent = Mouse.PreviewMouseDownEvent });
             surface.Frame(Eased.Now + .15);
-            Check("the routed left button event reaches the interaction layer", Paints());
+            Check("the routed left button event paints and enables island clipping", Paints() && surface.HasActiveMarks);
+            target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = Mouse.PreviewMouseUpEvent, Handled = true });
+            surface.Frame(Eased.Now + .01);
+            Check("a consumed release does not flash", !Paints());
+            surface.Frame(Eased.Now + .5);
+            Check("a consumed release cancels the active press", !Paints() && !surface.HasActiveMarks);
+
+            // Drive the shared clock so this covers removal and re-registration of the surface callback.
+            var tick = typeof(Motion).GetMethod("Tick", BindingFlags.Static | BindingFlags.NonPublic)!;
+            void Render() => tick.Invoke(null, [null, EventArgs.Empty]);
+            surface.FocusOn(target, Eased.Now);
+            Render();
+            Check("a focus mark alone enables island clipping", Paints() && surface.HasActiveMarks);
+            layout.Visibility = Visibility.Hidden;
+            Render();
+            Check("hiding clears the drawing and releases clipping", !Paints() && !surface.HasActiveMarks);
+            layout.Visibility = Visibility.Visible;
+            layout.UpdateLayout();
+            surface.BeginPress(target, false, Eased.Now - .12);
+            Render();
+            Check("press feedback resumes on the shared clock after showing the panel", Paints());
             surface.Reset();
             Feedback.SetOwnHover(target, true);
             target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)

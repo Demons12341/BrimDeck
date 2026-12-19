@@ -11,7 +11,7 @@ namespace BrimDeck;
 // control's visible shape (FxMark), never around its layout box and never following the pointer, on one layer above the
 // content that takes no input. The mark is off unless a theme turns it on (no built-in theme does), and a control that already
 // shows its own hover never wears a mark over it (HoverOwners): only a control that shows nothing of its own is marked.
-// With animations off (BrimDeck's or Windows'), or in high contrast, nothing is drawn.
+// BrimDeck's animation setting and high contrast govern these effects. The Windows animation switch is ignored.
 internal static class InteractionFx
 {
     // The panel's layer lies inside the island's content, above it, so the island's outline clips it like the content.
@@ -44,7 +44,7 @@ internal sealed partial class FxSurface : FrameworkElement
     private int _generation = -1;
     private bool _detached, _hooked, _hadMarks;
     private int _stillFrames;
-    internal bool HasActiveMarks => _hover is not null || AnyLeaving();
+    internal bool HasActiveMarks => _hover is not null || _pressed is not null || _focused is not null || AnyLeaving();
     private void NotifyMarks()
     {
         bool active = HasActiveMarks;
@@ -86,7 +86,7 @@ internal sealed partial class FxSurface : FrameworkElement
         Reset();
     }
 
-    // Motion allowed at all (the panel's BrimDeck and Windows animation settings, high contrast) and the theme drawing something.
+    // The panel's animation rule (Soft.For) and a theme with at least one effect.
     private bool Allowed => !_detached && MotionGate.Interaction(_animates(), _motion);
     private bool Active => Allowed && _interactive();
 
@@ -255,7 +255,7 @@ internal sealed partial class FxSurface : FrameworkElement
         _stillFrames = 0;
         if (_hooked || _detached) return;
         _hooked = true;
-        Motion.Start(this, _ => { if (!_hooked) return false; Frame(Eased.Now); return _hooked; });
+        Motion.Start(this, now => { if (!_hooked) return false; Frame(now); return _hooked; });
     }
 
     private void Sleep() => _hooked = false;
@@ -266,8 +266,8 @@ internal sealed partial class FxSurface : FrameworkElement
     {
         if (_detached) return;
         EnsureDressed();
-        // Animations turned off or high contrast: nothing decorative, at once.
-        if (!Allowed) { Reset(); return; }
+        // Motion removes a hidden surface after this tick. Reset _hooked so the next input can register it again.
+        if (!IsVisible || !Allowed) { Reset(); return; }
         // The panel closing: what is shown fades with it.
         if (!_interactive()) Release();
         var dpi = Dpi;
