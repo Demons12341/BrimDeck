@@ -85,6 +85,54 @@ public sealed partial class SettingsWindow
             "The surface and rim gradients, the clock's preset colors and gradients, and the color picker's presets are still set in the theme file."), 11.5, TextTertiary);
         rest.TextWrapping = TextWrapping.Wrap; rest.Margin = new Thickness(0, -16, 0, 28);
         Target.Children.Add(rest);
+        SectionTitle(Loc.T("交互动效", "Interaction effects"), help: () => Loc.T(
+            "修改日间样式。保存后可在面板体验，动效遵循动画和高对比度设置。",
+            "Edit the day look. Try the effects after saving. The panel respects animation and high-contrast settings."));
+        Group(
+            MotionStyleRow(theme, draft, "hover", Loc.T("悬停", "Hover"), palette.Motion.Hover.ToString()),
+            MotionStyleRow(theme, draft, "press", Loc.T("按压", "Press"), palette.Motion.Press.ToString()),
+            MotionStyleRow(theme, draft, "focus", Loc.T("键盘焦点", "Keyboard focus"), palette.Motion.Focus.ToString()));
+    }
+
+    private FrameworkElement MotionStyleRow(PanelThemeInfo theme, PanelThemeDraft? draft, string key, string title, string style)
+    {
+        var styles = MotionStyles.Names(key)!;
+        var choice = new ComboBox
+        {
+            Width = 160, Style = (Style)FindResource("SettingsCombo"),
+            ItemsSource = styles.Select(MotionStyleLabel).ToArray(),
+            SelectedIndex = Array.IndexOf(styles, style.ToLowerInvariant())
+        };
+        AutomationProperties.SetName(choice, title);
+        PopupMotion.Attach(choice);
+        choice.SelectionChanged += (_, _) =>
+        {
+            if (choice.SelectedIndex < 0) return;
+            var current = PanelTheme.ShownTheme;
+            if (current.Id != theme.Id) return;
+            PanelTheme.Edit(current, edit => edit.SetMotionStyle(current.File, key, styles[choice.SelectedIndex]));
+            QueueThemeRebuild();
+        };
+        if (draft?.MotionEdits.ContainsKey(key) != true) return Row(title, choice);
+
+        var undo = ActionButton(Loc.T("撤销", "Undo"), () => EditTheme(theme, (edit, file) => edit.SetMotionStyle(file, key, null)));
+        undo.Style = (Style)FindResource("SettingsLink");
+        undo.Margin = new Thickness(0, 0, 12, 0);
+        AutomationProperties.SetName(undo, Loc.T("撤销修改 ", "Undo change to ") + title);
+        return Row(title, new StackPanel { Orientation = Orientation.Horizontal, Children = { undo, choice } });
+    }
+
+    private static string MotionStyleLabel(string style)
+    {
+        string chinese = style switch
+        {
+            "none" => "无", "reveal" => "边缘高光", "lift" => "抬起", "underline" => "下划线",
+            "shade" => "着色", "sink" => "下沉", "indicator" => "指示线", "select" => "选中",
+            "lock" => "锁定", "sparkle" => "闪光", "ember" => "余烬", "bevel" => "倒角",
+            "jelly" => "果冻", "splash" => "溅射", "ring" => "圆环", "glow" => "发光",
+            "brackets" => "括号", "caret" => "尖角标记", _ => style
+        };
+        return Loc.T(chinese, char.ToUpperInvariant(style[0]) + style[1..]);
     }
 
     // The key as the file writes it, and the contrast it is held to.
