@@ -98,6 +98,7 @@ public sealed partial class SettingsWindow
             Toggle(Loc.T("显示最新一条通知", "Show the newest notice"), S.NoticeStripSummary, value => Change(s => s.NoticeStripSummary = value),
                 help: Loc.T("显示最新一条未读通知的发送者和内容。关闭后只显示未读数量。",
                     "Shows the sender and words of the newest unread notice. Off, only the unread count shows.")),
+            NoticePopupRow(),
             Toggle(Loc.T("指示条显示未读圆点", "Unread dot on the indicator"), S.NoticeLineDot, value => Change(s => s.NoticeLineDot = value),
                 help: Loc.T("有未读通知时，在指示条末端显示一个小圆点。", "Shows a small dot at the end of the indicator while a notice is unread.")),
             Toggle(Loc.T("显示 Agent 会话", "Show agent sessions"), S.NoticeStripAgents, value => { Change(s => s.NoticeStripAgents = value, DeckRefresh.AgentStrip); merge.IsEnabled = value; },
@@ -106,6 +107,54 @@ public sealed partial class SettingsWindow
             Toggle(Loc.T("有通知时悬停不展开", "No hover expand during a notice"), S.NoticeHoverStays, value => Change(s => s.NoticeHoverStays = value, DeckRefresh.None), enabled: !S.ClickToExpand,
                 help: Loc.T("仅在悬停展开时生效。有通知时，鼠标移到刘海或胶囊上不会展开面板，可以直接点击上面的“打开”按钮打开应用。通知消失后恢复悬停展开。",
                     "Works only when the panel opens on hover. While a notice shows, hovering the notch or capsule does not open the panel, so its \"Open\" button can be clicked to open the app. Hovering opens the panel again once the notice is gone.")));
+    }
+
+    private bool _noticePopupOpen;
+    private FrameworkElement NoticePopupRow()
+    {
+        string title = Loc.T("指示条或隐藏时弹出通知", "Pop up notices on the indicator or when hidden");
+        (NoticePopupStyle Value, string Label)[] styles =
+        [
+            (NoticePopupStyle.Off, Loc.T("关闭", "Off")), (NoticePopupStyle.Auto, Loc.T("自动", "Auto")),
+            (NoticePopupStyle.Capsule, StyleName(CompactStyle.Capsule)), (NoticePopupStyle.Notch, StyleName(CompactStyle.Notch))
+        ];
+        var options = new StackPanel { Margin = new Thickness(20, 0, 0, 6) };
+        options.Children.Add(Toggle(Loc.T("允许轻提示弹出", "Allow subtle notices to pop up"), S.NoticePopupsIncludePlain,
+            value => Change(s => s.NoticePopupsIncludePlain = value), help: Loc.T(
+                "默认只有闪动和常驻通知会弹出。开启后，轻提示也会弹出。\n\n轻提示（一级）用于剪贴板、配额和设备电量等简短提醒。\n闪动（二级）用于新消息等普通通知，提示一次后收起。\n常驻（三级）用于来电、闹钟和审批等需要处理的通知，处理后或达到最长停留时间后收起。",
+                "By default, only Flash and Stay notices pop up. Turn this on to include Subtle notices.\n\nSubtle (level 1) covers brief clipboard, quota and battery alerts.\nFlash (level 2) shows a new message or other everyday notice once.\nStay (level 3) keeps calls, alarms and approval requests visible until handled or timed out.")));
+        options.Children.Add(NoticeChoice(Loc.T("指示条弹出样式", "On the indicator"), "IndicatorNoticeStyle",
+            S.IndicatorNoticeStyle, styles, value => Change(s => s.IndicatorNoticeStyle = value), 324));
+        options.Children.Add(NoticeChoice(Loc.T("隐藏时弹出样式", "When hidden"), "HiddenNoticeStyle",
+            S.HiddenNoticeStyle, styles, value => Change(s => s.HiddenNoticeStyle = value), 324));
+        void Enable(bool on) { options.IsEnabled = on; options.Opacity = on ? 1 : .45; }
+        Enable(S.NoticePopupsEnabled);
+        var toggle = NoticeToggle(title, S.NoticePopupsEnabled, on => { Change(s => s.NoticePopupsEnabled = on); Enable(on); });
+        toggle.Padding = new Thickness(0);
+        Button arrow = null!;
+        void Show(bool open)
+        {
+            _noticePopupOpen = open;
+            options.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            PointArrow(arrow, open);
+        }
+        arrow = ChevronButton(Loc.T("展开通知弹出样式", "Show notice popup styles"), () => Show(!_noticePopupOpen));
+        arrow.Margin = new Thickness(2, 0, 0, 0);
+        Show(_noticePopupOpen);
+        var heading = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        heading.Children.Add(SettingLabel(title, () => Loc.T(
+            "面板显示为指示条或处于隐藏状态时，收到通知后暂时显示刘海或胶囊。通知结束后恢复原状。指示条上的通知从指示条所在位置弹出。",
+            "Show the notch or capsule for a notice, then restore the indicator or hide the panel again. On the indicator, notices appear at its position.")));
+        heading.Children.Add(arrow);
+        var header = new DockPanel { MinHeight = 44, Background = Brushes.Transparent };
+        DockPanel.SetDock(toggle, Dock.Right);
+        header.Children.Add(toggle);
+        header.Children.Add(heading);
+        header.MouseLeftButtonDown += (_, e) => { Show(!_noticePopupOpen); e.Handled = true; };
+        var body = new StackPanel();
+        body.Children.Add(header);
+        body.Children.Add(options);
+        return body;
     }
 
     // The General page's rows of one level's look (style): the motion, the optional backlight & its color, how long level 1/2

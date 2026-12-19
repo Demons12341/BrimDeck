@@ -54,55 +54,58 @@ public partial class MainWindow
 
     // The coordinator's name for this panel: the main panel's stays the same when its monitor changes.
     internal string NoticeLane => _lead is null ? "main" : "display:" + (Display?.Id ?? "");
-    // ui-2: nothing starts while the panel powers off; it draws back into the dot in sight (PowerOff ends a shown notice).
-    // A panel that is hidden shows an arriving notice all the same where the profile asks for it (NoticeWhileHidden); a notice that
-    // shows on a panel hidden by a rule or by the user never does so on a display that is off.
-    internal bool CanShowNotices => !_preview && !_poweringOff && !DisplayPower.Off && (IsVisible && !IsSuppressed || HiddenForNotices);
-    // Hidden by a full-screen rule or by the user, and the profile asks notices to break through it (NoticeWhileHidden).
-    internal bool HiddenForNotices => Settings.NoticeWhileHidden && !_preview && !_poweringOff && !DisplayPower.Off && HiddenByRules;
-    // Shown as the indicator, and the profile asks notices to turn it into the collapsed style for their length (NoticeWhileIndicator).
-    // A panel a rule hides is not the indicator: it is the hidden case, with its own switch (NoticeWhileHidden). RestStyle, not the
-    // style on screen: a line a hovering pointer has opened into the capsule or the notch is still the indicator underneath.
-    private bool IndicatorForNotices => Settings.NoticeWhileIndicator && IslandShown && RestStyle == CompactStyle.Line;
-    // The island itself is on screen: what a track change needs (it does not bring a hidden panel back, nor show with the display off).
-    private bool IslandShown => IsVisible && !IsSuppressed && !_preview && !_poweringOff && !DisplayPower.Off;
-    // A notice that shows while the panel is hidden or is the indicator: the panel takes its collapsed style for it and goes back
-    // to what it was when the last one has ended (RestStyle, IsSuppressed).
-    private bool _noticePeek;
-    // The notice's own button opened the panel while a rule or the user hid it (MainWindow.Hotkeys: OpenPanel). Its peek does not
-    // outlast the open: ApplySettings keeps a peek only in the state it asks for it, and an open panel is in none (a capsule or the
-    // notch asks for no peek), so the hide hotkey needs this to close the panel it opened (EndNoticePeekForHide).
+    private bool NoticeDisplayAvailable => !_preview && !_poweringOff && !DisplayPower.Off;
+    private bool IslandShown => NoticeDisplayAvailable && IsVisible && !IsSuppressed;
+    internal bool CanShowNotices => IslandShown || NoticeDisplayAvailable && HiddenByRules && PopupForState is not null;
+    internal bool CanPresentNotice(NoticeLevel level) => CanShowNotices
+        && (IslandFromLine || PopupForState is null || NoticeBreakthrough.Allows(Settings, level));
+
+    // Choose by the underlying state, even when a previous notice is still visible.
+    private CompactStyle? PopupForState => !_preview && (HiddenByRules || RestStyle == CompactStyle.Line)
+        ? NoticeBreakthrough.Style(Settings, HiddenByRules) : null;
+    private CompactStyle? _noticePopup;
+    private bool NoticePeeking => _noticePopup.HasValue;
+    internal bool TemporaryNotice => NoticePeeking && !IslandFromLine;
+    // A panel opened from a hidden notice still needs the hide shortcut after the notice ends.
     private bool _noticeOpenedHidden;
-    // The panel shows itself for the notice: it leaves the hidden state, and the indicator turns into the collapsed style.
+
     private void BeginNoticePeek()
     {
-        if (_noticePeek) return;
-        _noticePeek = true;
+        if (NoticePeeking || IslandFromLine || PopupForState is not { } style) return;
+        _noticePopup = style;
         ApplySettings(true);
     }
     // The last notice that kept it there has ended: back to hidden, or to the indicator.
-    private void EndNoticePeek()
+    internal void EndNoticePeek()
     {
         // A retired panel is closing for good (a monitor went away): its lane is gone, and ApplySettings would show it again.
-        if (!_noticePeek || _retiring) return;
+        if (!NoticePeeking || _retiring) return;
         // Another notice may have taken its place meanwhile; the panel stays for it. So does a panel the user opened from the
         // notice: it goes back once they close it (SetExpanded).
         if (_expanded || _app.Notices?.Attention.Current(NoticeLane) is not null) return;
-        _noticePeek = false;
-        ApplySettings(true);
+        if (TemporaryNotice && _noticeWindow?.Leaving == true) return;
+        // A temporary popup has already animated back. Restore the line underneath it
+        // before uncovering the host, without animating from the full compact row again.
+        bool animate = !TemporaryNotice;
+        _noticePopup = null;
+        ApplySettings(animate);
+        // A hidden HoverZone can still have the previous capsule's RenderSize.
+        // Arrange the line before changing its visibility or handing it the pointer.
+        if (!animate && _islandCovered && !IsSuppressed) UpdateLayout();
     }
     // The hide hotkey while a notice keeps a hidden panel on screen, or while the panel it opened from that notice is still open:
     // the peek ends and the panel goes back to hidden. True when it ended one, so the hotkey hides rather than showing a panel that
     // already counts as hidden (App.ToggleHidden).
     internal bool EndNoticePeekForHide()
     {
-        if (!_noticePeek && !_noticeOpenedHidden) return false;
-        _noticePeek = false;
+        if (!NoticePeeking && !_noticeOpenedHidden) return false;
+        _noticePopup = null;
         _noticeOpenedHidden = false;
         // The open the notice's own button made ends with it (OpenPanel: _hotkeyOpened). It counts as shown (HiddenByUser), so
         // leaving it would keep the panel open, and the next press would turn the hiding off instead of hiding.
         _hotkeyOpened = false;
         _hotkeyPinned = false;
+        _expandPinned = false;
         ApplySettings(true);
         return true;
     }
@@ -214,13 +217,11 @@ public partial class MainWindow
         switch (item.Kind)
         {
             case AttentionKind.Notice or AttentionKind.Summary:
-                if (!CanShowNotices) { _app.Notices.Skip(this); return false; }
-                // The profile's own switches: a hidden panel shows for the notice where NoticeWhileHidden asks it to, and the
-                // indicator turns into the collapsed style where NoticeWhileIndicator does. Without them nothing changes.
-                if (HiddenForNotices || IndicatorForNotices) BeginNoticePeek();
+                if (!CanPresentNotice(item.Level)) { _app.Notices.Skip(this); return false; }
+                BeginNoticePeek();
                 // The peek can end inside BeginNoticePeek: ApplySettings reads the window again, and a rule that has just started
                 // (or a switch turned off meanwhile) leaves the notice nowhere to show. It stays in the notice history.
-                if (!CanShowNotices) { _app.Notices.Skip(this); return false; }
+                if (!CanPresentNotice(item.Level)) { _app.Notices.Skip(this); return false; }
                 // ui-2: one that arrives while the panel boots (the summary of what came in while BrimDeck was quiet) waits for
                 // the boot to play; covering the island then would hide the boot, and the island would show in the wrong shape.
                 // Likewise while the panel is still closing: the notice would take the island's final shape in one frame and the
@@ -232,7 +233,7 @@ public partial class MainWindow
                 // The title takes the whole island, shown as a notice is; the indicator has no room for words, so it shows nothing.
                 // One that comes while the panel boots or closes waits for it, as a notice does. A track change never brings a
                 // hidden panel back.
-                if (Collapsed.Style == CompactStyle.Line || !IslandShown || TrackContent() is not { } content) { _trackShown = false; _app.Notices.Skip(this); return false; }
+                if (TemporaryNotice || Collapsed.Style == CompactStyle.Line || !IslandShown || TrackContent() is not { } content) { _trackShown = false; _app.Notices.Skip(this); return false; }
                 _trackShown = true;
                 // Set to the music part (MusicTrackNoticeInPart): the part's own words show the title in place of the lyric, in their
                 // face and size, and the island keeps the width rules it has for them.
@@ -275,9 +276,9 @@ public partial class MainWindow
                 if (_expanded) _noticeWindow?.Abort();
                 break;
         }
-        // The notice that brought a hidden or indicator panel back has ended: it goes back once the coordinator's step is done
-        // (a notice that took its place in the same step keeps it).
-        if (_noticePeek) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, EndNoticePeek);
+        // A notice still on its way out hands the panel back in Finish. This also handles
+        // items removed before they reached the window.
+        if (NoticePeeking) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, EndNoticePeek);
     }
 
     internal void AttentionUpdated(AttentionItem item)
@@ -334,7 +335,7 @@ public partial class MainWindow
                 _bootNotice.Stop();
                 if (_noticeAfterBoot is not { } waiting) return;
                 _noticeAfterBoot = null;
-                if (!CanShowNotices || _expanded) { _app.Notices.Skip(this); return; }
+                if (!CanPresentNotice(waiting.Level) || _expanded) { _app.Notices.Skip(this); return; }
                 (_noticeWindow ??= new IslandNotice(this, _app)).Present(waiting);
             };
         }

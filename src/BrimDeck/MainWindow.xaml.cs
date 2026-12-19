@@ -121,10 +121,10 @@ public partial class MainWindow : Window
     private bool TextScrolls => Soft.Scrolls(Settings);
     public bool IsExpanded => _expanded;
     internal System.Windows.Media.Visual ExpandedHost => ExpandedContent;
-    // Hidden by a full-screen rule or by the user. A notice that breaks through it (MainWindow.Notices: _noticePeek) shows the panel
+    // Hidden by a full-screen rule or by the user. A notice that breaks through it (MainWindow.Notices: NoticePeeking) shows the panel
     // all the same while it lasts.
     private bool HiddenByRules => Settings.Behavior(_context, _host.App.Name, _host.App.Path, _host.BackgroundKind) == WindowBehavior.Hide || HiddenByUser;
-    public bool IsSuppressed => !_preview && !_noticePeek && HiddenByRules;
+    public bool IsSuppressed => !_preview && !NoticePeeking && HiddenByRules;
     // The panel is a topmost overlay: kept above other windows, or an ordinary panel a window rule turns into the indicator,
     // which shows above the window that fills the screen.
     private bool KeepsAbove => Settings.AlwaysOnTop
@@ -512,18 +512,8 @@ public partial class MainWindow : Window
         // An exception added or removed in settings changes the context before the next poll; read it again so that the
         // panel hides or returns in this pass.
         _context = _host.DetectNow();
-        // A peek lasts only while the switch of the state it is in allows it: a hidden panel with NoticeWhileHidden, the
-        // indicator with NoticeWhileIndicator. A rule that starts or ends, a profile shown as another style, or the switch
-        // turned off, ends it with the notice still up (the last notice's EndNoticePeek then has nothing to do).
-        if (_noticePeek)
-        {
-            var resting = !_preview && Settings.Behavior(_context, _host.App.Name, _host.App.Path, _host.BackgroundKind) == WindowBehavior.Line
-                ? CompactStyle.Line : Settings.Style;
-            bool allowed = !_preview && (HiddenByRules
-                ? Settings.NoticeWhileHidden
-                : resting == CompactStyle.Line && Settings.NoticeWhileIndicator);
-            if (!allowed) _noticePeek = false;
-        }
+        // A profile or window rule can change during a notice.
+        if (NoticePeeking) _noticePopup = PopupForState;
         KeepPeekCurrent();
         // A new edge waits for the island to be cleared before the window moves (MainWindow.Edge.cs).
         if (ClearBeforeMoving(animatePage)) return;
@@ -587,7 +577,10 @@ public partial class MainWindow : Window
         // Keep the small surface in that case. Changes to the row can still grow it as needed.
         bool sameSurface = shapeBefore == Collapsed && dipBefore == _pixelsPerDip &&
             FrameWidth <= _fullFrameWidth && FrameHeight <= _fullFrameHeight && !_morphingShape;
-        if ((pageOnly || sameSurface) && !newEdge && _windowCompact && !_expanded && !_preview && !Resizing && !_moveArmed) EnsureCompactWindowFits();
+        // A notice has its own window. Preserve the compact host while the indicator
+        // changes form instead of reallocating a screen-wide surface on each handoff.
+        bool popupLayout = TemporaryNotice || _islandCovered && Collapsed.Style == CompactStyle.Line;
+        if ((pageOnly || sameSurface || popupLayout) && !newEdge && _windowCompact && !_expanded && !_preview && !Resizing && !_moveArmed) EnsureCompactWindowFits();
         else
         {
             _windowCompact = false;
@@ -1102,7 +1095,7 @@ public partial class MainWindow : Window
     }
 
     // The capsule while the line has opened into it (MainWindow.Peek.cs).
-    private CompactStyle EffectiveStyle => IslandFromLine && LineIsland is { } island ? island : RestStyle;
+    private CompactStyle EffectiveStyle => IslandFromLine && LineIsland is { } island ? island : _noticePopup ?? RestStyle;
     // One animated track: where it starts and ends, as fractions of the configured duration.
     private readonly record struct Track(double Start, double End);
     // The collapsed island at rest clips its content to a rectangle (IslandBorder.SettledClip): the content keeps clear of its

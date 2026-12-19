@@ -1217,14 +1217,11 @@ public sealed class DeckSettings
     public int NoticeHistoryHours { get; set; } = 24;
     public string NoticeHotkey { get; set; } = "";
     public bool NoticesPage { get; set; } = true;
-    // A notice also shows while this profile's panel is hidden (a full-screen rule or the hide hotkey): the panel takes its
-    // collapsed style for the notice and goes back to hidden once the last one has ended (MainWindow.Notices, NoticeBreakthrough).
-    // Off by default: a hidden panel stays hidden. Its own switch when the panel is the indicator is NoticeWhileIndicator.
-    public bool NoticeWhileHidden { get; set; }
-    // A notice also shows while this profile's panel is the indicator: the line turns into the collapsed style for the notice and
-    // goes back to the line once the last one has ended (NoticeBreakthrough). On by default: the indicator has room for a bare
-    // glow only, and the notice's words are what it is for. Its own switch when the panel is hidden is NoticeWhileHidden.
-    public bool NoticeWhileIndicator { get; set; } = true;
+    // Per profile. Turning popups off preserves both choices.
+    public bool NoticePopupsEnabled { get; set; }
+    public bool NoticePopupsIncludePlain { get; set; }
+    public NoticePopupStyle IndicatorNoticeStyle { get; set; } = NoticePopupStyle.Auto;
+    public NoticePopupStyle HiddenNoticeStyle { get; set; } = NoticePopupStyle.Auto;
     public double NoticesWidth { get; set; } = 460;
     public double NoticesHeight { get; set; } = 280;
     // The notices page's list column, its share of the page's width in percent: set by dragging the line at its left edge, back
@@ -1560,6 +1557,8 @@ public sealed class DeckSettings
         if (!Enum.IsDefined(NotchEdge)) NotchEdge = ScreenEdge.Top;
         if (!Enum.IsDefined(LineEdge)) LineEdge = ScreenEdge.Top;
         if (!Enum.IsDefined(LineOpens)) LineOpens = IndicatorOpens.Panel;
+        if (!Enum.IsDefined(IndicatorNoticeStyle)) IndicatorNoticeStyle = NoticePopupStyle.Auto;
+        if (!Enum.IsDefined(HiddenNoticeStyle)) HiddenNoticeStyle = NoticePopupStyle.Auto;
         if (NotchAnchor is { } notchAnchor && !Enum.IsDefined(notchAnchor)) NotchAnchor = null;
         if (LineAnchor is { } lineAnchor && !Enum.IsDefined(lineAnchor)) LineAnchor = null;
         if (!Enum.IsDefined(GripDoubleClick)) GripDoubleClick = GripDoubleClick.AutoWidth;

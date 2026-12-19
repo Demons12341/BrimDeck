@@ -29,7 +29,7 @@ internal sealed partial class IslandNotice
 {
     private readonly ReboundBackdrop _reboundBackdrop = new();
     private readonly ClipCanvas _reboundContentSlot = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
-    private readonly ClipImage _returnImage = new() { IsHitTestVisible = false, Opacity = 0, Stretch = Stretch.Fill, Visibility = Visibility.Collapsed };
+    private readonly ClipImage _returnImage = new() { IsHitTestVisible = false, Opacity = 0, Stretch = Stretch.None, Visibility = Visibility.Collapsed };
     private readonly RectangleGeometry _contentClip = new();
     private readonly RectangleGeometry _returnClip = new();
 
@@ -123,6 +123,7 @@ internal sealed partial class IslandNotice
             _springT += dt > 500 ? _springEnd : dt;
             bool done = _springT >= _springEnd;
             SetReboundWidth(done ? _spring.To : _spring.At(_springT).Width, deferPaint: true);
+            if (_popupEntering) OpenPopupFrame(done ? 1 : _springT / NoticeRebound.GlowDelay);
             if (done && gen == _widthGen)
             {
                 _springMoving = false;
@@ -506,14 +507,14 @@ internal sealed partial class IslandNotice
     {
         if (_shape is null || !(_restIsland.Height > 0)) return;
         var corners = new CornerRadius(_shape.TopRadius, _shape.TopRadius, _shape.BottomRadius, _shape.BottomRadius);
-        var palette = PanelTheme.Current;
+        var palette = _deck.Look.Current;
         bool pixel = !_look.HighContrast && palette.Effects.Pixel > 0;
         _reboundPixelTheme = pixel;
         double pixelDip = pixel ? palette.Effects.Pixel : 0;
-        var bevelBrush = pixel ? PanelTheme.BevelBrush(palette) : null;
+        var bevelBrush = pixel ? _deck.Look.BevelBrush(palette) : null;
         double topRimOpacity = Form == IslandForm.Notch && IslandBorder.IsTopDocked(_shape.Shoulder, corners) ? 0 : 1;
 
-        if (pixel && PanelTheme.Texture(palette, _dpi > 0 ? _dpi : 1) is { } grain)
+        if (pixel && _deck.Look.Texture(palette, _dpi > 0 ? _dpi : 1) is { } grain)
         {
             var shifted = grain.Clone();
             shifted.Transform = _grainShift;
@@ -767,7 +768,7 @@ internal sealed partial class IslandNotice
         ClearReboundFades();
 
         _buttons.IsHitTestVisible = false;
-        _deck.HoldIslandContent();
+        if (!_deck.TemporaryNotice) _deck.HoldIslandContent();
 
         _reboundPhase = ReboundPhase.Exit;
         // Keep the outgoing words clipped in their own coordinates. Only the backdrop changes width.
@@ -776,7 +777,7 @@ internal sealed partial class IslandNotice
         // on the way in, continue from the opacity already on screen.
         double back = _returnImage.Opacity;
         // A queued replacement takes this window in the same dispatch, without revealing the row.
-        var picture = Center.Attention.Current(_deck.NoticeLane) is null ? _deck.CaptureCompactSnapshot(_dpi) : null;
+        var picture = !_deck.TemporaryNotice && Center.Attention.Current(_deck.NoticeLane) is null ? _deck.CaptureCompactSnapshot(_dpi) : null;
         if (picture is not null)
         {
             ShowIslandPicture(picture);
