@@ -264,6 +264,8 @@ public partial class MainWindow
     private static string ShortDuration(double ms) => ms < 1000
         ? Loc.T($"{ms:0.##} 毫秒", $"{ms:0.##} ms") : Loc.T($"{ms / 1000:0.##} 秒", $"{ms / 1000:0.##} s");
 
+    private static Border StatusDetail(string text) => StatusWords(AgendaDraw.Label(text, 11.5, UI.Tertiary), 20);
+
     // The time and speed share a tooltip, even when the column is too narrow to show the speed.
     internal static FrameworkElement StatusAside(string aside, AgentSpeed? speed, AgentSession? session = null)
     {
@@ -271,14 +273,15 @@ public partial class MainWindow
         {
             bool usage = session is { TokenInput: not null } or { TokenOutput: not null } or { CostUsd: not null } or { Model.Length: > 0 };
             if (usage) aside += (aside.Length > 0 ? " · " : "") + Loc.T("会话用量", "Session usage");
-            var only = UI.Fixed(aside, 11.5, 20, UI.Tertiary); only.HorizontalAlignment = HorizontalAlignment.Right;
+            FrameworkElement only = session is null ? UI.Fixed(aside, 11.5, 20, UI.Tertiary) : StatusDetail(aside);
+            only.HorizontalAlignment = HorizontalAlignment.Right;
             if (usage) SpeedTip(only, null, session);
             return only;
         }
         var line = new DroppingLine { Height = 20, HorizontalAlignment = HorizontalAlignment.Right, Background = Brushes.Transparent };
-        if (aside.Length > 0) line.Children.Add(UI.Fixed(aside, 11.5, 20, UI.Tertiary));
-        var rate = UI.Fixed((aside.Length > 0 ? " · " : "") + Loc.T("本轮 " + speed.Text, speed.Text + " this turn"), 11.5, 20, UI.Tertiary);
-        line.Children.Add(rate);
+        if (aside.Length > 0) line.Children.Add(StatusDetail(aside));
+        string rate = (aside.Length > 0 ? " · " : "") + Loc.T("本轮 " + speed.Text, speed.Text + " this turn");
+        line.Children.Add(StatusDetail(rate));
         SpeedTip(line, speed);
         return line;
     }
@@ -379,14 +382,22 @@ public partial class MainWindow
     // A dot and words beside it on one line, both centred in its height: the words by their letters as drawn (AgendaDraw.Label),
     // since the panel font's Chinese sits about 1 DIP low in its line box, which left the dot above the words' middle.
     internal static StackPanel DotWords(string text, double size, double height, string dot, string color, double gap, FontWeight? weight = null)
+        => DotWords(StatusWords(AgendaDraw.Label(text, size, color, weight), height), dot, gap);
+
+    private static StackPanel DotWords(FrameworkElement words, string dot, double gap)
     {
         var line = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         line.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = UI.Brush(dot), Margin = new Thickness(0, 0, gap, 0), VerticalAlignment = VerticalAlignment.Center });
-        var words = AgendaDraw.Label(text, size, color, weight);
-        var box = new Border { Height = height, Child = words, VerticalAlignment = VerticalAlignment.Center };
-        words.FitHeight(box, height, text);
-        line.Children.Add(box);
+        line.Children.Add(words);
         return line;
+    }
+
+    // Centre all parts of the status line by the visible letters, including the smaller time and rate.
+    private static Border StatusWords(InkCentredText words, double height)
+    {
+        var box = new Border { Height = height, Child = words, VerticalAlignment = VerticalAlignment.Center };
+        words.FitHeight(box, height);
+        return box;
     }
 
     internal static string SessionUpdated(TimeSpan age)
@@ -402,7 +413,9 @@ public partial class MainWindow
         var meta = new DockPanel { Height = 20 };
         DockPanel.SetDock(meta, System.Windows.Controls.Dock.Top);
         var (status, color) = past is null ? SessionWord(session) : TurnWord(past, session);
-        var state = DotWords(status, 12, 20, color, color, 6, FontWeights.SemiBold);
+        // Keep the baseline fixed when the state changes between short labels such as 运行中 and 待批准.
+        var state = DotWords(new InkCentredText(UI.Centered(status, 12, color, FontWeights.SemiBold))
+            { Band = 20, VerticalAlignment = VerticalAlignment.Top }, color, 6);
         if (past is not null)
         {
             meta.Children.Add(state);
@@ -415,12 +428,14 @@ public partial class MainWindow
         // A report can move UpdatedAt without changing the session's state or rebuilding the focus.
         string key = session.Key;
         string Updated(DateTimeOffset at) => " · " + SessionUpdated(at - (_app.Agents?.Find(key) ?? session).UpdatedAt);
-        var updated = UI.Fixed(Updated(now), 11.5, 20, UI.Tertiary);
+        var label = AgendaDraw.Label(Updated(now), 11.5, UI.Tertiary);
+        var updated = StatusWords(label, 20);
+        var updatedText = label.Text;
         updated.Margin = new Thickness(0, 0, 8, 0);
         _focusTimes.Add(at =>
         {
             string text = Updated(at);
-            if (updated.Text != text) updated.Text = text;
+            if (updatedText.Text != text) updatedText.Text = text;
         });
         // Keep the elapsed time visible before the last update when space is tight.
         var left = new DroppingLine { ReserveFor = right is DroppingLine parts ? parts.Children[0] : right };
