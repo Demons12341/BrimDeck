@@ -568,7 +568,11 @@ public partial class MainWindow : Window
         // the panel on another display follows every page chosen (App.PageChosen), and setting the full size here gave its window
         // back its whole area on each switch and opening, which cost the dispatcher 20 to 60 ms and a full repaint of a window as
         // wide as the monitor, only for it to be cut down again a moment later (2026-12-14). Opening restores it (SetExpanded).
-        if (pageOnly && !newEdge && _windowCompact && !_expanded && !_preview && !Resizing && !_moveArmed) EnsureCompactWindowFits();
+        // A settings switch often leaves the collapsed shape and the monitor unchanged too.
+        // Keep the small surface in that case. Changes to the row can still grow it as needed.
+        bool sameSurface = shapeBefore == Collapsed && dipBefore == _pixelsPerDip &&
+            FrameWidth <= _fullFrameWidth && FrameHeight <= _fullFrameHeight && !_morphingShape;
+        if ((pageOnly || sameSurface) && !newEdge && _windowCompact && !_expanded && !_preview && !Resizing && !_moveArmed) EnsureCompactWindowFits();
         else
         {
             _windowCompact = false;

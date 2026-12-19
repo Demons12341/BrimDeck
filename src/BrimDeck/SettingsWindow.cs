@@ -373,6 +373,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     private void ShowPageCore(int page)
     {
         if (page < 0 || page >= _pages.Length) return;
+        if (_page == AgentsSettingsPage) ClearAgentRows();
         RememberFocus();
         if (page != _page) { _expandedSource = null; _openSizes.Clear(); _openSeeThrough.Clear(); _phraseEdit = null; _agendaResult = null; }
         if (page != ThemePage) WatchThemeFolder(false);

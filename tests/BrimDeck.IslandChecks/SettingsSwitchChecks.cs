@@ -1,0 +1,157 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using BrimDeck;
+using BrimDeck.Core;
+using BrimDeck.Core.Agents;
+using BrimDeck.Native;
+
+// A real settings window with in-memory tools. A slow or failed write must leave the
+// original switch, the other tools and the current page in place.
+internal static class SettingsSwitchChecks
+{
+    private const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static void Set(object owner, string key, object value) =>
+        owner.GetType().GetField($"<{key}>k__BackingField", Fields)!.SetValue(owner, value);
+
+    public static int Run()
+    {
+        _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var app = (App)RuntimeHelpers.GetUninitializedObject(typeof(App));
+        var settings = new DeckSettings { AgentHarnessesFound = [.. AgentHarnesses.All.Select(h => h.Id)] };
+        Set(app, "Settings", settings);
+        Set(app, "Exiting", true);
+        Set(app, "Prices", RuntimeHelpers.GetUninitializedObject(typeof(Pricing)));
+        Set(app, "Updates", RuntimeHelpers.GetUninitializedObject(typeof(AppUpdates)));
+        var notices = (NoticeCenter)RuntimeHelpers.GetUninitializedObject(typeof(NoticeCenter));
+        Set(app, "Store", new SettingsStore(System.IO.Path.Combine(AppContext.BaseDirectory, "empty-settings")));
+        typeof(NoticeCenter).GetField("_app", Fields)!.SetValue(notices, app);
+        Set(notices, "Icons", new NoticeIcons(Dispatcher.CurrentDispatcher, _ => Task.FromResult<byte[]?>(null), _ => false));
+        Set(app, "Notices", notices);
+        var window = new SettingsWindow(app)
+        {
+            ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -16000, Top = -16000, AgentBrimPresent = () => true, AgentWslDistros = () => [],
+            SwitchOnQoderTokens = _ => { }
+        };
+        var states = new Dictionary<string, HookState>();
+        int reads = 0, writes = 0;
+        bool fail = false, onUiThread = false;
+        using var release = new ManualResetEventSlim();
+        window.AgentHookState = h => { Interlocked.Increment(ref reads); return states.GetValueOrDefault(h.Id); };
+        window.AgentHookChange = (h, on) =>
+        {
+            Interlocked.Increment(ref writes);
+            onUiThread |= window.Dispatcher.CheckAccess();
+            if (!onUiThread && !release.Wait(TimeSpan.FromSeconds(5))) return "timeout";
+            if (fail) return "test failure";
+            states[h.Id] = on ? HookState.Installed : HookState.Missing;
+            return null;
+        };
+        try
+        {
+            window.ShowPage(SettingsWindow.AgentsSettingsPage);
+            window.Show();
+            Pump(250);
+            var original = Tree(window).OfType<CheckBox>().ToArray();
+            var toggle = original.Single(b => AutomationProperties.GetName(b).EndsWith(AgentHarnesses.Find("claude")!.Name, StringComparison.Ordinal));
+            var shift = (TranslateTransform)toggle.Template.FindName("KnobShift", toggle);
+            var samples = new HashSet<double>();
+            shift.Changed += (_, _) => samples.Add(shift.X);
+            int before = reads;
+            var watch = Stopwatch.StartNew();
+            toggle.IsChecked = true;
+            watch.Stop();
+            bool fast = FramePump.Every(1000d / 165) == 1;
+            Pump(270);
+            Console.WriteLine($"Tools {settings.AgentHarnessesFound.Count}, handler {watch.Elapsed.TotalMilliseconds:F2} ms, positions {samples.Count}, other reads {reads - before}");
+            Check(!onUiThread && writes == 1 && reads == before, "The write blocked input or reread the tools.");
+            Check(shift.X == 16 && (!Soft.Enabled || fast && samples.Count > 3), "The switch did not slide while the write was pending.");
+            Check(FramePump.Every(1000d / 165) == 2, "The faster cadence did not end.");
+            release.Set();
+            Until(() => toggle.IsHitTestVisible);
+            Check(reads == before + 1 && toggle.IsChecked == true, "Only the changed tool should be checked again.");
+            Check(original.SequenceEqual(Tree(window).OfType<CheckBox>()), "The page replaced its switches.");
+            fail = true;
+            toggle.IsChecked = false;
+            Until(() => toggle.IsHitTestVisible);
+            Check(toggle.IsChecked == true && writes == 2, "Failure must restore the switch without a second write.");
+            fail = false;
+            toggle.IsChecked = false;
+            Until(() => toggle.IsHitTestVisible);
+            Check(toggle.IsChecked == false && writes == 3 && toggle.IsLoaded, "Turn off did not keep the switch.");
+
+            settings.AgentWslFound = [new WslAgentEntry("claude", "TestDistro", "/home/test")];
+            settings.NoticeWslDistros = ["TestDistro"];
+            bool installed = false;
+            window.AgentWslRunningDistros = () => Task.FromResult(new HashSet<string>());
+            window.AgentWslBrimPresent = _ => true;
+            window.AgentWslHookState = (_, _) => installed ? HookState.Installed : HookState.Missing;
+            window.AgentWslHookChange = (_, _, on) => { installed = on; return null; };
+            window.ShowPage(SettingsWindow.AgentsSettingsPage);
+            Pump(100);
+            var wsl = Tree(window).OfType<CheckBox>().Single(b => AutomationProperties.GetName(b).Contains("TestDistro"));
+            int afterOpen = reads;
+            wsl.IsChecked = true;
+            Until(() => wsl.IsHitTestVisible);
+            Check(wsl.IsLoaded && wsl.IsChecked == true && installed && reads == afterOpen, "WSL rebuilt the table or reread Windows tools.");
+            wsl.IsChecked = false;
+            Until(() => wsl.IsHitTestVisible);
+            Check(wsl.IsLoaded && wsl.IsChecked == false && !installed, "WSL turn off did not keep the switch.");
+
+            // Completion must not navigate back after the user has left the page.
+            var pending = Tree(window).OfType<CheckBox>().First(b => AutomationProperties.GetName(b).EndsWith(AgentHarnesses.Find("claude")!.Name, StringComparison.Ordinal));
+            release.Reset();
+            pending.IsChecked = true;
+            window.ShowPage(0);
+            release.Set();
+            Until(() => reads > afterOpen);
+            Pump(100);
+            Check(!pending.IsLoaded && (int)typeof(SettingsWindow).GetField("_page", Fields)!.GetValue(window)! == 0, "A late result reopened Agent settings.");
+
+            var rows = new StackPanel();
+            var fill = typeof(SettingsWindow).GetMethod("FillDeviceRows", Fields)!;
+            settings.DeviceChoices = [new DeviceChoice { Key = "test", Name = "Test" }];
+            fill.Invoke(window, [rows]);
+            var switches = Tree(rows).OfType<CheckBox>().ToArray();
+            settings.DeviceChoices[0].Collapsed = false;
+            fill.Invoke(window, [rows]);
+            Check(switches.Length >= 2 && switches[0].IsChecked == false && switches.SequenceEqual(Tree(rows).OfType<CheckBox>()),
+                "Updating a device switch replaced its row or missed the new value.");
+            Console.WriteLine("PASS settings switches");
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        finally { release.Set(); window.Close(); }
+    }
+
+    private static IEnumerable<DependencyObject> Tree(DependencyObject root)
+    {
+        yield return root;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            foreach (var item in Tree(VisualTreeHelper.GetChild(root, i))) yield return item;
+    }
+
+    private static void Check(bool ok, string error) { if (!ok) throw new InvalidOperationException(error); }
+    private static void Until(Func<bool> done)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!done() && watch.ElapsedMilliseconds < 3000) Pump(10);
+        Check(done(), "Timed out waiting for the switch.");
+    }
+
+    private static void Pump(int milliseconds)
+    {
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(milliseconds) };
+        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+    }
+}

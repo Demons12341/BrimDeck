@@ -36,9 +36,15 @@ internal static class FramePump
     public static int Mode { get; private set; }
     // Milliseconds between the compositor's frames, as the pump last measured them; 0 before it has.
     private static double _period;
-    // Follow fast displays during a list glide. At 240 Hz and above still leave time
-    // for software composition. Return to the normal cadence as soon as the glide ends.
-    internal static int Every(double period) => period > 0 ? Math.Max(1, (int)Math.Floor((WheelGlide.NeedsFullRate ? 6.25 : 12.5) / period + .55)) : 1;
+    // A second switch can start while the first is moving. A deadline also expires if
+    // the control is unloaded or its animation is replaced before it completes.
+    private static long _switchUntil;
+    internal static void FollowSwitch(int milliseconds) => Volatile.Write(ref _switchUntil, Environment.TickCount64 + milliseconds);
+    internal static int Every(double period)
+    {
+        bool fast = WheelGlide.NeedsFullRate || Environment.TickCount64 < Volatile.Read(ref _switchUntil);
+        return period > 0 ? Math.Max(1, (int)Math.Floor((fast ? 6.25 : 12.5) / period + .55)) : 1;
+    }
     public static bool Found => _context is not null && _renderOp is not null && _toInput is not null && _toRender is not null;
 
     public static void Install(Dispatcher dispatcher)

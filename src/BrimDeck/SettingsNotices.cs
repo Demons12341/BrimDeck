@@ -103,7 +103,7 @@ public sealed partial class SettingsWindow
             Toggle(Loc.T("显示 Agent 会话", "Show agent sessions"), S.NoticeStripAgents, value => { Change(s => s.NoticeStripAgents = value, DeckRefresh.AgentStrip); merge.IsEnabled = value; },
                 help: Loc.T("显示 Agent 正在运行、等待处理和刚完成的会话。", "Shows the agents' sessions that are working, waiting for you or just finished.")),
             merge,
-            Toggle(Loc.T("有通知时悬停不展开", "No hover expand during a notice"), S.NoticeHoverStays, value => Change(s => s.NoticeHoverStays = value), enabled: !S.ClickToExpand,
+            Toggle(Loc.T("有通知时悬停不展开", "No hover expand during a notice"), S.NoticeHoverStays, value => Change(s => s.NoticeHoverStays = value, DeckRefresh.None), enabled: !S.ClickToExpand,
                 help: Loc.T("仅在悬停展开时生效。有通知时，鼠标移到刘海或胶囊上不会展开面板，可以直接点击上面的“打开”按钮打开应用。通知消失后恢复悬停展开。",
                     "Works only when the panel opens on hover. While a notice shows, hovering the notch or capsule does not open the panel, so its \"Open\" button can be clicked to open the app. Hovering opens the panel again once the notice is gone.")));
     }
@@ -412,7 +412,7 @@ public sealed partial class SettingsWindow
         var pauseStatus = StatusLine(() => center.Paused && S.NoticesPausedUntil is { } until
             ? (Loc.T($"已暂停至 {until.ToLocalTime():HH:mm}，期间的通知只进入通知页", $"Paused until {until.ToLocalTime():HH:mm}; notices meanwhile only go to the notices page"), false) : ("", false));
         var focusStatus = StatusLine(() => center.Quiet && !center.Paused ? (Loc.T("Windows 正处于专注、演示或锁定状态，提示暂不显示", "Windows is in focus, presentation or locked state; notices are held back"), false) : ("", false));
-        Group(Row(Loc.T("专注与演示时不打扰", "Quiet during focus and presentations"), NoticeToggle(Loc.T("专注与演示时不打扰", "Quiet during focus and presentations"), S.NoticeRespectFocus, value => Change(s => s.NoticeRespectFocus = value)),
+        Group(Row(Loc.T("专注与演示时不打扰", "Quiet during focus and presentations"), NoticeToggle(Loc.T("专注与演示时不打扰", "Quiet during focus and presentations"), S.NoticeRespectFocus, value => Change(s => s.NoticeRespectFocus = value, DeckRefresh.None)),
                 focusStatus, () => center.FocusSupported ? Loc.T("Windows 专注会话或演示模式期间不在岛上提示，结束后显示一次数量汇总。", "No notices show during a Windows focus session or presentation mode; afterwards one summary says how many arrived.")
                     : Loc.T("此 Windows 版本不提供专注会话接口，只识别演示模式。", "This version of Windows does not report focus sessions; only presentation mode is recognized.")),
             Row(Loc.T("暂停提醒", "Pause notices"), pause, pauseStatus));
@@ -725,25 +725,34 @@ public sealed partial class SettingsWindow
     private FrameworkElement OwnLooks(string key, string name, string? iconRef)
     {
         var holder = new Border { Margin = new Thickness(32, 0, 0, 8) };
+        var panel = new StackPanel();
+        holder.Child = panel;
+        int fixedRows = 0;
         void Build()
         {
             var rule = S.NoticeRule(key);
             bool shows = S.NoticeReceives(key) && rule?.Level != NoticeLevel.Silent;
-            var panel = new StackPanel();
+            // Leave the call switch and its divider in place when the list of styles changes.
+            panel.Children.RemoveRange(fixedRows, panel.Children.Count - fixedRows);
             void Add(FrameworkElement row)
             {
                 panel.Children.Add(new Border { Height = 1, Background = UI.Brush(_palette.RowDivider) });
                 panel.Children.Add(row);
             }
-            if (ReadsCalls(key, rule))
+            if (ReadsCalls(key, rule) && fixedRows == 0)
             {
                 string title = Loc.T("提示来电", "Show calls");
                 var about = TextLine(key == DingTalkPopups.AppKey
                     ? Loc.T("语音、视频来电和会议邀请留在岛上，直到接听、挂断或展开面板。", "Voice and video calls and meeting invitations stay on the island until answered, declined or the panel is opened.")
                     : Loc.T("语音和视频来电留在岛上，直到接听、挂断或展开面板。", "Voice and video calls stay on the island until answered, declined or the panel is opened."), 11.5, TextSecondary);
                 about.TextWrapping = TextWrapping.Wrap;
-                var calls = NoticeToggle(name + " · " + title, rule!.Calls, value => { EditRule(key, name, r => r.Calls = value); Dispatcher.BeginInvoke(Build); }, shows);
+                var calls = NoticeToggle(name + " · " + title, rule!.Calls, value =>
+                {
+                    EditRule(key, name, r => r.Calls = value);
+                    if (S.NoticeRule(key)?.Styles is not null) Dispatcher.BeginInvoke(Build);
+                }, shows);
                 Add(Row(title, calls, about));
+                fixedRows = panel.Children.Count;
             }
             string styleTitle = Loc.T("提示样式", "Notice style");
             var choice = NoticeSegments(name + " · " + styleTitle, "NoticeOwn" + key, rule?.Styles is not null,
@@ -780,7 +789,6 @@ public sealed partial class SettingsWindow
                     }
                     panel.Children.Add(LookForm(time, look, kind.Level, Edit, "NoticeOwn" + key + kind.Name, name + " " + kind.Name, Loc.T("跟随应用图标的颜色", "The app icon's color")));
                 }
-            holder.Child = panel;
         }
         Build();
         return holder;
@@ -858,7 +866,7 @@ public sealed partial class SettingsWindow
             foreach (var rule in listed) rows.Add(NoticeAppRow(center, rule.Key, SourceName(rule.Key, AppName(center, rule)), windows: false));
         }
         // What brim notify list and remove may reach (NoticeEntries): without this, the notices the command line sent only.
-        rows.Add(Toggle(Loc.T("允许命令行读取和删除所有通知", "Let the command line list and remove all notices"), S.NoticeCommandAccess, value => Change(s => s.NoticeCommandAccess = value),
+        rows.Add(Toggle(Loc.T("允许命令行读取和删除所有通知", "Let the command line list and remove all notices"), S.NoticeCommandAccess, value => Change(s => s.NoticeCommandAccess = value, DeckRefresh.None),
             help: Loc.T("关闭时，命令行只能读取和删除它自己发来的提示。\n开启后，可以读取和删除 BrimDeck 收到的所有通知，包括微信、QQ 等应用的通知；删除 Windows 应用的通知时，Windows 通知中心里的也会删除。本机的任何程序都可以使用命令行。",
                 "When off, the command line lists and removes only the notices it sent.\nWhen on, it lists and removes every notice BrimDeck receives, WeChat's, QQ's and other apps' included; removing a Windows app's notice also removes it from Windows' notification center. Any program on this PC can use the command line.")));
         GroupShown([.. rows]);

@@ -32,7 +32,38 @@ public sealed partial class SettingsWindow
     private readonly HashSet<string> _agentWslStopped = new(StringComparer.Ordinal);
     // Per-target mutation versions and in-flight keys so stale background reads never overwrite user toggles and WSL I/O stays off the UI thread.
     private readonly Dictionary<string, int> _agentWslVersions = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _agentWslBusy = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> _agentBusy = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HookState> _agentStates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Action> _agentRows = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Action> _agentPlaces = new(StringComparer.OrdinalIgnoreCase);
+    private Action? _refreshAgentHead, _refreshAgentStyles, _refreshStyleUsers;
+    private readonly HashSet<string> _agentSeenRows = new(StringComparer.Ordinal);
+    private int _agentOperation;
+
+    private void ClearAgentRows()
+    {
+        _agentOperation++;
+        _agentRows.Clear();
+        _agentPlaces.Clear();
+        _agentSeenRows.Clear();
+        _agentStates.Clear();
+        _agentGrids.Clear();
+        _agentFlyoutCard = _agentFlyoutAnchor = null;
+        _refreshAgentHead = _refreshAgentStyles = _refreshStyleUsers = null;
+    }
+
+    private void RefreshAgentRows(IEnumerable<string> keys)
+    {
+        if (_page != AgentsSettingsPage) return;
+        using (OwnFonts())
+        {
+            foreach (string key in keys)
+                if (_agentRows.TryGetValue(key, out var refresh)) refresh();
+            foreach (var place in _agentPlaces.Values) place();
+            _refreshAgentHead?.Invoke();
+            _refreshAgentStyles?.Invoke();
+        }
+    }
     private bool _agentWslStatesLoading;
 
     // A Windows or WSL tool row in the "Agent" table.
@@ -83,13 +114,13 @@ public sealed partial class SettingsWindow
             .ToList();
         List<AgentTarget> targets = [.. winTargets, .. wslTargets];
 
-        var states = new Dictionary<string, HookState>(StringComparer.Ordinal);
+        var states = _agentStates;
         foreach (var t in winTargets) states[t.Key] = AgentHookState(t.Harness);
         var toProbe = new List<AgentTarget>();
         foreach (var t in wslTargets)
         {
             states[t.Key] = s_agentWslStates.TryGetValue(t.Key, out var cached) ? cached : HookState.Missing;
-            if (!_agentWslChecked.Contains(t.Key) && !_agentWslBusy.Contains(t.Key)) toProbe.Add(t);
+            if (!_agentWslChecked.Contains(t.Key) && !_agentBusy.ContainsKey(t.Key)) toProbe.Add(t);
         }
         if (toProbe.Count > 0 && !_agentWslStatesLoading) LoadWslAgentStates(toProbe);
 
@@ -108,8 +139,18 @@ public sealed partial class SettingsWindow
         WatchAgents(targets, [.. desktop.Select(tool => tool.Id)]);
         AgentToolsGroup(targets, states, brim, desktop);
 
-        AgentStylesSection([.. targets.Where(t => IsOn(states[t.Key])).Select(t => t.Harness).DistinctBy(h => h.Id),
-            .. desktop.Where(tool => S.AgentDesktopOn.Contains(tool.Id))]);
+        var active = new List<IAgentTool>();
+        _refreshAgentStyles = () =>
+        {
+            var next = targets.Where(t => IsOn(states[t.Key])).Select(t => (IAgentTool)t.Harness).DistinctBy(h => h.Id)
+                .Concat(desktop.Where(tool => S.AgentDesktopOn.Contains(tool.Id))).ToList();
+            if (active.SequenceEqual(next)) return;
+            active.Clear();
+            active.AddRange(next);
+            _refreshStyleUsers?.Invoke();
+        };
+        _refreshAgentStyles();
+        AgentStylesSection(active);
         OtherToolsSection();
     }
 
@@ -143,21 +184,23 @@ public sealed partial class SettingsWindow
             {
                 _agentWslStatesLoading = false;
                 if (!task.IsCompletedSuccessfully) return;
-                bool changed = false;
+                var changed = new List<string>();
                 foreach (var (key, isRunning, state, hasBrim) in task.Result)
                 {
                     _agentWslChecked.Add(key);
-                    if (_agentWslBusy.Contains(key) || _agentWslVersions.GetValueOrDefault(key) != versions[key]) continue;
+                    if (_agentBusy.ContainsKey(key) || _agentWslVersions.GetValueOrDefault(key) != versions[key]) continue;
                     if (!isRunning)
                     {
-                        if (_agentWslStopped.Add(key) && !s_agentWslStates.ContainsKey(key)) changed = true;
+                        if (_agentWslStopped.Add(key)) changed.Add(key);
                         continue;
                     }
-                    if (_agentWslStopped.Remove(key)) changed = true;
-                    if (!s_agentWslStates.TryGetValue(key, out var prev) || prev != state) { s_agentWslStates[key] = state; changed = true; }
-                    if (!s_agentWslHasBrim.TryGetValue(key, out var prevBrim) || prevBrim != hasBrim) { s_agentWslHasBrim[key] = hasBrim; changed = true; }
+                    if (_agentWslStopped.Remove(key) || !s_agentWslStates.TryGetValue(key, out var prev) || prev != state ||
+                        !s_agentWslHasBrim.TryGetValue(key, out var prevBrim) || prevBrim != hasBrim) changed.Add(key);
+                    s_agentWslStates[key] = state;
+                    s_agentWslHasBrim[key] = hasBrim;
+                    if (_agentStates.ContainsKey(key)) _agentStates[key] = state;
                 }
-                if (changed && _page == AgentsSettingsPage && _shownPopups.Count == 0) ShowPage(AgentsSettingsPage);
+                if (changed.Count > 0) RefreshAgentRows(changed);
             }), TaskScheduler.Default);
     }
 
@@ -226,7 +269,7 @@ public sealed partial class SettingsWindow
             foreach (var (key, state) in wslStates)
             {
                 _agentWslChecked.Add(key);
-                if (_agentWslBusy.Contains(key) || _agentWslVersions.GetValueOrDefault(key) != startVersions.GetValueOrDefault(key)) continue;
+                if (_agentBusy.ContainsKey(key) || _agentWslVersions.GetValueOrDefault(key) != startVersions.GetValueOrDefault(key)) continue;
                 s_agentWslStates[key] = state;
                 s_agentWslHasBrim[key] = wslBrims.GetValueOrDefault(key);
                 _agentProblems.Remove(key);
@@ -239,82 +282,78 @@ public sealed partial class SettingsWindow
         }), TaskScheduler.Default);
     }
 
-    // Turns each tool on (installs or updates its hooks) or off, then builds the page again with what each now has. A tool turned
-    // on, updated or off has a session to report again before it counts as connected. one: the tool's own switch, whose steps
-    // (what is left to do in the tool) open once it is on. WSL targets run off the UI thread so \\wsl.localhost I/O never stalls settings.
+    // Separate Windows and WSL work so a sleeping distribution cannot delay a local tool.
+    // Only the affected tools are read back. The switch stays in its row while the file is written.
     private void TurnAgents(IEnumerable<AgentTarget> targets, bool on, bool one = false)
     {
-        var list = targets.ToList();
-        var winTargets = list.Where(t => !t.IsWsl).ToList();
-        var wslTargets = list.Where(t => t.IsWsl && !_agentWslBusy.Contains(t.Key)).ToList();
-        var changed = new List<string>();
-        var qoder = new List<string>();
-        _agentFlyout = null;
-        foreach (var target in winTargets)
+        var list = targets.Where(t => _agentBusy.TryAdd(t.Key, on)).ToList();
+        if (list.Count == 0) return;
+        CloseAgentFlyout(false);
+        int operation = ++_agentOperation;
+        foreach (var target in list)
         {
             _agentProblems.Remove(target.Key);
-            bool wasOn = on && IsOn(AgentHookState(target.Harness));
-            string? failed = AgentHookChange(target.Harness, on);
-            if (failed is not null) { _agentProblems[target.Key] = (on, failed); continue; }
-            changed.Add(target.SeenKey);
-            if (on && !wasOn && target.Harness.Id is "qoder" or "qoder-cn") qoder.Add(target.Harness.Id);
-            if (one && on && target.Steps.Count > 0) _agentFlyout = target.Key;
+            if (target.IsWsl) _agentWslVersions[target.Key] = _agentWslVersions.GetValueOrDefault(target.Key) + 1;
         }
-        if (qoder.Count > 0) SwitchOnQoderTokens(qoder);
-        if (changed.Count > 0 && S.AgentHarnessesSeen.Intersect(changed).Any()) Change(s => s.AgentHarnessesSeen.RemoveAll(changed.Contains));
-        if (wslTargets.Count == 0) { ShowPage(AgentsSettingsPage); return; }
+        RefreshAgentRows(list.Select(t => t.Key));
+        foreach (var batch in list.GroupBy(t => t.IsWsl)) ChangeHooks([.. batch], on, one, operation);
+    }
 
-        foreach (var target in wslTargets)
+    private sealed record HookResult(AgentTarget Target, HookState State, bool HasBrim, bool StartTokens, string? Error);
+
+    private HookResult ChangeHook(AgentTarget target, bool on)
+    {
+        var harness = target.Harness;
+        try
         {
-            _agentWslBusy.Add(target.Key);
-            _agentProblems.Remove(target.Key);
-            _agentWslVersions[target.Key] = _agentWslVersions.GetValueOrDefault(target.Key) + 1;
+            if (target.Wsl is { } entry)
+            {
+                var error = AgentWslHookChange(entry, harness, on);
+                return error is null
+                    ? new(target, AgentWslHookState(entry, harness), AgentWslBrimPresent(entry), false, null)
+                    : new(target, default, false, false, error);
+            }
+            bool tokens = on && (harness.Id is "qoder" or "qoder-cn") && !IsOn(AgentHookState(harness));
+            var failed = AgentHookChange(harness, on);
+            return new(target, AgentHookState(harness), false, tokens, failed);
         }
-        ShowPage(AgentsSettingsPage);
+        catch (Exception ex)
+        {
+            return new(target, default, false, false, ex.Message);
+        }
+    }
 
-        var changeWsl = AgentWslHookChange;
-        var checkWslState = AgentWslHookState;
-        var checkWslBrim = AgentWslBrimPresent;
-        Task.Run(() =>
+    private async void ChangeHooks(List<AgentTarget> batch, bool on, bool one, int operation)
+    {
+        var results = await Task.Run(() => batch.Select(t => ChangeHook(t, on)).ToList());
+        var tokens = new List<string>();
+        foreach (var result in results)
         {
-            var results = new List<(AgentTarget Target, string? Failed, HookState State, bool HasBrim)>(wslTargets.Count);
-            foreach (var target in wslTargets)
+            var target = result.Target;
+            string key = target.Key;
+            _agentBusy.Remove(key);
+            if (target.IsWsl) _agentWslVersions[key]++;
+            if (result.Error is { } reason)
             {
-                string? failed = changeWsl(target.Wsl!, target.Harness, on);
-                HookState state = failed is null ? checkWslState(target.Wsl!, target.Harness) : HookState.Missing;
-                bool hasBrim = failed is null && checkWslBrim(target.Wsl!);
-                results.Add((target, failed, state, hasBrim));
+                _agentProblems[key] = (on, reason);
+                continue;
             }
-            return results;
-        }).ContinueWith(task => Dispatcher.BeginInvoke(() =>
-        {
-            var wslChanged = new List<string>();
-            foreach (var target in wslTargets)
+            if (target.IsWsl)
             {
-                _agentWslBusy.Remove(target.Key);
-                _agentWslVersions[target.Key] = _agentWslVersions.GetValueOrDefault(target.Key) + 1;
+                s_agentWslStates[key] = result.State;
+                s_agentWslHasBrim[key] = result.HasBrim;
+                _agentWslChecked.Add(key);
+                _agentWslStopped.Remove(key);
             }
-            if (!task.IsCompletedSuccessfully)
-            {
-                string reason = task.Exception?.GetBaseException().Message ?? Loc.T("无法访问 WSL 文件系统。", "Could not access the WSL filesystem.");
-                foreach (var target in wslTargets) _agentProblems[target.Key] = (on, reason);
-            }
-            else
-            {
-                foreach (var (target, failed, state, hasBrim) in task.Result)
-                {
-                    if (failed is not null) { _agentProblems[target.Key] = (on, failed); continue; }
-                    s_agentWslStates[target.Key] = state;
-                    s_agentWslHasBrim[target.Key] = hasBrim;
-                    _agentWslChecked.Add(target.Key);
-                    _agentWslStopped.Remove(target.Key);
-                    wslChanged.Add(target.SeenKey);
-                    if (one && on && (!hasBrim && !target.NeedsWslNotices(S) || target.Steps.Count > 0)) _agentFlyout = target.Key;
-                }
-            }
-            if (wslChanged.Count > 0 && S.AgentHarnessesSeen.Intersect(wslChanged).Any()) Change(s => s.AgentHarnessesSeen.RemoveAll(wslChanged.Contains));
-            if (_page == AgentsSettingsPage && _shownPopups.Count == 0) ShowPage(AgentsSettingsPage);
-        }), TaskScheduler.Default);
+            if (_agentStates.ContainsKey(key)) _agentStates[key] = result.State;
+            if (result.StartTokens) tokens.Add(target.Harness.Id);
+            if (S.AgentHarnessesSeen.Contains(target.SeenKey)) _app.ForgetAgentReport(target.SeenKey);
+            if (one && on && operation == _agentOperation && _agentFlyout is null &&
+                (target.Steps.Count > 0 || target.IsWsl && !result.HasBrim && !target.NeedsWslNotices(S)))
+                _agentFlyout = key;
+        }
+        if (tokens.Count > 0) SwitchOnQoderTokens(tokens);
+        RefreshAgentRows(batch.Select(t => t.Key));
     }
 
     private void EnableWslDistro(string distro)
@@ -338,17 +377,18 @@ public sealed partial class SettingsWindow
     private void WatchAgents(IReadOnlyList<AgentTarget> targets, IReadOnlyList<string> desktop)
     {
         if (targets.Count == 0 && desktop.Count == 0) return;
-        string Seen() => string.Join(",", targets.Where(t => S.AgentHarnessesSeen.Contains(t.SeenKey)).Select(t => t.Key)
-            .Concat(desktop.Where(S.AgentHarnessesSeen.Contains)));
-        string built = Seen();
+        HashSet<string> Seen() => targets.Where(t => S.AgentHarnessesSeen.Contains(t.SeenKey)).Select(t => t.Key)
+            .Concat(desktop.Where(S.AgentHarnessesSeen.Contains)).ToHashSet(StringComparer.Ordinal);
         var watcher = new Border();
         var retry = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         void Check()
         {
             retry.Stop();
-            if (!watcher.IsLoaded || _page != AgentsSettingsPage || Seen() == built) return;
-            if (_shownPopups.Count > 0) retry.Start();
-            else ShowPage(AgentsSettingsPage);
+            if (!watcher.IsLoaded || _page != AgentsSettingsPage) return;
+            if (_shownPopups.Count > 0) { retry.Start(); return; }
+            var seen = Seen();
+            seen.SymmetricExceptWith(_agentSeenRows);
+            if (seen.Count > 0) RefreshAgentRows(seen);
         }
         void Reported() => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, Check);
         retry.Tick += (_, _) => Check();

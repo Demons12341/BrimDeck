@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
@@ -40,20 +39,12 @@ public sealed partial class SettingsWindow
         var covers = TextLine(tool.Components, 11.5, TextTertiary); covers.TextWrapping = TextWrapping.Wrap;
         labels.Children.Add(name); labels.Children.Add(covers);
         row.Children.Add(At(labels, 1));
-        row.Children.Add(At(AnswerCell(tool.Id, tool.Approvals, false, on, tool.Name + " " + Loc.T("审批", "Approvals"), null), 2));
-        row.Children.Add(At(AnswerCell(tool.Id, tool.Questions, true, on, tool.Name + " " + Loc.T("提问", "Questions"), null), 3));
-        var (status, card) = DesktopStatus(tool, on);
-        var end = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        if (status is not null) { status.Margin = new Thickness(0, 0, 10, 0); end.Children.Add(status); }
-        var toggle = new CheckBox { Style = (Style)FindResource("SettingsToggle"), Padding = new Thickness(0), IsChecked = on, IsEnabled = DesktopSwitchable(tool, brim), VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(toggle, Loc.T("开启 ", "Turn on ") + tool.Name);
-        toggle.Checked += (_, _) => TurnDesktop([tool], on: true, one: true);
-        toggle.Unchecked += (_, _) => TurnDesktop([tool], on: false, one: true);
-        end.Children.Add(toggle);
-        row.Children.Add(At(end, 4));
         var lines = new StackPanel();
         lines.Children.Add(row);
-        return RowWithCard(tool.Id, lines, false, status, card);
+        return AgentRow(tool.Id, tool.Id, tool.Name, row, lines, false, name,
+            [AgentAnswers(row, tool.Id, tool.Name, tool.Approvals, tool.Questions, null)],
+            () => S.AgentDesktopOn.Contains(tool.Id), () => DesktopSwitchable(tool, brim),
+            () => DesktopStatus(tool, S.AgentDesktopOn.Contains(tool.Id)), value => TurnDesktop([tool], value, one: true));
     }
 
     private (FrameworkElement? Status, FrameworkElement? Card) DesktopStatus(DesktopAgent tool, bool on)
@@ -166,20 +157,21 @@ public sealed partial class SettingsWindow
     private void TurnDesktop(IReadOnlyList<DesktopAgent> tools, bool on, bool one = false, bool all = false)
     {
         if (tools.Count == 0) return;
-        _agentFlyout = null;
+        _agentOperation++;
+        CloseAgentFlyout(false);
         var doubao = tools.FirstOrDefault(tool => tool.Kind == DesktopAgentKind.AccountPlugin);
         if (!on)
         {
-            Change(s => s.AgentDesktopOn.RemoveAll(id => tools.Any(tool => tool.Id == id)));
+            Change(s => s.AgentDesktopOn.RemoveAll(id => tools.Any(tool => tool.Id == id)), DeckRefresh.Notices);
             // Its plugin stays in the account: the card says so, and how to remove it there.
             if (one && doubao is not null && DoubaoPluginPresent()) _agentFlyout = doubao.Id;
-            ShowPage(AgentsSettingsPage);
+            RefreshAgentRows(tools.Select(tool => tool.Id));
             return;
         }
         var now = tools.Where(tool => tool != doubao || DoubaoPluginPresent()).ToList();
         if (now.Count > 0) TurnDesktopOn(now);
         if (one && doubao is not null && now.Contains(doubao)) _agentFlyout = doubao.Id;
-        ShowPage(AgentsSettingsPage);
+        RefreshAgentRows(tools.Select(tool => tool.Id));
         if (doubao is null || now.Contains(doubao)) return;
         // Asked once the page shows the other tools on, not inside the switch's own event.
         Dispatcher.BeginInvoke(() => AskInstallDoubao(all));
@@ -198,7 +190,7 @@ public sealed partial class SettingsWindow
             "Once you select Install automatically, BrimDeck opens Doubao, goes to “插件 · 技能 › 添加 › 上传插件” (Plugins & skills › Add › Upload plugin) and chooses the plugin file. This takes about 10 seconds; leave the Doubao window alone meanwhile.\n\nThe plugin works in Work mode only: it hands each turn’s prompt and last reply to BrimDeck on this PC. If Doubao and Doubao Work use the same account, one install covers both.");
         bool yes = Confirm(Loc.T("开启豆包", "Turn on Doubao"), message, Loc.T("自动安装", "Install automatically"), danger: false,
             cancelText: all ? Loc.T("暂不开启", "Not now") : null);
-        if (!yes) { if (_page == AgentsSettingsPage) ShowPage(AgentsSettingsPage); return; }
+        if (!yes) { if (_page == AgentsSettingsPage) RefreshAgentRows([DesktopAgents.Doubao]); return; }
         if (DesktopAgents.Find(DesktopAgents.Doubao) is { } doubao) TurnDesktopOn([doubao]);
         InstallDoubao();
     }
@@ -211,7 +203,7 @@ public sealed partial class SettingsWindow
             if (!s.AgentDesktopOn.Contains(tool.Id)) s.AgentDesktopOn.Add(tool.Id);
             s.AgentHarnessesSeen.Remove(tool.Id);
         }
-    });
+    }, DeckRefresh.Notices);
 
     private string DoubaoZip => Path.Combine(_app.Store.DirectoryPath, "plugins", DoubaoPlugin.FileName);
 
@@ -242,7 +234,7 @@ public sealed partial class SettingsWindow
         if (s_doubaoInstall == DoubaoInstall.Installing) return;
         s_doubaoInstall = DoubaoInstall.Installing;
         _agentFlyout = null;
-        if (_page == AgentsSettingsPage) ShowPage(AgentsSettingsPage);
+        if (_page == AgentsSettingsPage) RefreshAgentRows([DesktopAgents.Doubao]);
         string zip = DoubaoZip;
         DoubaoInstaller.Result result;
         try
@@ -262,7 +254,7 @@ public sealed partial class SettingsWindow
         };
         // What is left opens at once: the one step in Doubao, or how to upload by hand.
         _agentFlyout = DesktopAgents.Doubao;
-        if (_page == AgentsSettingsPage && _shownPopups.Count == 0) ShowPage(AgentsSettingsPage);
+        if (_page == AgentsSettingsPage && _shownPopups.Count == 0) RefreshAgentRows([DesktopAgents.Doubao]);
     }
 
     private void ShowDoubaoZip()
@@ -282,6 +274,6 @@ public sealed partial class SettingsWindow
     {
         BrimCommand.AddForUser();
         _agentFlyout = DesktopAgents.Doubao;
-        ShowPage(AgentsSettingsPage);
+        RefreshAgentRows([DesktopAgents.Doubao]);
     }
 }
