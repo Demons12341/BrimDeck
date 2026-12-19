@@ -55,6 +55,30 @@ public sealed record MusicLayout(MusicMetrics Metrics, double Density, double Bo
     double ProgressY, double ProgressHeight, double TimesY, double ControlsY, double ControlGap, double TripletX, double TripletWidth,
     double ModeX, bool ShowFullControl, double FullControlRoom)
 {
+    // The heart or separate repeat switch moves the speaker to the outer slot. Without either,
+    // its mirror is the mode button's usual position, so the mode moves out when a translation is available.
+    public (double Volume, double Size, double Translation, double Mode) SideButtons(bool rightSlot, bool translation)
+    {
+        double mode = Metrics.Mode, likeX = TripletX + TripletWidth + (TripletX - ModeX - mode);
+        double size = rightSlot ? Math.Round(mode * .88) : Math.Round(mode * 1.25);
+        double volume = rightSlot
+            ? likeX + mode + Math.Round((BodyWidth - likeX - mode - size) * .6)
+            : likeX + Math.Round((mode - size) / 2);
+        volume = Math.Min(volume, BodyWidth - size / 2 - 8);
+        double mirror = BodyWidth - volume - size;
+        return (volume, size, mirror, translation && !rightSlot ? Math.Round((mirror - mode) * .4) : ModeX);
+    }
+
+    // In a short stacked view, put artist and title on one line before giving up the translation row.
+    public MusicLayout WithTranslationRoom()
+    {
+        double rows = CurrentLyricMetrics(Metrics, Cover, true).Line + Metrics.LyricLine;
+        if (MiddleHeight >= rows + Metrics.MiddleGap) return this;
+        double room = Cover - Metrics.TitleLine;
+        return this with { MergeTitle = true, HeaderHeight = Metrics.TitleLine, MiddleHeight = room,
+            LyricLines = Math.Max(1, (int)(room / Metrics.LyricLine)) };
+    }
+
     // The entry label shortens step by step to the room right of the transport.
     // In English the second step keeps the meaning in two words; "En…" in Segoe UI is narrower than "启…".
     public static string[] FullControlLabels => Loc.IsEnglish ? ["Enable full control", "Full control", "Enable…", "En…"] : ["启用完整控制", "启用完整…", "启用…", "启…"];
