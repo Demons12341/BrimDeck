@@ -179,7 +179,7 @@ public sealed partial class SettingsWindow
         var head = AgentGrid(34);
         // The buttons' text is centred by its letters as drawn (InkCentredLabel); the titles are too, so the row's words line up.
         static InkCentredText Title(TextBlock text, HorizontalAlignment across) => new(text) { HorizontalAlignment = across, VerticalAlignment = VerticalAlignment.Stretch };
-        var all = new StackPanel { Orientation = Orientation.Horizontal };
+        var all = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
         int count = found.Count + desktop.Count;
         all.Children.Add(Title(TextLine(Loc.T($"{count} 个工具", Loc.Count(count, "tool", "tools")), 11, TextTertiary), HorizontalAlignment.Left));
         var off = found.Where(t => !IsOn(states[t.Key]) && (t.IsWsl || brim) && !_agentWslBusy.Contains(t.Key)).ToList();
@@ -189,13 +189,28 @@ public sealed partial class SettingsWindow
         // The tools with hooks first, at once; then the desktop clients, of which Doubao may first ask to install its plugin.
         all.Children.Add(TextAction(Loc.T("全部开启", "Turn all on"), () => { TurnAgents(off, on: true); TurnDesktop(desktopOff, on: true, all: true); }, off.Count + desktopOff.Count > 0));
         all.Children.Add(TextAction(Loc.T("全部关闭", "Turn all off"), () => { TurnAgents(on, on: false); TurnDesktop(desktopOn, on: false); }, on.Count + desktopOn.Count > 0));
-        // The buttons may reach into the approvals' column, whose title stands in its middle, where the window is narrow.
-        Grid.SetColumnSpan(all, 3); head.Children.Add(all);
-        head.Children.Add(At(Title(TextLine(Loc.T("审批", "Approvals"), 11, TextTertiary), HorizontalAlignment.Center), 2));
+        var outdated = on.Where(t => states[t.Key] == HookState.Outdated && !_agentProblems.ContainsKey(t.Key)).ToList();
+        if (outdated.Count > 0)
+            all.Children.Add(TextAction(Loc.T("全部更新", "Update all"), () => TurnAgents(outdated, on: true), true));
+        var actions = new Border { Child = all, Height = 34 };
+        Grid.SetColumnSpan(actions, 3); head.Children.Add(actions);
+        var approvals = Title(TextLine(Loc.T("审批", "Approvals"), 11, TextTertiary), HorizontalAlignment.Center);
+        head.Children.Add(At(approvals, 2));
         string questions = Loc.T("提问", "Questions");
         head.Children.Add(At(new HelpHeading(TextLine(questions, 11, TextTertiary), HelpIcon(questions, AnswersHelp, 13))
             { InkCentred = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch }, 3));
         head.Children.Add(At(Title(TextLine(Loc.T("开启", "On"), 11, TextTertiary), HorizontalAlignment.Right), 4));
+        // Keep the actions together above the column titles if they would run into “Approvals”.
+        head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        head.RowDefinitions.Add(new RowDefinition { Height = new GridLength(34) });
+        foreach (UIElement child in head.Children) Grid.SetRow(child, 1);
+        void FitActions()
+        {
+            double available = actions.ActualWidth - (head.ColumnDefinitions[2].ActualWidth + approvals.ActualWidth) / 2;
+            Grid.SetRow(actions, all.ActualWidth + 12 > available ? 0 : 1);
+        }
+        actions.SizeChanged += (_, _) => FitActions();
+        all.SizeChanged += (_, _) => FitActions();
         return head;
     }
 
