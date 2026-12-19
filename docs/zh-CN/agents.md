@@ -96,6 +96,8 @@
 - **Windsurf、Augment Code、Kiro** 的执行前钩子通过退出码 `2` 拒绝操作（关闭或超时时采用 fail-closed 退出码 `2` 直接拦截，不会误放行，也不提供“在工具中处理”交回按钮）；**Gemini CLI** 严格通过 stdout JSON 返回 `{"decision":"allow|deny"}`（拒绝会立即拦截，通过钩子不覆盖 Gemini CLI 原生 `ASK_USER` 终端确认策略）。四者均默认“仅提醒”，勾选后在岛上审批。
 - **ACP 协议代理**（Zed、JetBrains Junie `--acp`、Goose 等）可通过 `brim hook acp` 接入标准 JSON-RPC 2.0 会话事件。
 - **Cursor** 默认还会运行 Claude Code 设置文件中的钩子。BrimDeck 只按 Cursor 自己的钩子显示它的会话，所以要显示 Cursor 的会话，需要安装 Cursor 一行的钩子。
+- **只读本地状态监听**（设置 › 通知 › Agent › 扩展监听与诊断，默认关闭）：按用户授权增量只读观测 Cline、Roo Code、Kilo Code 与 Continue 的本地会话状态与 Token/费用；严格只读，不伪造审批按钮，可一键跳回原 IDE 处理。
+- **隐私脱敏与诊断**：可在设置页开启“隐私脱敏模式”隐藏命令参数、提示词正文与本机用户名路径，并支持一键“测试连接”与“复制脱敏诊断”。
 - **CodeAgent、Qoder、Qoder CN** 的钩子格式与 Claude Code 相同，BrimDeck 按 Claude Code 的格式安装和回复。Qoder 与 Qoder CN 的命令行在提问时，自己的提问框与岛上同时有效；桌面版与 CodeAgent 在岛上等待期间不显示提问框。开启 Qoder 或 Qoder CN 时，BrimDeck 还会为当前用户设置环境变量 `QODER_EXPOSE_TOKEN_USAGE=1`（Qoder CN 为 `QODERCN_EXPOSE_TOKEN_USAGE=1`），也就是 设置 › 配额与统计 中的“CLI 与桌面版 Token”开关，让命令行和桌面版记录 Token 数，用于会话的输出速度和 Token 统计；关闭时不改动这个开关。开启时已经在运行的 Qoder 命令行和桌面版需要重新打开才开始记录，命令行要在新打开的终端中启动。
 - **Qoder IDE、Qoder CN IDE** 与桌面版读取同一个设置文件，但钩子行为不同：IDE 先等待钩子返回，再显示自己的审批卡片和提问，所以审批默认只在岛上提醒，打开“在岛上审批（Qoder IDE）”后在岛上审批；提问时岛上只提醒，在 IDE 中回答。IDE 每轮结束都会结束会话，岛上的会话保留为空闲。
 - **WorkBuddy、WorkBuddy AI** 的钩子不能添加“总是允许”规则，也不能回答提问（提问的钩子在你回答之后才运行），所以岛上只有“允许”“拒绝”，提问仍在应用中回答。两者默认直接运行命令、不请求审批，这时岛上不会出现审批；沙箱规则要求的确认（例如“写入文件命中询问规则，需要确认”）不经过钩子，也只在应用中出现。WorkBuddy AI 提问时岛上显示一条提醒，在 WorkBuddy AI 中回答后自动收起。

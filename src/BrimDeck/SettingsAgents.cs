@@ -110,7 +110,77 @@ public sealed partial class SettingsWindow
 
         AgentStylesSection([.. targets.Where(t => IsOn(states[t.Key])).Select(t => t.Harness).DistinctBy(h => h.Id),
             .. desktop.Where(tool => S.AgentDesktopOn.Contains(tool.Id))]);
+        AgentAdvancedAndDiagnosticsSection();
         OtherToolsSection();
+    }
+
+    private void AgentAdvancedAndDiagnosticsSection()
+    {
+        SectionTitle(Loc.T("扩展监听与诊断", "Watchers & Diagnostics"));
+        var localWatchRow = Toggle(Loc.T("只读监听本地扩展会话状态", "Read-only local extension watcher"), S.AgentLocalStateWatch, v =>
+        {
+            Change(s => s.AgentLocalStateWatch = v);
+            _app.Agents?.RefreshLocalWatch();
+        }, help: Loc.T("按需只读观测 Cline、Roo Code、Kilo Code 与 Continue 的本地会话状态（不伪造审批按钮）。",
+            "Opt-in read-only observation of local Cline, Roo Code, Kilo Code, and Continue task state (never creates fake approvals)."));
+        var privacyRow = Toggle(Loc.T("隐私脱敏模式", "Privacy redaction mode"), S.AgentPrivacyMode, v => Change(s => s.AgentPrivacyMode = v),
+            help: Loc.T("在会话详情与诊断输出中隐藏敏感命令参数、提示词正文与用户名路径。",
+                "Redact sensitive command arguments, prompt text, credentials, and usernames in session views and diagnostics."));
+
+        var pingStatus = TextLine(Loc.T("验证本机 Named Pipe 通信通道是否正常。", "Verify that the local Named Pipe IPC channel responds."), 11.5, TextSecondary);
+        pingStatus.TextWrapping = TextWrapping.Wrap; pingStatus.Margin = new Thickness(0, 1, 0, 0);
+        Button? pingBtn = null;
+        pingBtn = ActionButton(Loc.T("测试连接", "Test connection"), () =>
+        {
+            if (pingBtn is null) return;
+            pingBtn.IsEnabled = false;
+            pingStatus.Text = Loc.T("正在测试本地管道…", "Testing local IPC…");
+            Task.Run(async () =>
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                using var proc = System.Diagnostics.Process.GetCurrentProcess();
+                using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                string pipeName = BrimDeck.Protocol.NoticeProtocol.PipeName(proc.SessionId, id.User?.Value ?? Environment.UserName);
+                try
+                {
+                    using var client = new System.IO.Pipes.NamedPipeClientStream(".", pipeName, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
+                    await client.ConnectAsync(1500);
+                    var (reply, _) = await BrimDeck.Protocol.NoticeFrames.ExchangeAsync(client, new BrimDeck.Protocol.NoticeMessage { Type = BrimDeck.Protocol.NoticeTypes.Status, EventId = "diag-" + Guid.NewGuid().ToString("N")[..8] }, TimeSpan.FromSeconds(2));
+                    sw.Stop();
+                    return reply?.Result == BrimDeck.Protocol.NoticeResults.Accepted
+                        ? (true, Loc.T($"通道正常（{sw.ElapsedMilliseconds} ms）：{reply.Detail}", $"Connected ({sw.ElapsedMilliseconds} ms): {reply.Detail}"))
+                        : (false, Loc.T($"通道返回异常：{reply?.Result ?? "无响应"}{(string.IsNullOrWhiteSpace(reply?.Detail) ? "" : " (" + reply.Detail + ")")}",
+                            $"Unexpected reply: {reply?.Result ?? "no response"}{(string.IsNullOrWhiteSpace(reply?.Detail) ? "" : " (" + reply.Detail + ")")}"));
+                }
+                catch (Exception ex)
+                {
+                    return (false, Loc.T($"连接失败：{ex.Message}", $"Connection failed: {ex.Message}"));
+                }
+            }).ContinueWith(t => Dispatcher.BeginInvoke(() =>
+            {
+                pingBtn.IsEnabled = true;
+                pingStatus.Text = t.IsCompletedSuccessfully ? t.Result.Item2 : Loc.T("连接测试异常。", "Connection test failed.");
+            }), TaskScheduler.Default);
+        });
+        pingBtn.Style = (Style)FindResource("SettingsOutlineButton");
+
+        var diagStatus = TextLine(Loc.T("导出已脱敏的工具覆盖、Hook 与会话状态 JSON 以便排查。", "Copy sanitized tool coverage, hook, and session diagnostics as JSON."), 11.5, TextSecondary);
+        diagStatus.TextWrapping = TextWrapping.Wrap; diagStatus.Margin = new Thickness(0, 1, 0, 0);
+        var diagBtn = ActionButton(Loc.T("复制脱敏诊断", "Copy diagnostics"), () =>
+        {
+            string json = _app.Agents?.BuildSanitizedDiagnostics(S) ?? "{}";
+            diagStatus.Text = NoticeCenter.Copy(json)
+                ? Loc.T("已复制脱敏诊断信息到剪贴板。", "Sanitized diagnostics copied to clipboard.")
+                : Loc.T("复制失败。", "Copy failed.");
+        });
+        diagBtn.Style = (Style)FindResource("SettingsOutlineButton");
+
+        Group(
+            localWatchRow,
+            privacyRow,
+            Row(Loc.T("连接健康检查", "Connection health test"), pingBtn, pingStatus),
+            Row(Loc.T("脱敏诊断报告", "Sanitized diagnostics"), diagBtn, diagStatus)
+        );
     }
 
     // Probes only currently running WSL distributions on page open so stopped distributions are never woken by

@@ -73,6 +73,7 @@ public sealed record AgentSession(string Harness, string Name, string Id, AgentS
     // Multi-source provenance, connection health, concurrency, user curation and linked telemetry.
     public string SourceKind { get; init; } = AgentSourceKinds.Hook;
     public string HostSourceKind { get; init; } = AgentSourceKinds.System;
+    public string HostHwndSourceKind { get; init; } = AgentSourceKinds.System;
     public bool IsReadOnly { get; init; }
     public AgentConnectionHealth ConnectionHealth { get; init; } = AgentConnectionHealth.Live;
     public int PendingAskCount { get; init; }
@@ -246,7 +247,12 @@ public sealed class AgentSessions
         string? icon = message.HideIcon == true ? null : string.IsNullOrWhiteSpace(message.Icon) ? before?.Icon : message.Icon.Trim();
 
         // A new prompt starts the words over; a later report keeps what it does not say.
-        bool fresh = state == AgentState.Working && message.Title is { Length: > 0 };
+        // Local-state snapshots always repeat the task's initial prompt, so an updated active snapshot with the same
+        // prompt continues the current turn instead of resetting Since and fabricating extra turns.
+        bool sameLocalPrompt = sourceKind == AgentSourceKinds.LocalState
+            && before is { State: AgentState.Working or AgentState.Approval or AgentState.Question }
+            && string.Equals(before.Prompt, Text(message.Title, ""), StringComparison.Ordinal);
+        bool fresh = state == AgentState.Working && message.Title is { Length: > 0 } && !sameLocalPrompt;
 
         // Out-of-order terminal guard: a late async Working/PostToolUse hook without a new prompt must never regress a
         // recently finished/failed/interrupted turn back to Working.
@@ -429,6 +435,7 @@ public sealed class AgentSessions
                 : (fresh ? null : before?.ErrorDetail),
             SourceKind = before is null || AgentSourceAuthority.StateRank(sourceKind) >= AgentSourceAuthority.StateRank(before.SourceKind) ? sourceKind : before.SourceKind,
             HostSourceKind = before?.HostSourceKind ?? AgentSourceKinds.System,
+            HostHwndSourceKind = before?.HostHwndSourceKind ?? AgentSourceKinds.System,
             HostApp = before?.HostApp,
             HostPid = before?.HostPid,
             HostHwnd = before?.HostHwnd,
@@ -501,12 +508,16 @@ public sealed class AgentSessions
     {
         bool canUpdateHost = AgentSourceAuthority.HostRank(sourceKind) >= AgentSourceAuthority.HostRank(session.HostSourceKind)
             || string.IsNullOrEmpty(session.HostApp);
+        bool canUpdateHwnd = message.HostHwnd is > 0
+            && (AgentSourceAuthority.HostRank(sourceKind) >= AgentSourceAuthority.HostRank(session.HostHwndSourceKind)
+                || session.HostHwnd is null);
         string? hostApp = canUpdateHost && !string.IsNullOrWhiteSpace(message.HostApp) ? message.HostApp.Trim() : session.HostApp;
         int? hostPid = canUpdateHost && message.HostPid is > 0 ? message.HostPid : session.HostPid;
-        long? hostHwnd = canUpdateHost && message.HostHwnd is > 0 ? message.HostHwnd : session.HostHwnd;
+        long? hostHwnd = canUpdateHwnd ? message.HostHwnd : session.HostHwnd;
         string? workspace = canUpdateHost && !string.IsNullOrWhiteSpace(message.Workspace) ? message.Workspace.Trim() : session.WorkspacePath;
         string hostSource = canUpdateHost && (!string.IsNullOrWhiteSpace(message.HostApp) || message.HostPid is > 0 || message.HostHwnd is > 0 || !string.IsNullOrWhiteSpace(message.Workspace))
             ? sourceKind : session.HostSourceKind;
+        string hostHwndSource = canUpdateHwnd ? sourceKind : session.HostHwndSourceKind;
         string project = session.Project;
         if (string.IsNullOrEmpty(project) && !string.IsNullOrEmpty(workspace))
         {
@@ -522,6 +533,7 @@ public sealed class AgentSessions
             HostHwnd = hostHwnd,
             WorkspacePath = workspace,
             HostSourceKind = hostSource,
+            HostHwndSourceKind = hostHwndSource,
             RemoteHost = string.IsNullOrWhiteSpace(message.RemoteHost) ? session.RemoteHost : message.RemoteHost.Trim(),
             Model = string.IsNullOrWhiteSpace(message.Model) ? session.Model : message.Model.Trim(),
             TokenInput = message.TokenInput ?? session.TokenInput,

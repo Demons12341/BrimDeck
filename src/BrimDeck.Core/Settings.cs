@@ -1060,6 +1060,10 @@ public sealed class DeckSettings
     // user's own. AgentStyleOf names the style of each tool that does not use the default, by AgentHarnesses id.
     public List<BrimDeck.Core.Agents.AgentStyle> AgentStyles { get; set; } = [BrimDeck.Core.Agents.AgentStyle.Default()];
     public Dictionary<string, string> AgentStyleOf { get; set; } = new(StringComparer.Ordinal);
+    // Opt-in read-only local state observer for IDE extensions without live hooks (Cline, Roo Code, Kilo Code, Continue).
+    public bool AgentLocalStateWatch { get; set; }
+    // Redacts credentials, sensitive paths and command/prompt payloads in Agent session cards and diagnostics.
+    public bool AgentPrivacyMode { get; set; }
 
     // The style a tool's moments show with: its own choice, else the default. A tool the settings do not know (one connected
     // by hand) uses the default.

@@ -1479,10 +1479,12 @@ public partial class MainWindow
         _messageTimesAt = _focusTimes.Count;
         var words = new ViewportStack { Margin = new Thickness(0, 0, 0, WordsFadeHeight) };
         if (NoticeTimeLine(notice, now) is { } timeLine) { timeLine.FontSize = 13; timeLine.FontWeight = FontWeights.SemiBold; timeLine.Margin = new Thickness(0, 0, 0, 4); words.Children.Add(timeLine); }
+        bool maskAgent = Settings.AgentPrivacyMode && (asSession is not null || AgentKeys.Harness(notice.ReplaceKey) is not null);
         if (notice.Body.Length > 0)
         {
-            var body = SelectableWords(shown.Body, group.Count > 1 ? 14 : 13, group.Count > 1 ? 22 : 21, UI.Primary, line: false);
-            if (shown.HasCode) AutomationProperties.SetName(body, shown.SpokenBody);
+            string bodyText = maskAgent ? AgentPrivacy.MaskIfPrivate(shown.Body, true, Loc.T("（已开启隐私脱敏）", "(Redacted by privacy mode)")) : shown.Body;
+            var body = SelectableWords(bodyText, group.Count > 1 ? 14 : 13, group.Count > 1 ? 22 : 21, UI.Primary, line: false);
+            if (shown.HasCode) AutomationProperties.SetName(body, maskAgent ? bodyText : shown.SpokenBody);
             if (group.Count > 1)
             {
                 // Among the messages of a conversation the newest carries its time on the right as the others do.
@@ -1498,7 +1500,11 @@ public partial class MainWindow
                 }
             }
         }
-        if (notice.Code.Length > 0) words.Children.Add(NoticeCodeBlock(notice.Code));
+        if (notice.Code.Length > 0)
+        {
+            string codeText = maskAgent ? AgentPrivacy.MaskIfPrivate(notice.Code, true, Loc.T("（命令参数已脱敏）", "(Command redacted by privacy mode)")) : notice.Code;
+            words.Children.Add(NoticeCodeBlock(codeText));
+        }
         if (notice.Progress is { } progress) words.Children.Add(ProgressTrack(progress, accent));
         if (group.Count > 1)
         {

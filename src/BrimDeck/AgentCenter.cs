@@ -1,14 +1,17 @@
+using System.Text.Json;
 using System.IO;
 using System.Windows.Threading;
+using BrimDeck.Core;
 using BrimDeck.Core.Agents;
+using BrimDeck.Core.Agents.LocalState;
 using BrimDeck.Core.Notices;
 using BrimDeck.Protocol;
 
 namespace BrimDeck;
 
-// The coding agents' sessions as their hooks and bridges report them over the notices' pipe (brim hook, type "agent").
-// Coordinates unified identity, concurrent multi-request approvals (AgentAskRegistry), transcript watching with delayed
-// file creation retries, Codex/Claude title loading, and distro-isolated notice cleanup on the UI thread.
+// The coding agents' sessions as their hooks, companion extensions and read-only watchers report them.
+// Coordinates unified identity, concurrent multi-request approvals (AgentAskRegistry), transcript watching with delayed file
+// creation retries, Codex/Claude title loading, and privacy/usage enrichment on the UI thread.
 internal sealed class AgentCenter
 {
     private readonly AgentSessions _sessions = new();
@@ -16,6 +19,11 @@ internal sealed class AgentCenter
     private readonly NoticeCenter _notices;
     private readonly DispatcherTimer _age = new() { Interval = TimeSpan.FromMinutes(1) };
     private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly DispatcherTimer _localWatch = new() { Interval = TimeSpan.FromSeconds(15) };
+    private readonly LocalAgentStateReader _localReader = new();
+    private readonly Dictionary<string, LocalAgentObservation> _localApplied = new(StringComparer.Ordinal);
+    private readonly AgentUsageGate _usageGate = new();
+    private bool _localScanning;
     // Where each session's transcript was read up to, by the session's canonical key.
     private readonly Dictionary<string, TranscriptTail> _tails = new(StringComparer.Ordinal);
     // How fast the model writes in each session's turns, read from the same transcripts (AgentTurn.Speed).
@@ -65,6 +73,7 @@ internal sealed class AgentCenter
             ReleaseStale();
         };
         _watch.Tick += async (_, _) => await ReadTranscriptsAsync();
+        _localWatch.Tick += async (_, _) => await PollLocalStateAsync();
         notices.AgentHistory = () => _sessions.All;
         notices.AgentsLoaded += Restore;
         if (notices.LoadedAgents is { } kept) Restore(kept);
@@ -271,6 +280,13 @@ internal sealed class AgentCenter
     public bool SetMuted(AgentSession session, bool muted)
     {
         if (!_sessions.SetMuted(session.Key, muted)) return false;
+        Changed?.Invoke();
+        return true;
+    }
+
+    public bool UpdateUsage(string sessionKey, string? model, long? inputTokens, long? outputTokens, double? costUsd, double? contextPercent)
+    {
+        if (!_sessions.UpdateUsage(sessionKey, model, inputTokens, outputTokens, costUsd, contextPercent)) return false;
         Changed?.Invoke();
         return true;
     }
@@ -495,11 +511,97 @@ internal sealed class AgentCenter
         }
 
         if (!fromLog && session is not null && (before is null || session.State is AgentState.Done or AgentState.Failed && before.State != session.State))
+        {
             FireAndForget(ReadTitleAsync(session));
+            FireAndForget(ReadUsageAsync(session));
+        }
         if (session is { Turns.Count: > 0, Transcript: { Length: > 0 } } && session.Turns[^1].Prompt.Length == 0)
             FireAndForget(ReadPromptAsync(session));
         UpdateTimers();
         return NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId);
+    }
+
+    private async Task ReadUsageAsync(AgentSession session)
+    {
+        if (!IsLocalDrivePath(session.Transcript)) return;
+        string key = session.Key;
+        long token = _usageGate.Begin(key);
+        try
+        {
+            var usage = await Task.Run(() => AgentUsageLinker.ReadTranscriptUsage(session));
+            if (!_usageGate.TryAccept(key, token)) return;
+            if (usage is not null && _sessions.UpdateUsage(key, usage.Model, usage.TokenInput, usage.TokenOutput, usage.CostUsd, null))
+                Changed?.Invoke();
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
+    }
+
+    public void RefreshLocalWatch() => UpdateTimers();
+
+    private async Task PollLocalStateAsync()
+    {
+        if (_localScanning || !_notices.Settings.AgentLocalStateWatch) return;
+        _localScanning = true;
+        try
+        {
+            string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var now = DateTimeOffset.UtcNow;
+            var observations = await Task.Run(() => _localReader.Scan(roaming, home, now));
+            bool changed = false;
+            var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var obs in observations)
+            {
+                string obsKey = obs.Harness + "|" + obs.SessionId;
+                seenKeys.Add(obsKey);
+                if (_localApplied.TryGetValue(obsKey, out var prev) && prev == obs) continue;
+                _localApplied[obsKey] = obs;
+                if (_sessions.Apply(obs.ToNoticeMessage(), now)) changed = true;
+            }
+            foreach (var stale in _localApplied.Keys.Where(k => !seenKeys.Contains(k)).ToList())
+                _localApplied.Remove(stale);
+            if (changed) { DropNotices(); UpdateTimers(); Changed?.Invoke(); }
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
+        finally { _localScanning = false; }
+    }
+
+    // Builds a sanitized JSON diagnostic report (redacting usernames, credentials and private payloads).
+    public string BuildSanitizedDiagnostics(DeckSettings settings)
+    {
+        var summary = new
+        {
+            generatedAt = DateTimeOffset.UtcNow.ToString("O"),
+            noticesEnabled = _notices.Enabled,
+            localStateWatch = settings.AgentLocalStateWatch,
+            privacyMode = settings.AgentPrivacyMode,
+            discoveredWindowsTools = settings.AgentHarnessesFound,
+            discoveredWslTools = settings.AgentWslFound.Select(e => new { e.HarnessId, e.Distro, home = AgentPrivacy.SanitizeForDiagnostics(e.Home) }),
+            connectedTools = settings.AgentHarnessesSeen,
+            pendingAsks = _asks.AllPending().Select(a => new { a.Harness, a.Kind, a.Status, a.Holds, createdAt = a.CreatedAt }),
+            sessions = _sessions.All.Select(s => new
+            {
+                s.Harness,
+                s.Environment,
+                ns = AgentPrivacy.SanitizeForDiagnostics(s.Namespace),
+                state = s.State.ToString(),
+                health = s.ConnectionHealth.ToString(),
+                hostApp = AgentPrivacy.SanitizeForDiagnostics(s.HostApp),
+                s.SourceKind,
+                s.IsReadOnly,
+                s.PendingAskCount,
+                s.HandedBack,
+                s.Pinned,
+                s.Muted,
+                model = AgentPrivacy.SanitizeForDiagnostics(s.Model),
+                s.TokenInput,
+                s.TokenOutput,
+                s.CostUsd,
+                turns = s.Turns.Count,
+                updatedAt = s.UpdatedAt
+            })
+        };
+        return JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true });
     }
 
     private static void FireAndForget(Task task)
@@ -511,6 +613,7 @@ internal sealed class AgentCenter
 
     private async Task ReadTitleAsync(AgentSession session)
     {
+        // Fix Major #4: Codex titles come from ~/.codex/session_index.jsonl even when session.Transcript is null.
         bool isCodexLocal = session.Harness == "codex" && session.Environment == AgentEnvironments.Windows;
         if (!isCodexLocal && !IsLocalDrivePath(session.Transcript)) return;
         if (!_titling.Add(session.Key)) return;
@@ -572,6 +675,8 @@ internal sealed class AgentCenter
         _asks.CloseSession(session.Key, AgentAskStatus.Dismissed, DateTimeOffset.UtcNow);
         _tails.Remove(session.Key);
         _pendingTails.Remove(session.Key);
+        _usageGate.Invalidate(session.Key);
+        _localApplied.Remove(session.Harness + "|" + session.Id);
         UpdateTimers();
         Changed?.Invoke();
     }
@@ -595,7 +700,7 @@ internal sealed class AgentCenter
         if (!IsLocalDrivePath(session.Transcript) || session.Transcript is not { } file) return;
         long length = AgentTranscripts.Length(file);
         if (length >= 0) _tails[session.Key] = new TranscriptTail(file, length);
-        else _pendingTails[session.Key] = file;
+        else _pendingTails[session.Key] = file; // Delayed file creation retry (Minor #15).
     }
 
     private async Task ReadTranscriptsAsync()
@@ -680,8 +785,12 @@ internal sealed class AgentCenter
         _starting.RemoveWhere(key => _sessions.Find(key) is null);
         foreach (var key in _promptRead.Keys.ToList())
             if (_sessions.Find(key) is null) _promptRead.Remove(key);
+        _usageGate.Prune(key => _sessions.Find(key) is not null);
         if (watch && !_watch.IsEnabled) _watch.Start(); else if (!watch) _watch.Stop();
+        bool wantLocal = _notices.Settings.AgentLocalStateWatch;
+        if (wantLocal && !_localWatch.IsEnabled) { _localWatch.Start(); FireAndForget(PollLocalStateAsync()); }
+        else if (!wantLocal && _localWatch.IsEnabled) _localWatch.Stop();
     }
 
-    public void Clear() { _sessions.Clear(); _asks.Clear(); _tails.Clear(); _pendingTails.Clear(); _speeds.Clear(); _starting.Clear(); UpdateTimers(); Changed?.Invoke(); }
+    public void Clear() { _sessions.Clear(); _asks.Clear(); _tails.Clear(); _pendingTails.Clear(); _speeds.Clear(); _starting.Clear(); _usageGate.Clear(); _localApplied.Clear(); UpdateTimers(); Changed?.Invoke(); }
 }
