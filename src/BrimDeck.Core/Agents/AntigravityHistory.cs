@@ -19,7 +19,7 @@ public static class AntigravityHistory
             var s = sessions[i];
             if (s.Harness != AgentHookFormats.Antigravity || !s.Identity.IsDefaultLocal || !string.IsNullOrEmpty(s.Distro)
                 || s.Turns is not { Count: > 0 } turns
-                || !(turns.Zip(turns.Skip(1), Joined).Any(joined => joined) || turns.Any(t => t.Speed is { Responses: > 1 }))
+                || !(turns.Zip(turns.Skip(1), Joined).Any(joined => joined) || turns.Any(t => t.Speed is { Timing: null }))
                 || AntigravitySpeed.Find(s.Id, folders) is not { } file) continue;
             // USER_INPUT (14) provides the boundaries, PLANNER_RESPONSE (15) the generation times.
             var rows = desktop.QueryDatabase(file, "SELECT idx, step_type, hex(metadata) FROM steps WHERE step_type IN (14,15) AND status = 3 ORDER BY idx DESC LIMIT 4000");
@@ -30,6 +30,7 @@ public static class AntigravityHistory
                 if (row.Length < 3 || !long.TryParse(row[0], out long idx) || row[2] is not { } hex) continue;
                 feed.Add(idx, row[1], hex);
             }
+            feed.ReadTimings();
             sessions[i] = Rebuild(s, feed);
         }
     }
@@ -47,10 +48,10 @@ public static class AntigravityHistory
             {
                 // A restart can leave the whole turn's speed paired with the time of a later hook.
                 // Only move a saved start when the matching native input accounts for that exact speed.
-                if (turn.Speed is { Responses: > 1 } saved && turn.SpeedSource == AgentSourceKinds.Transcript
+                if (turn.Speed is { } saved && turn.SpeedSource == AgentSourceKinds.Transcript
                     && feed.Measure(turn, first == 0 ? null : turns[first - 1]) is { } measured
-                    && saved == measured.Speed && measured.StartedAt < turn.StartedAt)
-                    repaired[^1] = turn with { StartedAt = measured.StartedAt };
+                    && saved.Output == measured.Speed.Output && saved.Millis == measured.Speed.Millis && saved.Responses == measured.Speed.Responses)
+                    repaired[^1] = turn with { StartedAt = measured.StartedAt, Speed = saved with { Timing = measured.Speed.Timing ?? saved.Timing } };
                 continue;
             }
             int input = feed.InputAt(turn.StartedAt);

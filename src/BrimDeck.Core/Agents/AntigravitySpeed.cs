@@ -23,6 +23,8 @@ public sealed class AntigravitySpeed : ISpeedFeed
     private readonly List<(long Idx, string Key, TimedResponse Response)> _responses = [];
     private readonly List<(long Idx, DateTimeOffset At)> _inputs = [];
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AgentTiming> _timings = new(StringComparer.Ordinal);
+    private long _lastGeneration = -1;
     private long _nextIdx;
     private bool _hasStamp;
     private (long DbLen, DateTime DbTime, long WalLen, DateTime WalTime) _stamp;
@@ -91,13 +93,56 @@ public sealed class AntigravitySpeed : ISpeedFeed
             if (batch == MaxBatches - 1) ok = false; // resume a long session even when its file stamp stays unchanged
         }
 
+        ReadTimings();
         if (ok) { _stamp = stamp; _hasStamp = true; }
         return Timed();
     }
 
     private IEnumerable<TimedResponse> Timed()
     {
-        foreach (var item in _responses) yield return item.Response;
+        foreach (var item in _responses) yield return WithTiming(item);
+    }
+
+    private TimedResponse WithTiming((long Idx, string Key, TimedResponse Response) item)
+        => _timings.TryGetValue(item.Key, out var timing) ? item.Response with { Timing = timing } : item.Response;
+
+    // gen_metadata and steps use different indexes and can arrive in either order. Join by
+    // ModelUsageStats.message_id only. Do not convert multi-megabyte generation blobs to hex.
+    internal void ReadTimings()
+    {
+        var max = _desktop.QueryDatabase(Source, "SELECT max(idx) FROM gen_metadata");
+        if (max is not [[var text]] || !long.TryParse(text, CultureInfo.InvariantCulture, out long last) || last <= _lastGeneration) return;
+        var sql = FormattableString.Invariant($"SELECT data FROM gen_metadata WHERE idx > {_lastGeneration} AND idx <= {last} ORDER BY idx DESC LIMIT {TranscriptSpeed.Kept}");
+        var added = new Dictionary<string, AgentTiming>(StringComparer.Ordinal);
+        if (!_desktop.ReadBlobs(Source, sql, blob =>
+        {
+            var chat = AntigravityUsage.ReadLengthDelimited(blob, 1);
+            var usage = AntigravityUsage.ReadLengthDelimited(chat, 4);
+            var id = AntigravityUsage.ReadLengthDelimited(usage, 7);
+            if (id.IsEmpty || DurationMs(AntigravityUsage.ReadLengthDelimited(chat, 11)) is not { } wait) return;
+            double? stream = DurationMs(AntigravityUsage.ReadLengthDelimited(chat, 12));
+            if (stream <= 0 || wait + stream > TranscriptSpeed.Longest.TotalMilliseconds) stream = null;
+            added.TryAdd(Encoding.UTF8.GetString(id), new AgentTiming(wait, stream));
+        })) return;
+        foreach (var (id, timing) in added) _timings[id] = timing;
+        _lastGeneration = last;
+        if (_timings.Count > TranscriptSpeed.Kept)
+            foreach (string id in _timings.Keys.Where(id => !_seen.Contains(id) && !added.ContainsKey(id)).ToList()) _timings.Remove(id);
+    }
+
+    // A protobuf Duration shorter than one second normally omits its seconds field.
+    private static double? DurationMs(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.IsEmpty) return null;
+        ulong seconds = 0, nanos = 0;
+        int i = 0;
+        while (i < bytes.Length)
+        {
+            if (!TryNextField(bytes, ref i, out int n, out int wire, out ulong value, out _, out _) || wire != 0) return null;
+            if (n == 1) seconds = value;
+            else if (n == 2) nanos = value;
+        }
+        return seconds <= 900 && nanos < 1_000_000_000 ? seconds * 1000d + nanos / 1e6 : null;
     }
 
     // A queued message can be written while the previous response is still streaming. Its
@@ -125,7 +170,7 @@ public sealed class AntigravitySpeed : ISpeedFeed
     internal IEnumerable<TimedResponse> Responses(int input)
     {
         long from = _inputs[input].Idx, until = input + 1 < _inputs.Count ? _inputs[input + 1].Idx : long.MaxValue;
-        return _responses.Where(r => r.Idx > from && r.Idx < until).Select(r => r.Response);
+        return _responses.Where(r => r.Idx > from && r.Idx < until).Select(WithTiming);
     }
 
     public (AgentSpeed Speed, DateTimeOffset StartedAt)? Measure(AgentTurn turn, AgentTurn? previous)

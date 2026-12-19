@@ -152,6 +152,7 @@ public sealed class NoticeMessage
 // Output and Ms are needed; the rest may be left out.
 public sealed class NoticeTurnSpeed
 {
+    public AgentTiming? Timing { get; set; }
     public string? Model { get; set; }
     public decimal? CostUsd { get; set; }
     public long Output { get; set; }
@@ -489,6 +490,7 @@ public static class NoticeProtocol
         const long MaxTokens = 1_000_000_000_000;
         static bool Tokens(long? n) => n is null or (>= 0 and <= MaxTokens);
         return speed.Output is >= 0 and <= MaxTokens && speed.Ms is > 0 and <= MaxDurationMs && speed.Responses is null or (>= 1 and <= 1_000_000)
+            && (speed.Timing is null || speed.Timing.ValidFor(speed.Responses, speed.Ms))
             && Tokens(speed.Input) && Tokens(speed.CacheWrite) && Tokens(speed.CacheRead)
             && speed.CostUsd is not < 0 && speed.Model is not { Length: > 256 };
     }

@@ -40,6 +40,7 @@ internal static class AgentSpeedGroupCTests
         {
             if (sqlite3_open_v2(dbPath, out db, 6, IntPtr.Zero) != 0) { check("AntigravitySpeed: test db opens", false); return; }
             Exec(db, """
+                CREATE TABLE gen_metadata (idx integer PRIMARY KEY, data blob);
                 CREATE TABLE steps (
                     idx integer,
                     step_type integer NOT NULL DEFAULT 0,
@@ -143,6 +144,27 @@ internal static class AgentSpeedGroupCTests
             AntigravityHistory.Repair(sessions, [dir], places.Desktop);
             check("Antigravity: restores queued inputs without mixing their speeds",
                 sessions[0].Turns is [{ Speed.Output: 600 }, { Speed.Output: 50 }] && sessions[0].Since == target.TurnStarted.AddSeconds(21));
+
+            // A late generation row, with a streamed duration under 500 ms and no seconds field.
+            var usage = new MemoryStream();
+            WriteBytes(usage, 7, Encoding.UTF8.GetBytes("m3"));
+            var chat = new MemoryStream();
+            WriteBytes(chat, 4, usage.ToArray());
+            WriteBytes(chat, 11, Timestamp(1, 750_000_000));
+            var stream = new MemoryStream();
+            WriteVarintField(stream, 2, 250_000_000);
+            WriteBytes(chat, 12, stream.ToArray());
+            var gen = new MemoryStream();
+            WriteBytes(gen, 1, chat.ToArray());
+            Exec(db, $"INSERT INTO gen_metadata VALUES(0,X'{Convert.ToHexString(gen.ToArray())}');");
+            File.SetLastWriteTimeUtc(dbPath, DateTime.UtcNow.AddSeconds(5));
+            _ = native.Read(now).ToList();
+            check("Antigravity: late generation metadata joins by message id without changing request boundaries",
+                native.Measure(queued, previous) is { Speed: { PerSecond: 200, AverageFirstTokenMs: 1750, Millis: 2000 } }
+                && native.Measure(previous, null) is { Speed.Timing: null });
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            check("Antigravity: saved speed gains timing from the exact same responses",
+                sessions[0].Turns[^1].Speed is { PerSecond: 200, AverageFirstTokenMs: 1750 });
         }
         finally
         {
@@ -197,7 +219,7 @@ internal static class AgentSpeedGroupCTests
         var finalSpeed = TranscriptSpeed.Between(after, start - TimeSpan.FromSeconds(5), start.AddMinutes(1));
         check("KimiSpeed: refines duration from ttft+stream, excludes tool time, subagents, compaction and interrupted steps",
             after.Count == 2 && finalSpeed is { Input: 300, CacheWrite: 50, CacheRead: 10200, Output: 500, Millis: 5000, Responses: 2 }
-            && Math.Abs(finalSpeed.PerSecond - 100) < 0.001);
+            && finalSpeed.AverageFirstTokenMs == 750 && Math.Abs(finalSpeed.PerSecond - 500d / 3.5) < 0.001);
     }
 
     // ----- DeepSeek Harness -----
@@ -215,7 +237,7 @@ internal static class AgentSpeedGroupCTests
         string frame1 =
             $$$$"""{"type":"session","version":4,"id":"{{{{sid}}}}","createdAt":{{{{t0}}}}}""" + "\n" +
             $$$$"""{"type":"step/start","time":{{{{t0 + 100}}}},"data":{"turn":1,"step":1}}""" + "\n" +
-            $$$$"""{"type":"assistant/message","time":{{{{t0 + 2100}}}},"data":{"turn":1,"step":1,"message":{"id":"msg1"},"usage":{"inputTokens":400,"outputTokens":200,"cacheReadTokens":9000,"cacheWriteTokens":100}}}""" + "\n";
+            $$$$"""{"type":"assistant/message","time":{{{{t0 + 2100}}}},"data":{"turn":1,"step":1,"message":{"id":"msg1"},"stream":[{"type":"chunk","time":{{{{t0 + 300}}}}},{"type":"reasoning-chunks","time0":{{{{t0 + 1100}}}}}],"usage":{"inputTokens":400,"outputTokens":200,"cacheReadTokens":9000,"cacheWriteTokens":100}}}""" + "\n";
         File.WriteAllBytes(v4, CompressFrame(frame1));
 
         var places = MakePlaces(root, dshHome: dshHome);
@@ -225,7 +247,8 @@ internal static class AgentSpeedGroupCTests
         var first = feed?.Read(start.AddSeconds(5)).ToList() ?? [];
         var sp1 = TranscriptSpeed.Between(first, start - TimeSpan.FromSeconds(5), start.AddMinutes(1));
         check("DshSpeed: picks highest version zstd session under custom DSH_HOME and reads first frame",
-            feed is not null && feed.Source == v4 && sp1 is { Input: 400, CacheWrite: 100, CacheRead: 9000, Output: 200, Millis: 2000, Responses: 1 });
+            feed is not null && feed.Source == v4 && sp1 is { Input: 400, CacheWrite: 100, CacheRead: 9000, Output: 200, Millis: 2000, Responses: 1 }
+            && sp1.AverageFirstTokenMs == 1000 && sp1.PerSecond == 200);
 
         // Append second zstd frame (after 10s tool execution) plus duplicate message id.
         string frame2 =
@@ -334,6 +357,12 @@ internal static class AgentSpeedGroupCTests
         public string? ReadCursorToken(string database) => null;
         public Task<IReadOnlyList<LocalEndpoint>> FindAntigravityAsync(CancellationToken cancellation) => Task.FromResult<IReadOnlyList<LocalEndpoint>>([]);
         public IReadOnlyList<string?[]>? QueryDatabase(string database, string sql) => query?.Invoke(database, sql);
+        public bool ReadBlobs(string database, string sql, Action<ReadOnlySpan<byte>> visit)
+        {
+            if (query?.Invoke(database, sql.Replace("SELECT data FROM", "SELECT hex(data) FROM")) is not { } rows) return false;
+            foreach (var row in rows) visit(Convert.FromHexString(row[0]!));
+            return true;
+        }
     }
 
     private static byte[] CompressFrame(string text)

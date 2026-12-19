@@ -25,7 +25,9 @@ Answer questions and review requests from Cline, Roo Code and Kilo Code in the e
 
 ### Checking usage and returning to a window
 
-Hover over the output speed at the top right of a session to see the turn's token counts, model and estimated cost. BrimDeck uses reported costs when available and estimates the rest from model prices. It omits unavailable figures. If only session totals are available, hover over “Session usage”.
+Hover over the output speed at the top right of a session to see the turn's token counts, average time to first token, model and estimated cost. BrimDeck uses reported costs when available and estimates the rest from model prices. If only session totals are available, hover over “Session usage”.
+
+Each model response counts as one step. When every step has complete timing, BrimDeck divides total output tokens by the sum of streaming times. Otherwise it keeps the original speed calculation. The average time to first token includes only steps with a recorded wait. It shows “—” when no step has one.
 
 Choose “Switch to” to return to the original application window. If the window contains several conversations or terminal tabs, select the tab in the app.
 

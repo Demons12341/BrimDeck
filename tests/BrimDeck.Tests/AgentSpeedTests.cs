@@ -23,6 +23,40 @@ internal static class AgentSpeedTests
 
     public static void Run(Action<string, bool> check)
     {
+        var a = new TimedResponse(Time(0, 0), Time(0, 1), 1, 0, 0, 50) { Timing = new(900, 100) };
+        var b = new TimedResponse(Time(0, 4), Time(0, 7), 2, 0, 0, 350) { Timing = new(1100, 1900) };
+        var measured = TranscriptSpeed.Of([a, b])!;
+        check("AgentSpeed: sum all output over all streamed time and average latency per step, including subsecond streams",
+            measured is { Output: 400, Responses: 2, AverageFirstTokenMs: 1000, GenerationMs: 2000, PerSecond: 200 }
+            && AgentSpeed.FromWire(measured.ToWire()) == measured && NoticeProtocol.TurnSpeedValid(measured.ToWire())
+            && JsonSerializer.Deserialize<AgentSpeed>(JsonSerializer.Serialize(measured)) == measured);
+        var missing = b with { Timing = null };
+        var mixed = TranscriptSpeed.Of([a, missing, b, missing, a with { Timing = new(400, null) }])!;
+        check("AgentSpeed: three measured waits over five steps, with the original rate and a wire round trip",
+            mixed is { Responses: 5, Timing: { Samples: 3, StreamMs: null }, AverageFirstTokenMs: 800, GenerationMs: 11000 }
+            && NoticeProtocol.TurnSpeedValid(mixed.ToWire()) && AgentSpeed.FromWire(mixed.ToWire()) == mixed
+            && JsonSerializer.Deserialize<AgentSpeed>(JsonSerializer.Serialize(mixed)) == mixed);
+        check("AgentSpeed: no samples means no average, invalid measurements do not enter the calculation",
+            TranscriptSpeed.Of([missing, missing]) is { AverageFirstTokenMs: null }
+            && AgentTiming.From(500, 500) is { StreamMs: null } && AgentTiming.From(-1, 500) is null
+            && !NoticeProtocol.TurnSpeedValid(new NoticeTurnSpeed { Responses = 1, Ms = 1200, Timing = new(1000, 400) })
+            && !NoticeProtocol.TurnSpeedValid(new NoticeTurnSpeed { Responses = 1, Ms = 1200, Timing = new(500, null, 2) }));
+        check("AgentSpeed: independent request timestamps and stream counters can differ by milliseconds",
+            NoticeProtocol.TurnSpeedValid(new NoticeTurnSpeed { Responses = 1, Ms = 59834, Timing = new(8960.4371, 50874.8374, 1) }));
+        var single = Read(TranscriptSpeed.Form.Codex,
+            CodexLine(0, 0, "event_msg", """{"type":"task_started","turn_id":"t"}"""),
+            CodexLine(0, .2, "event_msg", """{"type":"user_message"}"""),
+            CodexLine(0, 2, "token_usage_record", """{"response_id":"r1","usage":{"output_tokens":200}}"""),
+            CodexLine(0, 2.1, "event_msg", """{"type":"task_complete","turn_id":"t","time_to_first_token_ms":1500}"""));
+        check("Codex: single-step latency is relative to task start, not the later user record",
+            TranscriptSpeed.Of(single.Timed()) is { AverageFirstTokenMs: 1500, PerSecond: 400 });
+        var multi = Read(TranscriptSpeed.Form.Codex,
+            CodexLine(0, 0, "event_msg", """{"type":"task_started"}"""),
+            CodexLine(0, 2, "token_usage_record", """{"response_id":"r1","usage":{"output_tokens":200}}"""),
+            CodexLine(0, 4, "token_usage_record", """{"response_id":"r2","usage":{"output_tokens":200}}"""),
+            CodexLine(0, 4.1, "event_msg", """{"type":"task_complete","time_to_first_token_ms":1500}"""));
+        check("Codex: a turn's single latency cannot time several steps",
+            TranscriptSpeed.Of(multi.Timed()) is { AverageFirstTokenMs: 1500, Timing.Samples: 1, PerSecond: 100 });
         // Claude Code: a request from its api-request line to its response's last line; the tool's 30 seconds between two
         // responses are not counted; each response's input, cache writes and cache reads (repeated on its every line) count once.
         var claude = Read(TranscriptSpeed.Form.Claude,

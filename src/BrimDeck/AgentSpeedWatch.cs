@@ -30,7 +30,7 @@ internal sealed class AgentSpeedWatch(Pricing prices)
         => session.Identity.IsDefaultLocal && AgentSpeedFeeds.Supports(session.Harness) && session.Turns.Count > 0
             && (session.State is AgentState.Working or AgentState.Approval or AgentState.Question || session.Turns[^1].EndedAt is { } ended && now - ended < Settle);
 
-    // Reads what was added to the sessions' records, off the interface's thread, and gives each session's last turn (by its id,
+    // Reads what was added to the sessions' records, off the interface's thread, and gives each session's recent turns (by id,
     // which AgentCenter reports the speed of as a sender would: AgentSessions.SpeedReport) with its speed; sessions whose records
     // are not read, or whose turn has no timed response yet or no id, are left out.
     public Task<List<(AgentSession Session, string TurnId, AgentSpeed Speed, DateTimeOffset? StartedAt)>> ReadAsync(IReadOnlyList<AgentSession> sessions, DateTimeOffset now)
@@ -60,6 +60,16 @@ internal sealed class AgentSpeedWatch(Pricing prices)
                         {
                             found.Add((session, turnId, current.Speed, current.StartedAt));
                             continue;
+                        }
+                    }
+                    else
+                    {
+                        for (int i = session.Turns.Count - 2; i >= 0; i--)
+                        {
+                            var prior = session.Turns[i];
+                            if (prior.EndedAt is not { } end || now - end >= Settle) break;
+                            if (prior.Id is { } id && AgentTurnUsage.CatchUp(timed, prior, i > 0 ? session.Turns[i - 1].EndedAt : null,
+                                now, prices, session.Harness) is { } late) found.Add((session, id, late, null));
                         }
                     }
                     if (AgentTurnUsage.Measure(timed, turn, previous?.EndedAt, now, prices, session.Harness) is { } speed) found.Add((session, turnId, speed, null));

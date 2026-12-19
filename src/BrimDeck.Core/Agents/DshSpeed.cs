@@ -131,8 +131,19 @@ public sealed class DshLineSpeed : ILineSpeed
                 : stepKey + ":" + (IdText(root, "seq") ?? time.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
             if (!_seen.Add(id)) return;
 
+            // block-start is a header. The first reasoning, text or tool delta has its
+            // own time0, followed by the intervals between successive deltas.
+            AgentTiming? timing = null;
+            if (data.Get("stream") is { ValueKind: JsonValueKind.Array } stream)
+                foreach (var part in stream.EnumerateArray())
+                {
+                    if (Word(part, "type") is not ("reasoning-chunks" or "text-chunks" or "tool-call-chunks")) continue;
+                    if (TimeMs(part, "time0") is { } first)
+                        timing = AgentTiming.From((first - start).TotalMilliseconds, (time - start).TotalMilliseconds);
+                    break;
+                }
             _responses.Add((id, new TimedResponse(start, time, input, cw, cr, output)
-                { Model = msg.Get("source").Get("model").Text() }));
+                { Model = msg.Get("source").Get("model").Text(), Timing = timing }));
             if (_responses.Count > TranscriptSpeed.Kept)
             {
                 int drop = _responses.Count - TranscriptSpeed.Kept;

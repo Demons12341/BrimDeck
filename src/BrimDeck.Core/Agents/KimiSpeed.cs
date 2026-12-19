@@ -110,12 +110,16 @@ public sealed class KimiLineSpeed : ILineSpeed
                 if (ev.TryGetProperty("usage", out var usage) && ReadUsage(usage, out long input, out long cw, out long cr, out long output))
                 {
                     DateTimeOffset? start = null, end = null;
-                    if (Number(ev, "llmFirstTokenLatencyMs") is { } ttft && ttft >= 0
-                        && Number(ev, "llmStreamDurationMs") is { } stream && stream >= 0)
+                    var latency = Number(ev, "llmFirstTokenLatencyMs");
+                    AgentTiming? timing = latency is >= 0 && latency <= TranscriptSpeed.Longest.TotalMilliseconds ? new(latency.Value, null) : null;
+                    if (latency is { } ttft && ttft >= 0
+                        && Number(ev, "llmStreamDurationMs") is { } stream && stream >= 0
+                        && ttft + stream <= TranscriptSpeed.Longest.TotalMilliseconds)
                     {
                         var duration = TimeSpan.FromMilliseconds(ttft + stream);
                         if (duration <= TranscriptSpeed.Longest)
                         {
+                            if (stream > 0) timing = new AgentTiming(ttft, stream);
                             if (matchedBegin) { start = _stepBegin!.Value.Time; end = start.Value + duration; }
                             else if (_usageTime is { } uTime) { end = uTime; start = end.Value - duration; }
                             else { end = time; start = end.Value - duration; }
@@ -128,7 +132,7 @@ public sealed class KimiLineSpeed : ILineSpeed
                     }
 
                     if (start is { } s && end is { } e && e >= s && e - s <= TranscriptSpeed.Longest)
-                        Upsert(stepKey, new TimedResponse(s, e, input, cw, cr, output));
+                        Upsert(stepKey, new TimedResponse(s, e, input, cw, cr, output) { Timing = timing });
                 }
                 _stepBegin = null;
                 _usageTime = null;

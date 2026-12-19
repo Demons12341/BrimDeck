@@ -22,6 +22,12 @@ internal static class AgentLocalUxV2Tests
             var reported = request with { Start = now.AddSeconds(3), End = now.AddSeconds(5), ReportedCostUsd = 0.123m };
             var previous = request with { Start = now.AddSeconds(-7), End = now.AddSeconds(-4), Model = "old" };
             var one = AgentTurnUsage.Measure([previous, request, reported], turn, now.AddSeconds(-3), now, prices, "claude");
+            var next = request with { Start = now.AddSeconds(8), End = now.AddSeconds(9) };
+            var partial = turn with { Speed = TranscriptSpeed.Of([request]) };
+            check("Speed: catch up a late step without including the following turn or replacing a full sample with a tail",
+                AgentTurnUsage.CatchUp([previous, request, reported, next], partial, now.AddSeconds(-3), now.AddSeconds(10), prices, "claude") == one
+                && AgentTurnUsage.CatchUp([reported, next], turn with { Speed = one }, null, now.AddSeconds(10), prices, "claude") is null
+                && AgentTurnUsage.CatchUp([request, reported], partial, null, now.AddSeconds(30), prices, "claude") is null);
             check("Hover: only this turn, reported price takes precedence, and the wire preserves both fields",
                 one is { Responses: 2, Model: "test-turn" } && one.CostUsd == prices.Estimate(new TokenEntry("", now, "test-turn", 100, 0, 0, 0, 50)) + .123m
                 && one.CostUsd > .123m && AgentSpeed.FromWire(one.ToWire()) == one);

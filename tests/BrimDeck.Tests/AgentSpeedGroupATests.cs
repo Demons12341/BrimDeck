@@ -46,6 +46,8 @@ internal static class AgentSpeedGroupATests
         exact.Add($"{{\"type\":\"message\",\"role\":\"assistant\",\"timestamp\":{Ms(44)},\"content\":\"incomplete\"}}");
 
         var speedExact = TranscriptSpeed.Between(exact.Timed(), Base.AddSeconds(-30), Base.AddMinutes(1));
+        check("CodeBuddy: retain the successful attempt's first token time and fall back for mixed coverage",
+            exact.Timed().First().Timing == new AgentTiming(1200, 1300) && speedExact is { Timing.Samples: 1, AverageFirstTokenMs: 1200 });
         check("CodeBuddySpeed: exact model_calls timing excludes tool time, failed retries, sidechains and duplicates",
             speedExact is { Input: 5500, CacheWrite: 500, CacheRead: 16000, Output: 500, Millis: 4000, Responses: 2 }
             && Math.Abs(speedExact.PerSecond - 125.0) < 0.01);

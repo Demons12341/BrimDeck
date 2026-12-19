@@ -76,7 +76,8 @@ internal sealed class CodeAgentSpeed : ISpeedFeed, ILineSpeed
         if (!_timings.ContainsKey(id)) _requests.Enqueue(id);
         _timings[id] = new TimedResponse(end.AddMilliseconds(-ms), end, usage.Get("input_tokens").Count(),
             usage.Get("cache_creation_input_tokens").Count(), usage.Get("cache_read_input_tokens").Count(), usage.Get("output_tokens").Count())
-            { Model = row.Get("model").Text() is { Length: > 0 } model ? model : null };
+            { Model = row.Get("model").Text() is { Length: > 0 } model ? model : null,
+                Timing = AgentTiming.From(row.Get("ttft_ms").Number(), ms) };
         if (_requests.Count > TranscriptSpeed.Kept) _timings.Remove(_requests.Dequeue());
     }
 

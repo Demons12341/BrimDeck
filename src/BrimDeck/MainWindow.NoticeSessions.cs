@@ -213,9 +213,7 @@ public partial class MainWindow
     // How fast the model wrote in the session's last turn (AgentSpeedWatch), so far while it runs; null when nothing timed it.
     internal static AgentSpeed? SessionSpeed(AgentSession session) => session.Turns.Count > 0 ? session.Turns[^1].Speed : null;
 
-    // The speed's tooltip, built when it opens: the turn's tokens as the token statistics split them, how long the model took
-    // and in how many responses, a name on the left and its figure on the right of each line. The cache write line is left out when it is 0 (Codex),
-    // and a figure a reported speed left out (NoticeTurnSpeed) has no line.
+    // Build the tooltip on opening. Show a dash when first-token timing is unavailable.
     internal static void SpeedTip(FrameworkElement owner, AgentSpeed? speed, AgentSession? task = null)
     {
         owner.ToolTip = "";
@@ -229,7 +227,8 @@ public partial class MainWindow
             if (speed?.CacheWrite is > 0 and { } write) lines.Add((Loc.T("缓存写入", "Cache write"), N(write)));
             if (speed?.CacheRead is { } read) lines.Add((Loc.T("缓存读取", "Cache read"), N(read)));
             if ((speed?.Output ?? task?.TokenOutput) is { } output) lines.Add((Loc.T("输出", "Output"), N(output)));
-            if (speed is not null) lines.Add((Loc.T("生成用时", "Generation time"), GenerationTime(TimeSpan.FromMilliseconds(speed.Millis))));
+            lines.Add((Loc.T("平均首 Token 耗时", "Avg. time to first token"),
+                speed?.AverageFirstTokenMs is { } first ? ShortDuration(first) : "—"));
             if (speed?.Responses is { } responses) lines.Add((Loc.T("回应次数", "Responses"), N(responses)));
             decimal? cost = speed?.CostUsd ?? (task?.CostUsd is >= 0 and < 1e20 and { } usd ? (decimal)usd : null);
             if (cost is { } amount)
@@ -262,14 +261,8 @@ public partial class MainWindow
         return label;
     }
 
-    // "8 秒", "2 分 8 秒", "1 小时 3 分".
-    private static string GenerationTime(TimeSpan span)
-    {
-        int seconds = (int)Math.Round(span.TotalSeconds);
-        if (seconds < 60) return Loc.T($"{seconds} 秒", $"{seconds} s");
-        if (seconds < 3600) return seconds % 60 == 0 ? Loc.T($"{seconds / 60} 分钟", $"{seconds / 60} min") : Loc.T($"{seconds / 60} 分 {seconds % 60} 秒", $"{seconds / 60} min {seconds % 60} s");
-        return Loc.T($"{seconds / 3600} 小时 {seconds % 3600 / 60} 分", $"{seconds / 3600} h {seconds % 3600 / 60} min");
-    }
+    private static string ShortDuration(double ms) => ms < 1000
+        ? Loc.T($"{ms:0.##} 毫秒", $"{ms:0.##} ms") : Loc.T($"{ms / 1000:0.##} 秒", $"{ms / 1000:0.##} s");
 
     // The right of the focus's status line: how long the turn shown waited, worked or took, then its speed. Where the column
     // is too narrow for both, the speed is left out whole (the list still shows it). Hovering over the speed shows the turn's tokens.
