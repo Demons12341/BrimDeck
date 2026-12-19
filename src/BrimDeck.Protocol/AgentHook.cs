@@ -22,12 +22,31 @@ public static class AgentHookFormats
     public const string Kimi = "kimi";
     // TRAE: Claude Code's field names; a Notification says when TRAE waits for an approval or an answer, which no hook can give.
     public const string Trae = "trae";
-    public static readonly IReadOnlySet<string> All = new HashSet<string> { Claude, Codex, Cursor, Antigravity, OpenCode, CodeBuddy, Kimi, Trae };
+    // GitHub Copilot (VS Code Agent Mode & Copilot CLI): ~/.copilot/hooks/*.json, permissionDecision allow|deny|ask.
+    public const string Copilot = "copilot";
+    // Windsurf Cascade: ~/.codeium/windsurf/hooks.json, pre_run_command/pre_write_code/post_cascade_response, exit 2 blocks.
+    public const string Windsurf = "windsurf";
+    // Gemini CLI: ~/.gemini/settings.json, SessionStart/BeforeTool/AfterTool/Notification/SessionEnd, stdout JSON decision.
+    public const string GeminiCli = "gemini-cli";
+    // Augment Code: ~/.augment/settings.json, PreToolUse/PostToolUse/Stop, exit 2 blocks.
+    public const string Augment = "augment";
+    // Kiro: ~/.kiro/hooks/*.json (v1), PreToolUse/PostToolUse/Stop, exit 2 blocks.
+    public const string Kiro = "kiro";
+    // Agent Client Protocol (ACP) bridge: JSON-RPC 2.0 / NDJSON session & tool events (Zed, JetBrains Junie --acp, Goose).
+    public const string Acp = "acp";
+    public static readonly IReadOnlySet<string> All = new HashSet<string>
+    {
+        Claude, Codex, Cursor, Antigravity, OpenCode, CodeBuddy, Kimi, Trae,
+        Copilot, Windsurf, GeminiCli, Augment, Kiro, Acp
+    };
 
     // The name a format's sessions show by when --name gives none.
     public static string DefaultName(string format) => format switch
     {
-        Codex => "Codex", Cursor => "Cursor", Antigravity => "Antigravity", OpenCode => "OpenCode", CodeBuddy => "WorkBuddy", Kimi => "Kimi Code", Trae => "TRAE", _ => "Claude Code"
+        Codex => "Codex", Cursor => "Cursor", Antigravity => "Antigravity", OpenCode => "OpenCode",
+        CodeBuddy => "WorkBuddy", Kimi => "Kimi Code", Trae => "TRAE",
+        Copilot => "GitHub Copilot", Windsurf => "Windsurf", GeminiCli => "Gemini CLI",
+        Augment => "Augment Code", Kiro => "Kiro", Acp => "ACP Agent", _ => "Claude Code"
     };
 }
 
@@ -49,7 +68,7 @@ public sealed class AgentHookPlan
     public string? Quiet { get; init; }
     // While Ask waits: where the tool itself writes how the call ended (answered or interrupted in its own window).
     public AgentCallWatch? Watch { get; init; }
-    // Optional non-zero exit code for tools whose PreToolUse blocks via exit code.
+    // Optional non-zero exit code for tools whose PreToolUse blocks via exit code 2 (Windsurf, Augment, Kiro).
     public Func<NoticeMessage?, int>? ExitCode { get; init; }
     // Optional stderr message printed alongside a blocking non-zero exit code.
     public Func<NoticeMessage?, string?>? Stderr { get; init; }
@@ -78,7 +97,11 @@ public static class AgentHook
     // Harness, whose card is the last answerer its plugin hands the approval to (DshPlugin), and the Qoder IDE (Qoder and Qoder CN
     // share their settings with the IDE, so the harness may hold). Claude Code, CodeAgent, the Qoder app and CLI, ZCode and
     // OpenCode show their prompt beside the hook, and the first answer counts.
-    public static bool ApprovalHolds(string format, string id) => format is AgentHookFormats.Codex or AgentHookFormats.CodeBuddy || id is "commandcode" or "dsh" or "qoder" or "qoder-cn";
+    public static bool ApprovalHolds(string format, string id)
+        => format is AgentHookFormats.Codex or AgentHookFormats.CodeBuddy or AgentHookFormats.Copilot
+            or AgentHookFormats.Cursor or AgentHookFormats.Windsurf or AgentHookFormats.GeminiCli
+            or AgentHookFormats.Augment or AgentHookFormats.Kiro
+            || id is "commandcode" or "dsh" or "qoder" or "qoder-cn";
 
     // Whether one request holds the tool's prompt back: the Qoder app and CLI do not, the Qoder IDE does.
     private static bool ApprovalHolds(string format, string id, bool ide) => ApprovalHolds(format, id) && (ide || id is not ("qoder" or "qoder-cn"));
@@ -109,9 +132,9 @@ public static class AgentHook
             string? activeTool = null, string? toolSummary = null, string? subagentId = null, string? subagentType = null,
             string? requestId = null, string? errorDetail = null) => new()
         {
-            Type = NoticeTypes.Agent, AppId = Id, AppName = Name, Session = Session, State = state, Context = Context, Workspace = Workspace, Title = title,
-            Body = body is null ? null : Cut(body, MessageLimit), Call = call, Transcript = Transcript,
-            ParentSession = ParentSession, SubagentId = subagentId, SubagentType = subagentType,
+            Type = NoticeTypes.Agent, AppId = Id, AppName = Name, Session = Session, State = state, Context = Context,
+            Workspace = Workspace, Title = title, Body = body is null ? null : Cut(body, MessageLimit), Call = call,
+            Transcript = Transcript, ParentSession = ParentSession, SubagentId = subagentId, SubagentType = subagentType,
             ActiveTool = activeTool, ToolSummary = toolSummary, RequestId = requestId, ErrorDetail = errorDetail,
             SourceKind = AgentSourceKinds.Hook
         };
@@ -178,16 +201,13 @@ public static class AgentHook
     {
         string T(string zh, string en) => chinese ? zh : en;
         if (input.ValueKind != JsonValueKind.Object) return new();
-        string evt = Normalize(eventOverride ?? Text(input, "hook_event_name") ?? Text(input, "hookEventName") ?? "");
-        string? session = Text(input, "session_id") ?? Text(input, "conversation_id") ?? Text(input, "conversationId") ?? Text(input, "sessionId") ?? Text(input, "thread_id");
+        if (format == AgentHookFormats.Acp) return Acp(id, name, input, T);
+        string evt = Normalize(eventOverride ?? Text(input, "hook_event_name") ?? Text(input, "hookEventName") ?? Text(input, "agent_action_name") ?? Text(input, "event") ?? "");
+        string? session = Text(input, "session_id") ?? Text(input, "conversation_id") ?? Text(input, "conversationId") ?? Text(input, "sessionId")
+            ?? Text(input, "thread_id") ?? Text(input, "trajectory_id") ?? Text(input, "execution_id");
         if (session is null || evt.Length == 0) return new() { Quiet = Quiet(format, evt) };
-        // Only Claude Code's own transcript is read (AgentTranscripts); the tools built on it write theirs the same way.
-        // The Qoder IDE (international and CN) gives each event an "extra" object of the signed-in user, which neither the Qoder
-        // app nor its CLI gives (seen in all three, 2026-11-28).
         bool ide = format == AgentHookFormats.Claude && id is "qoder" or "qoder-cn" && input.TryGetProperty("extra", out var extra) && extra.ValueKind == JsonValueKind.Object;
         string? transcript = format == AgentHookFormats.Claude ? Text(input, "transcript_path") : null;
-        // A subagent of the Qoder IDE is a session of its own there (QoderTranscripts): its calls and approvals are told as its
-        // parent's, and anything else it says is none of the parent's turn.
         if (ide && QoderTranscripts.Parent(transcript) is { } parent)
         {
             if (evt is not ("pretooluse" or "posttooluse" or "posttoolusefailure" or "permissionrequest")) return new();
@@ -214,6 +234,10 @@ public static class AgentHook
         // Antigravity runs a subagent (invoke_subagent) as a conversation of its own (rootConversationId names the parent) that
         // starts, runs and stops like one: it shows as a session of its own, its task as its prompt (2.39.0, 2026-12-11).
         if (format == AgentHookFormats.Antigravity) return Antigravity(scope, evt, input);
+        if (format == AgentHookFormats.Copilot) return Copilot(scope, evt, input);
+        if (format == AgentHookFormats.Windsurf) return Windsurf(scope, evt, input);
+        if (format == AgentHookFormats.GeminiCli) return GeminiCli(scope, evt, input);
+        if (format is AgentHookFormats.Augment or AgentHookFormats.Kiro) return ExitBlockHook(scope, evt, input);
         // Cursor runs the hooks of Claude Code's settings too (its "third-party hooks"), in Claude Code's words: with Cursor's own
         // hooks installed the session would show twice, so only those report it.
         if (format != AgentHookFormats.Cursor && input.TryGetProperty("cursor_version", out _)) return new();
@@ -275,6 +299,8 @@ public static class AgentHook
                     Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args),
                         activeTool: tool, toolSummary: ToolPreview(tool, args), requestId: RequestIdOf(input))
                 };
+            case "beforeshellexecution" or "pretooluse" when format == AgentHookFormats.Cursor:
+                return CursorPreTool(scope, evt, input, tool ?? (evt == "beforeshellexecution" ? "Shell" : ""), args);
             case "stop" or "agentstop":
             {
                 // Cursor says how the turn ended; an aborted turn is no result to tell. WorkBuddy's CodeBuddy Code ends a turn the
@@ -575,9 +601,8 @@ public static class AgentHook
         string? transcriptCall = Stamp(tool, args);
         return new()
         {
-            Report = scope.State(AgentSessionStates.Approval, title, call: call, activeTool: tool, toolSummary: ToolPreview(tool, args), requestId: requestId),
-            Ask = ask,
-            Answered = scope.State(AgentSessionStates.Working, call: call, activeTool: tool, requestId: requestId),
+            Report = scope.State(AgentSessionStates.Approval, title, call: call, activeTool: tool, toolSummary: OneLine(code, 160), requestId: requestId),
+            Ask = ask, Answered = scope.State(AgentSessionStates.Working, call: call, activeTool: tool, requestId: requestId),
             Reply = result => result is { Result: NoticeWaits.Action, ActionKey: { } key }
                 && (key is Allow or Deny || offered.ContainsKey(key) || format == AgentHookFormats.OpenCode && key == AlwaysAllow && suggestions.Count > 0)
                 ? format == AgentHookFormats.OpenCode ? OpenCodeReply(key) : scope.Ide ? IdeDecision(key, T) : Decision(key, offered.TryGetValue(key, out var picked) ? picked : null, T)
@@ -827,7 +852,6 @@ public static class AgentHook
     private static string? WorkspaceRoot(JsonElement input)
     {
         string? folder = Text(input, "cwd") ?? Text(input, "workspace");
-        // Cursor and TRAE name the workspace's folders workspace_roots, Antigravity workspacePaths.
         if (folder is null && (input.TryGetProperty("workspace_roots", out var roots) || input.TryGetProperty("workspacePaths", out roots)) && roots.ValueKind == JsonValueKind.Array && roots.GetArrayLength() > 0)
             folder = roots[0].ValueKind == JsonValueKind.String ? roots[0].GetString() : null;
         return string.IsNullOrWhiteSpace(folder) ? null : folder.Trim();
@@ -844,7 +868,10 @@ public static class AgentHook
     // The call's id as every message of the call carries it (AgentKeysWire.Request): the report, the notice's key and the report
     // of the call's end name it alike.
     private static string? RequestIdOf(JsonElement input)
-        => AgentKeysWire.Request(Text(input, "request_id") ?? Text(input, "requestId") ?? Text(input, "tool_use_id") ?? Text(input, "toolUseId") ?? Text(input, "call_id"));
+        => AgentKeysWire.Request(Text(input, "request_id") ?? Text(input, "requestId")
+            ?? Text(input, "tool_use_id") ?? Text(input, "toolUseId")
+            ?? Text(input, "tool_call_id") ?? Text(input, "toolCallId")
+            ?? Text(input, "call_id"));
 
     private static string? ToolPreview(string? tool, JsonElement args)
     {
@@ -852,6 +879,313 @@ public static class AgentHook
         string? raw = Text(args, "command") ?? Text(args, "file_path") ?? Text(args, "path") ?? Text(args, "pattern") ?? Text(args, "url");
         return string.IsNullOrWhiteSpace(raw) ? tool : OneLine(tool + ": " + raw, 160);
     }
+
+    // Cursor preToolUse / beforeShellExecution: holds execution while hook runs, supports permission allow|deny|ask.
+    private static AgentHookPlan CursorPreTool(Scope scope, string evt, JsonElement input, string tool, JsonElement args)
+    {
+        var T = scope.T;
+        string code = Text(input, "command") ?? Text(args, "command") ?? Text(args, "file_path") ?? Text(args, "path") ?? tool;
+        string title = evt == "beforeshellexecution" || tool.Equals("Shell", StringComparison.OrdinalIgnoreCase)
+            ? T("请求运行命令", "Wants to run a command")
+            : T($"请求使用 {tool}", $"Wants to use {tool}");
+        string? reqId = RequestIdOf(input);
+        string? call = CallStamp(scope, input, tool, args);
+        var ask = new NoticeMessage
+        {
+            AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
+            Category = "warning", Title = title, Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = tool, Call = call,
+            Wait = true, Holds = true,
+            Actions =
+            [
+                new() { Key = Allow, Label = T("允许", "Allow"), Style = NoticeActionTypes.Primary },
+                new() { Key = Deny, Label = T("拒绝", "Deny") },
+                new() { Key = Terminal, Label = T($"在 {scope.Name} 中处理", $"Handle in {scope.Name}") }
+            ]
+        };
+        return new()
+        {
+            Report = scope.State(AgentSessionStates.Approval, title, call: call, activeTool: tool, toolSummary: OneLine(code, 160), requestId: reqId),
+            Ask = ask,
+            Answered = scope.State(AgentSessionStates.Working, call: call, activeTool: tool, requestId: reqId),
+            // HandBack / dismiss / timeout explicitly returns permission:"ask" so Cursor shows its native prompt instead of fail-open allow (#12).
+            Reply = result => result is { Result: NoticeWaits.Action, ActionKey: Allow }
+                ? "{\"permission\":\"allow\"}"
+                : result is { Result: NoticeWaits.Action, ActionKey: Deny }
+                    ? "{\"permission\":\"deny\",\"user_message\":\"" + EscapeJson(T("用户在 BrimDeck 中拒绝了这个操作。", "The user denied this in BrimDeck.")) + "\"}"
+                    : "{\"permission\":\"ask\"}"
+        };
+    }
+
+    // GitHub Copilot Agent Mode & Copilot CLI hooks: preToolUse returns permissionDecision allow|deny|ask.
+    // Handles both object and JSON-stringified toolArgs (#2).
+    private static AgentHookPlan Copilot(Scope scope, string evt, JsonElement input)
+    {
+        var T = scope.T;
+        string? tool = Text(input, "toolName") ?? Text(input, "tool_name") ?? Tool(input);
+        JsonElement args = default;
+        if (input.TryGetProperty("toolArgs", out var ta))
+        {
+            if (ta.ValueKind == JsonValueKind.Object) args = ta;
+            else if (ta.ValueKind == JsonValueKind.String && ta.GetString() is { Length: > 1 } raw && raw.TrimStart().StartsWith('{'))
+            {
+                try { using var parsed = JsonDocument.Parse(raw); args = parsed.RootElement.Clone(); }
+                catch (JsonException) { }
+            }
+        }
+        if (args.ValueKind != JsonValueKind.Object) args = Arguments(input);
+        switch (evt)
+        {
+            case "sessionstart": return new() { Report = scope.State(AgentSessionStates.Started) };
+            case "sessionend": return new() { Report = scope.State(AgentSessionStates.Ended) };
+            case "userpromptsubmitted" or "userpromptsubmit":
+                return new() { Report = scope.State(AgentSessionStates.Working, OneLine(Text(input, "prompt") ?? "", 200)) };
+            case "subagentstart":
+                return new() { Report = scope.State(AgentSessionStates.Working, activeTool: "Subagent", toolSummary: Text(input, "agentName") ?? Text(input, "agent_type") ?? "subagent", subagentId: Text(input, "subagentId") ?? Text(input, "agent_id")) };
+            case "subagentstop":
+                return new() { Report = scope.State(AgentSessionStates.Working, subagentId: Text(input, "subagentId") ?? Text(input, "agent_id")) };
+            case "posttooluse" or "onposttooluse":
+                return new() { Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args), activeTool: tool, toolSummary: ToolPreview(tool, args), requestId: RequestIdOf(input)) };
+            case "agentstop" or "stop":
+                return scope.Finished(false, Text(input, "lastMessage") ?? Text(input, "last_assistant_message") ?? Text(input, "reason"));
+            case "erroroccurred":
+                return scope.Finished(true, Text(input, "error") ?? Text(input, "message") ?? T("执行发生错误", "An error occurred"));
+            case "pretooluse" or "onpretooluse":
+            {
+                string toolName = tool ?? "Tool";
+                string code = Text(args, "command") ?? Text(args, "path") ?? Text(args, "filePath") ?? Text(args, "file_path") ?? toolName;
+                string title = T($"请求使用 {toolName}", $"Wants to use {toolName}");
+                // Parallel Copilot preToolUse calls may omit native call IDs; mint a unique wait ID so sibling asks never replace each other.
+                string reqId = RequestIdOf(input) ?? "cop-" + Guid.NewGuid().ToString("N")[..12];
+                string? call = CallStamp(scope, input, toolName, args);
+                var ask = new NoticeMessage
+                {
+                    AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
+                    Category = "warning", Title = title, Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = toolName, Call = call,
+                    Wait = true, Holds = true,
+                    Actions =
+                    [
+                        new() { Key = Allow, Label = T("允许", "Allow"), Style = NoticeActionTypes.Primary },
+                        new() { Key = Deny, Label = T("拒绝", "Deny") },
+                        new() { Key = Terminal, Label = T($"在 {scope.Name} 中处理", $"Handle in {scope.Name}") }
+                    ]
+                };
+                return new()
+                {
+                    Report = scope.State(AgentSessionStates.Approval, title, call: call, activeTool: toolName, toolSummary: OneLine(code, 160), requestId: reqId),
+                    Ask = ask,
+                    Answered = scope.State(AgentSessionStates.Working, call: call, activeTool: toolName, requestId: reqId),
+                    // HandBack / dismiss / timeout explicitly returns permissionDecision:"ask" to hand back safely instead of fail-open (#12).
+                    Reply = result => result is { Result: NoticeWaits.Action, ActionKey: Allow }
+                        ? "{\"permissionDecision\":\"allow\"}"
+                        : result is { Result: NoticeWaits.Action, ActionKey: Deny }
+                            ? "{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"" + EscapeJson(T("用户在 BrimDeck 中拒绝了这个操作。", "The user denied this in BrimDeck.")) + "\"}"
+                            : "{\"permissionDecision\":\"ask\"}"
+                };
+            }
+            default: return new();
+        }
+    }
+
+    // Windsurf Cascade hooks: pre_run_command/pre_write_code/pre_mcp_tool_use block via exit code 2.
+    private static AgentHookPlan Windsurf(Scope scope, string evt, JsonElement input)
+    {
+        var T = scope.T;
+        var info = input.TryGetProperty("tool_info", out var ti) && ti.ValueKind == JsonValueKind.Object ? ti : input;
+        string? command = Text(info, "command_line") ?? Text(info, "command");
+        string? filePath = Text(info, "file_path") ?? Text(info, "path");
+        string? mcpTool = Text(info, "mcp_tool_name") ?? Text(info, "tool_name");
+        switch (evt)
+        {
+            case "preuserprompt":
+                return new() { Report = scope.State(AgentSessionStates.Working, OneLine(Text(info, "user_prompt") ?? Text(input, "prompt") ?? "", 200)) };
+            case "postruncommand" or "postwritecode" or "postmcptooluse":
+            {
+                string tool = evt == "postruncommand" ? "Command" : evt == "postwritecode" ? "Edit" : mcpTool ?? "MCP";
+                return new() { Report = scope.State(AgentSessionStates.Working, call: Stamp(tool, info), activeTool: tool, toolSummary: OneLine(command ?? filePath ?? tool, 160)) };
+            }
+            case "postcascaderesponse":
+                return scope.Finished(false, Text(info, "response") ?? Text(input, "response"));
+            case "preruncommand" or "prewritecode" or "premcptooluse":
+            {
+                string tool = evt == "preruncommand" ? "Command" : evt == "prewritecode" ? "Edit" : mcpTool ?? "MCP";
+                string code = command ?? filePath ?? mcpTool ?? tool;
+                string title = evt == "preruncommand" ? T("请求运行命令", "Wants to run a command")
+                    : evt == "prewritecode" ? T("请求修改文件", "Wants to edit a file")
+                    : T($"请求调用 {tool}", $"Wants to call {tool}");
+                string? reqId = RequestIdOf(input);
+                string? call = Stamp(tool, info);
+                return Exit2Approval(scope, tool, title, code, call, reqId);
+            }
+            default: return new();
+        }
+    }
+
+    // Gemini CLI hooks (~/.gemini/settings.json): strict JSON-only stdout, decision allow|deny.
+    private static AgentHookPlan GeminiCli(Scope scope, string evt, JsonElement input)
+    {
+        var T = scope.T;
+        string? tool = Text(input, "tool_name") ?? Tool(input);
+        var args = Arguments(input);
+        switch (evt)
+        {
+            case "sessionstart": return new() { Report = scope.State(AgentSessionStates.Started) };
+            case "sessionend": return new() { Report = scope.State(AgentSessionStates.Ended) };
+            case "beforeagent" or "beforemodel":
+                return new() { Report = scope.State(AgentSessionStates.Working, OneLine(Text(input, "prompt") ?? "", 200)) };
+            case "aftertool":
+                return new() { Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args), activeTool: tool, toolSummary: ToolPreview(tool, args)) };
+            case "afteragent":
+                return scope.Finished(false, Text(input, "prompt_response") ?? Text(input, "response") ?? Text(input, "last_assistant_message"));
+            case "notification":
+            {
+                string? msg = Text(input, "message") ?? Text(input, "details");
+                string? ntype = Text(input, "notification_type");
+                if (ntype is "ToolPermission" or "permission_prompt")
+                    return scope.Told(AgentSessionStates.Approval, T("等待审批", "Needs approval"), msg, null);
+                return new() { Report = scope.State(AgentSessionStates.Working, body: msg) };
+            }
+            case "beforetool":
+            {
+                string toolName = tool ?? "Tool";
+                string code = Text(args, "command") ?? Text(args, "file_path") ?? Text(args, "path") ?? toolName;
+                string title = T($"请求使用 {toolName}", $"Wants to use {toolName}");
+                string? reqId = RequestIdOf(input);
+                string? call = CallStamp(scope, input, toolName, args);
+                // Gemini CLI's BeforeTool hook "allow" passes the hook without overriding native ASK_USER policy checks.
+                var ask = new NoticeMessage
+                {
+                    AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
+                    Category = "warning", Title = title,
+                    Body = T("通过钩子后，若 Gemini CLI 策略要求确认，终端仍会再次询问；拒绝会立即拦截。", "Passing the hook lets Gemini CLI continue; its terminal may still confirm if required by policy. Deny blocks immediately."),
+                    Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = toolName, Call = call,
+                    Wait = true, Holds = true,
+                    Actions =
+                    [
+                        new() { Key = Allow, Label = T("通过钩子", "Pass hook"), Style = NoticeActionTypes.Primary },
+                        new() { Key = Deny, Label = T("拒绝", "Deny") },
+                        new() { Key = Terminal, Label = T($"在 {scope.Name} 中处理", $"Handle in {scope.Name}") }
+                    ]
+                };
+                return new()
+                {
+                    Report = scope.State(AgentSessionStates.Approval, title, call: call, activeTool: toolName, toolSummary: OneLine(code, 160), requestId: reqId),
+                    Ask = ask,
+                    Answered = scope.State(AgentSessionStates.Working, call: call, activeTool: toolName, requestId: reqId),
+                    Reply = result => result is { Result: NoticeWaits.Action, ActionKey: Allow or Deny }
+                        ? (result.ActionKey == Deny
+                            ? "{\"decision\":\"deny\",\"reason\":\"" + EscapeJson(T("用户在 BrimDeck 中拒绝了这个操作。", "The user denied this in BrimDeck.")) + "\"}"
+                            : "{\"decision\":\"allow\"}")
+                        : null
+                };
+            }
+            default: return new();
+        }
+    }
+
+    // Augment Code & Kiro PreToolUse/PostToolUse/Stop hooks: exit code 2 blocks PreToolUse.
+    private static AgentHookPlan ExitBlockHook(Scope scope, string evt, JsonElement input)
+    {
+        var T = scope.T;
+        string? tool = Tool(input);
+        var args = Arguments(input);
+        switch (evt)
+        {
+            case "sessionstart": return new() { Report = scope.State(AgentSessionStates.Started) };
+            case "sessionend": return new() { Report = scope.State(AgentSessionStates.Ended) };
+            case "userpromptsubmit" or "promptsubmit":
+                return new() { Report = scope.State(AgentSessionStates.Working, OneLine(Text(input, "user_prompt") ?? Text(input, "prompt") ?? "", 200)) };
+            case "posttooluse" or "posttoolusefailure":
+                return new() { Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args), activeTool: tool, toolSummary: ToolPreview(tool, args)) };
+            case "stop":
+                return scope.Finished(Text(input, "status") is "error", Text(input, "last_assistant_message") ?? Text(input, "response"));
+            case "pretooluse":
+            {
+                string toolName = tool ?? "Tool";
+                string code = Text(args, "command") ?? Text(args, "file_path") ?? Text(args, "path") ?? toolName;
+                string title = T($"请求使用 {toolName}", $"Wants to use {toolName}");
+                return Exit2Approval(scope, toolName, title, code, CallStamp(scope, input, toolName, args), RequestIdOf(input));
+            }
+            default: return new();
+        }
+    }
+
+    // Exit-code-2 blocking hooks (Windsurf, Augment, Kiro) have no native "hand back to prompt" protocol action:
+    // omit the misleading Terminal button and fail-closed (exit 2) unless user explicitly clicks Allow (#12).
+    private static AgentHookPlan Exit2Approval(Scope scope, string tool, string title, string code, string? call, string? reqId)
+    {
+        var T = scope.T;
+        var ask = new NoticeMessage
+        {
+            AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
+            Category = "warning", Title = title, Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = tool, Call = call,
+            Wait = true, Holds = true,
+            Actions =
+            [
+                new() { Key = Allow, Label = T("允许", "Allow"), Style = NoticeActionTypes.Primary },
+                new() { Key = Deny, Label = T("拒绝", "Deny") }
+            ]
+        };
+        return new()
+        {
+            Report = scope.State(AgentSessionStates.Approval, title, call: call, activeTool: tool, toolSummary: OneLine(code, 160), requestId: reqId),
+            Ask = ask,
+            Answered = scope.State(AgentSessionStates.Working, call: call, activeTool: tool, requestId: reqId),
+            Reply = result => result is { Result: NoticeWaits.Action, ActionKey: Allow } ? "" : null,
+            ExitCode = result => result is { Result: NoticeWaits.Action, ActionKey: Allow } ? 0 : 2,
+            Stderr = result => result is { Result: NoticeWaits.Action, ActionKey: Allow }
+                ? null
+                : T("操作未获 BrimDeck 批准，已按安全策略拦截。", "Action was not approved in BrimDeck and was blocked.")
+        };
+    }
+
+    // Agent Client Protocol (ACP) JSON-RPC 2.0 / event envelope adapter (Zed, JetBrains Junie --acp, Goose).
+    private static AgentHookPlan Acp(string id, string name, JsonElement input, Func<string, string, string> T)
+    {
+        string method = Normalize(Text(input, "method") ?? Text(input, "type") ?? Text(input, "event") ?? "");
+        var payload = input.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object ? p : input;
+        string? session = Text(payload, "sessionId") ?? Text(payload, "session_id") ?? Text(input, "sessionId") ?? Text(input, "session_id");
+        if (string.IsNullOrEmpty(session) || method.Length == 0) return new();
+        string? workspace = WorkspaceRoot(payload) ?? WorkspaceRoot(input);
+        var scope = new Scope(AgentHookFormats.Acp, id, name, session, ProjectFromWorkspace(workspace), workspace, null, T);
+        string? updateKind = Normalize(Text(payload, "updateType") ?? (payload.TryGetProperty("update", out var u) && u.ValueKind == JsonValueKind.Object ? Text(u, "sessionUpdate") ?? "" : ""));
+        if (method is "sessionnew" or "sessionload") return new() { Report = scope.State(AgentSessionStates.Started) };
+        if (method is "sessionprompt") return new() { Report = scope.State(AgentSessionStates.Working, OneLine(Text(payload, "prompt") ?? Text(payload, "text") ?? "", 200)) };
+        if (method is "sessioncancel") return new() { Report = scope.State(AgentSessionStates.Interrupted) };
+        if (method is "sessionrequestpermission")
+        {
+            // Standard ACP schema puts tool metadata inside params.toolCall ({ title, kind, toolCallId, rawInput }) (#4).
+            var tc = payload.TryGetProperty("toolCall", out var toolCallProp) && toolCallProp.ValueKind == JsonValueKind.Object ? toolCallProp : payload;
+            var rawIn = tc.TryGetProperty("rawInput", out var ri) && ri.ValueKind == JsonValueKind.Object ? ri : tc;
+            string tool = Text(tc, "title") ?? Text(tc, "kind") ?? Text(payload, "toolName") ?? Text(payload, "title") ?? "Tool";
+            string code = Text(rawIn, "command") ?? Text(rawIn, "path") ?? Text(rawIn, "file_path") ?? Text(payload, "command") ?? Text(payload, "summary") ?? tool;
+            string? reqId = Text(tc, "toolCallId") ?? RequestIdOf(payload) ?? (input.TryGetProperty("id", out var rpcId) ? rpcId.ToString() : null);
+            return scope.Told(AgentSessionStates.Approval, T($"请求使用 {tool}", $"Wants to use {tool}"), Text(payload, "description"), code, Stamp(tool, rawIn), activeTool: tool, requestId: reqId);
+        }
+        if (method is "sessionupdate")
+        {
+            if (updateKind is "toolcall" or "toolcallupdate")
+            {
+                var upd = payload.TryGetProperty("update", out var updObj) && updObj.ValueKind == JsonValueKind.Object ? updObj : payload;
+                string? toolCallId = Text(upd, "toolCallId") ?? Text(payload, "toolCallId");
+                string status = Normalize(Text(upd, "status") ?? Text(payload, "status") ?? "");
+                // Only settle the specific tool call when ACP reports a terminal tool_call_update with its toolCallId;
+                // sibling in_progress updates must never clear an unrelated pending session/requestPermission approval.
+                if (updateKind == "toolcallupdate" && !string.IsNullOrEmpty(toolCallId) && status is "completed" or "failed" or "cancelled" or "canceled")
+                {
+                    string tool = Text(upd, "title") ?? Text(upd, "kind") ?? "Tool";
+                    return new() { Report = scope.State(AgentSessionStates.Working, activeTool: tool, toolSummary: tool, requestId: toolCallId) };
+                }
+                return new();
+            }
+            if (updateKind is "error") return scope.Finished(true, Text(payload, "message") ?? T("ACP 会话错误", "ACP session error"));
+            if (updateKind is "completed" or "done" or "endturn") return scope.Finished(false, Text(payload, "message"));
+            return new();
+        }
+        if (method is "sessionend" or "sessionclose") return new() { Report = scope.State(AgentSessionStates.Ended) };
+        return new();
+    }
+
+    private static string EscapeJson(string text) => text.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "\\n");
 
     private static string? Text(JsonElement element, string name)
         => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text ? text : null;
