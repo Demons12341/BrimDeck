@@ -29,7 +29,7 @@ Hover over the output speed at the top right of a session to see the turn's toke
 
 Each model response counts as one step. When every step has complete timing, BrimDeck divides total output tokens by the sum of streaming times. Otherwise it keeps the original speed calculation. The average time to first token includes only steps with a recorded wait. It shows “—” when no step has one.
 
-Choose “Switch to” to return to the original application window. If the window contains several conversations or terminal tabs, select the tab in the app.
+Choose the Open button at the bottom right of the session details (for example, “Open Codex”) to return to the original application window. When space is limited, the button shows only the Open icon. If the window contains several conversations or terminal tabs, select the tab in the app.
 
 ### Doubao and Doubao Work
 

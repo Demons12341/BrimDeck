@@ -435,15 +435,14 @@ public partial class MainWindow
         row.Children.Add(TurnsButton(session));
         row.Children.Add(PinSessionButton(session));
         row.Children.Add(MuteSessionButton(session));
-        AddSessionWindowButton(row, session);
+        if (AgentWindows.Host(session) is { } host) AddSessionWindowButton(row, session, host);
         return row;
     }
 
-    private static void AddSessionWindowButton(NoticeButtons row, AgentSession session)
+    private static void AddSessionWindowButton(NoticeButtons row, AgentSession session, string host)
     {
-        if (AgentWindows.Host(session) is not { } host) return;
         string app = ProcessAncestry.DisplayName(host);
-        string name = Loc.T($"切回 {app}", $"Switch to {app}");
+        string name = Loc.T($"打开 {app}", $"Open {app}");
         Button? button = null;
         button = PillButton(name, name, async () =>
         {
@@ -455,15 +454,20 @@ public partial class MainWindow
                 await Task.Delay(180);
                 if (windows.IsRequestedWindowActive) return;
             }
-            if (button?.Content is not Border { Child: InkCentredText label }) return;
-            string failure = Loc.T("无法切回窗口", "Can't switch windows");
-            label.Text.Text = failure;
+            if (button?.Content is not Border face) return;
+            string failure = Loc.T("无法打开窗口", "Can't open window");
+            var label = face.Child as InkCentredText;
+            ToolTip? tip = null;
+            if (label is not null) label.Text.Text = failure;
+            else if (button.IsVisible) tip = new ToolTip { Content = failure, PlacementTarget = button, IsOpen = true };
             AutomationProperties.SetName(button, failure);
             await Task.Delay(2200);
-            label.Text.Text = name;
+            if (tip is not null) tip.IsOpen = false;
+            if (label is not null) label.Text.Text = name;
             AutomationProperties.SetName(button, name);
-        }, primary: session.HandedBack || session.IsReadOnly);
-        button.Margin = new Thickness(0);
+        }, primary: true);
+        row.MainLast = true;
+        CompactToOpenIcon(row, button, name);
         row.Children.Add(button);
     }
 

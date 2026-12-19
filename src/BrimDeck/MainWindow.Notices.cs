@@ -1789,11 +1789,11 @@ public partial class MainWindow
         // where even that does not fit (NoticeButtons).
         var row = new NoticeButtons { Margin = new Thickness(0, 12, 0, 0) };
         var flow = row.Children;
+        var sessionHost = asSession is null ? null : AgentWindows.Host(asSession);
         if (asSession is not null)
         {
             flow.Add(SessionDeleteButton(asSession, center));
             flow.Add(TurnsButton(asSession));
-            AddSessionWindowButton(row, asSession);
         }
         else
         {
@@ -1831,16 +1831,20 @@ public partial class MainWindow
             bool main = ReferenceEquals(action, mainAction);
             if (main && choices.Count > 0) flow.Add(MoreChoices(notice, center, choices));
             if (AgendaReminders.Owns(notice)) { flow.Add(ReminderButton(notice, action, main)); if (main) row.MainLast = true; continue; }
-            var button = PillButton(action.Label, action.Label, async () => { await center.RunAsync(notice, action); RenderNotices(); }, primary: main);
+            // Keep the main answer beside More, but reserve the primary style and right edge for the session's app.
+            bool primary = main && sessionHost is null;
+            var button = PillButton(action.Label, action.Label, async () => { await center.RunAsync(notice, action); RenderNotices(); }, primary: primary);
             flow.Add(button);
-            if (!main) continue;
+            if (!primary) continue;
             row.MainLast = true;
             if (action.Kind == NoticeActionKind.Open) CompactToOpenIcon(row, button, action.Label);
         }
         foreach (var action in center.TimeActions(notice).Take(2))
             flow.Add(PillButton(action.Label, action.Label, () => { center.TimeAction(notice, action.Key); RenderNotices(); }));
+        if (asSession is not null && sessionHost is not null)
+            AddSessionWindowButton(row, asSession, sessionHost);
         // A call that still rings is answered or declined here, with its window's own buttons, in place of opening the application.
-        if (center.CanAnswer(notice))
+        else if (center.CanAnswer(notice))
         {
             flow.Add(AnswerButton(notice, center, CallAnswer.Decline));
             if (center.CanAnswerWithVoice(notice)) flow.Add(AnswerButton(notice, center, CallAnswer.Voice));
