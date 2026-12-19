@@ -133,6 +133,7 @@ public sealed partial class SettingsWindow
             again.IsEnabled = !_agentsLooking;
         }
         var desktop = S.AgentHarnessesFound.Select(DesktopAgents.Find).OfType<DesktopAgent>().ToList();
+        _doubaoState = desktop.Any(t => t.Id == DesktopAgents.Doubao) ? DoubaoPluginState() : HookState.Missing;
         SectionTitle(Loc.T("本机的工具", "Tools on this PC"), again, () => Loc.T(
             $"支持：{SupportedAgents()}。\n不支持：{UnsupportedAgents()}。\n开启时，多数工具在设置文件中加入 Hooks，关闭时删除；豆包在你的账号中安装插件；Dola、Grok Bot、小米 MiMo 桌面版只读取本机记录，不修改工具。",
             $"Supported: {SupportedAgents()}.\nNot supported: {UnsupportedAgents()}.\nMost tools get hooks in their settings file when turned on, removed when turned off. Doubao gets a plugin in your account. Dola, Grok Bot and Xiaomi MiMo desktop are only read from their local records; nothing of theirs is changed."));

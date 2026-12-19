@@ -82,8 +82,43 @@ internal static class DoubaoInstaller
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindowEx(nint parent, nint after, string kind, string? name);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int pid);
+    [DllImport("user32.dll")] private static extern nint GetDlgItem(nint dialog, int id);
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")] private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
 
-    internal static Result Run(DoubaoPlugin client, string zip, bool manage)
+    // On Windows 11 the native Open split button can be exposed to .NET UI Automation as a Pane
+    // without Invoke. Only the file dialog's own IDOK button may receive BM_CLICK.
+    private static bool OpenFile(AutomationElement picker, ValuePattern field, string zip)
+    {
+        var dialog = picker.Current.NativeWindowHandle;
+        var open = Wait(() =>
+        {
+            var handle = GetDlgItem(dialog, 1);
+            if (handle == 0) return null;
+            var button = AutomationElement.FromHandle(handle);
+            return button.Current.ClassName == "Button" && button.Current.IsEnabled && !button.Current.IsOffscreen ? button : null;
+        });
+        if (open == null || field.Current.Value != zip || new FileInfo(zip).Length > 65536 ||
+            !File.ReadAllBytes(zip).AsSpan().SequenceEqual(DoubaoPlugin.Package())) return false;
+        var target = open.Current.NativeWindowHandle;
+        return target != 0 && target == GetDlgItem(dialog, 1) && (Click(open) || PostMessage(target, 0x00F5, 0, 0));
+    }
+
+    // The duplicate dialog belongs to the chat document. Never accept a different upload or a
+    // generic confirmation, even when another tab is opened while the file is being checked.
+    private const string SamePlugin = "已存在同名插件“brimdeck-status”";
+    private static bool ReplacePlugin(AutomationElement doc)
+    {
+        var dialog = Wait(() =>
+        {
+            var title = Find(doc, ControlType.Text, SamePlugin);
+            return title is { Current.IsOffscreen: false } ? TreeWalker.ControlViewWalker.GetParent(title) : null;
+        }, 10000);
+        return dialog?.Current.ControlType == ControlType.Window &&
+            Find(dialog, ControlType.Text, "继续上传将替换现有插件，且无法撤销。") != null &&
+            Click(Find(dialog, ControlType.Button, "上传并替换"));
+    }
+
+    internal static Result Run(DoubaoPlugin client, string zip, bool manage, bool update = false)
     {
         try
         {
@@ -108,12 +143,13 @@ internal static class DoubaoInstaller
             }
             AutomationElement? Control(ControlType type, string title) =>
                 Wait(() => Page() is { } chat ? Find(chat, type, title) : null);
-            // The caller knows whether the account holds the plugin (DoubaoPlugin.InAccount): a client's own copy may be stale.
+            // The caller checks the shared account. Recheck the selected client's own copy before replacing anything.
             if (manage)
             {
                 if (Page() is { } page && Find(page, ControlType.Text, "BrimDeck 会话状态") != null) return Result.Manage;
                 return Click(Control(ControlType.Button, "管理")) ? Result.Manage : Result.Manual;
             }
+            if (update && (client.State() != HookState.Outdated || Find(doc, ControlType.Text, SamePlugin) != null)) return Result.Unconfirmed;
             if (Control(ControlType.Edit, "搜索插件") == null || !Click(Control(ControlType.Button, "添加")) ||
                 !Click(Control(ControlType.MenuItem, "上传插件")) || Control(ControlType.Text, "支持上传单个 ZIP 插件包") == null ||
                 !Click(Control(ControlType.Button, "选择文件"))) return Result.Manual;
@@ -124,15 +160,13 @@ internal static class DoubaoInstaller
             if (!string.IsNullOrEmpty(field.Current.Value)) return Result.Manual;
             var before = client.PluginsChanged();
             field.SetValue(zip);
-            var open = Find(picker, ControlType.SplitButton, id: "1") ?? Find(picker, ControlType.Button, id: "1");
-            if (field.Current.Value != zip || new FileInfo(zip).Length > 65536 ||
-                !File.ReadAllBytes(zip).AsSpan().SequenceEqual(DoubaoPlugin.Package()) || !Click(open))
-                return Result.Manual;
+            if (!OpenFile(picker, field, zip)) return Result.Manual;
+            if (update && !ReplacePlugin(doc)) return Result.Unconfirmed;
             for (int i = 0; i < 25; i++)
             {
                 Thread.Sleep(400);
-                // Installed once the client's folder changed after the upload and holds the plugin; a copy from before proves nothing.
-                if (client.PluginsChanged() > before && client.HasCopy()) return Result.Installed;
+                // An update can replace files in the same folder. Check the actual package before reporting success.
+                if ((update || client.PluginsChanged() > before) && client.State() == HookState.Installed) return Result.Installed;
             }
             return Result.Unconfirmed;
         }

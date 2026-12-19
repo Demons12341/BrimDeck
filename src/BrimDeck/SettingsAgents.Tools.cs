@@ -202,7 +202,13 @@ public sealed partial class SettingsWindow
         }
         var enable = TextAction(Loc.T("全部开启", "Turn all on"), () => TurnAll(true), true);
         var disable = TextAction(Loc.T("全部关闭", "Turn all off"), () => TurnAll(false), true);
-        var update = TextAction(Loc.T("全部更新", "Update all"), () => TurnAgents(Outdated(), on: true), true);
+        bool UpdateDoubao() => brim && S.AgentDesktopOn.Contains(DesktopAgents.Doubao) && _doubaoState == HookState.Outdated &&
+            s_doubaoInstall is not (DoubaoInstall.Installing or DoubaoInstall.Updating);
+        var update = TextAction(Loc.T("全部更新", "Update all"), () =>
+        {
+            TurnAgents(Outdated(), on: true);
+            if (UpdateDoubao()) AskUpdateDoubao();
+        }, true);
         all.Children.Add(enable);
         all.Children.Add(disable);
         all.Children.Add(update);
@@ -229,7 +235,7 @@ public sealed partial class SettingsWindow
         {
             enable.IsEnabled = Hooks(true).Any() || Clients(true).Count > 0;
             disable.IsEnabled = Hooks(false).Any() || Clients(false).Count > 0;
-            update.Visibility = Outdated().Any() ? Visibility.Visible : Visibility.Collapsed;
+            update.Visibility = Outdated().Any() || UpdateDoubao() ? Visibility.Visible : Visibility.Collapsed;
         };
         _refreshAgentHead();
         return head;
@@ -511,10 +517,15 @@ public sealed partial class SettingsWindow
                 return StatusWithCard(harness.Name, Loc.T("无法读取设置", "Settings unreadable"), true, Loc.T("设置文件无法读取", "The settings file cannot be read"),
                     [Paragraph(Loc.T("BrimDeck 没有修改这个文件。请检查文件内容后重新开启。", "BrimDeck left the file as it is. Check its contents, then install again.")), PathLine(FileName())]);
             case HookState.Outdated:
-                var update = ActionButton(Loc.T("更新 Hooks", "Update the hooks"), () => TurnAgents([target], on: true), primary: true);
+                bool plugin = harness.Plugin is not null && harness.Id != "kiro";
+                var update = ActionButton(plugin ? Loc.T("更新插件", "Update plugin") : Loc.T("更新 Hooks", "Update the hooks"),
+                    () => TurnAgents([target], on: true, one: true), primary: true);
                 update.Padding = new Thickness(14, 6, 14, 6); update.HorizontalAlignment = HorizontalAlignment.Left; update.Margin = new Thickness(0, 2, 0, 0);
-                return StatusWithCard(harness.Name, Loc.T("需要更新", "Needs update"), true, Loc.T("Hooks 需要更新", "The hooks need an update"),
-                    [Paragraph(Loc.T("BrimDeck 的位置或 Hooks 的内容已变化，原有的 Hooks 已失效。", "BrimDeck moved or the hooks changed, so the old hooks no longer run.")), update]);
+                return StatusWithCard(harness.Name, Loc.T("需要更新", "Needs update"), true,
+                    plugin ? Loc.T("插件需要更新", "Plugin update available") : Loc.T("Hooks 需要更新", "The hooks need an update"),
+                    [Paragraph(plugin ? Loc.T($"BrimDeck 的插件或安装位置已变化。更新后，{harness.Name} 将使用新版插件。",
+                        $"The plugin or BrimDeck’s location changed. Update the plugin for {harness.Name}.")
+                        : Loc.T("BrimDeck 的位置或 Hooks 的内容已变化。", "BrimDeck moved or the hooks changed.")), update]);
             // A distribution whose notices are off says so on its title; its tools have nothing more to say.
             case HookState.Installed when target.NeedsWslNotices(S):
                 return (null, null);

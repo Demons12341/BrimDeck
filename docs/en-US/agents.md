@@ -37,7 +37,8 @@ Doubao keeps its plugins in your Doubao account and syncs them to Doubao and Dou
 
 - **Turning it on**: if the account has no plugin yet, BrimDeck asks first. Once you confirm, BrimDeck opens Doubao, goes to “插件 · 技能 › 添加 › 上传插件” (Plugins & skills › Add › Upload plugin) and chooses the plugin file. This takes about 10 seconds; leave the Doubao window alone meanwhile, and sign in to Doubao first. Then send a message in Work mode, and the status says "Connected".
 - **If the automatic install does not finish** (Doubao is not signed in, or its window differs from what BrimDeck knows), the status says "Upload needed"; click it for the steps: in Doubao, press Ctrl+Shift+S to open “插件 · 技能”, select “添加 › 上传插件 › 选择文件” and choose `brimdeck-status.zip`. "Show plugin file" finds the file in File Explorer.
-- **How it works**: the plugin runs in Work mode only. Through the Windows `brim` command it hands each turn's prompt and last reply to BrimDeck on this PC, which keeps them as your notice history settings say. The plugin runs `brim` by name, so BrimDeck's folder must be in PATH (the installer adds it); when it is not, the status says "brim not found", where you can add it. Right after installing BrimDeck, restart Doubao so that it reads the new PATH. Approvals and questions are still handled in Doubao.
+- To **update the plugin**, select “Needs update” in the Doubao row and choose “Update plugin”, or select “Update all”. After you confirm the account, BrimDeck uploads the new plugin in Doubao. The update syncs to other devices on that account.
+- The plugin runs in **Work mode** only. It sends each turn’s prompt and last reply to BrimDeck on this PC through `brim.exe`. Your notice history settings control retention. The installer adds BrimDeck’s folder to PATH so Doubao can find `brim.exe`. If you see “brim not found”, select it to add the folder. Restart Doubao after installation to load the new PATH. Approvals and questions stay in Doubao.
 - **Turning it off**: BrimDeck stops showing Doubao's sessions. The plugin stays in the account, so turning Doubao on again needs no new install. To uninstall it, in Doubao's “插件 · 技能 › 管理” (Plugins & skills › Manage) select “BrimDeck 会话状态” (BrimDeck session status), then “…” at the lower right, and choose “卸载” (Uninstall); "Open plugin manager" opens the manager. The plugin syncs with the account: once uninstalled, BrimDeck on your other PCs stops receiving Doubao sessions too.
 
 ### Dola, Grok Bot and Xiaomi MiMo desktop
@@ -58,7 +59,7 @@ Installing changes the tool's user settings file:
 - Before the first change, a copy is kept beside the file as `<file name>.brimdeck-backup`.
 - Removing deletes only the entries BrimDeck added.
 - A file that is not valid JSON is left as it is, and the settings page says so.
-- After BrimDeck moves to another folder, the tool's status says "Needs update"; click it and choose "Update the hooks".
+- A change to BrimDeck’s location, hooks or plugin files can trigger “Needs update”. Select that status and choose “Update the hooks” or “Update plugin”, or select “Update all” above the list. BrimDeck checks both the DeepSeek Harness plugin and its registration. Restart the tool or start a new session if prompted.
 
 ## Supported tools
 

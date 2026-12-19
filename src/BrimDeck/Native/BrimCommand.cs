@@ -26,9 +26,7 @@ internal static class BrimCommand
         catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return false; }
     }
 
-    // Whether a program started from now on finds a command named brim in the user's or the machine's PATH, as the registry has
-    // them now: BrimDeck's own folder, or another folder holding brim (the development router's brim.cmd). Clients that run
-    // "brim" by name (the Doubao plugin) need it.
+    // Doubao invokes brim.exe explicitly. A script with the same base name cannot satisfy that command.
     public static bool Findable()
     {
         if (OnPath()) return true;
@@ -39,7 +37,7 @@ internal static class BrimCommand
                 {
                     string folder = Environment.ExpandEnvironmentVariables(entry.Trim('"'));
                     if (folder.Length == 0 || !Path.IsPathFullyQualified(folder) || folder.StartsWith(@"\\", StringComparison.Ordinal)) continue;
-                    if (new[] { "brim.exe", "brim.cmd", "brim.bat" }.Any(name => System.IO.File.Exists(Path.Combine(folder, name)))) return true;
+                    if (System.IO.File.Exists(Path.Combine(folder, "brim.exe"))) return true;
                 }
         }
         catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException or ArgumentException) { }

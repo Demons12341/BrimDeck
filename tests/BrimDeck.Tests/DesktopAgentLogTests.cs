@@ -185,7 +185,7 @@ internal static class DesktopAgentLogTests
         string hooks = script.ReadToEnd();
         check("Doubao personal plugin contains only the manifest and two non-interactive desktop hooks",
             zip.Entries.Count == 2 && zip.GetEntry("plugin.json") != null && hooks.Contains("UserPromptSubmit") &&
-            hooks.Contains("Stop") && hooks.Contains("commandWindows") && !hooks.Contains("PreToolUse"));
+            hooks.Contains("Stop") && hooks.Split("brim.exe hook claude --id doubao --name Doubao").Length == 3 && !hooks.Contains("PreToolUse"));
         check("Shared Doubao plugin labels the correct desktop client",
             AgentHook.Plan("claude", "doubao", "Doubao", System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(
                 """{"session_id":"1","hook_event_name":"UserPromptSubmit","cwd":"C:\\Users\\me\\DoubaoWork\\chats\\new-chat"}"""), true).Report?.AppId == "doubaowork");
@@ -228,6 +228,7 @@ internal static class DesktopAgentLogTests
         check("Renaming a log does not replay its turns", output.Count == 4);
         MiMoQueryUsesRowids(root, check);
         DoubaoAccountFollowsNewestCopy(root, check);
+        PluginUpdates(root, check);
         ClientsFollowTheirDataFolders(root, check);
         // Doubao's log of 2026-12-15: a task whose organizer and sub-agent end after its main agent (conversation 38460626857823490),
         // and a task the user stopped, which ends as any other (38460677182817282).
@@ -268,7 +269,8 @@ internal static class DesktopAgentLogTests
         void Copy(string app)
         {
             var plugin = Directory.CreateDirectory(Path.Combine(Folder(app), "509581868546"));
-            File.WriteAllText(Path.Combine(plugin.FullName, "plugin.json"), """{"name":"brimdeck-status"}""");
+            File.WriteAllText(Path.Combine(plugin.FullName, "plugin.json"),
+                """{"name":"brimdeck-status","extensions":{"com.doubao":{"displayName":{"zh":"BrimDeck 会话状态"}}}}""");
             Directory.CreateDirectory(Path.Combine(plugin.FullName, "com.doubao", "hooks"));
             File.WriteAllText(Path.Combine(plugin.FullName, "com.doubao", "hooks", "hooks.json"), "{}");
         }
@@ -276,11 +278,57 @@ internal static class DesktopAgentLogTests
         Directory.CreateDirectory(Folder("Doubao"));
         Directory.SetLastWriteTimeUtc(Folder("DoubaoWork"), DateTime.UtcNow.AddHours(-11));
         Directory.SetLastWriteTimeUtc(Folder("Doubao"), DateTime.UtcNow);
-        bool removed = !DoubaoPlugin.InAccount(paths);
+        bool removed = DoubaoPlugin.AccountState(paths) == HookState.Missing;
         Copy("Doubao");
         Directory.SetLastWriteTimeUtc(Folder("Doubao"), DateTime.UtcNow.AddMinutes(1));
         check("Doubao's plugin is in the account as the client folder changed last says, not by any stale copy",
-            removed && DoubaoPlugin.InAccount(paths) && !DoubaoPlugin.InAccount(new AgentPaths(root, root, root, _ => null)));
+            removed && DoubaoPlugin.AccountState(paths) == HookState.Outdated &&
+            DoubaoPlugin.AccountState(new AgentPaths(root, root, root, _ => null)) == HookState.Missing);
+        var folder = Path.Combine(Folder("Doubao"), "509581868546");
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(DoubaoPlugin.Package()));
+        foreach (var entry in zip.Entries)
+        {
+            using var reader = new StreamReader(entry.Open());
+            File.WriteAllText(Path.Combine(folder, entry.FullName), reader.ReadToEnd());
+        }
+        string file = Path.Combine(folder, "com.doubao", "hooks", "hooks.json");
+        string current = File.ReadAllText(file);
+        File.WriteAllText(file, current.Replace("brim.exe hook", "brim hook"));
+        bool old = DoubaoPlugin.AccountState(paths) == HookState.Outdated;
+        File.WriteAllText(file, "  " + current + "\r\n");
+        check("Doubao verifies the two commands in place even if the plugin folder did not change",
+            old && DoubaoPlugin.AccountState(paths) == HookState.Installed);
+        File.WriteAllText(Path.Combine(folder, "plugin.json"),
+            """{"name":"brimdeck-status","version":"99.0.0","extensions":{"com.doubao":{"displayName":{"zh":"BrimDeck 会话状态"}}}}""");
+        check("A later plugin synced from another PC is not downgraded", DoubaoPlugin.AccountState(paths) == HookState.Installed);
+        File.WriteAllText(Path.Combine(folder, "plugin.json"), """{"name":"brimdeck-status"}""");
+        check("A namesake Doubao plugin is not offered for automatic replacement", DoubaoPlugin.AccountState(paths) == HookState.Unreadable);
+    }
+
+    private static void PluginUpdates(string root, Action<string, bool> check)
+    {
+        string home = Path.Combine(root, "plugin updates");
+        var paths = new AgentPaths(home, home, home, _ => null);
+        string brim = Path.Combine(home, "brim.exe");
+        foreach (var tool in AgentHarnesses.All.Where(h => h.Plugin != null))
+        {
+            string file = tool.SettingsFile(paths);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            string expected = tool.Plugin!.Text(AgentHookFiles.Program(tool, brim));
+            File.WriteAllText(file, expected + "\n");
+            const string own = "# user config\n- id: ui-chat\n  config:\n    transcriptView: standard\n";
+            if (tool.Registration is { } registration)
+                File.WriteAllText(registration.File(paths), registration.Installed(own, Path.Combine(home, "old.mjs")));
+            check($"{tool.Name} updates a changed plugin without moving brim.exe and retains user configuration",
+                AgentHookFiles.State(tool, paths, brim) == HookState.Outdated &&
+                AgentHookFiles.Install(tool, paths, brim) == null && File.ReadAllText(file) == expected &&
+                AgentHookFiles.State(tool, paths, brim) == HookState.Installed &&
+                (tool.Registration is not { } r || File.ReadAllText(r.File(paths)) == r.Installed(own, file)));
+            File.WriteAllText(file, "unrelated");
+            check($"{tool.Name} refuses to update someone else's file",
+                AgentHookFiles.State(tool, paths, brim) == HookState.Unreadable &&
+                AgentHookFiles.Install(tool, paths, brim) != null && File.ReadAllText(file) == "unrelated");
+        }
     }
 
     // A shortcut can start each client with --user-data-dir (AgentPaths.AppData); Grok Bot's host also looks in GROK_HOME.

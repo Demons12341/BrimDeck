@@ -87,6 +87,41 @@ internal static class SettingsSwitchChecks
             Until(() => toggle.IsHitTestVisible);
             Check(toggle.IsChecked == false && writes == 3 && toggle.IsLoaded, "Turn off did not keep the switch.");
 
+            Button Action(string name) => Tree(window).OfType<Button>().Single(b => b.Content as string == name);
+            void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            string updateAll = Loc.T("全部更新", "Update all");
+            states["dsh"] = HookState.Outdated;
+            window.ShowPage(SettingsWindow.AgentsSettingsPage);
+            Pump(100);
+            Click(Tree(window).OfType<Button>().Single(b => AutomationProperties.GetName(b) ==
+                "DeepSeek Harness " + Loc.T("需要更新", "Needs update")));
+            Pump(50);
+            Click(Action(Loc.T("更新插件", "Update plugin")));
+            Until(() => states["dsh"] == HookState.Installed && Tree(window).OfType<CheckBox>().All(b => b.IsHitTestVisible));
+            Check(writes == 4, "The DeepSeek Harness update must only update its plugin.");
+            states["opencode"] = states["commandcode"] = states["mimo"] = states["dsh"] = HookState.Outdated;
+            settings.AgentHarnessesFound.Add(DesktopAgents.Doubao);
+            window.DoubaoPluginState = () => HookState.Outdated;
+            window.BrimFindable = () => true;
+            window.ShowPage(SettingsWindow.AgentsSettingsPage);
+            Pump(100);
+            Click(Action(updateAll));
+            Until(() => Tree(window).OfType<CheckBox>().All(b => b.IsHitTestVisible));
+            Check(writes == 8 && Action(updateAll).Visibility == Visibility.Collapsed, $"Update all left {writes} writes, {Action(updateAll).Visibility}, {string.Join(", ",states.Where(s=>s.Value == HookState.Outdated).Select(s=>s.Key))}");
+            Check(states.Values.All(s => s != HookState.Outdated) && !settings.AgentDesktopOn.Contains(DesktopAgents.Doubao),
+                "Update all must refresh each outdated plugin once and leave disabled Doubao alone.");
+            settings.AgentDesktopOn.Add(DesktopAgents.Doubao);
+            settings.AgentHarnessesSeen.Add(DesktopAgents.Doubao);
+            window.ShowPage(SettingsWindow.AgentsSettingsPage);
+            Pump(100);
+            Check(Action(updateAll).Visibility == Visibility.Visible && Tree(window).OfType<Button>().Any(b =>
+                AutomationProperties.GetName(b) == DesktopAgents.Find(DesktopAgents.Doubao)!.Name + " " + Loc.T("需要更新", "Needs update")),
+                "A previously connected but outdated Doubao plugin must offer both update actions.");
+            window.DoubaoPluginState = () => HookState.Installed;
+            window.ShowPage(SettingsWindow.AgentsSettingsPage);
+            Pump(100);
+            Check(Action(updateAll).Visibility == Visibility.Collapsed, "An up-to-date plugin still asks for an update.");
+
             settings.AgentWslFound = [new WslAgentEntry("claude", "TestDistro", "/home/test")];
             settings.NoticeWslDistros = ["TestDistro"];
             bool installed = false;
