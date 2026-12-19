@@ -346,7 +346,7 @@ public partial class MainWindow
         if (session.HandedBack)
             Words(Loc.T("等待原工具处理", "Waiting in tool"), Loc.T($"该审批已交回 {session.Name} 处理。", $"This request was handed back to {session.Name}."));
         if (session.ActiveTool is { Length: > 0 } toolName && turn is null && session.State is AgentState.Working or AgentState.Approval or AgentState.Question)
-            Words(Loc.T("当前工具", "Active tool"), string.IsNullOrWhiteSpace(session.ToolSummary) ? toolName : session.ToolSummary, words.Children.Count > 0 ? 8 : 0);
+            Words(Loc.T("最近操作", "Latest action"), string.IsNullOrWhiteSpace(session.ToolSummary) ? toolName : session.ToolSummary, words.Children.Count > 0 ? 8 : 0);
         // The current turn's prompt: the session's last words from its tool may be what it asks ("需要你选择"), not the prompt.
         string prompt = shown?.Prompt is { Length: > 0 } asked ? asked : turn is null ? session.Prompt : "";
         bool ended = turn is not null ? turn.End != AgentTurnEnd.Running : session.State is AgentState.Done or AgentState.Failed or AgentState.Idle or AgentState.Ended;
