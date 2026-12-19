@@ -12,9 +12,7 @@ namespace BrimDeck;
 internal sealed partial class WeatherView
 {
     private const double HeadHeight = 24, SwitchHeight = 20;
-    // The note beside the title, which a hovered day changes.
-    private TextBlock? _note;
-    private string _restNote = "";
+    private TextBlock? _dayNote;
 
     private FrameworkElement Pane(WeatherSnapshot s, double width, double height)
     {
@@ -30,41 +28,83 @@ internal sealed partial class WeatherView
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         double body = Math.Max(0, height - HeadHeight - 10);
         var shown = Prefs.Pane;
-        var (head, content) = BuildPane(s, now, width, body, shown);
-        grid.Children.Add(head);
-        grid.Children.Add(content);
-        var switches = Switches(pane =>
+        var strip = new WeatherPaneStrip(shown, width);
+        Grid.SetRow(strip, 1);
+        Grid.SetColumnSpan(strip, 2);
+        grid.Children.Add(strip);
+        var heads = new Dictionary<WeatherPane, FrameworkElement>();
+        int version = _showVersion;
+
+        void Prepare(WeatherPane pane)
         {
-            if (shown == pane) return;
-            // A moving chart can have a weather update waiting for it. Let Show pick
-            // that up instead of drawing from an older snapshot.
-            if (_chartMoving) { DropMove(); Show(force: true); return; }
+            var (head, content) = BuildPane(s, Now(s), width, body, pane);
+            head.Visibility = pane == shown ? Visibility.Visible : Visibility.Hidden;
+            strip.Add(pane, content);
+            grid.Children.Add(head);
+            heads.Add(pane, head);
+        }
+
+        Prepare(shown);
+        var switches = Switches(heads.ContainsKey, (pane, animate) =>
+        {
+            if (pane == shown) return;
             try
             {
-                ClearPaneActions();
-                var next = BuildPane(s, Now(s), width, body, pane);
-                grid.Children.Remove(head);
-                grid.Children.Remove(content);
-                (head, content) = next;
-                grid.Children.Add(head);
-                grid.Children.Add(content);
-                shown = pane;
+                if (heads.ContainsKey(pane)) Move();
+                else
+                {
+                    Prepare(pane);
+                    // A cold pane needs its layout before the first frame of the slide.
+                    if (animate) PageFrame.Next(Move);
+                    else Move();
+                }
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine(ex);
                 Show(force: true);
             }
+
+            void Move()
+            {
+                if (version != _showVersion || _selectedPane != pane || shown == pane) return;
+                heads[shown].Visibility = Visibility.Hidden;
+                heads[pane].Visibility = Visibility.Visible;
+                strip.Select(pane, animate);
+                shown = pane;
+            }
         });
         Grid.SetColumn(switches, 1);
         grid.Children.Add(switches);
+        // Wait for the panel to finish opening. Build at most one extra pane per
+        // idle pass, never during a switch, chart scroll or resize.
+        if (_app.Settings.MemoryMode != MemoryMode.Saver && Soft.At(this))
+        {
+            var warm = new DispatcherTimer(DispatcherPriority.ApplicationIdle, Dispatcher)
+                { Interval = TimeSpan.FromMilliseconds(600) };
+            warm.Tick += (_, _) =>
+            {
+                if (version != _showVersion || !strip.IsVisible || !_deck.IsExpanded || !_deck.IsWeatherPage || heads.Count == 3)
+                { warm.Stop(); return; }
+                if (_deck.IsResizing || _chartMoving || shown != _selectedPane || strip.Moving) return;
+                try { Prepare(Enum.GetValues<WeatherPane>().First(p => !heads.ContainsKey(p))); }
+                catch (Exception ex) { warm.Stop(); System.Diagnostics.Debug.WriteLine(ex); }
+                if (heads.Count == 3) warm.Stop();
+                else warm.Interval = TimeSpan.FromMilliseconds(160);
+            };
+            strip.IsVisibleChanged += (_, _) =>
+            {
+                if (strip.IsVisible && heads.Count < 3) warm.Start();
+                else warm.Stop();
+            };
+        }
         return grid;
     }
 
     private void ClearPaneActions()
     {
         _hover = null; MoveNow = null; _hoursHead = null; _hoursStep = null; _moveHours = null;
-        _hoursTools = null; _note = null; HoverHour = null; HoverDay = null;
+        _hoursTools = null; _dayNote = null; HoverHour = null; HoverDay = null;
     }
 
     private (FrameworkElement Head, FrameworkElement Content) BuildPane(WeatherSnapshot s, DateTimeOffset now, double width, double body, WeatherPane pane)
@@ -87,25 +127,22 @@ internal sealed partial class WeatherView
                 title = _hoursTitle; note = _hoursNote;
                 break;
         }
-        var head = Head(title, note, pane == WeatherPane.Hours ? _hoursTools : null, hours: pane == WeatherPane.Hours);
+        var head = Head(title, note, pane, pane == WeatherPane.Hours ? _hoursTools : null);
         content.Margin = new Thickness(content.Margin.Left, pane == WeatherPane.Hours && Short ? 8 : 10, content.Margin.Right, 0);
-        Grid.SetRow(content, 1);
-        Grid.SetColumnSpan(content, 2);
         return (head, content);
     }
 
     // hours: the hours' head, whose title and note a step of the window writes again in place (_hoursHead).
-    private FrameworkElement Head(string title, string note, FrameworkElement? tools = null, bool hours = false)
+    private FrameworkElement Head(string title, string note, WeatherPane pane, FrameworkElement? tools)
     {
         var head = new Grid { Height = HeadHeight };
         var words = new ClipStack { Orientation = Orientation.Horizontal };
         var titled = Text(title, 15, Look.Primary, FontWeights.SemiBold);
         words.Children.Add(titled);
-        _restNote = note;
         // The note, smaller, on the title's baseline: it stays there whatever a hovered day writes in it.
         var noted = Text(note, 11.5, Look.Tertiary);
         noted.BaselineWith = titled;
-        _note = noted.Text;
+        if (pane == WeatherPane.Days) _dayNote = noted.Text;
         noted.Margin = new Thickness(8, 0, tools is null ? 8 : 0, 0);
         words.Children.Add(noted);
         if (tools is not null) words.Children.Add(tools);
@@ -135,14 +172,14 @@ internal sealed partial class WeatherView
             }
         }
         head.SizeChanged += (_, e) => Refit(e.NewSize.Width);
-        if (hours) _hoursHead = (titled.Text, () => { if (head.IsLoaded) Refit(head.ActualWidth); });
+        if (pane == WeatherPane.Hours) _hoursHead = (titled.Text, noted.Text, () => { if (head.IsLoaded) Refit(head.ActualWidth); });
         return head;
     }
 
     // Shows a hovered day's note beside the title, or the title's own again.
-    private void SetNote(string? text) { if (_note is not null) _note.Text = text ?? _restNote; }
+    private void SetNote(string? text) { if (_dayNote is not null) _dayNote.Text = text ?? ""; }
 
-    private FrameworkElement Switches(Action<WeatherPane> show)
+    private FrameworkElement Switches(Func<WeatherPane, bool> ready, Action<WeatherPane, bool> show)
     {
         var panes = new[] { (WeatherPane.Hours, Loc.T("小时", "Hourly")), (WeatherPane.Days, Loc.T("多日", "Daily")), (WeatherPane.Details, Loc.T("详情", "Details")) };
         string ink = string.Concat(panes.Select(pane => pane.Item2));
@@ -182,17 +219,15 @@ internal sealed partial class WeatherView
 
             // Input can redirect the fill even between its last frame and the queued build.
             bool animate = Soft.At(this) && IsVisible;
-            slide.Move(segments[previous], segments[index], () =>
-            {
-                if (animate) Dispatcher.InvokeAsync(Apply, DispatcherPriority.Background);
-                else Apply();
-            }, animate);
+            bool defer = animate && !ready(pane);
+            slide.Move(segments[previous], segments[index], defer ? () => Dispatcher.InvokeAsync(Apply, DispatcherPriority.Background) : null, animate);
+            if (!defer) Apply();
 
             void Apply()
             {
                 if (version != _showVersion || request != motion || Prefs.Pane != pane) return;
                 if (!IsVisible) { _drawnKey = ""; return; }
-                show(pane);
+                show(pane, animate);
             }
         }
     }

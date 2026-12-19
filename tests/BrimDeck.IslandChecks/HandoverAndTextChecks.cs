@@ -113,6 +113,7 @@ internal static class HandoverAndTextChecks
 
         CheckLeavingPageKeepsPlace(Check);
         CheckSegmentSlide(Check);
+        CheckWeatherStrip(Check);
         CheckHandoverCadences(Check);
         CheckGlowContinuity(Check);
         CheckStagedBrowserLabels(Check);
@@ -120,6 +121,45 @@ internal static class HandoverAndTextChecks
         CheckShadowAndCompactPerf(Check);
 
         return failures == 0 ? 0 : 1;
+    }
+
+    private static void CheckWeatherStrip(Action<string, bool, string> check)
+    {
+        var strip = new WeatherPaneStrip(WeatherPane.Hours, 320);
+        var hours = new Border();
+        var days = new Border();
+        var details = new Border();
+        strip.Add(WeatherPane.Hours, hours);
+        strip.Add(WeatherPane.Days, days);
+        strip.Add(WeatherPane.Details, details);
+        var window = new Window { Left = -20000, Top = -20000, Width = 320, Height = 200,
+            ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, Content = strip };
+        double X(UIElement part) => part.TranslatePoint(new Point(), strip).X;
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            double home = X(hours);
+            strip.Select(WeatherPane.Details, true);
+            check("weather skips the middle tab and brings details in from the right",
+                strip.Moving && X(details) > X(hours) && X(days) > X(details) && !hours.IsHitTestVisible, "");
+            WaitFrames(strip, 70);
+            double before = X(hours);
+            strip.Select(WeatherPane.Hours, true);
+            check("reversing a weather slide keeps the visible position",
+                Math.Abs(X(hours) - before) < .01 && X(hours) < X(details), "");
+            WaitFrames(strip, Soft.Choose + 120);
+            check("only the selected weather pane accepts input after a reversal",
+                !strip.Moving && Math.Abs(X(hours) - home) < .01 && hours.IsHitTestVisible &&
+                !days.IsHitTestVisible && !details.IsHitTestVisible, "");
+            strip.Select(WeatherPane.Details, false);
+            strip.Select(WeatherPane.Days, true);
+            check("a lower weather tab enters from the left", X(days) < X(details), "");
+            strip.Select(WeatherPane.Hours, false);
+            check("disabling weather motion cancels the previous slide",
+                !strip.Moving && Math.Abs(X(hours) - home) < .01 && hours.IsHitTestVisible, "");
+        }
+        finally { window.Close(); }
     }
 
     private static void CheckSegmentSlide(Action<string, bool, string> check)

@@ -50,7 +50,7 @@ internal sealed partial class WeatherView
     private string _hoursTitle = "", _hoursNote = "";
     private FrameworkElement? _hoursTools;
     // The hours' head as drawn (WeatherView.Pane.cs): its title, and what gives up parts of it again when the title's width changes.
-    private (TextBlock Title, Action Refit)? _hoursHead;
+    private (TextBlock Title, TextBlock Note, Action Refit)? _hoursHead;
     // Writes the title, the note and the arrows' states for a start without drawing the page again (StepHours).
     private Action<int>? _hoursStep;
     // A settle put off while the pointer is on the arrows or "现在": it runs once the pointer leaves them.
@@ -161,8 +161,7 @@ internal sealed partial class WeatherView
             if (_hoursHead is not { } head) return;
             var (title, note) = TitleAt(Math.Max(0, current + to));
             head.Title.Text = title;
-            _restNote = note;
-            if (_note is not null) _note.Text = note;
+            head.Note.Text = note;
             head.Refit();
         };
         // The current hour's temperature is the left column's, so the two agree.
