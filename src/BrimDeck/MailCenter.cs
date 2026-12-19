@@ -48,7 +48,7 @@ internal sealed class MailCenter : IDisposable
         foreach (var id in _entries.Keys.ToList())
         {
             if (wanted.TryGetValue(id, out var account) && account.Signature == _entries[id].Account.Signature) continue;
-            _entries[id].Watch.Dispose(); _entries.Remove(id); changed = true;
+            _entries[id].Watch.Dispose(); _entries.Remove(id); _recent.Clear(); changed = true;
             lock (_tokens) _tokens.Remove(id);
         }
         foreach (var account in wanted.Values)
@@ -76,23 +76,53 @@ internal sealed class MailCenter : IDisposable
     // Tries a mailbox the server refused once more, at the user's request.
     public void Retry(Guid id) { if (_entries.TryGetValue(id, out var entry)) entry.Watch.Nudge(); }
 
-    // Reads a message's whole text from the inbox for a notice that holds only part of it (MailNotices.WholeMark); null for a notice
-    // that holds all of it, and for any other notice. The key also identifies messages in notice history from earlier versions.
-    public Func<CancellationToken, Task<string?>>? BodyReader(Notice notice)
+    public sealed record Body(string? Text, MailRichBody? Rich = null);
+    public sealed record Reader(bool Whole, Func<CancellationToken, Task<Body>> Read);
+
+    // Accessed on the dispatcher, including after a background fetch. Never written to notice history.
+    private readonly LinkedList<(string Key, MailRichBody Body)> _recent = new();
+    private const long RecentBytes = 16 << 20;
+
+    private void Remember(string key, MailRichBody body)
     {
-        if (notice.Origin != NoticeOrigin.Internal || !notice.InstanceKey.StartsWith("mail:", StringComparison.Ordinal)
-            || notice.InstanceKey.EndsWith(MailNotices.WholeMark, StringComparison.Ordinal)) return null;
-        var fields = notice.InstanceKey.Split(':');
-        if (fields.Length != 4 || !Guid.TryParseExact(fields[1], "N", out var account)
-            || notice.AppKey != NoticeKeys.Internal("mail:" + fields[1])
-            || !uint.TryParse(fields[2], out uint validity) || validity == 0
-            || !uint.TryParse(fields[3], out uint uid) || uid == 0) return null;
-        return stop =>
+        for (var node = _recent.First; node != null; node = node.Next)
+            if (node.Value.Key == key) { _recent.Remove(node); break; }
+        _recent.AddFirst((key, body));
+        // At most 16 messages and 16 MB of text and pictures; the one just read stays even when it alone is larger.
+        long size = _recent.Sum(item => item.Body.Size);
+        while (_recent.Count > 1 && (_recent.Count > 16 || size > RecentBytes))
         {
-            if (!_entries.TryGetValue(account, out var entry) || entry.Status.State == MailState.Refused)
+            size -= _recent.Last!.Value.Body.Size;
+            _recent.RemoveLast();
+        }
+    }
+
+    public Reader? BodyReader(Notice notice)
+    {
+        if (notice.Origin != NoticeOrigin.Internal || MailNotices.ParseKey(notice.InstanceKey, notice.AppKey) is not { } key
+            || key.Whole && !key.Rich) return null;
+        return new(key.Whole, async stop =>
+        {
+            if (_recent.FirstOrDefault(item => item.Key == notice.InstanceKey).Body is { } cached)
+            {
+                Remember(notice.InstanceKey, cached);
+                return new(null, cached);
+            }
+            if (!_entries.TryGetValue(key.Account, out var entry) || entry.Status.State == MailState.Refused)
                 throw new MailSecretException("");
-            return Task.Run(() => entry.Watch.ReadBodyAsync(validity, uid, stop), stop);
-        };
+            if (key.Rich)
+            {
+                var rich = await Task.Run(() => entry.Watch.ReadRichAsync(key.Validity, key.Uid, stop), stop);
+                stop.ThrowIfCancellationRequested();
+                if (!IsCurrent(entry)) throw new MailSecretException("");
+                if (rich != null)
+                {
+                    Remember(notice.InstanceKey, rich);
+                    return new(null, rich);
+                }
+            }
+            return new(key.Whole ? null : await Task.Run(() => entry.Watch.ReadBodyAsync(key.Validity, key.Uid, stop), stop));
+        });
     }
 
     // What signs the mailbox in, read as the connection is made. A code or password as saved; for Microsoft, an access token
@@ -136,7 +166,7 @@ internal sealed class MailCenter : IDisposable
         _disposed = true;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= PowerChanged;
         foreach (var entry in _entries.Values) entry.Watch.Dispose();
-        _entries.Clear();
+        _entries.Clear(); _recent.Clear();
         if (_http.IsValueCreated) _http.Value.Dispose();
     }
 }

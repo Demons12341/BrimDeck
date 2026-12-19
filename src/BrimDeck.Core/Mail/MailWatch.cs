@@ -18,7 +18,13 @@ public sealed class MailSecretException(string message) : Exception(message);
 
 // A message new to the inbox, as much of it as a notice shows. Text is its whole text, read with the message ("" when it has no
 // text); null when it was not read (larger than MaxDownload, or the server would not hand it out), and then Preview is all there is.
-public sealed record MailMessage(uint UidValidity, uint Uid, string FromName, string FromAddress, string Subject, string Preview, DateTimeOffset Date, string? Text = null);
+public sealed record MailMessage(uint UidValidity, uint Uid, string FromName, string FromAddress, string Subject, string Preview, DateTimeOffset Date, string? Text = null, bool HasHtml = false);
+
+// A message's HTML as BrimDeck shows it, with the inline pictures it refers to (by Content-Id). The HTML itself is not kept.
+public sealed record MailRichBody(MailRichText Document, IReadOnlyDictionary<string, byte[]> Images)
+{
+    public long Size { get; } = Document.Text.Length * 2L + Images.Values.Sum(bytes => (long)bytes.Length);
+}
 
 // Connecting: signing in. Watching: signed in, new mail is noticed. Retrying: the server could not be reached or dropped the
 // connection, and another attempt follows by itself. Refused: the server turned the sign-in down; nothing is tried again until
@@ -170,7 +176,15 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
 
     // Use a separate read-only connection so a long body download does not interrupt IDLE on the watch.
     // A UID is meaningful only in the inbox generation that assigned it.
-    public async Task<string?> ReadBodyAsync(uint validity, uint uid, CancellationToken cancel)
+    public Task<string?> ReadBodyAsync(uint validity, uint uid, CancellationToken cancel)
+        => ReadAsync<string>(validity, uid, cancel, (inbox, message, stop) =>
+            (message.TextBody ?? message.HtmlBody) is { } part ? PartTextAsync(inbox, message.UniqueId, part, stop) : Task.FromResult<string?>(""));
+
+    public Task<MailRichBody?> ReadRichAsync(uint validity, uint uid, CancellationToken cancel)
+        => ReadAsync<MailRichBody>(validity, uid, cancel, RichAsync);
+
+    private async Task<T?> ReadAsync<T>(uint validity, uint uid, CancellationToken cancel,
+        Func<IMailFolder, IMessageSummary, CancellationToken, Task<T?>> read) where T : class
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancel, _stop.Token);
         var stop = request.Token;
@@ -181,10 +195,53 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
         var items = await inbox.FetchAsync([id], new FetchRequest(MessageSummaryItems.UniqueId | MessageSummaryItems.BodyStructure), stop).ConfigureAwait(false);
         var message = items.FirstOrDefault(item => item.UniqueId == id);
         if (message is null) return null;
-        var part = message.TextBody ?? message.HtmlBody;
-        if (part is null) return "";
-        try { return await PartTextAsync(inbox, id, part, stop).ConfigureAwait(false); }
+        try { return await read(inbox, message, stop).ConfigureAwait(false); }
         catch (MessageNotFoundException) { return null; }
+    }
+
+    private static async Task<MailRichBody?> RichAsync(IMailFolder inbox, IMessageSummary message, CancellationToken stop)
+    {
+        if (message.HtmlBody is not { IsAttachment: false, Octets: <= MaxDownload } html) return null;
+        using var entity = await inbox.GetBodyPartAsync(message.UniqueId, html, stop).ConfigureAwait(false);
+        if (entity is not MimeKit.TextPart { IsHtml: true, IsAttachment: false } text) return null;
+        string source = text.Text;
+        var document = MailRichText.Parse(source);
+        if (document.Blocks.Count == 0) return null;
+        var needed = document.Blocks.Where(b => b.Source?.StartsWith("cid:", StringComparison.OrdinalIgnoreCase) == true)
+            .Select(b => Uri.UnescapeDataString(b.Source![4..]).Trim('<', '>')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var images = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        int remaining = 8 << 20;
+        foreach (var part in Related(message.Body, html))
+        {
+            if (part.IsAttachment || !part.ContentType.MediaType.Equals("image", StringComparison.OrdinalIgnoreCase)
+                || part.ContentId?.Trim('<', '>') is not { Length: > 0 } key || !needed.Contains(key)
+                || part.Octets is 0 or > (2 << 20) || part.Octets > remaining) continue;
+            remaining -= (int)part.Octets;
+            try
+            {
+                using var image = await inbox.GetBodyPartAsync(message.UniqueId, part, stop).ConfigureAwait(false);
+                if (image is not MimeKit.MimePart { IsAttachment: false, Content: { } content }) continue;
+                using var bytes = new MemoryStream();
+                await content.DecodeToAsync(bytes, stop).ConfigureAwait(false);
+                if (bytes.Length > part.Octets) continue;
+                images[key] = bytes.ToArray();
+                needed.Remove(key);
+            }
+            catch (Exception ex) when (ex is ImapCommandException or MessageNotFoundException or FormatException) { }
+        }
+        return new(document, images);
+    }
+
+    // Only related containers on the path to the chosen HTML body own its inline resources.
+    private static IEnumerable<BodyPartBasic> Related(BodyPart? body, BodyPartText html)
+    {
+        while (body is BodyPartMultipart multi && multi.ContentDisposition?.IsAttachment != true)
+        {
+            if (multi.ContentType.IsMimeType("multipart", "related"))
+                foreach (var part in multi.BodyParts.OfType<BodyPartBasic>()) yield return part;
+            body = multi.BodyParts.FirstOrDefault(p => p is BodyPartMultipart
+                && html.PartSpecifier.StartsWith(p.PartSpecifier + ".", StringComparison.Ordinal));
+        }
     }
 
     // A text part as the notice shows it: plain text as written, HTML as text, without trailing spaces and runs of blank lines.
@@ -318,7 +375,7 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
             string preview = text is not null ? Preview(text) : await PreviewAsync(inbox, summary.UniqueId, stop).ConfigureAwait(false);
             var from = summary.Envelope?.From?.Mailboxes.FirstOrDefault();
             arrived(new MailMessage(_validity, summary.UniqueId.Id, from?.Name?.Trim() ?? "", from?.Address?.Trim() ?? "", summary.Envelope?.Subject?.Trim() ?? "",
-                preview, summary.InternalDate ?? summary.Envelope?.Date ?? DateTimeOffset.UtcNow, text));
+                preview, summary.InternalDate ?? summary.Envelope?.Date ?? DateTimeOffset.UtcNow, text, summary.HtmlBody is not null));
             // A connection lost halfway does not report this message again.
             _next = Math.Max(_next, summary.UniqueId.Id + 1);
         }

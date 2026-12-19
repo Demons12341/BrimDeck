@@ -13,6 +13,7 @@ internal static class MailTests
 {
     public static async Task Run(Action<string, bool> check)
     {
+        MailRichTextTests.Run(check);
         Providers(check);
         Notices(check);
         Microsoft(check);
@@ -131,6 +132,15 @@ internal static class MailTests
             whole is { Body: "Report\nFirst line\n\nSecond paragraph" } && whole.InstanceKey == $"mail:{account.Id:N}:7:43" + MailNotices.WholeMark
             && cut.InstanceKey == $"mail:{account.Id:N}:7:44" && cut.Body == "Long\n" + new string('a', MailNotices.MaxText - 1) + "…"
             && empty is { Body: "Empty" } && empty.InstanceKey.EndsWith(MailNotices.WholeMark, StringComparison.Ordinal));
+
+        var rich = MailNotices.Notice(account, new MailMessage(7, 46, "", "", "Report", "", now, "Body", HasHtml: true), now);
+        var partial = MailNotices.Notice(account, new MailMessage(7, 47, "", "", "Report", "", now, HasHtml: true), now);
+        check("Mail keys: whole and partial HTML, legacy keys and mailbox identity",
+            MailNotices.ParseKey(rich.InstanceKey, account.AppKey) is { Whole: true, Rich: true, Uid: 46 }
+            && MailNotices.ParseKey(partial.InstanceKey, account.AppKey) is { Whole: false, Rich: true }
+            && MailNotices.ParseKey(whole.InstanceKey, account.AppKey) is { Whole: true, Rich: false }
+            && MailNotices.ParseKey(notice.InstanceKey, account.AppKey) is { Whole: false, Rich: false }
+            && MailNotices.ParseKey(rich.InstanceKey, "another") == null && MailNotices.ParseKey(rich.InstanceKey + ":other", account.AppKey) == null);
 
         var bare = MailNotices.Notice(new MailAccount { Provider = MailProviders.Custom, Address = "me@example.com", Host = "imap.example.com" }, new MailMessage(1, 1, "", "a@b.c", "", "", now.AddHours(-2)), now);
         check("Mail notice: custom/empty sender falls back to address, domain, envelope icon, and marks old mail Missed",
@@ -301,11 +311,32 @@ internal static class MailTests
 
     private static async Task FullBodies(Action<string, bool> check)
     {
+        using (var inbox = new FakeImap())
+        {
+            var seen = new Seen();
+            using var watcher = seen.Watch(inbox);
+            watcher.Start();
+            await Until(() => seen.State == MailState.Watching);
+            inbox.Add("Reader", "a@example.com", "HTML", "<p>Hi</p>"u8.ToArray(), "UTF-8", push: true, htmlWithAttachment: true);
+            check("Mail watch: reports HTML on arrival", await Until(() => seen.Count == 1) && seen.Mail[0].HasHtml);
+        }
+        using (var related = new FakeImap { Related = true })
+        using (var reader = new Seen().Watch(related))
+        {
+            related.Add("Reader", "a@example.com", "Images", Encoding.UTF8.GetBytes("<p>Intro</p><img src='cid:logo'><img src='cid:file'><img src='cid:large'>"), "UTF-8", htmlWithAttachment: true);
+            var body = await reader.ReadRichAsync(FakeImap.Validity, 1, default);
+            check("Mail details: only peek referenced related images, skipping attachments, large and unrelated parts",
+                body?.Document.Text == "Intro" && body.Images.Count == 1 && body.Images["logo"].SequenceEqual(new byte[] { 1, 2, 3 })
+                && related.Log.Any(c => c.StartsWith("EXAMINE")) && related.Log.Any(c => c.Contains("BODY.PEEK[2]"))
+                && !related.Log.Any(c => c.Contains("STORE") || Regex.IsMatch(c, @"BODY\.PEEK\[[345]")));
+        }
         using var server = new FakeImap { RequiresId = true };
         using var watch = new Seen().Watch(server);
         string longText = new string('中', 5000) + "\r\n最后一行";
         server.Add("Reader", "a@example.com", "Long", longText);
         server.Add("Reader", "a@example.com", "HTML", Encoding.UTF8.GetBytes("<p>第一段</p><p>Second &amp; last</p>"), "UTF-8", htmlWithAttachment: true);
+        check("Mail details: no rich version for plain mail or changed UIDVALIDITY",
+            await watch.ReadRichAsync(FakeImap.Validity, 1, default) == null && await watch.ReadRichAsync(FakeImap.Validity + 1, 2, default) == null);
         string? plain = await watch.ReadBodyAsync(FakeImap.Validity, 1, default);
         string? html = await watch.ReadBodyAsync(FakeImap.Validity, 2, default);
         check("Mail details: reads past both preview and notification limits, decodes HTML as text",
@@ -361,6 +392,7 @@ internal static class MailTests
     {
         public const uint Validity = 7;
         // Text is the body's bytes as the server holds them, in Charset.
+        public bool Related { get; init; }
         private sealed record Message(uint Uid, string FromName, string FromAddress, string Subject, byte[] Text, string Charset, bool Seen, bool Html);
 
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
@@ -497,17 +529,26 @@ internal static class MailTests
                                 if (command.Contains("BODYSTRUCTURE"))
                                 {
                                     string structure = $"(\"TEXT\" \"{subtype}\" (\"CHARSET\" \"{message.Charset}\") NIL NIL \"8BIT\" {text.Length} 1)";
-                                    if (message.Html) structure = $"({structure}(\"APPLICATION\" \"PDF\" NIL NIL NIL \"BASE64\" 100) \"MIXED\")";
+                                    if (Related)
+                                        structure = $"({structure}" + """
+                                            ("IMAGE" "PNG" NIL "<logo>" NIL "BASE64" 4)("IMAGE" "PNG" NIL "<file>" NIL "BASE64" 4 NIL ("ATTACHMENT" NIL))("IMAGE" "PNG" NIL "<large>" NIL "BASE64" 2097153)("IMAGE" "PNG" NIL "<unused>" NIL "BASE64" 4) "RELATED")
+                                            """;
+                                    else if (message.Html) structure = $"({structure}(\"APPLICATION\" \"PDF\" NIL NIL NIL \"BASE64\" 100) \"MIXED\")";
                                     items.Add("BODYSTRUCTURE " + structure);
                                 }
                                 Put($"* {index + 1} FETCH ({string.Join(' ', items)}");
                                 var body = Regex.Match(command, @"BODY\.PEEK\[([^\]]*)\]<(\d+)\.(\d+)>");
                                 if (body.Success) { Put($" BODY[{body.Groups[1].Value}]<{body.Groups[2].Value}> {{{text.Length}}}\r\n"); reply.Write(text); }
-                                foreach (Match part in Regex.Matches(command, @"BODY\.PEEK\[(1\.MIME|1|)\](?!<)"))
+                                foreach (Match part in Regex.Matches(command, @"BODY\.PEEK\[([12]\.MIME|[12]|)\](?!<)"))
                                 {
                                     string section = part.Groups[1].Value;
                                     byte[] headers = Encoding.ASCII.GetBytes($"Content-Type: text/{subtype}; charset={message.Charset}\r\nContent-Transfer-Encoding: 8bit\r\n\r\n");
-                                    byte[] data = section switch { "1" => text, "1.MIME" => headers, _ => [.. headers, .. text] };
+                                    byte[] data = section switch
+                                    {
+                                        "2.MIME" => "Content-Type: image/png\r\nContent-ID: <logo>\r\nContent-Transfer-Encoding: base64\r\n\r\n"u8.ToArray(),
+                                        "2" => "AQID"u8.ToArray(),
+                                        "1" => text, "1.MIME" => headers, _ => [.. headers, .. text]
+                                    };
                                     Put($" BODY[{section}] {{{data.Length}}}\r\n"); reply.Write(data);
                                 }
                                 Put(")\r\n");

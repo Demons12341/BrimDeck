@@ -1468,7 +1468,8 @@ public partial class MainWindow
 
         // The buttons, at the foot of the column.
         TextBox? mailBody = null;
-        string? MailText() => mailBody?.Text;
+        MailRichView? richView = null;
+        string? MailText() => richView?.Text ?? mailBody?.Text;
         var buttons = FocusButtons(notice, center, asSession, MailText);
         DockPanel.SetDock(buttons, System.Windows.Controls.Dock.Bottom); stack.Children.Add(buttons);
         // A sender's questions take the place of the strip and the words: the questions are the words.
@@ -1499,7 +1500,7 @@ public partial class MainWindow
                 if (!_preview && _app.Mail?.BodyReader(notice) is { } read)
                 {
                     mailBody = body;
-                    BindMailBody(column, words, body, notice, read, Settings.CodesHidden);
+                    BindMailBody(column, words, body, notice, read, Settings.CodesHidden, view => richView = view);
                 }
             }
         }
@@ -1524,7 +1525,7 @@ public partial class MainWindow
         // Also after a text box has marked the click handled, and marking it handled here keeps the text box's own menu away.
         void OfferCopy(object sender, MouseButtonEventArgs e)
         {
-            string selected = WordsBox(e.OriginalSource) is { SelectionLength: > 0 } picked ? picked.SelectedText : "";
+            string selected = WordsBox(e.OriginalSource) is { SelectionLength: > 0 } picked ? picked.SelectedText : richView?.Selected ?? "";
             var text = MailText() ?? CopyText(notice, group.Count > 0 ? group : [notice]);
             if (selected.Length == 0 && text is not { Length: > 0 }) return;
             e.Handled = true;
@@ -1612,10 +1613,11 @@ public partial class MainWindow
     private ScrollViewer? _focusScroll;
     private RowBatches<Notice>? _wordBatches;
 
-    private static void BindMailBody(FrameworkElement column, Panel words, TextBox body, Notice notice, Func<CancellationToken, Task<string?>> read, bool hideCodes)
+    private void BindMailBody(FrameworkElement column, ViewportStack words, TextBox body, Notice notice, MailCenter.Reader reader,
+        bool hideCodes, Action<MailRichView> displayed)
     {
         var status = UI.Text("", 12, UI.Secondary);
-        words.Children.Add(status);
+        if (!reader.Whole) words.Children.Add(status);
         CancellationTokenSource? pending = null;
         bool complete = false;
         async void ReadWhenVisible(object sender, DependencyPropertyChangedEventArgs e)
@@ -1632,8 +1634,24 @@ public partial class MainWindow
             status.Text = Loc.T("正在读取邮件全文…", "Loading full message…");
             try
             {
-                string? text = await read(request.Token);
+                var result = await reader.Read(request.Token);
                 if (request.IsCancellationRequested) return;
+                string subject = notice.Body.Split('\n', 2)[0];
+                if (result.Rich is { } rich)
+                {
+                    var view = await MailRichView.CreateAsync(words, body, notice.Title, subject, rich, hideCodes, request.Token);
+                    if (request.IsCancellationRequested) return;
+                    if (view != null)
+                    {
+                        status.Visibility = Visibility.Collapsed;
+                        view.Show(this, words, body);
+                        _focusWords.Remove(body);
+                        displayed(view);
+                        complete = true;
+                        return;
+                    }
+                }
+                string? text = result.Text;
                 if (text is null)
                 {
                     status.Text = Loc.T("收件箱中找不到这封邮件。", "Message no longer in the inbox.");
@@ -1645,7 +1663,6 @@ public partial class MainWindow
                     complete = true;
                     return;
                 }
-                string subject = notice.Body.Split('\n', 2)[0];
                 string full = subject + "\n" + text;
                 var masked = hideCodes ? NoticeCodes.Words(notice.Title, full) : null;
                 body.Text = masked?.Body ?? full;
@@ -1704,6 +1721,7 @@ public partial class MainWindow
         _wordsPressWatched = true;
         PreviewMouseLeftButtonDown += (_, e) =>
         {
+            if (_focusScroll?.Content is ViewportStack { Tag: MailRichView rich }) rich.Clear();
             var pressed = WordsBox(e.OriginalSource);
             foreach (var other in _focusWords) if (!ReferenceEquals(other, pressed) && other.SelectionLength > 0) other.Select(0, 0);
         };
