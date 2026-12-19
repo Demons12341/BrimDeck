@@ -62,6 +62,10 @@ static class OpenCodeUsageTests
         recDb.Current = [["m1", "s1", At(1), "glm-5.3", null, "100", "0", "0", "10", "0", "0.001"], ["m2", "s1", At(2), "free", null, null, null, null, null, null, null]];
         recDb.Legacy = [["v1", "old", At(5), null, "kimi-k2", "50", "0", "0", "5", "0", "0.0004"]];
         var bothSnap = new ProviderSnapshot(ProviderId.OpenCode); OpenCodeUsage.Read(bothSnap, recDb, database, start, start.AddDays(2));
+        recDb.Legacy = [.. recDb.Legacy, ["m1", "legacy-copy", At(1), null, "legacy-model", "200", "0", "0", "20", "0", "0.002"]];
+        var overlap = new ProviderSnapshot(ProviderId.OpenCode); OpenCodeUsage.Read(overlap, recDb, database, start, start.AddDays(2));
+        check("OpenCode counts overlapping message IDs once, preferring 2.x and keeping 1.x-only requests",
+            overlap.UsageComplete && overlap.Entries.SequenceEqual(bothSnap.Entries) && overlap.UsageNote == bothSnap.UsageNote);
         recDb.Legacy = null;
         var partialSnap = new ProviderSnapshot(ProviderId.OpenCode); OpenCodeUsage.Read(partialSnap, recDb, database, start, start.AddDays(2));
         recDb.Tables = null;
