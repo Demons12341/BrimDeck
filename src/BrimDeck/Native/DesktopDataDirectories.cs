@@ -33,7 +33,7 @@ internal sealed class DesktopDataDirectories
 
     public string? Find(string application)
     {
-        if (application is not ("Trae" or "Trae CN" or "TRAE SOLO" or "TRAE SOLO CN" or "Cursor" or "Grok Bot" or "QwenWork" or "QwenWorkCN"
+        if (application is not ("Code" or "Code - Insiders" or "Trae" or "Trae CN" or "TRAE SOLO" or "TRAE SOLO CN" or "Cursor" or "Grok Bot" or "QwenWork" or "QwenWorkCN"
             or "Doubao" or "DoubaoWork" or "Cici" or "Xiaomi MiMo" or "Qoder" or "QoderCN")) return null;
         var found = Running(application);
         if (!Remembered.Contains(application)) return found;

@@ -51,9 +51,10 @@ public sealed record UsageMetric(MetricKind Kind, string Label)
     // A count quota's figure: what is used, or with what is left chosen (DeckSettings.QuotaRingRemaining), what is left of the grant,
     // so the number beside a "left" share is not the amount already spent.
     public string CountFigure(bool remaining) => Kind == MetricKind.Count && Total is not null
-        ? $"{(remaining ? CountLeft : Used ?? 0):N0} / {Total:N0}" : "";
+        ? $"{CountAmount(remaining ? CountLeft : Used ?? 0)} / {CountAmount(Total.Value)}" : "";
+    public string CountAmount(decimal value) => Id?.StartsWith("copilot:", StringComparison.Ordinal) == true ? Number(value) : value.ToString("N0");
     public string Description => string.Join("\n", new[] { Kind == MetricKind.Text ? Label : Loc.Label(Label), (ValueText + " " + ValueSuffix).Trim(), Note, ResetText,
-        Total is { } total ? (TotalIsTarget ? Kind == MetricKind.Spend ? Loc.T("目标金额：", "Target: ") : Loc.T("目标余额：", "Target balance: ") : Loc.T("总额：", "Total: ")) + (Kind == MetricKind.Count ? total.ToString("N0") + " " + Loc.Label(Unit) : AmountText(total)) : "",
+        Total is { } total ? (TotalIsTarget ? Kind == MetricKind.Spend ? Loc.T("目标金额：", "Target: ") : Loc.T("目标余额：", "Target balance: ") : Loc.T("总额：", "Total: ")) + (Kind == MetricKind.Count ? CountAmount(total) + " " + Loc.Label(Unit) : AmountText(total)) : "",
         CountText, Unlimited ? Loc.T("无上限", "No limit") : "", ResetAt is { } reset ? Loc.T("重置时间：", "Resets: ") + $"{reset.LocalDateTime:yyyy-MM-dd HH:mm:ss}" : "",
         ExpiresAt is { } expiry ? Loc.T("到期时间：", "Expires: ") + $"{expiry.LocalDateTime:yyyy-MM-dd HH:mm:ss}" : "" }.Where(x => x.Length > 0));
     // A balance or spend counted in a unit rather than money (credits left, with no total to set them against) keeps up to two

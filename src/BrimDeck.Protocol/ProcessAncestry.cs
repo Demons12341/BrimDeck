@@ -194,7 +194,7 @@ public static class ProcessAncestry
         {
             current = child.ParentPid;
             if (current <= 0 || !visited.Add(current) || !table.TryGetValue(current, out var parent)) break;
-            if (parent.Name.Equals("copilot.exe", StringComparison.OrdinalIgnoreCase)) copilot = true;
+            if (parent.Name.Equals("copilot.exe", StringComparison.OrdinalIgnoreCase) || parent.Name.Equals("copilot-runtime.exe", StringComparison.OrdinalIgnoreCase)) copilot = true;
             // github.exe is also used by unrelated GitHub clients.
             if (ClassifyExecutable(parent.Name) is { } host && (host != "github-copilot" || copilot)) candidates.Add((current, host));
         }

@@ -111,6 +111,9 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     public TimeSpan AntigravityCliWait { get; init; } = TimeSpan.FromSeconds(3);
     public TimeSpan AntigravityCliTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    private readonly CopilotSessions _copilot = new();
+    private bool _copilotQuota;
+    private string? _copilotAccountId;
     private readonly DshSessions _dsh = new();
     private readonly KimiSessions _kimi = new();
     // The Kimi Code membership level, read from /me at most every few hours, for the hash of the token it was read with.
@@ -224,6 +227,8 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             // Each underlying source is read once, even when several columns reuse it.
             _backgroundCompletion = backgroundCompletion;
             var required = settings.RequiredProviders;
+            _copilotAccountId = settings.CopilotAccountId;
+            _copilotQuota = settings.EnabledApps.Any(app => app.QuotaSource == ProviderId.Copilot);
             _includeWsl = settings.IncludeWsl;
             // The Claude and Grok Bot account APIs are asked only for rows that read online; rows that do not share one local snapshot.
             bool claudeOnline = settings.EnabledApps.Any(app => app.QuotaSource == ProviderId.Claude && app.QuotaOnline);
@@ -398,6 +403,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         var wslRead = _includeWsl && id is ProviderId.Claude or ProviderId.Codex ? StartWsl(snapshot, now, start.LocalDateTime) : null;
         if (id == ProviderId.ZCode) ZCodeUsage.Read(snapshot, desktop, _locations.ZCodeHome, start, now, _sqliteCache, _locations.ZCodeSessionDatabase);
         if (id == ProviderId.Antigravity) _antigravity.Read(snapshot, desktop, _locations.AntigravityConversations, start, now);
+        if (id == ProviderId.Copilot) _copilot.Read(snapshot, _locations.CopilotHome, start, now);
         if (id == ProviderId.Dsh) _dsh.Read(snapshot, _locations.DshHome, start, now);
         if (id == ProviderId.Kimi) _kimi.Read(snapshot, _locations.KimiHome, start, now);
         if (id == ProviderId.OpenCode) OpenCodeUsage.Read(snapshot, desktop, _locations.OpenCodeDatabase, start, now, _sqliteCache);
@@ -482,6 +488,9 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
                     break;
                 case ProviderId.ZCode:
                     await ReadZCodeAsync(snapshot, now, ct);
+                    break;
+                case ProviderId.Copilot:
+                    if (_copilotQuota) await ReadCopilotAsync(snapshot, now, ct);
                     break;
                 case ProviderId.Dsh:
                     await ReadDshAsync(snapshot, now, ct);

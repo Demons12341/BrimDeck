@@ -39,6 +39,7 @@ public static class AgentSpeedFeeds
         ["qwenworkcn"] = QwenWorkSpeed.Open,
         ["antigravity"] = AntigravitySpeed.Open,
         ["kimi"] = KimiSpeed.Open,
+        ["copilot"] = CopilotSpeed.Open,
         ["dsh"] = DshSpeed.Open,
         ["cursor"] = AnysphereDaemonSpeed.Open,
         ["grokbot"] = AnysphereDaemonSpeed.Open,

@@ -75,7 +75,7 @@ Cline、Roo Code 和 Kilo Code 的审批与提问需要在编辑器内处理。C
 | Codex（CLI、桌面版） | `%USERPROFILE%\.codex\hooks.json`（或 `CODEX_HOME`） | 显示状态、完成通知、审批（允许、拒绝；需打开开关）；计划模式提问时提醒 |
 | Antigravity（桌面版、IDE、CLI） | `%USERPROFILE%\.gemini\config\hooks.json` | 显示状态、完成通知；提问时提醒 |
 | Cursor（编辑器、CLI） | `%USERPROFILE%\.cursor\hooks.json` | 显示状态、子代理活动、完成通知、审批（允许、拒绝；需打开开关） |
-| GitHub Copilot（VS Code Agent、Copilot CLI） | `%USERPROFILE%\.copilot\hooks\brimdeck.json`（或 `COPILOT_HOME`） | 显示状态、子代理活动、完成/出错通知、审批（允许、拒绝；需打开开关） |
+| GitHub Copilot（桌面版、CLI、VS Code） | `%USERPROFILE%\.copilot\hooks\brimdeck.json`（或 `COPILOT_HOME`） | 显示状态、子代理活动、完成/出错通知、审批（允许、拒绝；需打开开关） |
 | Windsurf（Cascade） | `%USERPROFILE%\.codeium\windsurf\hooks.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
 | Gemini CLI | `%USERPROFILE%\.gemini\settings.json`（或 `GEMINI_CLI_HOME`） | 显示状态、完成通知、审批（允许、拒绝；需打开开关） |
 | Augment Code（IDE 扩展、CLI） | `%USERPROFILE%\.augment\settings.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
@@ -106,7 +106,7 @@ Cline、Roo Code 和 Kilo Code 的审批与提问需要在编辑器内处理。C
 - **Codex** 只运行用户审阅过的钩子。安装后，在 Codex 中输入 `/hooks`（桌面版在“设置 › 钩子”中），审阅并信任 BrimDeck 的钩子后才会生效。钩子内容改变（例如“更新”之后）需要重新审阅。Codex 确认框中的“允许类似命令”不能由钩子选择；打开“在岛上审批”后，需要时点岛上的“在 Codex 中处理”，回到 Codex 中选择。Codex 选择“帮我批准”（自动审查）时，审批由 Codex 的自动审查处理，岛上不显示。Codex 桌面版每轮结束后自己发出的后台请求不会显示为会话。
 - **Antigravity** 的桌面版、IDE 与 CLI 读取同一个钩子文件，算作一个工具。它的钩子没有审批事件，审批仍在 Antigravity 中进行；提问时岛上显示一条提醒，在 Antigravity 中回答后自动收起。
 - **Cursor** 通过 `beforeShellExecution` 钩子支持命令允许/拒绝审批（需在设置中打开“仅在岛上审批”，交回或超时返回 `{"permission":"ask"}`），并通过 `postToolUse`、`afterFileEdit`、`afterShellExecution`、`afterMCPExecution`、`subagentStart`、`subagentStop` 上报执行与子代理活动。
-- **GitHub Copilot** 使用独立文件 `~/.copilot/hooks/brimdeck.json`（按官方 `type: "command"`、`powershell`/`bash`、`timeoutSec` 格式写入并附带 `--event <事件名>`），Copilot CLI 自动读取；在 VS Code 中需于 `chat.hookFilesLocations` 加入 `~/.copilot/hooks`。
+- **GitHub Copilot** 使用 `~/.copilot/hooks/brimdeck.json`。开启后请新建会话。桌面版、Copilot CLI 和 VS Code 的 Copilot 模式会自动加载用户钩子。使用 VS Code 本地模式时，可在 `chat.hookFilesLocations` 中加入 `~/.copilot/hooks`。
 - **Windsurf、Augment Code、Kiro** 的执行前钩子通过退出码 `2` 拒绝操作（关闭或超时时采用 fail-closed 退出码 `2` 直接拦截，不会误放行，也不提供“在工具中处理”交回按钮）；**Gemini CLI** 严格通过 stdout JSON 返回 `{"decision":"allow|deny"}`（拒绝会立即拦截，通过钩子不覆盖 Gemini CLI 原生 `ASK_USER` 终端确认策略）。四者均默认“仅提醒”，勾选后在岛上审批。
 - **ACP 协议代理**（Zed、JetBrains Junie `--acp`、Goose 等）可通过 `brim hook acp` 接入标准 JSON-RPC 2.0 会话事件。
 - **Cursor** 默认还会运行 Claude Code 设置文件中的钩子。BrimDeck 只按 Cursor 自己的钩子显示它的会话，所以要显示 Cursor 的会话，需要安装 Cursor 一行的钩子。

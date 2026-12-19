@@ -193,6 +193,81 @@ public sealed partial class SettingsWindow
         return grid;
     }
 
+    private void SelectCopilotAccount(string id)
+    {
+        Change(s => s.CopilotAccountId = id);
+        foreach (var deck in _app.Decks) deck.HidePreviousCopilotQuota();
+        _ = _app.Deck.RefreshAsync();
+    }
+
+    private CancellationTokenSource? _copilotSignIn;
+    private event Action<string?>? CopilotSignInChanged;
+
+    private FrameworkElement CopilotAccountDetails()
+    {
+        var grid = AppColumns();
+        var panel = new WrapPanel { Margin = new Thickness(16, 6, 0, 12) };
+        var state = TextLine("", 12, TextSecondary);
+        state.VerticalAlignment = VerticalAlignment.Center;
+        state.TextWrapping = TextWrapping.Wrap;
+        var login = new Button
+        {
+            Style = (Style)FindResource("SettingsOutlineButton"),
+            Height = 30, Margin = new Thickness(0, 0, 12, 0)
+        };
+        panel.Children.Add(login);
+        void Show(string? message = null)
+        {
+            bool waiting = _copilotSignIn is not null, selected = !string.IsNullOrEmpty(S.CopilotAccountId);
+            login.Content = waiting ? Loc.T("取消", "Cancel")
+                : selected ? Loc.T("退出登录", "Sign out") : Loc.T("登录 Copilot", "Sign in to Copilot");
+            AutomationProperties.SetAutomationId(login, waiting ? "copilot-cancel" : selected ? "copilot-sign-out" : "copilot-sign-in");
+            login.ToolTip = selected && !waiting
+                ? Loc.T("退出后恢复自动读取，不会退出其他客户端的账户。", "Resume automatic detection without signing out of other clients.") : null;
+            state.Text = message ?? (waiting ? Loc.T("请在浏览器中登录", "Sign in in the browser")
+                : selected ? Loc.T("使用已选择的 Copilot 账户", "Using the selected Copilot account")
+                : Loc.T("自动读取顺序为桌面版、Copilot CLI、VS Code 快照", "Automatic order is desktop app, Copilot CLI, then VS Code snapshot"));
+        }
+        login.Click += async (_, _) =>
+        {
+            if (_copilotSignIn is { } pending) { pending.Cancel(); return; }
+            if (!string.IsNullOrEmpty(S.CopilotAccountId))
+            {
+                SelectCopilotAccount("");
+                CopilotSignInChanged?.Invoke(null);
+                return;
+            }
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_app.Lifetime.Token);
+            _copilotSignIn = cancel;
+            CopilotSignInChanged?.Invoke(null);
+            string? message = null;
+            try
+            {
+                var id = await Task.Run(() => CopilotRuntime.SignInAsync(url =>
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }), cancel.Token));
+                if (!string.IsNullOrEmpty(id) && !cancel.IsCancellationRequested)
+                {
+                    SelectCopilotAccount(id);
+                }
+                else message = Loc.T("未完成登录。也可在 VS Code 中登录并使用 Copilot。", "Sign-in incomplete. You can also sign in and use Copilot in VS Code.");
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException
+                or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+            { message = Loc.T("请更新 Copilot 后重试，或在客户端登录。", "Update Copilot and retry, or sign in in the client."); }
+            finally { _copilotSignIn = null; CopilotSignInChanged?.Invoke(message); }
+        };
+        // The selected account is shared by all Copilot rows. A quota refresh may rebuild a row during sign-in.
+        panel.Loaded += (_, _) => { CopilotSignInChanged += Show; Show(); };
+        panel.Unloaded += (_, _) => CopilotSignInChanged -= Show;
+        Show();
+        panel.Children.Add(state);
+        Grid.SetColumn(panel, 1);
+        Grid.SetColumnSpan(panel, 6);
+        grid.Children.Add(panel);
+        return grid;
+    }
+
     // Xiaomi MiMo reads its membership with a Xiaomi account signed in to here (MiMoAccount): the line says whether one is, and
     // signs in on Xiaomi's own page in a browser window of its own, or signs out.
     private CancellationTokenSource? _mimoSignIn;
@@ -335,6 +410,7 @@ public sealed partial class SettingsWindow
     {
         if (ProviderCatalog.HasOnlineSwitch(entry.QuotaSource)) return OnlineQuotaDetails(entry);
         if (entry.QuotaSource == ProviderId.Antigravity) return AntigravityCliDetails(entry);
+        if (entry.QuotaSource == ProviderId.Copilot) return CopilotAccountDetails();
         if (entry.QuotaSource == ProviderId.MiMo) return MiMoAccountDetails();
         if (entry.QuotaSource is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy or ProviderId.CodeBuddyCn) return WorkBuddyDetails(entry);
         if (entry.QuotaSource is ProviderId.Qianwen or ProviderId.QwenCloud) return QianwenDetails(entry);

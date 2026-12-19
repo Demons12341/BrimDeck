@@ -77,7 +77,7 @@ public static class Profiles
         nameof(DeckSettings.MonitorTrafficPeriod), nameof(DeckSettings.MonitorGpu), nameof(DeckSettings.MonitorGpuName), nameof(DeckSettings.MonitorGpuUsage),
         nameof(DeckSettings.DeviceChoices), nameof(DeckSettings.MemoryMode), nameof(DeckSettings.TrimMemoryWhenIdle), nameof(DeckSettings.UsageAutoSync),
         nameof(DeckSettings.SettingsWindowWidth), nameof(DeckSettings.SettingsWindowHeight), nameof(DeckSettings.SettingsWindowMaximized),
-        nameof(DeckSettings.IncludeWsl), nameof(DeckSettings.Apps),
+        nameof(DeckSettings.IncludeWsl), nameof(DeckSettings.Apps), nameof(DeckSettings.CopilotAccountId),
         nameof(DeckSettings.Profiles), nameof(DeckSettings.CurrentProfile), nameof(DeckSettings.ReturnProfile), nameof(DeckSettings.ProfileRules),
         nameof(DeckSettings.FullscreenExceptions), nameof(DeckSettings.MouseWheelPages),
         nameof(DeckSettings.NoticeWslDistros), nameof(DeckSettings.NoticeCommandAccess), nameof(DeckSettings.NoticeStyles), nameof(DeckSettings.NoticeStaySeconds), nameof(DeckSettings.NoticeSoundVolume), nameof(DeckSettings.NoticeStripIcons), nameof(DeckSettings.NoticeStripSummary), nameof(DeckSettings.NoticeLineDot), nameof(DeckSettings.NoticeStripAgents), nameof(DeckSettings.NoticeAgentsMerged), nameof(DeckSettings.NoticeHoverStays),

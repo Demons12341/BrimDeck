@@ -834,7 +834,7 @@ public partial class MainWindow
     {
         if (metric is not { Used: { } used, Total: { } total }) return MetricPercentTooltip(metric, left);
         var unit = metric.Unit.Length > 0 ? " " + Loc.Label(metric.Unit) : "";
-        string usedText = $"{used:N0}{unit}", leftText = $"{Math.Max(0, total - used):N0}{unit}", totalText = $"{total:N0}{unit}";
+        string usedText = metric.CountAmount(used) + unit, leftText = metric.CountAmount(metric.CountLeft) + unit, totalText = metric.CountAmount(total) + unit;
         return left
             ? Loc.T($"剩余 {leftText} · 已用 {usedText}\n总额 {totalText}", $"{leftText} left · {usedText} used\n{totalText} total")
             : Loc.T($"已用 {usedText} · 剩余 {leftText}\n总额 {totalText}", $"{usedText} used · {leftText} left\n{totalText} total");
@@ -857,6 +857,7 @@ public partial class MainWindow
     {
         var lines = new List<string>();
         // Quota values, windows and the plan already appear in the column.
+        if (snapshot.Id == ProviderId.Copilot && snapshot.Source.Length > 0) lines.Add(snapshot.Source);
         if (snapshot.QuotaTime is { } time) lines.Add(Loc.T($"更新时间：{time.LocalDateTime:MM-dd HH:mm:ss}", $"Updated: {time.LocalDateTime:MM-dd HH:mm:ss}"));
         if ((!snapshot.LiveQuota || snapshot.IsStale) && snapshot.Status.Length > 0 && snapshot.Status != Loc.T("已连接", "Connected")) lines.Add(snapshot.Status);
         return lines.Count > 0 ? string.Join("\n", lines) : snapshot.LiveQuota || snapshot.Metrics.Count > 0 ? null : Loc.T("尚未获取配额", "Quota not read yet");

@@ -65,6 +65,7 @@ internal static class NoticeFocusTests
             && Trace(["brim", "codex", "WindowsTerminal", "Code"], 3, 4) is { HostApp: "windows-terminal" });
         check("Agent hosts: only attribute github.exe to Copilot with its worker in the chain",
             Trace(["brim", "copilot.exe", "github.exe"], 3) is { HostApp: "github-copilot" }
+            && Trace(["brim", "copilot-runtime.exe", "github.exe"], 3) is { HostApp: "github-copilot" }
             && Trace(["brim", "github.exe"], 2) is null);
         foreach (var (name, host) in new (string, string)[] {
             ("Cursor", "cursor"), ("Antigravity", "antigravity"), ("WorkBuddy", "workbuddy"), ("WorkBuddyAI", "workbuddy-ai"),

@@ -99,6 +99,17 @@ internal static class SettingsLineChecks
             try
             {
                 failures += CheckNavigation(window);
+                var copilot = typeof(SettingsWindow).GetMethod("CopilotAccountDetails", Any)!;
+                foreach (bool signedIn in new[] { false, true, false })
+                {
+                    settings.CopilotAccountId = signedIn ? "selected" : "";
+                    var details = (Grid)copilot.Invoke(window, null)!;
+                    var button = details.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().Single();
+                    string expected = signedIn ? Loc.T("退出登录", "Sign out") : Loc.T("登录 Copilot", "Sign in to Copilot");
+                    if (button.Content as string == expected) continue;
+                    Console.Error.WriteLine($"Copilot account button expected {expected}, got {button.Content}");
+                    failures++;
+                }
                 var palette = new SettingsPalette(dark);
                 foreach (double dpi in new[] { 1d, 1.25, 1.5, 1.75, 2 })
                 {

@@ -164,6 +164,7 @@ public partial class MainWindow
             "claude" => ProviderId.Claude, "codex" => ProviderId.Codex, "cursor" => ProviderId.Cursor, "antigravity" => ProviderId.Antigravity, "codeagent" => ProviderId.CodeAgent,
             "qoder" => ProviderId.Qoder, "qoder-cn" => ProviderId.QoderCn, "codebuddy" => ProviderId.CodeBuddy, "workbuddy" => ProviderId.WorkBuddy, "workbuddy-ai" => ProviderId.WorkBuddyAi, "zcode" => ProviderId.ZCode,
             "opencode" => ProviderId.OpenCode, "kimi" => ProviderId.Kimi, "commandcode" => ProviderId.CommandCode, "mimo" => ProviderId.MiMo, "trae" => ProviderId.Trae, "trae-cn" => ProviderId.TraeCn,
+            "copilot" => ProviderId.Copilot,
             "dsh" => ProviderId.Dsh,
             _ => (ProviderId?)null
         };

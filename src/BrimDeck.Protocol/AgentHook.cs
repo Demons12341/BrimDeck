@@ -943,7 +943,7 @@ public static class AgentHook
                 return new() { Report = scope.State(AgentSessionStates.Working, activeTool: "Subagent", toolSummary: Text(input, "agentName") ?? Text(input, "agent_type") ?? "subagent", subagentId: Text(input, "subagentId") ?? Text(input, "agent_id")) };
             case "subagentstop":
                 return new() { Report = scope.State(AgentSessionStates.Working, subagentId: Text(input, "subagentId") ?? Text(input, "agent_id")) };
-            case "posttooluse" or "onposttooluse":
+            case "posttooluse" or "posttoolusefailure" or "onposttooluse":
                 return new() { Report = scope.State(AgentSessionStates.Working, call: CallStamp(scope, input, tool, args), activeTool: tool, toolSummary: ToolPreview(tool, args), requestId: RequestIdOf(input)) };
             case "agentstop" or "stop":
                 return scope.Finished(false, Text(input, "lastMessage") ?? Text(input, "last_assistant_message") ?? Text(input, "reason"));

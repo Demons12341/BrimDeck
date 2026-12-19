@@ -36,7 +36,11 @@ public static class ConfigBackup
     // The settings as a package holds them: settings.json's own form, with neither the snapshots of earlier versions nor the
     // members only another build knows. A store on no folder writes nothing and keeps nothing.
     public static string SettingsText(DeckSettings settings, string? version = null)
-        => new SettingsStore(Path.GetTempPath(), version).Serialize(settings.Copy());
+    {
+        var copy = settings.Copy();
+        copy.CopilotAccountId = "";
+        return new SettingsStore(Path.GetTempPath(), version).Serialize(copy);
+    }
 
     public static void Write(Stream stream, BackupContent content)
     {
@@ -327,6 +331,7 @@ public static class ConfigBackup
         foreach (var account in settings.MailAccounts.Where(account => keys.ContainsKey(account.Id))) account.Secret = Guid.NewGuid();
         // What belongs to this PC stays as it is here: the coding agents found and heard from (their hooks are in each tool's own
         // files), the rows whose message reading is turned on only after its confirmation here, and a pause of the notices.
+        settings.CopilotAccountId = current.CopilotAccountId;
         settings.AgentDesktopOn = [.. current.AgentDesktopOn];
         settings.AgentHarnessesFound = [.. current.AgentHarnessesFound];
         settings.AgentWslFound = [.. current.AgentWslFound];
