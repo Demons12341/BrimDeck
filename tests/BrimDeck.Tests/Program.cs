@@ -49,6 +49,7 @@ try
     AgentSpeedGroupCTests.Run(root, Check);
     DesktopAgentLogTests.Run(root, Check);
     AgentSystemV2CoreTests.Run(Check);
+    AgentLocalUxV2Tests.Run(Check);
     AgentProtocolV2Tests.Run(Check);
     WslAgentHarnessesTests.Run(Check);
     AgentConnectTests.Run(Check);
