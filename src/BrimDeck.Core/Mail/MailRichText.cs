@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using MimeKit.Text;
 
 namespace BrimDeck.Core.Mail;
@@ -11,8 +12,11 @@ public enum MailStyle { None = 0, Bold = 1, Italic = 2, Underline = 4, Strike = 
 
 public sealed record MailSpan(string Text, MailStyle Style = MailStyle.None, string? Link = null);
 
+// A run of adjacent images in one paragraph or table row. Dimensions are CSS pixels.
+public sealed record MailImageLayout(int Row, bool Center, double Padding, double Width, double Height, double WidthPercent);
+
 public sealed record MailBlock(MailBlockKind Kind, IReadOnlyList<MailSpan> Spans, int Quote = 0, int Heading = 0,
-    int Indent = 0, string Marker = "", string? Source = null, string? Link = null)
+    int Indent = 0, string Marker = "", string? Source = null, string? Link = null, MailImageLayout? Layout = null, bool Center = false)
 {
     public string Text => Marker + string.Concat(Spans.Select(s => s.Text));
 }
@@ -20,6 +24,48 @@ public sealed record MailBlock(MailBlockKind Kind, IReadOnlyList<MailSpan> Spans
 public sealed record MailRichText(IReadOnlyList<MailBlock> Blocks)
 {
     public string Text { get; } = string.Join('\n', Blocks.Select(b => b.Text).Where(t => t.Length > 0));
+
+    // Parse the displayed (already masked) text. Keep the original characters and offsets for
+    // selection, even when punctuation is outside a link or a www address needs a scheme.
+    private static readonly Regex Address = new(
+        """(?<![a-z0-9_@./-])(?:https?://|mailto:|www\.)[^\s<>"'，。；！？、“”‘’（）【】]+""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    public static IReadOnlyList<MailSpan> PlainSpans(string text)
+    {
+        var spans = new List<MailSpan>();
+        int at = 0;
+        foreach (Match match in Address.Matches(text))
+        {
+            string value = match.Value.TrimEnd('.', ',', ';', ':', '!', '?');
+            if (value.Contains('•') || value.EndsWith('…') || value.Any(char.IsControl)) continue;
+            int round = 0, square = 0;
+            foreach (char c in value)
+            {
+                if (c == '(') round++;
+                if (c == ')') round--;
+                if (c == '[') square++;
+                if (c == ']') square--;
+            }
+            int end = value.Length;
+            while (end > 0)
+            {
+                if (value[end - 1] == ')' && round < 0) round++;
+                else if (value[end - 1] == ']' && square < 0) square++;
+                else break;
+                end--;
+            }
+            value = value[..end];
+            string url = value.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? "https://" + value : value;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "mailto")
+                || uri.Host.Length == 0 || uri.Scheme == "mailto" && uri.UserInfo.Length == 0) continue;
+            if (match.Index > at) spans.Add(new(text[at..match.Index]));
+            spans.Add(new(value, Link: url));
+            at = match.Index + value.Length;
+        }
+        if (at < text.Length) spans.Add(new(text[at..]));
+        return spans;
+    }
 
     public static MailRichText Parse(string html)
     {
@@ -43,6 +89,8 @@ public sealed record MailRichText(IReadOnlyList<MailBlock> Blocks)
         public string Marker = "";
         public int Start;
         public bool HasImage;
+        public bool Center, Spaced;
+        public double Padding;
         public bool Simple = true;
     }
 
@@ -54,6 +102,7 @@ public sealed record MailRichText(IReadOnlyList<MailBlock> Blocks)
         private readonly StringBuilder _buffer = new();
         private Frame Current => _stack[^1];
         private int _length, _images;
+        private int _imageRow;
         private bool _space, _cut;
         private MailStyle _style;
         private string? _link;
@@ -118,15 +167,40 @@ public sealed record MailRichText(IReadOnlyList<MailBlock> Blocks)
                 || Number(Css("max-height")) == 0 && Css("overflow") == "hidden"
                 || Number(Css("opacity")) == 0;
             if (Css("font-size") is { Length: > 0 } size) f.ZeroFont = Number(size) == 0;
+            var align = Css("text-align") is { Length: > 0 } alignment ? alignment : Attr("align").ToLowerInvariant();
+            f.Center = name == "center" || align == "center" || align == "" && parent.Center
+                || name is ("table" or "img") && Css("margin") is ("auto" or "0 auto" or "0px auto");
+            f.Padding = parent.Padding;
+            if (!f.Hidden && name is ("td" or "th" or "span"))
+            {
+                var padding = Css("padding").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                double horizontal = Pixels(padding.ElementAtOrDefault(1) ?? padding.FirstOrDefault() ?? "");
+                if (name != "span") f.Padding = Math.Min(24, horizontal);
+                // Some templates separate inline words entirely with horizontal padding.
+                else if (horizontal > 0 && !parent.Preserve) { f.Spaced = true; Words(" "); }
+            }
             if (name is "br" or "hr" or "img")
             {
                 if (name == "img" && parent.Link != null && _stack.FindLast(x => x.Name == "a") is { } anchor)
                     anchor.HasImage = true;
                 if (f.Hidden) return;
-                if (name == "br") { _space = false; Append('\n', parent.Style, parent.Link); }
+                if (name == "br") { _imageRow++; _space = false; Append('\n', parent.Style, parent.Link); }
                 else if (name == "hr") { Flush(); Add(new(MailBlockKind.Rule, [], f.Quote)); }
                 else if (!(Number(Attr("width")) <= 2 || Number(Attr("height")) <= 2 || Number(Css("width")) <= 2 || Number(Css("height")) <= 2))
-                    Image(Attr("src"), Attr("alt"));
+                {
+                    // A fluid template often has width:100% inside a fixed-width cell and puts
+                    // the intended size on the image's width attribute.
+                    double width = Pixels(Css("width"), Pixels(Attr("width")));
+                    double height = Pixels(Css("height"), Pixels(Attr("height")));
+                    double max = Pixels(Css("max-width"));
+                    if (max > 0) width = width > 0 ? Math.Min(width, max) : max;
+                    string relative = Css("width") is { Length: > 0 } cssWidth ? cssWidth : Attr("width");
+                    double percent = relative.EndsWith('%') && Number(relative) is > 0 and <= 100 ? Number(relative) : 0;
+                    bool separate = Css("display") == "block" && !_stack.Any(frame => frame.Name == "tr");
+                    if (separate) _imageRow++;
+                    Image(Attr("src"), Attr("alt"), new(_imageRow, f.Center, f.Padding, width, height, percent));
+                    if (separate) _imageRow++;
+                }
                 return;
             }
             if (!f.Hidden)
@@ -137,6 +211,7 @@ public sealed record MailRichText(IReadOnlyList<MailBlock> Blocks)
                 if (f.Boundary)
                 {
                     Flush();
+                    if (name is not ("td" or "th")) _imageRow++;
                     if (name is not ("td" or "th") && _stack.FindLast(x => x.Name == "tr") is { } row) row.Simple = false;
                 }
                 f.Start = _length + _blocks.Count;
@@ -174,13 +249,22 @@ public sealed record MailRichText(IReadOnlyList<MailBlock> Blocks)
             return double.TryParse(digits, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double n) ? n : double.NaN;
         }
 
+        private static double Pixels(string value, double fallback = 0)
+        {
+            var digits = value.EndsWith("px", StringComparison.OrdinalIgnoreCase) ? value.AsSpan(0, value.Length - 2) : value.AsSpan();
+            return double.TryParse(digits, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double n)
+                && n is > 0 and <= 8192 ? n : fallback;
+        }
+
         private void Pop()
         {
             var f = Current;
             if (!f.Hidden)
             {
                 if (f.Name == "a" && !f.HasImage && f.Link != null && _length + _blocks.Count == f.Start) Words(f.Link);
+                if (f.Spaced) Words(" ");
                 if (f.Boundary) Flush();
+                if (f.Boundary && f.Name is not ("td" or "th")) _imageRow++;
                 if (f.Name == "tr" && f.Simple && _blocks.Count > f.Start + 1) JoinCells(f.Start);
             }
             _stack.RemoveAt(_stack.Count - 1);
@@ -201,20 +285,26 @@ public sealed record MailRichText(IReadOnlyList<MailBlock> Blocks)
             _blocks.Add(cells[0] with { Spans = spans });
         }
 
-        private void Image(string source, string alt)
+        private void Image(string source, string alt, MailImageLayout layout)
         {
             bool cid = source.StartsWith("cid:", StringComparison.OrdinalIgnoreCase) && source.Length > 4;
             int comma = source.IndexOf(',');
             bool data = source.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) && comma > 11
                 && source[11..comma].ToLowerInvariant() is "png;base64" or "jpeg;base64" or "gif;base64" or "webp;base64" or "bmp;base64";
-            if (!cid && !data)
+            if (source.StartsWith("//", StringComparison.Ordinal)) source = "https:" + source;
+            bool remote = MailImages.RemoteUri(source) != null;
+            if (!cid && !data && !remote)
             {
                 if (alt.Length > 0) Words(alt, MailStyle.Alternative);
                 return;
             }
             if (_images++ >= 30) return;
             Flush();
-            Add(new(MailBlockKind.Image, [], Current.Quote, Source: source, Link: Current.Link));
+            var caption = Loc.T("[图片]", "[Image]");
+            if (alt.Length > 0) caption += " " + (alt.Length <= 160 ? alt : alt[..(char.IsHighSurrogate(alt[159]) ? 159 : 160)] + "…");
+            if (_length + caption.Length > MailNotices.MaxText) return;
+            _length += caption.Length + 1;
+            Add(new(MailBlockKind.Image, [new(caption, MailStyle.Alternative, Current.Link)], Current.Quote, Source: source, Link: Current.Link, Layout: layout));
         }
 
         private void Words(string text, MailStyle extra = MailStyle.None)
@@ -284,7 +374,7 @@ public sealed record MailRichText(IReadOnlyList<MailBlock> Blocks)
                 if (item != null) item.Marker = "";
                 var kind = marker.Length > 0 ? MailBlockKind.ListItem : f.Heading > 0 ? MailBlockKind.Heading
                     : f.Pre ? MailBlockKind.Pre : MailBlockKind.Paragraph;
-                Add(new(kind, _spans.ToArray(), f.Quote, f.Heading, f.Depth, marker));
+                Add(new(kind, _spans.ToArray(), f.Quote, f.Heading, f.Depth, marker, Center: f.Center && f.Depth == 0 && !f.Pre));
                 _length++;
             }
             _spans.Clear();

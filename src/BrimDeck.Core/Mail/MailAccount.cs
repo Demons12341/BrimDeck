@@ -68,7 +68,7 @@ public static class MailNotices
     public static readonly TimeSpan Late = TimeSpan.FromMinutes(10);
     // The most of a message's text a notice keeps; the notices are saved, up to 500 of them.
     public const int MaxText = 20_000;
-    // Older keys have neither suffix. A whole plain notice needs no connection.
+    // Older keys can have no suffix or only :whole. Neither excludes an HTML alternative.
     public const string WholeMark = ":whole";
     public const string RichMark = ":rich";
 

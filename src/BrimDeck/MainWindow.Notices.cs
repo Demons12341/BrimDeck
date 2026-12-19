@@ -1361,6 +1361,8 @@ public partial class MainWindow
     // What the focus column shows apart from what RowKey covers: its live words. Its relative times are not in it: they are brought
     // up to date in place (RetimeFocus); in the key, the column was built again, all its messages at once, each time one moved on.
     private string FocusKey(Notice? notice, DateTimeOffset now) => notice is null ? "" : string.Join('\u0001', notice.Id, notice.Revision,
+        notice.Timing?.Kind == NoticeTimeKind.Mail && Settings.MailLoadImages,
+        notice.Timing?.Kind == NoticeTimeKind.Mail && Settings.MailPreferRichText,
         notice.Progress, NoticeClock.IsLive(notice.Timing, now), _app.Notices.CanOpen(notice), AgendaKey(notice),
         IsSession(notice) && SessionOf(notice) is { } session ? SessionMeta(session, now) + SessionSpeed(session)?.Text : "");
 
@@ -1392,6 +1394,7 @@ public partial class MainWindow
         string conversation = Conversation(notice);
         var group = center.Hub.Notices.Where(n => Conversation(n) == conversation).ToList();
         var meta = new DockPanel { Height = 20 };
+        FrameworkElement? mailStatus = null;
         DockPanel.SetDock(meta, System.Windows.Controls.Dock.Top); stack.Children.Add(meta);
         void UpdateMeta()
         {
@@ -1405,7 +1408,7 @@ public partial class MainWindow
             string aside = asSession is not null ? SessionMeta(asSession, now)
                 : !ShownPresent(notice) ? Loc.T("来源已关闭", "Closed at the source") + (merged.Length > 0 ? " · " + merged : "")
                 : merged.Length > 0 ? merged : NoticeText.OriginName(notice.Origin, notice.Distro);
-            meta.Children.Add(StatusAside(aside, asSession is not null ? SessionSpeed(asSession) : null, asSession));
+            meta.Children.Add(mailStatus ?? StatusAside(aside, asSession is not null ? SessionSpeed(asSession) : null, asSession));
         }
         UpdateMeta();
         bool latest = center.Hub.Notices.FirstOrDefault() == notice;
@@ -1473,7 +1476,8 @@ public partial class MainWindow
         // The buttons, at the foot of the column.
         TextBox? mailBody = null;
         MailRichView? richView = null;
-        string? MailText() => richView?.Text ?? mailBody?.Text;
+        Action? tryHtml = null;
+        string? MailText() => richView is { Showing: true } ? richView.Text : mailBody?.Text;
         var buttons = FocusButtons(notice, center, asSession, MailText);
         DockPanel.SetDock(buttons, System.Windows.Controls.Dock.Bottom); stack.Children.Add(buttons);
         // A sender's questions take the place of the strip and the words: the questions are the words.
@@ -1504,7 +1508,8 @@ public partial class MainWindow
                 if (!_preview && _app.Mail?.BodyReader(notice) is { } read)
                 {
                     mailBody = body;
-                    BindMailBody(column, words, body, notice, read, Settings.CodesHidden, view => richView = view);
+                    BindMailBody(column, words, body, notice, read, Settings.CodesHidden, view => richView = view,
+                        action => tryHtml = action, status => { mailStatus = status; UpdateMeta(); });
                 }
             }
         }
@@ -1529,14 +1534,21 @@ public partial class MainWindow
         // Also after a text box has marked the click handled, and marking it handled here keeps the text box's own menu away.
         void OfferCopy(object sender, MouseButtonEventArgs e)
         {
-            string selected = WordsBox(e.OriginalSource) is { SelectionLength: > 0 } picked ? picked.SelectedText : richView?.Selected ?? "";
+            string selected = WordsBox(e.OriginalSource) is { SelectionLength: > 0 } picked ? picked.SelectedText : (words.Tag as MailRichView)?.Selected ?? "";
             var text = MailText() ?? CopyText(notice, group.Count > 0 ? group : [notice]);
             if (selected.Length == 0 && text is not { Length: > 0 }) return;
             e.Handled = true;
             var menu = NewMenu();
             if (selected.Length > 0) menu.Items.Add(Item(Loc.T("复制所选文字", "Copy selection"), () => CopyWords(selected)));
+            if (words.Tag is MailRichView && MailRichView.LinkAt(e.OriginalSource) is { } link)
+                menu.Items.Add(Item(Loc.T("复制链接", "Copy link"), () => CopyWords(link)));
             if (text is { Length: > 0 }) menu.Items.Add(Item(Loc.T("复制内容", "Copy text"), () => CopyWords(text)));
             if (shown.Title.Length > 0) menu.Items.Add(Item(Loc.T("复制标题", "Copy title"), () => CopyWords(shown.Title)));
+            if (richView != null || tryHtml != null) menu.Items.Add(Separator());
+            if (richView != null)
+                menu.Items.Add(Item(richView.Showing ? Loc.T("显示为纯文本", "Show as plain text") : Loc.T("显示为富文本", "Show as rich text"), richView.Toggle));
+            else if (tryHtml != null)
+                menu.Items.Add(Item(Loc.T("显示为富文本", "Show as rich text"), tryHtml));
             OpenMenu(menu, (FrameworkElement)sender, atPointer: true);
         }
         scroll.AddHandler(MouseRightButtonUpEvent, new MouseButtonEventHandler(OfferCopy), true);
@@ -1616,74 +1628,6 @@ public partial class MainWindow
     // The focus column's words, while it shows them.
     private ScrollViewer? _focusScroll;
     private RowBatches<Notice>? _wordBatches;
-
-    private void BindMailBody(FrameworkElement column, ViewportStack words, TextBox body, Notice notice, MailCenter.Reader reader,
-        bool hideCodes, Action<MailRichView> displayed)
-    {
-        var status = UI.Text("", 12, UI.Secondary);
-        if (!reader.Whole) words.Children.Add(status);
-        CancellationTokenSource? pending = null;
-        bool complete = false;
-        async void ReadWhenVisible(object sender, DependencyPropertyChangedEventArgs e)
-        {
-            if (!column.IsVisible)
-            {
-                pending?.Cancel();
-                pending = null;
-                return;
-            }
-            if (complete || pending is not null) return;
-            using var request = new CancellationTokenSource();
-            pending = request;
-            status.Text = Loc.T("正在读取邮件全文…", "Loading full message…");
-            try
-            {
-                var result = await reader.Read(request.Token);
-                if (request.IsCancellationRequested) return;
-                string subject = notice.Body.Split('\n', 2)[0];
-                if (result.Rich is { } rich)
-                {
-                    var view = await MailRichView.CreateAsync(words, body, notice.Title, subject, rich, hideCodes, request.Token);
-                    if (request.IsCancellationRequested) return;
-                    if (view != null)
-                    {
-                        status.Visibility = Visibility.Collapsed;
-                        view.Show(this, words, body);
-                        _focusWords.Remove(body);
-                        displayed(view);
-                        complete = true;
-                        return;
-                    }
-                }
-                string? text = result.Text;
-                if (text is null)
-                {
-                    status.Text = Loc.T("收件箱中找不到这封邮件。", "Message no longer in the inbox.");
-                    return;
-                }
-                if (string.IsNullOrWhiteSpace(text))
-                {
-                    status.Text = Loc.T("这封邮件没有可显示的文字正文。", "This message has no text body to display.");
-                    complete = true;
-                    return;
-                }
-                string full = subject + "\n" + text;
-                var masked = hideCodes ? NoticeCodes.Words(notice.Title, full) : null;
-                body.Text = masked?.Body ?? full;
-                body.FlowDirection = NoticeText.RightToLeft(body.Text) ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
-                AutomationProperties.SetName(body, masked?.HasCode == true ? masked.SpokenBody : "");
-                status.Visibility = Visibility.Collapsed;
-                complete = true;
-            }
-            catch (Exception) when (request.IsCancellationRequested) { }
-            catch (Exception)
-            {
-                status.Text = Loc.T("无法读取全文。请检查邮箱连接后重新打开邮件。", "Could not load the full message. Check the mailbox connection and reopen the message.");
-            }
-            finally { if (ReferenceEquals(pending, request)) pending = null; }
-        }
-        column.IsVisibleChanged += ReadWhenVisible;
-    }
 
     // One earlier message of the focus's conversation under its newest: its words, wrapped, and when it came on the right.
     private void AddOtherWords(Panel words, Notice other, DateTimeOffset now)

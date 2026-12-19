@@ -22,110 +22,230 @@ public partial class MainWindow
         private readonly List<Line> _lines = [];
         private readonly string _spoken;
         private readonly FlowDirection _direction;
+        private readonly MailRichBody? _rich;
         private int _start, _end;
+        private readonly Dictionary<string, List<Picture>> _pictures = [];
+        private PictureRow? _pictureRow;
+        private CancellationTokenSource? _loading;
+        private long _pixels = 16_000_000;
+        public bool Showing { get; private set; }
         public string Text { get; }
+        public string Spoken => _spoken;
         public string Selected => Text[_start.._end];
 
-        private MailRichView(string title, string subject, MailRichText document, bool hideCodes, Dictionary<string, BitmapSource> images)
+        private MailRichView(string text, string spoken, IReadOnlyList<MailSpan> spans)
         {
+            Text = text;
+            _spoken = spoken;
+            _direction = NoticeText.RightToLeft(text) ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+            Add(new MailBlock(MailBlockKind.Paragraph, spans), 0);
+        }
+
+        // Plain mail keeps its spacing and line breaks. No HTML parsing or remote content.
+        public static MailRichView? Plain(TextBox body)
+        {
+            string text = body.Text.ReplaceLineEndings("\n");
+            var spans = MailRichText.PlainSpans(text);
+            if (!spans.Any(s => s.Link != null)) return null;
+            var spoken = AutomationProperties.GetName(body);
+            return new(text, string.IsNullOrEmpty(spoken) ? text : spoken, spans);
+        }
+
+        private MailRichView(string title, string subject, MailRichBody rich, bool hideCodes)
+        {
+            _rich = rich;
+            var document = rich.Document;
             string full = document.Text.Length == 0 ? subject : subject + "\n" + document.Text;
             var masked = hideCodes ? NoticeCodes.Words(title, full) : null;
             Text = masked?.Body ?? full;
             _spoken = masked?.SpokenBody ?? full;
             _direction = NoticeText.RightToLeft(document.Text) ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
-            Add(new MailBlock(MailBlockKind.Paragraph, [new(subject)]), 0, images);
+            Add(new MailBlock(MailBlockKind.Paragraph, [new(subject)]), 0);
             int at = subject.Length + 1;
             foreach (var block in document.Blocks)
             {
-                Add(block, at, images);
+                Add(block, at);
                 if (block.Text.Length > 0) at += block.Text.Length + 1;
             }
         }
 
-        public static async Task<MailRichView?> CreateAsync(ViewportStack words, TextBox body, string title, string subject,
-            MailRichBody rich, bool hideCodes, CancellationToken stop)
-        {
-            var images = new Dictionary<string, BitmapSource>();
-            if (rich.Document.Blocks.Any(b => b.Source != null))
-            {
-                // A cached body can arrive before the column has its final width and inherited DPI.
-                await words.Dispatcher.InvokeAsync(() => words.UpdateLayout(), System.Windows.Threading.DispatcherPriority.Loaded, stop);
-                int width = Math.Clamp((int)(Math.Max(words.ActualWidth, body.ActualWidth) * ImageScale(words)), 1, 1200);
-                images = await Task.Run(() => Decode(rich, width, stop), stop);
-            }
-            if (rich.Document.Text.Length == 0 && images.Count == 0) return null;
-            return new(title, subject, rich.Document, hideCodes, images);
-        }
+        // Show the HTML immediately. The caption stays in the document for copying and accessibility,
+        // including when a picture replaces it on screen.
+        public static MailRichView? Create(string title, string subject, MailRichBody rich, bool hideCodes)
+            => rich.Document.Text.Length == 0 ? null : new(title, subject, rich, hideCodes);
 
-        private static Dictionary<string, BitmapSource> Decode(MailRichBody rich, int width, CancellationToken stop)
+        private async void LoadPictures(ViewportStack words, MailRichBody rich)
         {
-            var decoded = new Dictionary<string, BitmapSource>();
-            long pixels = 16_000_000;
-            foreach (var source in rich.Document.Blocks.Select(b => b.Source).OfType<string>().Distinct())
+            if (_pictures.Count == 0 || _loading != null) return;
+            using var request = new CancellationTokenSource();
+            _loading = request;
+            var stop = request.Token;
+            try
             {
-                stop.ThrowIfCancellationRequested();
-                try
+                await words.Dispatcher.InvokeAsync(words.UpdateLayout, System.Windows.Threading.DispatcherPriority.Loaded, stop);
+                int width = Math.Clamp((int)(words.ActualWidth * ImageScale(words)), 1, 1200);
+                async Task Display(string source, byte[] bytes)
                 {
-                    // Only byte streams reach WIC. Never hand an email URL to an image loader.
-                    byte[] bytes;
-                    if (source.StartsWith("cid:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (!rich.Images.TryGetValue(Uri.UnescapeDataString(source[4..]).Trim('<', '>'), out var data)) continue;
-                        bytes = data;
-                    }
-                    else if (source.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
-                        bytes = Convert.FromBase64String(source[(source.IndexOf(',') + 1)..]);
-                    else continue;
-                    using var stream = new MemoryStream(bytes, writable: false);
-                    var info = BitmapFrame.Create(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnDemand);
-                    if (info.PixelWidth <= 2 || info.PixelHeight <= 2 || (long)info.PixelWidth * info.PixelHeight > 48_000_000) continue;
-                    int target = Math.Min(width, info.PixelWidth);
-                    long height = (long)target * info.PixelHeight / info.PixelWidth;
-                    if (height > 8192 || target * height > pixels) continue;
-                    stream.Position = 0;
-                    var image = new BitmapImage();
-                    image.BeginInit();
-                    image.CacheOption = BitmapCacheOption.OnLoad;
-                    image.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-                    image.DecodePixelWidth = target;
-                    image.StreamSource = stream;
-                    image.EndInit();
-                    image.Freeze();
-                    pixels -= (long)image.PixelWidth * image.PixelHeight;
-                    decoded[source] = image;
+                    if (_pixels <= 0) return;
+                    var image = await Task.Run(() => Decode(bytes, width, _pixels), stop);
+                    stop.ThrowIfCancellationRequested();
+                    if (image == null) return;
+                    _pixels -= (long)image.PixelWidth * image.PixelHeight;
+                    foreach (var picture in _pictures[source]) picture.Display(image);
                 }
-                catch (Exception) when (!stop.IsCancellationRequested) { }
+                var missing = _pictures.Where(pair => pair.Value[0].Child != null).Select(pair => pair.Key).ToArray();
+                foreach (var source in missing)
+                {
+                    stop.ThrowIfCancellationRequested();
+                    if (source.StartsWith("cid:", StringComparison.OrdinalIgnoreCase)
+                        && rich.Images.TryGetValue(Uri.UnescapeDataString(source[4..]).Trim('<', '>'), out var data))
+                        await Display(source, data);
+                    else if (source.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { await Display(source, Convert.FromBase64String(source[(source.IndexOf(',') + 1)..])); }
+                        catch (FormatException) { }
+                    }
+                }
+                await MailImages.LoadAsync(missing, Display, stop);
             }
-            return decoded;
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException) { }
+            finally { if (_loading == request) _loading = null; }
         }
 
+        private static BitmapSource? Decode(byte[] bytes, int width, long pixels)
+        {
+            try
+            {
+                using var stream = new MemoryStream(bytes, writable: false);
+                var info = BitmapFrame.Create(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnDemand);
+                if (info.PixelWidth <= 2 || info.PixelHeight <= 2 || (long)info.PixelWidth * info.PixelHeight > 48_000_000) return null;
+                int target = Math.Min(width, info.PixelWidth);
+                long height = (long)target * info.PixelHeight / info.PixelWidth;
+                if (height > 8192 || target * height > pixels) return null;
+                stream.Position = 0;
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                image.DecodePixelWidth = target;
+                image.StreamSource = stream;
+                image.EndInit();
+                image.Freeze();
+                return image;
+            }
+            catch (Exception) { return null; }
+        }
         private static double ImageScale(FrameworkElement element)
             => VisualTreeHelper.GetDpi((Visual?)Window.GetWindow(element) ?? element).DpiScaleX * UI.GetScale(element);
 
         // Painting the rounded background directly avoids a clip layer per image in the transparent window.
-        private sealed class Picture(BitmapSource source) : Border
+        private sealed class Picture(MailImageLayout? layout) : Border
         {
+            public double Spacing => layout?.Padding ?? 0;
+
+            public void Display(BitmapSource image)
+            {
+                Child = null;
+                Background = new ImageBrush(image) { Stretch = Stretch.Uniform };
+                InvalidateMeasure();
+            }
+
             protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi) => InvalidateMeasure();
 
             protected override Size MeasureOverride(Size constraint)
             {
-                double width = Math.Min(source.PixelWidth / ImageScale(this), constraint.Width);
-                return new(width, width * source.PixelHeight / source.PixelWidth);
+                if (Background is not ImageBrush { ImageSource: BitmapSource source }) return base.MeasureOverride(constraint);
+                double ratio = (double)source.PixelHeight / source.PixelWidth;
+                double width = layout is { Width: > 0 } ? layout.Width
+                    : layout is { Height: > 0 } ? layout.Height / ratio : source.PixelWidth / ImageScale(this);
+                double height = layout is { Height: > 0 } ? layout.Height : width * ratio;
+                double available = constraint.Width;
+                if (layout is { WidthPercent: > 0 }) available *= layout.WidthPercent / 100;
+                double scale = Math.Min(1, Math.Min(available / width, constraint.Height / height));
+                return new(width * scale, height * scale);
             }
         }
 
-        private void Add(MailBlock block, int at, Dictionary<string, BitmapSource> images)
+        // Keep icons and badges in their original row. Reduce the gap before wrapping, and
+        // center each resulting line independently when the reading column is narrow.
+        private sealed class PictureRow(MailImageLayout layout) : Panel
+        {
+            public int Row => layout.Row;
+
+            protected override Size MeasureOverride(Size available)
+            {
+                foreach (Picture picture in Children) picture.Measure(available);
+                return Pack(available.Width, false);
+            }
+
+            protected override Size ArrangeOverride(Size finalSize)
+            {
+                Pack(finalSize.Width, true);
+                return finalSize;
+            }
+
+            private Size Pack(double width, bool arrange)
+            {
+                double top = 0, widest = 0;
+                for (int start = 0; start < Children.Count;)
+                {
+                    double used = 0, height = 0, gap = 8;
+                    int end = start;
+                    while (end < Children.Count)
+                    {
+                        var picture = (Picture)Children[end];
+                        var size = picture.DesiredSize;
+                        if (end > start && used + size.Width + (end - start) * 6 > width) break;
+                        used += size.Width;
+                        height = Math.Max(height, size.Height);
+                        gap = Math.Max(gap, picture.Spacing * 2);
+                        end++;
+                    }
+                    int spaces = end - start - 1;
+                    if (spaces > 0) gap = Math.Min(gap, Math.Max(0, width - used) / spaces);
+                    double line = used + spaces * gap;
+                    widest = Math.Max(widest, line);
+                    if (arrange)
+                    {
+                        double x = layout.Center ? Math.Max(0, (width - line) / 2) : 0;
+                        for (int i = start; i < end; i++)
+                        {
+                            var size = Children[i].DesiredSize;
+                            Children[i].Arrange(new Rect(x, top + (height - size.Height) / 2, size.Width, size.Height));
+                            x += size.Width + gap;
+                        }
+                    }
+                    top += height + (end < Children.Count ? 6 : 0);
+                    start = end;
+                }
+                return new(widest, top);
+            }
+        }
+
+        private void Add(MailBlock block, int at)
         {
             FrameworkElement part;
+            if (block.Source == null) _pictureRow = null;
             if (block.Source is { } source)
             {
-                if (!images.TryGetValue(source, out var bitmap)) return;
-                part = new Picture(bitmap)
+                if (!_pictures.TryGetValue(source, out var copies)) _pictures[source] = copies = [];
+                var picture = new Picture(block.Layout)
                 {
-                    Background = new ImageBrush(bitmap) { Stretch = Stretch.Fill }, CornerRadius = new(4),
+                    Child = Label(block, at, block.Spans), CornerRadius = new(4),
                     HorizontalAlignment = HorizontalAlignment.Left, FlowDirection = FlowDirection.LeftToRight
                 };
-                if (block.Link != null) { part.Tag = block.Link; part.Cursor = Cursors.Hand; part.ToolTip = block.Link; }
+                copies.Add(picture);
+                if (block.Link != null) { picture.Tag = block.Link; picture.Cursor = Cursors.Hand; picture.ToolTip = block.Link; }
+                part = picture;
+                if (block.Layout is { } layout)
+                {
+                    bool append = _pictureRow?.Row == layout.Row;
+                    if (!append) _pictureRow = new PictureRow(layout);
+                    _pictureRow!.Children.Add(picture);
+                    if (append) return;
+                    part = _pictureRow;
+                }
             }
             else if (block.Kind == MailBlockKind.Rule)
                 part = new Border { Background = UI.Brush(UI.Secondary), Height = 1, Opacity = .24 };
@@ -167,6 +287,7 @@ public partial class MainWindow
                 FontWeight = block.Heading == 0 ? FontWeights.Normal : FontWeights.SemiBold,
                 Foreground = UI.Brush(block.Quote > 0 ? UI.Secondary : UI.Primary), Cursor = Cursors.IBeam,
                 TextWrapping = TextWrapping.Wrap, LineHeight = 21, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                TextAlignment = block.Center ? TextAlignment.Center : TextAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top, Silent = true
             };
             int start = at;
@@ -188,7 +309,7 @@ public partial class MainWindow
                 if (span.Link is { } link)
                 {
                     run.Tag = link;
-                    run.Foreground = UI.Brush(UI.Accent);
+                    run.Foreground = UI.Brush(WorkColor);
                     run.Cursor = Cursors.Hand;
                     if (link != span.Text && run.Text == span.Text) run.ToolTip = link;
                 }
@@ -265,31 +386,85 @@ public partial class MainWindow
 
         private int Hit(ViewportStack words, Point point)
         {
+            // Several image captions can occupy the same line. A point beyond one caption
+            // may still be inside the next one.
+            int? endOfLine = null;
             foreach (var line in _lines)
             {
+                if (!line.Label.IsVisible) continue;
                 var local = PixelClip.FromAncestor(line.Label, words, point);
                 if (local.Y >= line.Label.ActualHeight) continue;
-                if (local.Y < 0) return line.Start;
+                if (local.Y < 0) return endOfLine ?? line.Start;
                 if (line.Marker && local.X > line.Label.ActualWidth) continue;
+                if (local.X > line.Label.ActualWidth && line.Label.Parent is Grid { Parent: Picture })
+                {
+                    endOfLine = line.End;
+                    continue;
+                }
                 return line.Hit(local);
             }
-            return Text.Length;
+            return endOfLine ?? Text.Length;
         }
 
-        public void Show(MainWindow window, ViewportStack words, TextBox body)
+        public static string? LinkAt(object source)
+            => source switch { Run r => r.Tag as string, Picture p => p.Tag as string, _ => null };
+
+        public Action Toggle { get; set; } = null!;
+
+        // The saved text, a longer plain body and the HTML alternative share one set of input
+        // handlers. Only the document currently in the column can handle selection and links.
+        public static Action<MailRichView?> Bind(MainWindow window, ViewportStack words, TextBox body)
         {
-            int index = words.Children.IndexOf(body);
-            words.Children.RemoveAt(index);
-            words.FlowDirection = _direction;
-            words.Tag = this;
             words.Background = Brushes.Transparent;
-            words.Focusable = true;
             words.FocusVisualStyle = null;
-            // Panel itself has no automation peer. Let the subject speak for the entire document.
-            _lines[0].Label.Silent = false;
-            AutomationProperties.SetName(_lines[0].Label, _spoken);
-            foreach (var part in _blocks) words.Children.Insert(index++, part);
-            if (window.Animates) PageFrame.Reveal(words);
+            MailRichView? current = null;
+            void UpdatePictures()
+            {
+                if (current?._rich is not { } rich) return;
+                if (words.IsVisible && window.Settings.MailLoadImages) current.LoadPictures(words, rich);
+                else { current._loading?.Cancel(); current._loading = null; }
+            }
+            words.IsVisibleChanged += (_, _) => UpdatePictures();
+            void Show(MailRichView? next)
+            {
+                if (current == next) return;
+                if (words.IsMouseCaptured) words.ReleaseMouseCapture();
+                int index;
+                if (current != null)
+                {
+                    current.Clear();
+                    current.Showing = false;
+                    current._loading?.Cancel();
+                    current._loading = null;
+                    index = words.Children.IndexOf(current._blocks[0]);
+                    words.Children.RemoveRange(index, current._blocks.Count);
+                }
+                else
+                {
+                    body.Select(0, 0);
+                    index = words.Children.IndexOf(body);
+                    words.Children.RemoveAt(index);
+                }
+                current = next;
+                words.Tag = next;
+                words.Focusable = next != null;
+                if (next != null)
+                {
+                    next.Showing = true;
+                    next._lines[0].Label.Silent = false;
+                    AutomationProperties.SetName(next._lines[0].Label, next._spoken);
+                    words.FlowDirection = next._direction;
+                    foreach (var part in next._blocks) words.Children.Insert(index++, part);
+                }
+                else
+                {
+                    words.ClearValue(FrameworkElement.FlowDirectionProperty);
+                    words.Children.Insert(index, body);
+                }
+                UpdatePictures();
+                if (window._focusScroll?.Content == words) window._focusScroll.ScrollToTop();
+                if (window.Animates) PageFrame.Reveal(words);
+            }
 
             Point down = default;
             int anchor = 0;
@@ -297,23 +472,26 @@ public partial class MainWindow
             string? link = null;
             words.PreviewMouseLeftButtonDown += (_, e) =>
             {
+                if (current == null) return;
                 down = PixelClip.Position(e, words);
-                if (down.Y < PixelClip.Offset(_blocks[0]).Y || down.Y > PixelClip.Offset(_blocks[^1]).Y + _blocks[^1].ActualHeight) return;
+                var blocks = current._blocks;
+                if (down.Y < PixelClip.Offset(blocks[0]).Y || down.Y > PixelClip.Offset(blocks[^1]).Y + blocks[^1].ActualHeight) return;
                 window.TakeKeyboardForWords();
                 words.Focus();
-                anchor = Hit(words, down);
+                anchor = current.Hit(words, down);
                 dragged = false;
-                link = e.OriginalSource switch { Run r => r.Tag as string, Picture p => p.Tag as string, _ => null };
+                link = LinkAt(e.OriginalSource);
                 words.CaptureMouse();
                 e.Handled = true;
             };
             void Extend(MouseEventArgs e)
             {
+                if (current == null) return;
                 var point = PixelClip.Position(e, words);
                 if (!dragged && Math.Abs(point.X - down.X) < SystemParameters.MinimumHorizontalDragDistance
                     && Math.Abs(point.Y - down.Y) < SystemParameters.MinimumVerticalDragDistance) return;
                 dragged = true;
-                Select(anchor, Hit(words, point));
+                current.Select(anchor, current.Hit(words, point));
                 if (window._focusScroll is { } scroll)
                 {
                     double y = PixelClip.Position(e, scroll).Y;
@@ -334,10 +512,11 @@ public partial class MainWindow
             };
             words.PreviewKeyDown += (_, e) =>
             {
-                if (Keyboard.Modifiers != ModifierKeys.Control) return;
-                if (e.Key == Key.C && _start < _end) { CopyWords(Selected); e.Handled = true; }
-                if (e.Key == Key.A) { Select(0, Text.Length); e.Handled = true; }
+                if (current == null || Keyboard.Modifiers != ModifierKeys.Control) return;
+                if (e.Key == Key.C && current._start < current._end) { CopyWords(current.Selected); e.Handled = true; }
+                if (e.Key == Key.A) { current.Select(0, current.Text.Length); e.Handled = true; }
             };
+            return Show;
         }
     }
 }

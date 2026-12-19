@@ -6,6 +6,17 @@ internal static class MailRichTextTests
     {
         static MailRichText Read(string html) => MailRichText.Parse(html);
         static string Plain(string html) => Read(html).Text;
+        const string links = "Link: <https://example.org/a?b=c> mailto:a@example.org.";
+        var spans = MailRichText.PlainSpans(links);
+        check("Mail text: link targets exclude delimiters and preserve all original text",
+            string.Concat(spans.Select(s => s.Text)) == links
+            && spans is [{ Link: null }, { Link: "https://example.org/a?b=c" }, { Link: null }, { Link: "mailto:a@example.org" }, { Text: ".", Link: null }]);
+        check("Mail text: npm support URL, punctuation, parentheses and www",
+            MailRichText.PlainSpans("at https://www.npmjs.com/support.\n\n请看https://example.org/wiki/A_(B)。 (www.example.org/test).")
+                .Select(s => s.Link).OfType<string>().SequenceEqual(["https://www.npmjs.com/support", "https://example.org/wiki/A_(B)", "https://www.example.org/test"]));
+        check("Mail text: no links for masked codes, truncated previews or disallowed schemes",
+            MailRichText.PlainSpans("https://example.org/•••• https://example.org/more… file:///a javascript:run() data:text/x")
+                .All(s => s.Link == null));
         check("Mail HTML: metadata, active content, form controls and comments are omitted",
             Plain("<head><title>T</title></head><body><style>CSS</style><script>x()</script><noscript>y</noscript>"
                 + "<template>T</template><svg>V</svg><math>M</math><iframe>I</iframe><object>O</object><embed>"
@@ -34,12 +45,30 @@ internal static class MailRichTextTests
             check("Mail HTML: empty link " + link, Read($"<a href='{link}'></a>").Blocks.Single().Spans.Single() == new MailSpan(link, Link: link));
         foreach (string link in new[] { "javascript:alert(1)", "file:///x", "data:text/plain,x", "/x", "//example.com" })
             check("Mail HTML: unsafe link " + link, Read($"<a href='{link}'>X</a>").Blocks.Single().Spans.Single() == new MailSpan("X"));
-        check("Mail HTML: remote images and tracking pixels", Read("<img src='https://example.com'><img src='http://example.com' alt='Caption'>"
-            + "<img src='cid:x' width='2'><img src='cid:y' style='height:1px' alt='track'>").Blocks is [{ Spans: [{ Text: "Caption", Style: MailStyle.Alternative }] }]);
+        var pictures = Read("<img src='https://example.com'><img src='http://example.com' alt='Caption'>"
+            + "<img src='cid:x' width='2'><img src='cid:y' style='height:1px' alt='track'>");
+        check("Mail HTML: remote images have placeholders even without alt, tracking pixels are omitted",
+            pictures.Blocks is [{ Kind: MailBlockKind.Image, Text.Length: > 0 }, { Spans: [{ Style: MailStyle.Alternative }] }]
+            && pictures.Text.EndsWith("Caption") && !pictures.Text.Contains("example.com"));
         check("Mail HTML: linked cid and data images", Read("<a href='https://example.com'><img src='cid:x'></a><img src='data:image/png;base64,QQ=='><img src='data:image/svg+xml;base64,QQ=='>").Blocks is
             [{ Source: "cid:x", Link: "https://example.com" }, { Source: "data:image/png;base64,QQ==" }]);
+        var footer = Read("<table align='center'><tr><td style='padding:0 14px'><a href='https://example.com/x'>"
+            + "<img src='cid:x' width='512' style='width:28px;height:28px'></a></td>"
+            + "<td><img src='cid:y' width='28' height='28'></td></tr><tr><td><img src='cid:z' style='width:132px;height:40px'></td></tr></table>");
+        check("Mail HTML: preserve centered image rows, cell padding, links and CSS sizes over intrinsic dimensions",
+            footer.Blocks is [{ Link: "https://example.com/x", Layout: { Width: 28, Height: 28, Center: true, Padding: 14 } },
+                { Layout: { Width: 28, Height: 28 } }, { Layout: { Width: 132, Height: 40 } }]
+            && footer.Blocks[0].Layout!.Row == footer.Blocks[1].Layout!.Row && footer.Blocks[2].Layout!.Row != footer.Blocks[1].Layout!.Row);
+        var separate = Read("<img src='cid:first' width='44' style='width:100%;height:auto'><br><img src='cid:second' style='height:24px'>");
+        check("Mail HTML: line breaks separate pictures and width percentages keep the template size",
+            separate.Blocks is [{ Layout: { Width: 44, WidthPercent: 100 } }, { Layout: { Height: 24 } }]
+            && separate.Blocks[0].Layout!.Row != separate.Blocks[1].Layout!.Row);
+        check("Mail HTML: retain centered footer and padding that separates words",
+            Read("<div style='text-align:center'><p><span style='padding:0 4px'>Hello,</span>world<br>© 2026<span style='padding:0 4px'>Studio</span></p>"
+                + "<p style='text-align:left'>Left</p></div>").Blocks is [{ Center: true, Text: "Hello, world\n© 2026 Studio" }, { Center: false }]);
         check("Mail HTML: no fallback URL for a remote graphic or a tracking pixel",
-            Plain("<a href='https://example.com'><img src='https://example.com/x'></a><a href='https://example.com'><img height='2' src='cid:p'></a>") == "");
+            Read("<a href='https://example.com'><img src='//example.com/x'></a><a href='https://example.com'><img height='2' src='cid:p'></a>").Blocks is
+                [{ Link: "https://example.com", Source: "https://example.com/x", Spans: [{ Link: "https://example.com" }] }]);
         check("Mail HTML: emphasis and fixed-width aliases",
             Read("<b>A</b><i>B</i><s>C</s><strike>D</strike><code>E</code><tt>F</tt><samp>G</samp><span style='font-weight:bold'>H</span>").Blocks.Single().Spans is
             [{ Style: MailStyle.Bold }, { Style: MailStyle.Italic }, { Style: MailStyle.Strike, Text: "CD" }, { Style: MailStyle.Mono, Text: "EFG" }, { Style: MailStyle.Bold }]);

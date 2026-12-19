@@ -25,6 +25,7 @@ internal sealed class MailCenter : IDisposable
     private readonly Dictionary<Guid, MicrosoftTokens> _tokens = [];
     private readonly Lazy<HttpClient> _http = new(() => new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
     private bool _disposed;
+    private bool _loadImages;
 
     // A mailbox's state changed; raised on the UI thread.
     public event Action? Changed;
@@ -38,11 +39,21 @@ internal sealed class MailCenter : IDisposable
     // The mailbox's connection as it stands; null while it is not connected at all (switched off, or notices are off).
     public MailStatus? Status(Guid id) => _entries.TryGetValue(id, out var entry) ? entry.Status : null;
 
+    private void UpdateImageSetting()
+    {
+        if (_loadImages != _app.Settings.MailLoadImages)
+        {
+            _loadImages = _app.Settings.MailLoadImages;
+            _recent.Clear();
+        }
+    }
+
     // Starts, stops and restarts connections to match the settings. Called at start-up and after every settings change, after
     // the notices have applied theirs.
     public void ApplySettings()
     {
         if (_disposed) return;
+        UpdateImageSetting();
         var wanted = _app.Notices.Enabled ? _app.Settings.MailAccounts.Where(account => account.Enabled).ToDictionary(account => account.Id) : [];
         bool changed = false;
         foreach (var id in _entries.Keys.ToList())
@@ -76,8 +87,7 @@ internal sealed class MailCenter : IDisposable
     // Tries a mailbox the server refused once more, at the user's request.
     public void Retry(Guid id) { if (_entries.TryGetValue(id, out var entry)) entry.Watch.Nudge(); }
 
-    public sealed record Body(string? Text, MailRichBody? Rich = null);
-    public sealed record Reader(bool Whole, Func<CancellationToken, Task<Body>> Read);
+    public sealed record Reader(bool Whole, Func<bool, CancellationToken, Task<MailDetails?>> Read);
 
     // Accessed on the dispatcher, including after a background fetch. Never written to notice history.
     private readonly LinkedList<(string Key, MailRichBody Body)> _recent = new();
@@ -99,29 +109,24 @@ internal sealed class MailCenter : IDisposable
 
     public Reader? BodyReader(Notice notice)
     {
-        if (notice.Origin != NoticeOrigin.Internal || MailNotices.ParseKey(notice.InstanceKey, notice.AppKey) is not { } key
-            || key.Whole && !key.Rich) return null;
-        return new(key.Whole, async stop =>
+        if (notice.Origin != NoticeOrigin.Internal || MailNotices.ParseKey(notice.InstanceKey, notice.AppKey) is not { } key) return null;
+        return new(key.Whole, async (richText, stop) =>
         {
-            if (_recent.FirstOrDefault(item => item.Key == notice.InstanceKey).Body is { } cached)
+            // A settings change can refresh the open detail before ApplySettings reaches the mailboxes.
+            UpdateImageSetting();
+            if (richText && _recent.FirstOrDefault(item => item.Key == notice.InstanceKey).Body is { } cached)
             {
                 Remember(notice.InstanceKey, cached);
-                return new(null, cached);
+                return new(null, cached, HasHtml: true);
             }
             if (!_entries.TryGetValue(key.Account, out var entry) || entry.Status.State == MailState.Refused)
                 throw new MailSecretException("");
-            if (key.Rich)
-            {
-                var rich = await Task.Run(() => entry.Watch.ReadRichAsync(key.Validity, key.Uid, stop), stop);
-                stop.ThrowIfCancellationRequested();
-                if (!IsCurrent(entry)) throw new MailSecretException("");
-                if (rich != null)
-                {
-                    Remember(notice.InstanceKey, rich);
-                    return new(null, rich);
-                }
-            }
-            return new(key.Whole ? null : await Task.Run(() => entry.Watch.ReadBodyAsync(key.Validity, key.Uid, stop), stop));
+            bool images = _loadImages;
+            var details = await Task.Run(() => entry.Watch.ReadDetailsAsync(key, images, stop, richText), stop);
+            stop.ThrowIfCancellationRequested();
+            if (!IsCurrent(entry) || images != _loadImages) throw new MailSecretException("");
+            if (details?.Rich is { } rich) Remember(notice.InstanceKey, rich);
+            return details;
         });
     }
 
