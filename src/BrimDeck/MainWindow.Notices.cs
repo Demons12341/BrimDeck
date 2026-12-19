@@ -2167,11 +2167,20 @@ public partial class MainWindow
                 count = family == NoticeFamily.All ? Loc.T($"找到 {found} 条", $"{found} found")
                     : Loc.T(Inline(label).TrimStart() + $"中找到 {found} 条", $"{found} found in {label}");
             }
-            else
+            else if (NoticeUnread)
             {
                 int unread = knownUnread ?? PageUnread(center);
                 reveal.Unread = _noticeSyncSaid is null ? unread : 0;
+                reveal.CountLead = "";
                 count = unread > 0 ? Loc.T($"{unread} 条未读", $"{unread} unread") : Loc.T("没有未读", "Nothing unread");
+            }
+            else
+            {
+                // Everything listed shows: how many the list covers, read or not (PageTotal).
+                int total = PageTotal(center);
+                reveal.Unread = _noticeSyncSaid is null ? total : 0;
+                reveal.CountLead = Loc.T("共 ", "");
+                count = total > 0 ? Loc.T($"共 {total} 条", Loc.Count(total, "notice", "notices")) : Loc.T("没有通知", "No notices");
             }
             if (center.Paused && center.Settings.NoticesPausedUntil is { } until) count += Loc.T($" · 暂停至 {until.ToLocalTime():HH:mm}", $" · paused until {until.ToLocalTime():HH:mm}");
             else if (center.Quiet) count += Loc.T(" · 安静中", " · quiet");

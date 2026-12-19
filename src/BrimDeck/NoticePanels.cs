@@ -535,7 +535,9 @@ internal sealed class NoticeListReveal : Decorator
     public NoticeHead Head { get; } = new();
     public FrameworkElement? Summary { get; set; }
     public required FrameworkElement Arrow { get; init; }
+    // The number the head's count starts with, which moves into the strip as the list folds, and the words before it ("共 ").
     public int Unread { get; set; }
+    public string CountLead { get; set; } = "";
 
     private double _contentWidth = double.NaN;
     public double ContentWidth

@@ -25,7 +25,34 @@ public partial class MainWindow
     }
 
     // Most refreshes need just the number. Do not collect deletion candidates or
-    // inspect their timers for a count shared by the button and the heading.
+    // inspect their timers for a count shared by the button and the heading (PageScope does).
+    // What the list covers whether read or not, counted as PageUnread counts: a notice once, a session once (each session the list
+    // shows, as WithSessions picks them, whether it has notices or not).
+    private int PageTotal(NoticeCenter center)
+    {
+        var filter = NoticeFilter with { UnreadOnly = false };
+        var terms = filter.Terms;
+        var sessions = PageSessions();
+        int count = 0;
+        foreach (var notice in center.Hub.Notices)
+        {
+            if (SessionOfHook(notice, sessions) is not null) continue;
+            if (StatesChosen || !NoticePageFocus.Listed(notice, filter, _freshNotices, terms)) continue;
+            count++;
+        }
+        if (filter.Family is NoticeFamily.All or NoticeFamily.Agents)
+            foreach (var (key, session) in sessions)
+            {
+                if (filter.Family == NoticeFamily.Agents && !ShownRank(session)) continue;
+                if (terms.Count > 0 && !NoticeSearch.Matches(SessionNotice(key, session), terms, filter.CodesHidden)) continue;
+                count++;
+            }
+        return count;
+    }
+
+    // The number the head and the strip show: the unread ones while only those are listed, else all the list covers.
+    private int PageShown(NoticeCenter center) => NoticeUnread ? PageUnread(center) : PageTotal(center);
+
     private int PageUnread(NoticeCenter center)
     {
         var filter = NoticeFilter with { UnreadOnly = false };

@@ -239,7 +239,7 @@ public partial class MainWindow
         var title = (TextBlock)head.Children[0];
         var count = (TextBlock)head.Children[1];
         var tools = head.Children[2];
-        var moveNumber = reveal.Unread > 0 ? MoveUnread(title, count, number, rail, reveal.Unread) : null;
+        var moveNumber = reveal.Unread > 0 ? MoveUnread(title, count, number, rail, reveal.Unread, reveal.CountLead) : null;
         var edge = new LinearGradientBrush(Colors.Black, Colors.Transparent, 0) { MappingMode = BrushMappingMode.Absolute };
         var rows = MoveListRows(scroll, edge, wide);
         var summary = reveal.Summary;
@@ -265,7 +265,11 @@ public partial class MainWindow
             head.OpacityMask = q == 0 ? null : edge;
             rows.Draw(q, words, fold ? MotionCurve.Linear(ms - 90, 150) : 1 - MotionCurve.Linear(ms, 90));
             title.Opacity = fold && moveNumber == null ? detail : heading;
-            count.Opacity = tools.Opacity = detail;
+            tools.Opacity = detail;
+            // The words before the moving number ("共 ") are gone before it crosses them, and come back once it is home.
+            count.Opacity = moveNumber != null && reveal.CountLead.Length > 0
+                ? fold ? 1 - MotionCurve.Linear(ms, 40) : MotionCurve.Linear(ms - 170, 80)
+                : detail;
             if (summary != null) { summary.Opacity = detail; summary.OpacityMask = head.OpacityMask; }
             word.Opacity = strip;
             if (moveNumber == null) number.Opacity = strip;
@@ -298,13 +302,14 @@ public partial class MainWindow
         return (Draw, Finish);
     }
 
-    // The count can wrap below the title. Only the leading digits on its first line leave it.
-    private Action<double> MoveUnread(TextBlock title, TextBlock count, TextBlock number, Grid rail, int unread)
+    // The count can wrap below the title. Only the digits on its first line leave it, after the words before them (lead: "共 ").
+    private Action<double> MoveUnread(TextBlock title, TextBlock count, TextBlock number, Grid rail, int unread, string lead)
     {
         double digits = TextWidth(unread.ToString(System.Globalization.CultureInfo.CurrentCulture), count.FontSize, count.FontWeight);
+        double before = lead.Length == 0 ? 0 : TextWidth(lead, count.FontSize, count.FontWeight);
         var cut = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(count.RenderSize)),
-            new RectangleGeometry(new Rect(0, 0, digits + 1, count.LineHeight)));
-        var start = count.TranslatePoint(new Point(0, count.LineHeight / 2), number);
+            new RectangleGeometry(new Rect(Math.Max(0, before - .5), 0, digits + 1, count.LineHeight)));
+        var start = count.TranslatePoint(new Point(before, count.LineHeight / 2), number);
         // A wide title can still be visible when the number reaches its last letter.
         var away = new TranslateTransform();
         title.RenderTransform = away;
