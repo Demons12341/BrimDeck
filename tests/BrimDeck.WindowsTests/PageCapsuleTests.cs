@@ -93,9 +93,15 @@ public partial class MainWindow
             bool widthImmediate = window.PageCapsule.Width == window.MonitorPageButton.ActualWidth && window.MonitorPageButton.ActualWidth == 90;
             if (!BrimDeck.Soft.Enabled) { check("page capsule width updates immediately (stretch skipped with animations off)", widthImmediate); return; }
             bool stretchedNotWidth = !window.PageCapsule.HasAnimatedProperties && window.PageCapsuleStretch.HasAnimatedProperties;
-            window.CurrentPage = DeckPage.Monitor; window.PlacePageCapsule();
-            check("page capsule sets width immediately, glides via ScaleTransform stretch, and skips stretch when width is unchanged",
-                widthImmediate && stretchedNotWidth && !window.PageCapsuleStretch.HasAnimatedProperties && window.PageCapsuleStretch.ScaleX == 1);
+            // FitPageSwitch and RenderPageSwitch can both place the capsule before WPF's first animation tick.
+            window.PlacePageCapsule();
+            check("repeated header layout preserves the page capsule glide and stretch",
+                widthImmediate && stretchedNotWidth && window.PageCapsuleStretch.HasAnimatedProperties && window.PageCapsuleShift.HasAnimatedProperties);
+            window.Settings.Animations = false;
+            window.PlacePageCapsule();
+            check("disabling motion settles both transforms at the selected button",
+                !window.PageCapsuleStretch.HasAnimatedProperties && !window.PageCapsuleShift.HasAnimatedProperties &&
+                window.PageCapsuleStretch.ScaleX == 1 && window.PageCapsuleShift.X == window.MonitorPageButton.TranslatePoint(new Point(), window.PageSwitch).X);
         }
         finally { window.Close(); }
     }

@@ -112,6 +112,7 @@ internal static class HandoverAndTextChecks
         }
 
         CheckLeavingPageKeepsPlace(Check);
+        CheckSegmentSlide(Check);
         CheckHandoverCadences(Check);
         CheckGlowContinuity(Check);
         CheckStagedBrowserLabels(Check);
@@ -119,6 +120,39 @@ internal static class HandoverAndTextChecks
         CheckShadowAndCompactPerf(Check);
 
         return failures == 0 ? 0 : 1;
+    }
+
+    private static void CheckSegmentSlide(Action<string, bool, string> check)
+    {
+        var buttons = new[] { 42, 58, 36 }.Select(width => new Button
+        {
+            Width = width, Height = 24, Content = new Border { Background = Brushes.Transparent }
+        }).ToArray();
+        var track = AgendaDraw.Segments(PanelTheme.Main, buttons, 0, null, false, fit: true, live: true);
+        var slide = (AgendaDraw.SegmentSlide)track.Child;
+        var window = new Window { Left = -20000, Top = -20000, Width = 240, Height = 100,
+            ShowActivated = false, ShowInTaskbar = false, Content = track };
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            var landed = new List<int>();
+            slide.Move(buttons[0], buttons[2], () => landed.Add(2));
+            WaitFrames(slide, 50);
+            var fill = slide.Children[0];
+            slide.Move(buttons[2], buttons[1], () => landed.Add(1));
+            check("a second click redirects the same fill before rebuilding the list",
+                landed.Count == 0 && slide.Children.Count == 2 && ReferenceEquals(fill, slide.Children[0]), "");
+            WaitFrames(slide, Soft.Choose + 120);
+            check("only the final selection lands and owns its background",
+                landed.SequenceEqual([1]) && slide.Children.Count == 1 &&
+                buttons.Select(b => ((Border)b.Content).Background != Brushes.Transparent).SequenceEqual([false, true, false]), "");
+            slide.Move(buttons[1], buttons[2], () => landed.Add(2), animate: false);
+            check("a weather switch with animations disabled updates the content synchronously",
+                landed.SequenceEqual([1, 2]) && slide.Children.Count == 1 &&
+                ((Border)buttons[2].Content).Background != Brushes.Transparent, "");
+        }
+        finally { window.Close(); }
     }
 
     // A page that leaves stays where it was while the header row above the stage takes the next page's height (the music

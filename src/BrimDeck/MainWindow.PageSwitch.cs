@@ -24,9 +24,10 @@ public partial class MainWindow
         double x = button.TranslatePoint(new Point(), (UIElement)PageCapsule.Parent).X, width = button.ActualWidth, height = button.Height;
         bool canGlide = _expanded && !_preview && PageSwitch.IsVisible && Animates;
         PageCapsule.Height = height;
-        // A settled capsule needs no new transforms when the header fits again.
-        if (!PageCapsuleShift.HasAnimatedProperties && !PageCapsuleStretch.HasAnimatedProperties &&
-            PageCapsule.Width == width && PageCapsuleShift.X == x) return;
+        // FitPageSwitch and RenderPageSwitch both place the capsule. Before the first tick X can
+        // already read as the destination. Replacing the clock then cancels the entire glide.
+        if (PageCapsule.Width == width && (double)PageCapsuleShift.GetAnimationBaseValue(TranslateTransform.XProperty) == x &&
+            (canGlide || !PageCapsuleShift.HasAnimatedProperties && !PageCapsuleStretch.HasAnimatedProperties)) return;
         bool glide = canGlide && PageCapsule.Width > 0 && Math.Abs(PageCapsuleShift.X - x) > .5;
         // motion-review F8: the width is set at once and the change is drawn by stretching the capsule from its left edge, so the
         // glide lays nothing out again. A stretch still under way goes on from the width it draws now, not from its laid-out width.

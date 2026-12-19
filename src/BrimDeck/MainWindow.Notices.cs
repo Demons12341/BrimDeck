@@ -592,6 +592,7 @@ public partial class MainWindow
     // (NoticePageFocus.Settle).
     private void SettleNoticeFocus()
     {
+        RememberFamily();
         var center = _app.Notices;
         SettleFamily(center);
         if (_heldFocus is { } held) { if (_noticeFocus == held && _openingFocus != held) _noticeFocus = null; _heldFocus = null; }

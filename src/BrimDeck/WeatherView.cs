@@ -46,6 +46,8 @@ internal sealed partial class WeatherView : ClipGrid
     private int? _warning;
     private double _width, _height, _panelWidth, _panelHeight;
     private string _drawnKey = "";
+    // The switch updates this part of the page in place, independently of the weather and layout.
+    private WeatherPane _selectedPane;
 
     private CancellationTokenSource? _token;
     private int _generation;
@@ -173,8 +175,8 @@ internal sealed partial class WeatherView : ClipGrid
         ReleaseDotMatrix();
         _summaryCache = default;
         _snapshot = null;
-        _hover = null; MoveNow = null; _hoursHead = null; _hoursStep = null; _moveHours = null;
-        _hoursTools = null; _place = null; _note = null; _refreshButton = null;
+        ClearPaneActions();
+        _place = null; _refreshButton = null;
         Children.Clear(); RowDefinitions.Clear(); ColumnDefinitions.Clear();
     }
 
@@ -431,7 +433,7 @@ internal sealed partial class WeatherView : ClipGrid
                 rain is not null ? string.Join(",", rain.Bars.Select(bar => bar.ToString("0.##", CultureInfo.InvariantCulture))) : "");
         }
         return string.Join('|', _width, _height, _panelHeight, Look.Generation, (int)Math.Round(_deck.ExpandedSurfaceOpacity * 100), Loc.Language, s?.GetHashCode() ?? 0, s?.FetchedAt.Ticks ?? 0, timed,
-            s is null && _fetching, _failed, _reason, _warning, _hourShift, Prefs.Pane, Prefs.Temperature, Prefs.Wind, Prefs.Style, _dotMode, Soft.At(this), Prefs.LocationChosen, HasPlace, state.Selected,
+            s is null && _fetching, _failed, _reason, _warning, _hourShift, Prefs.Temperature, Prefs.Wind, Prefs.Style, _dotMode, Soft.At(this), Prefs.LocationChosen, HasPlace, state.Selected,
             WeatherData.Located, WeatherData.LocatedByWindows, SystemParameters.HighContrast);
     }
 
@@ -441,17 +443,18 @@ internal sealed partial class WeatherView : ClipGrid
         // The hours are moving: drawn once they settle (WeatherView.Hours.cs), with whatever changed meanwhile.
         if (_chartMoving) return;
         string key = ShownKey();
-        if (!force && key == _drawnKey)
+        if (!force && key == _drawnKey && _selectedPane == Prefs.Pane)
         {
             ResumeDotMatrix();
             return;
         }
         _drawnKey = key;
+        _selectedPane = Prefs.Pane;
         _showVersion++;
         _refreshTurn?.BeginAnimation(RotateTransform.AngleProperty, null);
         _refreshTurn = null;
         _refreshButton = null;
-        _hover = null; MoveNow = null; _hoursHead = null; _hoursStep = null;
+        ClearPaneActions();
         Inks = WeatherInks.For(Look);
         Children.Clear(); RowDefinitions.Clear(); ColumnDefinitions.Clear();
         try

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using BrimDeck.Core;
 
 namespace BrimDeck;
@@ -11,24 +12,63 @@ namespace BrimDeck;
 internal sealed partial class WeatherView
 {
     private const double HeadHeight = 24, SwitchHeight = 20;
-    // The pane the switch was drawn for last: drawn for another, its fill glides from it.
-    private WeatherPane? _switchDrawn;
     // The note beside the title, which a hovered day changes.
     private TextBlock? _note;
     private string _restNote = "";
 
     private FrameworkElement Pane(WeatherSnapshot s, double width, double height)
     {
-        var grid = new ClipGrid { ClipToBounds = false };
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeadHeight) });
-        grid.RowDefinitions.Add(new RowDefinition());
         var now = Now(s);
         var warnings = WeatherText.Active(s.Warnings, now, s.FetchedAt);
         if (_warning is int && warnings.Length > 0)
             return BuildWarningPane(warnings, now, () => { _warning = null; Show(force: true); });
         _warning = null;
+        var grid = new ClipGrid { ClipToBounds = false };
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeadHeight) });
+        grid.RowDefinitions.Add(new RowDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         double body = Math.Max(0, height - HeadHeight - 10);
-        var pane = Prefs.Pane;
+        var shown = Prefs.Pane;
+        var (head, content) = BuildPane(s, now, width, body, shown);
+        grid.Children.Add(head);
+        grid.Children.Add(content);
+        var switches = Switches(pane =>
+        {
+            if (shown == pane) return;
+            // A moving chart can have a weather update waiting for it. Let Show pick
+            // that up instead of drawing from an older snapshot.
+            if (_chartMoving) { DropMove(); Show(force: true); return; }
+            try
+            {
+                ClearPaneActions();
+                var next = BuildPane(s, Now(s), width, body, pane);
+                grid.Children.Remove(head);
+                grid.Children.Remove(content);
+                (head, content) = next;
+                grid.Children.Add(head);
+                grid.Children.Add(content);
+                shown = pane;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+                Show(force: true);
+            }
+        });
+        Grid.SetColumn(switches, 1);
+        grid.Children.Add(switches);
+        return grid;
+    }
+
+    private void ClearPaneActions()
+    {
+        _hover = null; MoveNow = null; _hoursHead = null; _hoursStep = null; _moveHours = null;
+        _hoursTools = null; _note = null; HoverHour = null; HoverDay = null;
+    }
+
+    private (FrameworkElement Head, FrameworkElement Content) BuildPane(WeatherSnapshot s, DateTimeOffset now, double width, double body, WeatherPane pane)
+    {
         FrameworkElement content;
         string title, note = "";
         switch (pane)
@@ -47,18 +87,17 @@ internal sealed partial class WeatherView
                 title = _hoursTitle; note = _hoursNote;
                 break;
         }
-        grid.Children.Add(Head(title, note, pane == WeatherPane.Hours ? _hoursTools : null, hours: pane == WeatherPane.Hours));
+        var head = Head(title, note, pane == WeatherPane.Hours ? _hoursTools : null, hours: pane == WeatherPane.Hours);
         content.Margin = new Thickness(content.Margin.Left, pane == WeatherPane.Hours && Short ? 8 : 10, content.Margin.Right, 0);
-        Grid.SetRow(content, 1); grid.Children.Add(content);
-        return grid;
+        Grid.SetRow(content, 1);
+        Grid.SetColumnSpan(content, 2);
+        return (head, content);
     }
 
     // hours: the hours' head, whose title and note a step of the window writes again in place (_hoursHead).
     private FrameworkElement Head(string title, string note, FrameworkElement? tools = null, bool hours = false)
     {
         var head = new Grid { Height = HeadHeight };
-        head.ColumnDefinitions.Add(new ColumnDefinition());
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var words = new ClipStack { Orientation = Orientation.Horizontal };
         var titled = Text(title, 15, Look.Primary, FontWeights.SemiBold);
         words.Children.Add(titled);
@@ -71,8 +110,6 @@ internal sealed partial class WeatherView
         words.Children.Add(noted);
         if (tools is not null) words.Children.Add(tools);
         head.Children.Add(words);
-        var switches = Switches();
-        Grid.SetColumn(switches, 1); head.Children.Add(switches);
         // A narrow column gives up, one after another until the rest fits beside the switch, the note, "现在", then the arrows; the
         // title is cut at its own column's edge, never run under the switch.
         words.ClipToBounds = true;
@@ -86,11 +123,10 @@ internal sealed partial class WeatherView
         void Refit(double width)
         {
             foreach (var part in givenUp) part.Visibility = Visibility.Visible;
-            switches.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             bool Fits()
             {
                 words.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                return words.DesiredSize.Width + 8 + switches.DesiredSize.Width <= width;
+                return words.DesiredSize.Width + 8 <= width;
             }
             foreach (var part in givenUp)
             {
@@ -106,34 +142,59 @@ internal sealed partial class WeatherView
     // Shows a hovered day's note beside the title, or the title's own again.
     private void SetNote(string? text) { if (_note is not null) _note.Text = text ?? _restNote; }
 
-    private FrameworkElement Switches()
+    private FrameworkElement Switches(Action<WeatherPane> show)
     {
         var panes = new[] { (WeatherPane.Hours, Loc.T("小时", "Hourly")), (WeatherPane.Days, Loc.T("多日", "Daily")), (WeatherPane.Details, Loc.T("详情", "Details")) };
-        var names = panes.Select(pane => pane.Item2).ToArray();
+        string ink = string.Concat(panes.Select(pane => pane.Item2));
         var segments = new List<Button>();
+        var labels = new List<WeatherInkText>();
+        int at = Array.FindIndex(panes, pane => pane.Item1 == Prefs.Pane);
+        int version = _showVersion, motion = 0;
+        AgendaDraw.SegmentSlide slide = null!;
         foreach (var (pane, name) in panes)
         {
-            bool on = pane == Prefs.Pane;
+            int index = segments.Count;
+            bool Selected() => index == at;
             // The three words on one baseline: each placed by the outline of all three together, centred in its button.
-            var words = Text(name, 12, on ? Look.Primary : Look.Secondary);
-            words.InkOf = string.Concat(names);
-            var chosen = pane;
-            var button = AgendaDraw.Segment(Look, words, name, on, () => SetPane(chosen), bright => words.Text.Foreground = UI.Brush(bright ? Look.Primary : Look.Secondary),
+            var words = Text(name, 12, Selected() ? Look.Primary : Look.Secondary);
+            words.InkOf = ink;
+            labels.Add(words);
+            var button = AgendaDraw.Segment(Look, words, name, Selected, () => Choose(index, pane), bright => words.Text.Foreground = UI.Brush(bright ? Look.Primary : Look.Secondary),
                 SwitchHeight, new Thickness(10, 0, 10, 0));
+            if (Selected()) AgendaDraw.MarkSegment(button, true);
             segments.Add(button);
         }
-        int at = Array.FindIndex(panes, pane => pane.Item1 == Prefs.Pane);
-        int? from = _switchDrawn is { } drawn && drawn != Prefs.Pane ? Array.FindIndex(panes, pane => pane.Item1 == drawn) : null;
-        _switchDrawn = Prefs.Pane;
-        return AgendaDraw.Segments(Look, segments, at, from, Soft.For(_app.Settings));
-    }
+        var track = AgendaDraw.Segments(Look, segments, at, null, false, live: true);
+        slide = (AgendaDraw.SegmentSlide)track.Child;
+        return track;
 
-    private void SetPane(WeatherPane pane)
-    {
-        if (Prefs.Pane == pane) return;
-        Prefs.Pane = pane;
-        _app.QueueSave();
-        Show(force: true);
+        void Choose(int index, WeatherPane pane)
+        {
+            if (version != _showVersion || at == index) return;
+            int previous = at, request = ++motion;
+            at = index;
+            _selectedPane = Prefs.Pane = pane;
+            _app.QueueSave();
+            AgendaDraw.MarkSegment(segments[previous], false);
+            AgendaDraw.MarkSegment(segments[index], true);
+            labels[previous].Text.Foreground = UI.Brush(segments[previous].IsMouseOver ? Look.Primary : Look.Secondary);
+            labels[index].Text.Foreground = UI.Brush(Look.Primary);
+
+            // Input can redirect the fill even between its last frame and the queued build.
+            bool animate = Soft.At(this) && IsVisible;
+            slide.Move(segments[previous], segments[index], () =>
+            {
+                if (animate) Dispatcher.InvokeAsync(Apply, DispatcherPriority.Background);
+                else Apply();
+            }, animate);
+
+            void Apply()
+            {
+                if (version != _showVersion || request != motion || Prefs.Pane != pane) return;
+                if (!IsVisible) { _drawnKey = ""; return; }
+                show(pane);
+            }
+        }
     }
 
     // ---- Unified warning reader (reused by Classic Wide, Classic Narrow+Short, and DotMatrix right column) ----
