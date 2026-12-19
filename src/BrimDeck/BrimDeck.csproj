@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\BrimDeck.Core\BrimDeck.Core.csproj" />
     <ProjectReference Include="..\BrimDeck.Protocol\BrimDeck.Protocol.csproj" />
+    <Compile Include="..\BrimDeck.Startup\StartupKeys.cs" Link="Native\StartupKeys.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -27,6 +27,9 @@ internal static class Program
         if (args is [Native.FramePermission.ElevatedSwitch, var user]) { Environment.ExitCode = Native.FramePermission.RunElevated(user); return; }
         // The elevated instance the enhanced sensors page starts sets up or removes the sensor service and exits.
         if (args is [Native.SensorSetup.ElevatedSwitch, .. var sensors]) { Environment.ExitCode = Native.SensorSetup.RunElevated(sensors); return; }
+        // 开机自启动 › 高优先级: the elevated set-up of the startup service, and the uninstaller taking this account off it.
+        if (args is [Native.StartupService.ElevatedSwitch, .. var startup]) { Environment.ExitCode = Native.StartupService.RunElevated(startup); return; }
+        if (args is [Native.StartupService.UninstallSwitch]) { Environment.ExitCode = Native.StartupService.RemoveForUninstall(); return; }
         // The helper started as administrator to paste into windows run as administrator (PasteHelper), and the helper started with
         // the shell's rights to take files dragged in while BrimDeck runs as administrator (DropHelper); each runs until BrimDeck ends.
         if (args is [Native.PasteHelper.Switch, var pastePipe, var pasteParent]) { Environment.ExitCode = Native.PasteHelper.Run(pastePipe, pasteParent); return; }

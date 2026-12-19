@@ -151,6 +151,13 @@ internal static class Program
 
     private static void CheckProfiles()
     {
+        const string backend = @"D:\Program Files\Qoder IDE\resources\app\resources\bin\x86_64_windows\Qoder.exe";
+        Check("Qoder IDE uses its backend workDir and excludes the desktop app and conflicting profiles",
+            DesktopDataDirectories.IsQoderBackend(backend, "Qoder")
+            && DesktopDataDirectories.IsQoderBackend(backend.Replace("Qoder.exe", "QoderCN.exe"), "QoderCN")
+            && !DesktopDataDirectories.IsQoderBackend(@"D:\Programs\Qoder\.qoder-versions\0.6.9\Qoder.exe", "Qoder")
+            && DesktopDataDirectories.SelectFolder(["Qoder.exe start --workDir \"D:\\IDE data\\SharedClientCache\""], "--workDir") == @"D:\IDE data\SharedClientCache"
+            && DesktopDataDirectories.SelectFolder([@"QoderCN.exe --workDir=D:\a", @"QoderCN.exe --workDir=D:\b"], "--workDir") is null);
         static string? Find(params string[] lines) => DesktopDataDirectories.SelectFolder(lines);
         const string main = "\"D:\\Program Files\\Trae CN.exe\" --user-data-dir \"D:\\custom profile\"";
         const string renderer = "app.exe --type=renderer --user-data-dir=\"E:\\实际 目录\"";
@@ -159,6 +166,9 @@ internal static class Program
         Check("Desktop profiles ignore other helpers, relative paths, devices, network shares and positional arguments",
             Find(@"app.exe --type=utility --user-data-dir=C:\other", @"app.exe --user-data-dir=..\elsewhere",
                 @"app.exe --user-data-dir=\\?\C:\device", @"app.exe --user-data-dir=\\server\share", @"app.exe -- --user-data-dir=C:\other") is null);
+        const string crash = "\"D:\\Programs\\Doubao\\app\\Doubao.exe\" --type=crashpad-handler \"--user-data-dir=D:\\豆包 数据\" /prefetch:4";
+        Check("Chromium clients' profiles come from the crash handler, only when nothing else names one",
+            Find("Doubao.exe", "Doubao.exe --type=renderer", crash) == @"D:\豆包 数据" && Find(crash, renderer) == @"E:\实际 目录" && Find(crash, main) == @"D:\custom profile");
         Check("Desktop profiles do not select a random profile from conflicting renderers",
             Find(main, renderer, @"app.exe --user-data-dir=C:\other --type=renderer") is null);
     }

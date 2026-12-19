@@ -73,6 +73,7 @@ public sealed record AgentSession(string Harness, string Name, string Id, AgentS
     // Multi-source provenance, connection health, concurrency, user curation and linked telemetry.
     public string SourceKind { get; init; } = AgentSourceKinds.Hook;
     public string HostSourceKind { get; init; } = AgentSourceKinds.System;
+    public string HostHwndSourceKind { get; init; } = AgentSourceKinds.System;
     public bool IsReadOnly { get; init; }
     public AgentConnectionHealth ConnectionHealth { get; init; } = AgentConnectionHealth.Live;
     public int PendingAskCount { get; init; }
@@ -96,7 +97,20 @@ public sealed record AgentSession(string Harness, string Name, string Id, AgentS
 public enum AgentTurnEnd { Running, Done, Stopped, Failed, Unknown }
 
 // One turn of a session: the prompt that started it, when it started and ended, how, and the last thing the agent said in it.
-public sealed record AgentTurn(string Prompt, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, AgentTurnEnd End, string Reply);
+// Id: the TurnId of the report that started it, else one BrimDeck gave it; reports name the turn by it (null for a turn kept from
+// a version without it). Speed: how fast the model wrote in it, as reports said (NoticeMessage.TurnSpeed: from a hook, a script,
+// or AgentSpeedWatch reading the session's records), from the source SpeedSource (AgentSourceKinds); null while no response of it
+// ended, for a tool whose records are not read and that reports none, and for a turn kept from a version without it.
+public sealed record AgentTurn(string Prompt, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, AgentTurnEnd End, string Reply)
+{
+    public string? Id { get; init; }
+    public AgentSpeed? Speed { get; init; }
+    public string? SpeedSource { get; init; }
+}
+
+// What a report of a turn's speed did (AgentSessions.Speed): changed it; left it, the same or from a weaker source than the one it
+// has; or found no session, or no turn of that TurnId.
+public enum TurnSpeedResult { Changed, Kept, NoSession, NoTurn }
 
 // The sessions BrimDeck knows of, with their turns. They are kept with the recent notices (NoticeHistory, for as long as the
 // notices are), so that a restart brings them back (Restore). A session that works but reports nothing for a while counts as
@@ -188,9 +202,20 @@ public sealed class AgentSessions
     // Takes one report (validated: NoticeProtocol.Validate). True when what is shown changed.
     public bool Apply(NoticeMessage message, DateTimeOffset now) => Apply(message, now, out _);
 
-    // Takes one report and reports whether its state transition/completion was accepted (as opposed to rejected as stale,
-    // duplicate, authority-downgraded or subagent-metadata-only) so callers never settle asks on rejected events.
+    // Takes one report and reports whether it changed anything, and whether its state transition/completion was accepted (as
+    // opposed to rejected as stale, duplicate, authority-downgraded or subagent-metadata-only) so callers never settle asks on
+    // rejected events. A report without a state carries only a turn's speed; one with both changes the state first, so that the
+    // speed of a turn the report ends goes to that turn.
     public bool Apply(NoticeMessage message, DateTimeOffset now, out bool stateAccepted)
+    {
+        stateAccepted = false;
+        if (message.Type != NoticeTypes.Agent) return false;
+        bool changed = message.State is not null && ApplyState(message, now, out stateAccepted);
+        if (message.TurnSpeed is not null) changed |= Speed(message) == TurnSpeedResult.Changed;
+        return changed;
+    }
+
+    private bool ApplyState(NoticeMessage message, DateTimeOffset now, out bool stateAccepted)
     {
         stateAccepted = false;
         if (message.Type != NoticeTypes.Agent || Parse(message.State) is not { } state || string.IsNullOrWhiteSpace(message.AppId) || string.IsNullOrWhiteSpace(message.Session)) return false;
@@ -222,7 +247,12 @@ public sealed class AgentSessions
         string? icon = message.HideIcon == true ? null : string.IsNullOrWhiteSpace(message.Icon) ? before?.Icon : message.Icon.Trim();
 
         // A new prompt starts the words over; a later report keeps what it does not say.
-        bool fresh = state == AgentState.Working && message.Title is { Length: > 0 };
+        // Local-state snapshots always repeat the task's initial prompt, so an updated active snapshot with the same
+        // prompt continues the current turn instead of resetting Since and fabricating extra turns.
+        bool sameLocalPrompt = sourceKind == AgentSourceKinds.LocalState
+            && before is { State: AgentState.Working or AgentState.Approval or AgentState.Question }
+            && string.Equals(before.Prompt, Text(message.Title, ""), StringComparison.Ordinal);
+        bool fresh = state == AgentState.Working && message.Title is { Length: > 0 } && !sameLocalPrompt;
 
         // Out-of-order terminal guard: a late async Working/PostToolUse hook without a new prompt must never regress a
         // recently finished/failed/interrupted turn back to Working.
@@ -242,8 +272,10 @@ public sealed class AgentSessions
             return MergeMetadataOnly(key, before, message, sourceKind, icon);
         }
 
-        // SubagentStart/SubagentStop lifecycle pings without a Call/RequestId must never clear a parent session's pending approval/question.
-        if (!fresh && state == AgentState.Working && before is { State: AgentState.Approval or AgentState.Question }
+        // SubagentStart/SubagentStop lifecycle pings without a Call/RequestId must never clear a parent session's pending approval/question,
+        // nor start a turn again: a subagent that ends after its session's turn did (CodeBuddy, a subagent left running in the
+        // background) leaves the turn finished.
+        if (!fresh && state == AgentState.Working && before is { State: AgentState.Approval or AgentState.Question or AgentState.Done or AgentState.Failed or AgentState.Interrupted or AgentState.Idle }
             && string.IsNullOrWhiteSpace(message.Call) && string.IsNullOrWhiteSpace(message.RequestId)
             && (!string.IsNullOrWhiteSpace(message.SubagentId) || !string.IsNullOrWhiteSpace(message.SubagentType)
                 || string.Equals(message.ActiveTool, "Subagent", StringComparison.Ordinal)))
@@ -403,6 +435,7 @@ public sealed class AgentSessions
                 : (fresh ? null : before?.ErrorDetail),
             SourceKind = before is null || AgentSourceAuthority.StateRank(sourceKind) >= AgentSourceAuthority.StateRank(before.SourceKind) ? sourceKind : before.SourceKind,
             HostSourceKind = before?.HostSourceKind ?? AgentSourceKinds.System,
+            HostHwndSourceKind = before?.HostHwndSourceKind ?? AgentSourceKinds.System,
             HostApp = before?.HostApp,
             HostPid = before?.HostPid,
             HostHwnd = before?.HostHwnd,
@@ -420,7 +453,7 @@ public sealed class AgentSessions
             ContextPercent = message.ContextPercent ?? before?.ContextPercent
         };
         session = ApplyMetadata(session, message, sourceKind);
-        session = session with { Turns = Turned(before, session, state, fresh, now) };
+        session = session with { Turns = Turned(before, session, state, fresh, message.TurnId, now) };
 
         if (state is AgentState.Done or AgentState.Failed or AgentState.Interrupted)
         {
@@ -475,12 +508,16 @@ public sealed class AgentSessions
     {
         bool canUpdateHost = AgentSourceAuthority.HostRank(sourceKind) >= AgentSourceAuthority.HostRank(session.HostSourceKind)
             || string.IsNullOrEmpty(session.HostApp);
+        bool canUpdateHwnd = message.HostHwnd is > 0
+            && (AgentSourceAuthority.HostRank(sourceKind) >= AgentSourceAuthority.HostRank(session.HostHwndSourceKind)
+                || session.HostHwnd is null);
         string? hostApp = canUpdateHost && !string.IsNullOrWhiteSpace(message.HostApp) ? message.HostApp.Trim() : session.HostApp;
         int? hostPid = canUpdateHost && message.HostPid is > 0 ? message.HostPid : session.HostPid;
-        long? hostHwnd = canUpdateHost && message.HostHwnd is > 0 ? message.HostHwnd : session.HostHwnd;
+        long? hostHwnd = canUpdateHwnd ? message.HostHwnd : session.HostHwnd;
         string? workspace = canUpdateHost && !string.IsNullOrWhiteSpace(message.Workspace) ? message.Workspace.Trim() : session.WorkspacePath;
         string hostSource = canUpdateHost && (!string.IsNullOrWhiteSpace(message.HostApp) || message.HostPid is > 0 || message.HostHwnd is > 0 || !string.IsNullOrWhiteSpace(message.Workspace))
             ? sourceKind : session.HostSourceKind;
+        string hostHwndSource = canUpdateHwnd ? sourceKind : session.HostHwndSourceKind;
         string project = session.Project;
         if (string.IsNullOrEmpty(project) && !string.IsNullOrEmpty(workspace))
         {
@@ -496,6 +533,7 @@ public sealed class AgentSessions
             HostHwnd = hostHwnd,
             WorkspacePath = workspace,
             HostSourceKind = hostSource,
+            HostHwndSourceKind = hostHwndSource,
             RemoteHost = string.IsNullOrWhiteSpace(message.RemoteHost) ? session.RemoteHost : message.RemoteHost.Trim(),
             Model = string.IsNullOrWhiteSpace(message.Model) ? session.Model : message.Model.Trim(),
             TokenInput = message.TokenInput ?? session.TokenInput,
@@ -506,13 +544,15 @@ public sealed class AgentSessions
     }
 
     // The session's turns after a report.
-    private static IReadOnlyList<AgentTurn> Turned(AgentSession? before, AgentSession session, AgentState state, bool fresh, DateTimeOffset now)
+    // A turn that starts takes the report's TurnId, else an id of BrimDeck's own.
+    private static IReadOnlyList<AgentTurn> Turned(AgentSession? before, AgentSession session, AgentState state, bool fresh, string? turnId, DateTimeOffset now)
     {
+        string id = string.IsNullOrWhiteSpace(turnId) ? "brimdeck-" + Guid.NewGuid().ToString("N")[..12] : turnId.Trim();
         var turns = before?.Turns ?? [];
         var open = turns.Count > 0 && turns[^1].End == AgentTurnEnd.Running ? turns[^1] : null;
         List<AgentTurn>? next = null;
         void Close(AgentTurnEnd end, string reply) { next ??= [.. turns]; next[^1] = open! with { EndedAt = now, End = end, Reply = reply }; open = null; }
-        void Open(string prompt, DateTimeOffset at) { next ??= [.. turns]; next.Add(open = new AgentTurn(prompt, at, null, AgentTurnEnd.Running, "")); }
+        void Open(string prompt, DateTimeOffset at) { next ??= [.. turns]; next.Add(open = new AgentTurn(prompt, at, null, AgentTurnEnd.Running, "") { Id = id }); }
         if (fresh)
         {
             if (open is not null) Close(AgentTurnEnd.Done, open.Reply);
@@ -586,6 +626,42 @@ public sealed class AgentSessions
         Invalidate();
         return true;
     }
+
+    // A turn's speed from a report (NoticeMessage.TurnSpeed): the turn its TurnId names, else the session's last. A speed from a
+    // weaker source (AgentSourceAuthority.StateRank: the records BrimDeck reads itself are weaker than a hook or a script that
+    // reports) does not replace one from a stronger; a speed kept from a version without SpeedSource was read from records.
+    public TurnSpeedResult Speed(NoticeMessage message)
+    {
+        if (message.TurnSpeed is not { } wire || !NoticeProtocol.TurnSpeedValid(wire)) return TurnSpeedResult.Kept;
+        string key = AgentIdentity.From(message).CanonicalKey;
+        if (!_sessions.TryGetValue(key, out var session)) return TurnSpeedResult.NoSession;
+        string? turnId = string.IsNullOrWhiteSpace(message.TurnId) ? null : message.TurnId.Trim();
+        int at = turnId is null ? session.Turns.Count - 1 : -1;
+        if (turnId is not null)
+            for (int i = session.Turns.Count - 1; i >= 0; i--) if (session.Turns[i].Id == turnId) { at = i; break; }
+        if (at < 0) return TurnSpeedResult.NoTurn;
+        var turn = session.Turns[at];
+        string source = AgentSourceKinds.Normalize(message.SourceKind);
+        if (turn.Speed is not null && AgentSourceAuthority.StateRank(source) < AgentSourceAuthority.StateRank(turn.SpeedSource ?? AgentSourceKinds.Transcript))
+            return TurnSpeedResult.Kept;
+        var speed = AgentSpeed.FromWire(wire);
+        if (turn.Speed == speed && turn.SpeedSource == source) return TurnSpeedResult.Kept;
+        var turns = session.Turns.ToList();
+        turns[at] = turn with { Speed = speed, SpeedSource = source };
+        _sessions[key] = session with { Turns = turns };
+        Invalidate();
+        return TurnSpeedResult.Changed;
+    }
+
+    // The report of a turn's speed that BrimDeck makes of what it read from the session's records (AgentSpeedWatch), which goes
+    // to AgentCenter.Report as any report does.
+    public static NoticeMessage SpeedReport(AgentSession session, string turnId, AgentSpeed speed) => new()
+    {
+        Type = NoticeTypes.Agent, AppId = session.Harness, Session = session.Id, Env = session.Environment,
+        Distro = session.Environment == AgentEnvironments.Wsl ? session.Namespace : null,
+        RemoteHost = session.Environment is AgentEnvironments.Ssh or AgentEnvironments.Container ? session.Namespace : null,
+        SourceKind = AgentSourceKinds.Transcript, TurnId = turnId, TurnSpeed = speed.ToWire()
+    };
 
     public bool SetPinned(string key, bool pinned)
     {
@@ -809,6 +885,8 @@ public sealed class AgentSessions
                 Message = normalized.Message ?? "", Project = normalized.Project ?? ""
             };
             if (session.State is AgentState.Approval or AgentState.Question) session = session with { State = AgentState.Working };
+            // A log watcher starts at EOF and cannot match the previous process's unfinished turns.
+            if (session.State == AgentState.Working && session.Identity.IsDefaultLocal && DesktopAgentLog.Known(session.Harness)) session = Quieted(session);
             _sessions[key] = session;
             changed = true;
         }

@@ -37,6 +37,9 @@ internal static class SurfaceGlassChecks
         [
             Start.Replace("\"underline\"", "\"lift\""),
             Start.Replace("0.2", "0.25"),
+            Start.Replace("\"pace\"", "\"press\": \"sink\", \"pace\""),
+            Start.Replace("\"pace\"", "\"pressStrength\": 0.3, \"pace\""),
+            Start.Replace("\"pace\"", "\"focus\": \"ring\", \"pace\""),
             Start.Replace("\"pace\": 1", "\"pace\": 1.4"),
             Start.Replace("\"accent\"", "\"#336699\""),
             Start.Replace("\"rim\"", "\"#996633\"")

@@ -18,6 +18,10 @@ internal static class MusicTests
         check("Supported modes omit shuffle when unsupported and hide control when none supported",
             MusicPlaybackModes.Supported(modes with { CanShuffle = false }).SequenceEqual([MusicPlaybackMode.List, MusicPlaybackMode.Track, MusicPlaybackMode.Order])
             && MusicPlaybackModes.Supported(new MediaTrack()).Count == 0);
+        var heart = modes with { Repeat = MediaRepeat.None, Heartbeat = true };
+        check("Heart mode is shown as itself, offered only as the current mode, and left for repeat all",
+            MusicPlaybackModes.Current(heart) == MusicPlaybackMode.Heartbeat && !MusicPlaybackModes.Supported(heart).Contains(MusicPlaybackMode.Heartbeat)
+            && MusicPlaybackModes.Next(heart) == MusicPlaybackMode.List && MusicPlaybackModes.Label(MusicPlaybackMode.Heartbeat).Length > 0);
 
         PageLayout(check);
         CompactLayout(check);
@@ -160,6 +164,8 @@ internal static class MusicTests
             && Math.Abs(firstVersion.Karaoke(0.8).Sweep.Sung - 1.17) < .01
             && NeteaseLyricRequests(versioned).Count == 1 && NeteaseLyricRequests(versioned).All(u => !u.Contains("lv=1") && !u.Contains("yv=1") && u.Contains("yv=-1"))
             && lineOnlyLyrics.At(1.5).Current == "first" && lineOnlyLyrics.Lines[0].Words is null && NeteaseLyricRequests(lineOnly).Count == 1);
+        check("NetEase translations follow both YRC words and plain LRC",
+            firstVersion.Around(.8, 0, 0).Translation == "译文" && lineOnlyLyrics.Around(1.5, 0, 0).Translation == "译文");
         // The other providers are asked at the same time (LyricsService.FindAll); only NetEase's lyric requests are counted.
         static List<string> NeteaseLyricRequests(NeteaseLyricHandler handler) =>
             [.. handler.Requested.Where(u => u.StartsWith("https://music.163.com/api/song/lyric?", StringComparison.Ordinal))];
@@ -365,6 +371,23 @@ internal static class MusicTests
 
     private static void PageLayout(Action<string, bool> check)
     {
+        check("Lyrics translation starts off", !new DeckSettings().MusicLyricsTranslation);
+        foreach (var preset in new[] { PanelSize.Compact, PanelSize.Standard, PanelSize.Spacious })
+        {
+            var size = MusicSizes.For(preset);
+            var page = MusicLayout.Calculate(size.Width, size.Height, true, true);
+            var dual = page.WithTranslationRoom();
+            check($"{preset} translations leave the seek bar and times in place",
+                dual.ProgressY == page.ProgressY && dual.TimesY == page.TimesY && dual.ControlsY == page.ControlsY);
+            foreach (bool rightSlot in new[] { true, false })
+            {
+                var (volume, icon, translate, mode) = page.SideButtons(rightSlot, true);
+                check($"{preset} translation mirrors volume and clears the mode button (right slot {rightSlot})",
+                    translate + icon + volume == page.BodyWidth && Math.Min(translate, mode) >= 8 &&
+                    (translate + icon + 16 <= mode || mode + page.Metrics.Mode + 16 <= translate) &&
+                    Math.Max(translate + icon, mode + page.Metrics.Mode) + 16 <= page.TripletX);
+            }
+        }
         const double width = 560;
         var waiting = MusicLayout.Calculate(width, 280, false, true, lyricsExpected: true);
         var playing = MusicLayout.Calculate(width, 280, true, true, lyricsExpected: true);
@@ -405,7 +428,11 @@ internal static class MusicTests
             static bool Held(string url, string name) => System.Text.RegularExpressions.Regex.Match(url, $@"[?&]{name}=(-?\d+)") is { Success: true } held && int.Parse(held.Groups[1].Value) >= 1;
             string lyric = Held(url, "lv") ? "" : "[00:01]first";
             string yrc = !WordTimed || Held(url, "yv") ? "" : "[0,0](0,0,0)逐(700,600,0)字(1300,600,0)歌词";
-            var body = $"{{\"lrc\":{{\"version\":1,\"lyric\":\"{lyric}\"}},\"yrc\":{{\"version\":1,\"lyric\":\"{yrc}\"}},\"code\":200}}";
+            var body = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                lrc = new { version = 1, lyric }, yrc = new { version = 1, lyric = yrc },
+                tlyric = new { lyric = WordTimed ? "[00:00]译文" : "[00:01]译文" }, code = 200
+            });
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
         }
     }

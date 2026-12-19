@@ -81,6 +81,7 @@ public partial class MainWindow
         var state = new NoticeFormState(notice.Id, editor, eventId, todoId);
         editor.Submitted += () => SaveNoticeForm(state);
         editor.Cancelled += () => { CloseNoticeForm(); RenderNotices(); };
+        _noticeFocus = notice.Id;
         _noticeForm = state;
         RenderNotices();
         if (typing) editor.FocusText(AgendaBeginTyping, select);
@@ -149,9 +150,8 @@ public partial class MainWindow
         if (_noticeForm is { } state && state.NoticeId != focus?.Id) CloseNoticeForm();
     }
 
-    // While the editor is open for the notice in front, the page is not built again for a tick or for data (UpdateNoticeRows): a
-    // rebuild would take the keyboard and the input method's words away from the field being typed in.
-    private bool NoticeFormKeepsPage(NoticeCenter center) => _noticeForm is { } state && FocusedNotice(center)?.Id == state.NoticeId;
+    // A later message belongs to the list until editing ends. Changing focus would discard the draft and read the arrival.
+    private bool EditingNotice(Notice notice) => NoticeFormOpen(notice) || EditingQuestion(notice) || EditingReply(notice);
 
     // The focus column while the editor is open for the notice: the editor alone, in the column's place. wide: whether it covers
     // the column only; on a narrower column it covers the whole page (RenderNotices lays it over the list).

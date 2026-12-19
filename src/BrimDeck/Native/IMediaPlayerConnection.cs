@@ -8,8 +8,8 @@ internal sealed record DesktopMediaSnapshot(string Title, string Artist, string 
     string? SongId = null, byte[]? Cover = null,
     bool CanShuffle = false, bool CanRepeat = false, bool? Shuffle = null, MediaRepeat? Repeat = null,
     string? CoverUrl = null, string? SyncedLyrics = null, DateTimeOffset? PositionAt = null, bool TimelinePending = false,
-    double Rate = 1, bool IsNeteaseLog = false, bool PreviousRestricted = false, string? CurrentLyric = null, TimeSpan? CurrentLyricStart = null,
-    bool CanLike = false, bool Liked = false);
+    double Rate = 1, bool IsNeteaseLog = false, string? CurrentLyric = null, TimeSpan? CurrentLyricStart = null,
+    bool CanLike = false, bool Liked = false, bool Heartbeat = false);
 
 // Only Unavailable guarantees that dispatch did not occur.
 internal enum DesktopCommandResult { Unavailable, Sent, Uncertain }

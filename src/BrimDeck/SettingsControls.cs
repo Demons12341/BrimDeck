@@ -197,7 +197,7 @@ public sealed partial class SettingsWindow
 
     // A question before an action that cannot be undone, in a small dialog over the settings: Cancel (Esc) or the action, in red
     // (in the accent color when it is not a danger). subject: what the action is done to, shown between the title and the message.
-    private bool Confirm(string title, string message, string action, bool danger = true, FrameworkElement? subject = null)
+    private bool Confirm(string title, string message, string action, bool danger = true, FrameworkElement? subject = null, string? cancelText = null)
     {
         var dialog = new Window { Title = title, Owner = this, Width = 400, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, FontFamily = SettingsFont(UiFontRole.Panel),
@@ -208,6 +208,7 @@ public sealed partial class SettingsWindow
         TextOptions.SetTextFormattingMode(dialog, TextFormattingMode.Display);
         bool confirmed = false;
         dialog.Content = ConfirmFrame(dialog, title, message, action, danger, subject, chosen => { confirmed = chosen; dialog.Close(); }, out var cancel);
+        if (cancelText is not null) cancel.Content = cancelText;
         // Cancel has the focus, so Enter alone does not delete.
         dialog.Loaded += (_, _) => cancel.Focus();
         dialog.ShowModal();

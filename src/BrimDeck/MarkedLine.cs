@@ -61,16 +61,19 @@ internal sealed class MarkedLine : Panel
     }
 
     // The middle of the first line's letters below the text's top, in DIPs.
-    private double FirstLineMiddle()
+    private double FirstLineMiddle() => LetterMiddle(_text, UI.PixelsPerDip(this));
+
+    // The middle of the first line's letters below text's top as BrowserLabel draws them at pixels device pixels per DIP, in DIPs;
+    // the text's top on a whole device pixel. Also for words centred beside a heading (InkCentredText.Band).
+    internal static double LetterMiddle(TextBlock block, double pixels)
     {
-        double pixels = UI.PixelsPerDip(this);
-        var face = new Typeface(_text.FontFamily, _text.FontStyle, _text.FontWeight, _text.FontStretch);
-        string text = _text.Text.Length > 0 ? _text.Text : "国";
-        var line = new FormattedText(text, CultureInfo.CurrentUICulture, _text.FlowDirection, face, _text.FontSize, Brushes.Black, null,
-            TextOptions.GetTextFormattingMode(_text), pixels);
+        var face = new Typeface(block.FontFamily, block.FontStyle, block.FontWeight, block.FontStretch);
+        string text = block.Text.Length > 0 ? block.Text : "国";
+        var line = new FormattedText(text, CultureInfo.CurrentUICulture, block.FlowDirection, face, block.FontSize, Brushes.Black, null,
+            TextOptions.GetTextFormattingMode(block), pixels);
         double baseline = Math.Floor(line.Baseline * pixels + .5) / pixels;
         var kind = CompactText.Wide(text) ? InkKind.Wide : InkKind.Letters;
-        return _text.Padding.Top + baseline - CompactText.InkRise(face, _text.FontSize, kind, pixels);
+        return block.Padding.Top + baseline - CompactText.InkRise(face, block.FontSize, kind, pixels);
     }
 
     // Moved to a screen at another scale, the letters fall on other pixels.

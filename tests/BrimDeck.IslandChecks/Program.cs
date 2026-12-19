@@ -25,6 +25,8 @@ internal static class Checks
         // "rings": the round marks' circles and faces at their middles (RoundMarkChecks).
         if (args is ["rings", ..]) return RoundMarkChecks.Run(args.Length > 1 ? args[1] : null);
         if (args is ["weather-preview", ..]) return WeatherPreviewChecks.Run(args.Length > 1 ? args[1] : null);
+        if (args is ["theme-interaction"]) return ThemeInteractionChecks.Run();
+        if (args is ["theme-interaction-editor"]) return ThemeInteractionChecks.Editor();
         // "placement": a DirectWrite text is drawn again when a parent moves it to a new device-pixel phase (TextPlacementChecks).
         if (args is ["placement"]) return TextPlacementChecks.Run();
         if (args is ["settings-lines"]) return SettingsLineChecks.Run();
@@ -123,6 +125,7 @@ internal static class Checks
             CheckNoticeGap(window, deck, shape);
             NoticeRenderingChecks.CheckBackdrop(window, deck, shape);
             window.Close();
+            CheckLyricResize();
             CheckMotionHandoff();
             WindowsToastChecks.Run();
             NoticeRenderingChecks.Run();
@@ -200,6 +203,46 @@ internal static class Checks
         Place(CollapsedHover.BridgeMaxGap + 1);
         if (Inside(220, 4)) throw new InvalidOperationException("a lowered notice should leave the gap alone");
         Console.WriteLine("PASS: the notice bridges the capsule gap only across its current width");
+    }
+
+    private static void CheckLyricResize()
+    {
+        var duration = TimeSpan.FromMilliseconds(200);
+        // At the display's pace (Balanced, Smooth) the parts are ordinary animations.
+        var free = new TranslateTransform();
+        new CompactResize(200, 0).Add(free, TranslateTransform.XProperty, new DoubleAnimation(40, 0, duration));
+        if (!free.HasAnimatedProperties)
+            throw new InvalidOperationException("a resize at the display's pace should run as a plain animation");
+        free.BeginAnimation(TranslateTransform.XProperty, null);
+
+        // On the row clock (Saver) the parts take their first step together, with the new line.
+        var move = new CompactResize(200, 30);
+        var shift = new TranslateTransform();
+        var clip = new RectangleGeometry(new System.Windows.Rect(0, 0, 80, 20));
+        var open = new RectAnimation(clip.Rect, new System.Windows.Rect(0, 0, 160, 20), duration);
+        bool completed = false;
+        DispatcherFrame? wait = null;
+        // Hooked before the clock is made, as SlideCompactRow does.
+        open.Completed += (_, _) => { completed = true; if (wait is not null) wait.Continue = false; };
+        move.Add(shift, TranslateTransform.XProperty, new DoubleAnimation(40, 0, duration));
+        move.Add(clip, RectangleGeometry.RectProperty, open);
+        move.Start();
+        if (shift.X is <= 0 or >= 40 || Math.Abs(clip.Rect.Width + 2 * shift.X - 160) > .001)
+            throw new InvalidOperationException("the parts and lyric clip should take their first step together");
+
+        // A new move replaces one target while the other finishes on the original clock, and the clip's Completed (which
+        // takes the clip away, SlideCompactRow) still comes when the clock is sought to the end.
+        shift.BeginAnimation(TranslateTransform.XProperty, null);
+        shift.X = 17;
+        wait = new DispatcherFrame { Continue = !completed };
+        var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        timeout.Tick += (_, _) => wait.Continue = false;
+        timeout.Start();
+        try { Dispatcher.PushFrame(wait); }
+        finally { timeout.Stop(); }
+        if (shift.X != 17 || clip.Rect.Width != 160 || !completed)
+            throw new InvalidOperationException("a lyric resize on the row clock should settle, finish and leave a replaced target alone");
+        Console.WriteLine("PASS: lyric resize follows the display, or on the row clock starts in sync, finishes and respects replacement");
     }
 
     private static void CheckMotionHandoff()

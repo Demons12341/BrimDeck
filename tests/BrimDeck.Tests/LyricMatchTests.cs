@@ -71,6 +71,50 @@ internal static class LyricMatchTests
         return [.. "krc1"u8, .. packed.ToArray().Select((b, i) => (byte)(b ^ key[i % key.Length]))];
     }
 
+    private static void CheckKugouClock(Action<string, bool> check)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var song = new MediaTrack { Source = "酷狗音乐", Artist = "歌手", Title = "测试歌", State = MediaState.Playing, PositionKnown = false };
+        var clock = new KugouLyricClock();
+        clock.Observe(song, true, now);
+        using var reader = new StringReader("[PlaybackState]\nLastPlayingSongPos=10000\nLastPlayingTitleName=歌手 - 测试歌\n[Other]\nLastPlayingSongPos=1");
+        var sample = KugouLyricClock.Parse(reader, now.AddSeconds(-5));
+        check("KuGou lyric clock attaches mid-song without adding a seekable timeline",
+            sample is { } point && clock.Correct(song, point, now) && clock.Position(now.AddSeconds(1)) == 16 && !song.HasTimeline);
+        clock.Observe(song with { State = MediaState.Paused }, false, now.AddSeconds(2));
+        check("KuGou pauses the lyric clock", clock.Position(now.AddSeconds(8)) == 17);
+        clock.Observe(song, false, now.AddSeconds(8));
+        check("KuGou resumes, ignores other tracks, and corrects on the next saved position",
+            clock.Position(now.AddSeconds(10)) == 19 && !clock.Correct(song, new(now.AddSeconds(9), "其他歌", 99999), now.AddSeconds(10))
+            && clock.Correct(song, new(now.AddSeconds(10), "歌手 - 测试歌", 3000), now.AddSeconds(11)) && clock.Position(now.AddSeconds(11)) == 4);
+        check("KuGou matches a lead artist in a duet while requiring the exact version",
+            clock.Correct(song, new(now.AddSeconds(11), "歌手、嘉宾 - 测试歌", 6000), now.AddSeconds(11))
+            && !clock.Correct(song, new(now.AddSeconds(12), "歌手、嘉宾 - 测试歌 (Live)", 9000), now.AddSeconds(12)));
+        clock.Observe(song with { Title = "新歌" }, true, now.AddSeconds(12));
+        check("KuGou starts a new clock on skip and rejects an old checkpoint",
+            !clock.Correct(song with { Title = "新歌" }, new(now, "歌手 - 新歌", 55000), now.AddSeconds(13)) && clock.Position(now.AddSeconds(13)) == 1);
+        clock.Observe(song with { PositionKnown = true, End = TimeSpan.FromSeconds(120) }, false, now.AddSeconds(14));
+        check("A real player timeline takes priority over the KuGou lyric clock", !clock.Active);
+        var real = song with { PositionKnown = true, End = TimeSpan.FromSeconds(200), ReportedPosition = TimeSpan.FromSeconds(90), PositionAt = now };
+        clock.Observe(real, false, now);
+        clock.Observe(song, false, now.AddSeconds(1));
+        check("A brief loss of the real timeline continues from the last position and rejects older samples",
+            clock.Active && clock.Position(now.AddSeconds(2)) == 92 &&
+            !clock.Correct(song, new(now.AddSeconds(-1), "歌手 - 测试歌", 2000), now.AddSeconds(2)));
+        clock.Observe(real, false, now);
+        clock.Observe(song with { Title = "新歌" }, true, now.AddSeconds(1));
+        check("A different song never inherits the player's old position", clock.Position(now.AddSeconds(2)) == 1);
+        var incomplete = song with { Artist = "" };
+        clock = new();
+        clock.Observe(incomplete, true, now);
+        var saved = new KugouLyricClock.Sample(now.AddSeconds(-1), "歌手 - 测试歌", 50000);
+        bool skipped = !clock.Correct(incomplete, saved, now) && clock.LastRead < saved.Written;
+        clock.Observe(song, false, now.AddSeconds(1));
+        check("Late artist metadata allows the same checkpoint once",
+            skipped && clock.Correct(song, saved, now.AddSeconds(1)) && clock.Position(now.AddSeconds(1)) == 52
+            && !clock.Correct(song, saved, now.AddSeconds(2)));
+    }
+
     private static async Task KugouLocal(Action<string, bool> check)
     {
         string folder = Path.Combine(Path.GetTempPath(), "BrimDeck.Tests.Kugou." + Guid.NewGuid().ToString("N"));
@@ -93,6 +137,40 @@ internal static class LyricMatchTests
             var named = new MediaTrack { Source = "酷狗音乐", Title = "测试歌", Artist = "歌手", End = TimeSpan.FromSeconds(200) };
 
             var parsed = LyricsService.ParseKrc(Krc, 200);
+            var firstWords = parsed.Lines.First(line => line.Text == "第一句").Words;
+            check("KRC keeps each word's time on the song's clock, so the line lights up word by word",
+                firstWords is { Count: 2 } && firstWords[0].Time == 1 && firstWords[0].Count == 2 && firstWords[1].Time == 2 && firstWords[1].Count == 1
+                && parsed.Lines.First(line => line.Text == "第二句").Words is { Count: 1 } second && second[0].Time == 3.5);
+            const string json = """{"content":[{"type":0,"lyricContent":[["reading"]]},{"type":1,"lyricContent":[["译","一"],[""],["译三"]]}]}""";
+            string language = "[language:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(json)) + "]\n";
+            var bilingual = LyricsService.ParseKrc(language + Krc.Replace("[offset:0]", "[offset:250]"), 200);
+            check("KRC keeps word offsets and translations aligned across pauses and empty translations",
+                bilingual.Around(1.75, 1, 1) is { Current: "第一句", Translation: "译一" }
+                && bilingual.Karaoke(1.75).Words is [{ Time: 1.25, Count: 2, Duration: 1 }, { Time: 2.25, Count: 1 }]
+                && bilingual.Karaoke(1.75).Sweep.Sung == 1 && bilingual.Around(4, 1, 1).Translation == ""
+                && bilingual.Around(6, 1, 1) is { Current: "♪", Translation: "" } && bilingual.Around(12.5, 1, 1).Translation == "译三");
+            var repeated = LyricsService.ParseKrc(language + "[4000,500]A\n[2000,500]B\n[1000,500]A", 0);
+            check("KRC pairs translations by original file order even with repeated lyrics and unsorted times",
+                repeated.Around(1, 0, 0).Translation == "译三" && repeated.Around(4, 0, 0).Translation == "译一");
+            check("Damaged or misaligned KRC metadata leaves the original lyrics usable",
+                !LyricsService.ParseKrc(language + "[0,1000]A", 0).HasTranslations
+                && LyricsService.ParseKrc("[language:bad]\n[0,1000]<9999999999999999999999,1,0>A", 0).At(.5).Current == "A");
+            var translations = Lyrics.WithTranslations(Lyrics.Parse("[00:01]A\n[00:01.4]B\n[00:03]C", null, 0, "test"),
+                "[00:01.39]译二\n[00:03]C");
+            check("A single translation cannot bleed into a neighboring lyric or duplicate the original",
+                translations.Lines.Select(line => line.Translation).SequenceEqual(["", "译二", ""]));
+            CheckKugouClock(check);
+            var noTimeline = named with { End = TimeSpan.Zero, PositionKnown = false };
+            var withTotal = LyricsService.ParseKrc(Krc.Replace("[total:0]", "[total:210500]"), 0);
+            check("KuGou bar uses reported time, then KRC total, then the estimated end of the last sung word",
+                KugouLyricClock.Duration(named, withTotal) == (200, false)
+                && KugouLyricClock.Duration(noTimeline, withTotal) == (210.5, false)
+                && KugouLyricClock.Duration(noTimeline, parsed) == (13, true)
+                && KugouLyricClock.Duration(noTimeline, Lyrics.Empty) == default
+                && KugouLyricClock.Duration(noTimeline, Lyrics.Parse(null, "plain", 0, "test")) == default);
+            var shifted = LyricsService.ParseKrc("[offset:-1000]\n[0,4000]<0,2000,0>AB<2000,2000,0>CD", 4);
+            check("A word already under way at zero keeps the part sung before playback",
+                shifted.Lines[0].Seconds == 0 && shifted.Karaoke(.5).Sweep.Sung == 1.5);
             check("KRC decodes valid files, rejects invalid bytes, and parses lines with long-pause gaps",
                 LyricsService.DecodeKrc(KrcFile(Krc)) == Krc && LyricsService.DecodeKrc("krc1broken"u8.ToArray()) is null && LyricsService.DecodeKrc([]) is null
                 && parsed.At(1.5).Current == "第一句" && parsed.At(3.2).Current == "第一句" && parsed.At(4).Current == "第二句"

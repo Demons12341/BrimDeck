@@ -30,10 +30,10 @@ public sealed partial class SettingsWindow
     private void HotkeysSettings()
     {
         SectionTitle(Loc.T("展开与显示", "Expand and show"));
-        Group([.. new[] { HotkeyKind.Hide, HotkeyKind.Expand, HotkeyKind.CycleStyle, HotkeyKind.LineStyle }.Select(HotkeyRow)]);
+        Group([.. new[] { HotkeyKind.Hide, HotkeyKind.Expand, HotkeyKind.PinExpand, HotkeyKind.CycleStyle, HotkeyKind.LineStyle }.Select(HotkeyRow)]);
         // Counted in the order of the page switch; a page that is not shown has no place, so its shortcut does nothing.
         SectionTitle(Loc.T("切换页面", "Switch pages"));
-        Group([.. Enumerable.Range(0, 10).Select(place => HotkeyRow(HotkeyKind.Page1 + place))]);
+        Group([.. new[] { HotkeyKind.NextPage, HotkeyKind.PreviousPage }.Concat(Enumerable.Range(0, 10).Select(place => HotkeyKind.Page1 + place)).Select(HotkeyRow)]);
         SectionTitle(Loc.T("位置与大小", "Position and size"));
         Group([.. new[] { HotkeyKind.Move, HotkeyKind.Resize }.Select(HotkeyRow)]);
         SectionTitle(Loc.T("其他", "Other"));
@@ -55,12 +55,18 @@ public sealed partial class SettingsWindow
         HotkeyKind.NextProfile => Loc.T("切换到下一个配置", "Switch to the next profile"),
         HotkeyKind.Notices => Loc.T("打开通知", "Open notices"),
         HotkeyKind.ReleaseMemory => Loc.T("回收内存", "Free memory"),
+        HotkeyKind.PinExpand => Loc.T("展开并固定/收起面板", "Expand and pin/collapse panel"),
+        HotkeyKind.NextPage => Loc.T("下一个页面", "Next page"),
+        HotkeyKind.PreviousPage => Loc.T("上一个页面", "Previous page"),
         _ => Loc.T($"展开/收起第 {PagePlace(kind) + 1} 个页面", $"Expand/collapse page {PagePlace(kind) + 1}")
     };
 
     // The hide, expand and page shortcuts need none: their names say it.
     private static string? HotkeyHelp(HotkeyKind kind) => kind switch
     {
+        HotkeyKind.PinExpand => Loc.T("展开后，鼠标移开或点击其他位置都不会收起，再按一次才收起。", "Once expanded, the panel stays open when the pointer leaves or you click elsewhere; press again to collapse it."),
+        HotkeyKind.NextPage or HotkeyKind.PreviousPage => Loc.T("面板展开时，按页面切换栏的顺序循环切换。",
+            "While the panel is expanded, cycles through the pages in the order of the page switch."),
         HotkeyKind.Resize => Loc.T("展开时调整当前页面的宽度和高度，收起时调整刘海、胶囊或指示条的长度。",
             "When expanded, changes the current page's width and height; when collapsed, the length of the notch, capsule or indicator bar."),
         HotkeyKind.Move => Loc.T("刘海和指示条沿屏幕边缘移动，胶囊可以上下左右移动。", "The notch and the bar move along their screen edge, the capsule in any direction."),

@@ -14,6 +14,7 @@ internal static partial class NoticeEventLogTests
         BatchingAndReading(check);
         ListObservations(check);
         DataUpdates(check);
+        ToastProgress(check);
         LoopLifecycle(check);
         DatabaseProbe(check);
         IndexUnavailable(check);

@@ -13,12 +13,17 @@ namespace BrimDeck;
 // Opened by a hotkey, the panel also takes the keyboard (Tab, arrows, Enter and Space work its pages, the recent notices among
 // them) and gives it back to the window that had it when it closes (PanelKeyboard); under mouse pass-through only with
 // ClickThroughKeyboard on. Opened by the pointer, it leaves the keyboard where it is.
+// Opened by the pin hotkey, the panel stays open whatever the pointer does: leaving it, a press outside, another window taking the
+// foreground or Esc do not close it, and it does not hold Esc for itself. The pin hotkey, the expand hotkey or an action in the
+// panel that closes it (opening a notice's app, for example) close it.
 public partial class MainWindow
 {
     // Shown for the expand hotkey while the panels are hidden.
     private bool _hotkeyOpened;
     // Opened by the expand hotkey and not entered by the pointer yet.
     private bool _hotkeyPinned;
+    // Opened by the pin hotkey: held open until a hotkey closes it.
+    private bool _expandPinned;
     private PanelKeyboard? _panelKeyboard;
     private PanelKeyboard PanelKeys => _panelKeyboard ??= new PanelKeyboard(this, () => Settings.WindowCapture);
 
@@ -28,15 +33,17 @@ public partial class MainWindow
     internal IntPtr HotkeyMonitor => MonitorHandle;
     internal bool IsOpenForHotkey => _expanded && !_preview;
     internal bool IsHotkeyPinned => _hotkeyPinned;
+    internal bool IsExpandPinned => _expandPinned && _expanded;
 
     // page: the page to open on (a page hotkey), in place of the page chosen for opening (ApplyDefaultMusicPage). byKey: the
     // hotkey itself; false when a click asked for the same opening ("View all" on a notice), which leaves the keyboard where it is.
-    // fromNotice: the notice's own "open" on a panel a hidden rule keeps hidden, which may open this once.
-    internal void OpenFromHotkey(DeckPage? page = null, bool byKey = true, bool fromNotice = false)
+    // pinned: the pin hotkey, which keeps the panel open until a hotkey closes it.
+    internal void OpenFromHotkey(DeckPage? page = null, bool byKey = true, bool pinned = false, bool fromNotice = false)
     {
         if (_expanded) return;
         _hotkeyPage = page;
-        try { OpenPanel(byKey, fromNotice); } finally { _hotkeyPage = null; }
+        _expandPinned = pinned;
+        try { OpenPanel(byKey, fromNotice); } finally { _hotkeyPage = null; if (!_expanded) _expandPinned = false; }
     }
 
     private DeckPage? _hotkeyPage;
@@ -51,7 +58,7 @@ public partial class MainWindow
         if (Settings.Behavior(_context, _host.App.Name, _host.App.Path, _host.BackgroundKind) == WindowBehavior.Hide && !fromNotice) return;
         // The notice's own open on a panel a rule or the user hides: kept until the panel closes, so the hide hotkey closes it even
         // after the peek it came with has ended (EndNoticePeekForHide, _noticeOpenedHidden).
-        if (fromNotice && HiddenByRules) _noticeOpenedHidden = true;
+        if (HiddenByRules && (fromNotice || _noticePeek)) _noticeOpenedHidden = true;
         if (_app.UserHidden && !_hotkeyOpened) { _hotkeyOpened = true; ApplySettings(); }
         _hover.Stop(); _leave.Stop();
         _hotkeyPinned = true;
@@ -98,9 +105,7 @@ public partial class MainWindow
     internal void HotkeyPanelCollapsed()
     {
         ReleaseKeyboard(giveBack: true);
-        _hotkeyPinned = false;
-        // The panel is closed: an open the notice's button made is over, whatever had set it.
-        _noticeOpenedHidden = false;
+        _hotkeyPinned = false; _expandPinned = false; _noticeOpenedHidden = false;
         if (!_hotkeyOpened) return;
         _hotkeyOpened = false;
         if (!_app.UserHidden) return;
@@ -113,9 +118,7 @@ public partial class MainWindow
     // Called by App for every panel when the hidden state changes.
     internal void UserHiddenChanged()
     {
-        _hotkeyOpened = false; _hotkeyPinned = false;
-        // Shown by the user (or hidden by them): the panel no longer stands for a notice the user opened from one.
-        _noticeOpenedHidden = false;
+        _hotkeyOpened = false; _hotkeyPinned = false; _expandPinned = false; _noticeOpenedHidden = false;
         ReleaseKeyboard(giveBack: true);
         if (_app.UserHidden || _app.RuleHidesAll && _lead is null)
         {

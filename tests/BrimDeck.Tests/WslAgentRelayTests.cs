@@ -253,6 +253,15 @@ internal static class WslAgentRelayTests
             dispatchReply is { Result: NoticeResults.Accepted, EventId: "a3" }
             && delivered is { Distro: "Ubuntu", AppId: "claude" }
             && seenEntries.Contains("wsl:Ubuntu:claude") && !seenEntries.Contains("claude"));
+        var spoof = new NoticeMessage { Type = NoticeTypes.Agent, Origin = "cli", EventId = "a4", AppId = "claude", Session = "s-w", State = "done", Env = "windows" };
+        NoticeMessage? spoofed = null;
+        NoticeIntake.DispatchAgentReport(spoof, "Ubuntu", admitted: true, msg => { spoofed = msg; return Task.FromResult(NoticeProtocol.Reply(NoticeResults.Accepted, null, msg.EventId)); }).GetAwaiter().GetResult();
+        var sshFromWsl = new NoticeMessage { Type = NoticeTypes.Agent, Origin = "cli", EventId = "a5", AppId = "claude", Session = "s-r", State = "done", Env = "ssh", RemoteHost = "box" };
+        NoticeMessage? remote = null;
+        NoticeIntake.DispatchAgentReport(sshFromWsl, "Ubuntu", admitted: true, msg => { remote = msg; return Task.FromResult(NoticeProtocol.Reply(NoticeResults.Accepted, null, msg.EventId)); }).GetAwaiter().GetResult();
+        check("WSL agent: a report from a distribution that says it is a Windows session stays the distribution's; SSH stays SSH",
+            spoofed is not null && AgentIdentity.From(spoofed).CanonicalKey == AgentIdentity.FormatKey("claude", AgentEnvironments.Wsl, "Ubuntu", "s-w")
+            && remote is not null && AgentIdentity.From(remote).Environment == AgentEnvironments.Ssh);
         var gate = new IntakeGate(1, TimeSpan.FromSeconds(10));
         bool first = NoticeIntake.AdmitFromAgent(gate, report, 0, out _);
         bool second = NoticeIntake.AdmitFromAgent(gate, report, 1, out var refusal);

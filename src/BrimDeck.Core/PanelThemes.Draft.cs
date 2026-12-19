@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace BrimDeck.Core;
 
-// Changes made to a theme on the settings page and not yet saved: token colors, app colors and effects by their keys in the file.
+// Changes made to a theme on the settings page and not yet saved, by their keys in the file.
 // The settings page lays them over the theme's file to show what saving would give (PanelThemes.ApplyDraft); nothing reaches the
 // disk, and nothing changes on the panel, until the user saves (PanelThemes.WriteDraft). A change back to the file's own value is
 // dropped.
@@ -13,10 +13,12 @@ public sealed class PanelThemeDraft(string themeId)
     public Dictionary<string, string> Colors { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> Apps { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, double> Effects { get; } = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _motionStyles = new(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, string> MotionEdits => _motionStyles;
     // Counts the changes, so a palette built from the draft can tell that it is out of date.
     public int Version { get; private set; }
-    public bool IsEmpty => Colors.Count == 0 && Apps.Count == 0 && Effects.Count == 0;
-    public int Count => Colors.Count + Apps.Count + Effects.Count;
+    public bool IsEmpty => Count == 0;
+    public int Count => Colors.Count + Apps.Count + Effects.Count + MotionEdits.Count;
 
     // null takes the change back.
     public void SetColor(PanelThemeFile file, string key, ThemeColor? value) { Set(Colors, Own(file.Colors, key), key, value); Version++; }
@@ -25,6 +27,21 @@ public sealed class PanelThemeDraft(string themeId)
     {
         if (value is not { } number || PanelThemes.Effect(file.Effects, key) is { } own && Math.Abs(own - number) < 1e-9) Effects.Remove(key);
         else Effects[key] = number;
+        Version++;
+    }
+
+    // A missing draft value leaves the file's own setting or the theme it inherits alone.
+    public void SetMotionStyle(PanelThemeFile file, string key, string? value)
+    {
+        string? own = key switch
+        {
+            "hover" => file.Motion?.Hover,
+            "press" => file.Motion?.Press,
+            "focus" => file.Motion?.Focus,
+            _ => throw new ArgumentOutOfRangeException(nameof(key))
+        };
+        if (value is null || string.Equals(own, value, StringComparison.OrdinalIgnoreCase)) _motionStyles.Remove(key);
+        else if (MotionStyles.Names(key)?.Contains(value, StringComparer.OrdinalIgnoreCase) == true) _motionStyles[key] = value;
         Version++;
     }
 
@@ -52,6 +69,17 @@ public static partial class PanelThemes
             copy.Effects ??= new PanelThemeEffects();
             foreach (var (key, value) in draft.Effects) SetEffect(copy.Effects, key, value);
         }
+        if (draft.MotionEdits.Count > 0)
+        {
+            copy.Motion ??= new PanelThemeMotion();
+            foreach (var (key, value) in draft.MotionEdits)
+                switch (key)
+                {
+                    case "hover": copy.Motion.Hover = value; break;
+                    case "press": copy.Motion.Press = value; break;
+                    case "focus": copy.Motion.Focus = value; break;
+                }
+        }
         return copy;
 
         // Keys are read without regard to case, so a key the file writes in another case is replaced, not kept beside.
@@ -75,6 +103,7 @@ public static partial class PanelThemes
         foreach (var (key, value) in draft.Colors) text = SetMember(text, ["colors", key], Quote(value));
         foreach (var (key, value) in draft.Apps) text = SetMember(text, ["apps", key], Quote(value));
         foreach (var (key, value) in draft.Effects) text = SetMember(text, ["effects", key], value.ToString("0.###", CultureInfo.InvariantCulture));
+        foreach (var (key, value) in draft.MotionEdits) text = SetMember(text, ["motion", key], Quote(value));
         // A result that cannot be read back is never written.
         Parse(text);
         return text;
@@ -102,7 +131,7 @@ public static partial class PanelThemes
         {
             var (members, close) = Members(text, open);
             bool last = depth == path.Count - 1;
-            int at = members.FindIndex(member => string.Equals(member.Key, path[depth], StringComparison.OrdinalIgnoreCase));
+            int at = members.FindLastIndex(member => string.Equals(member.Key, path[depth], StringComparison.OrdinalIgnoreCase));
             if (at < 0) return InsertMember(text, open, members, close, $"{Quote(path[depth])}: {Nested(path, depth + 1, value)}");
             var (_, _, start, end) = members[at];
             if (last) return text[..start] + value + text[end..];

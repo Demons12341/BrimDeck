@@ -394,6 +394,16 @@ public static class Dongles
     // command (0x05), percent, ...]. Only that answer is a reading.
     public const int AulaVendor = 0x3554;
     public const int AulaF87Pro = 0xFA09;
+    // The level asked outright, as Darmoshark's web driver for this receiver asks it (darmoshark.hubx.pro, its wireless class:
+    // 4A 00 00 00 after report 0x13, checksummed the same way); answered 13 4A 01 00 02 <percent> <flags> (AulaBattery).
+    public static byte[] AulaLevelRequest()
+    {
+        var frame = new byte[20];
+        frame[0] = 0x13; frame[1] = 0x4A;
+        int sum = 0; for (int i = 0; i < 19; i++) sum += frame[i];
+        frame[19] = (byte)sum;
+        return frame;
+    }
     public static byte[] AulaRequest(byte command)
     {
         var frame = new byte[20];
@@ -439,6 +449,11 @@ public static class Dongles
         ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x09], "MCHOSE Z75S"), ([0x03, 0x00, 0x00, 0x00, 0x01, 0x74], "MCHOSE GX87"),
         ([0x03, 0x00, 0x00, 0x00, 0x01, 0xED], "MCHOSE GX87 V2"), ([0x03, 0x00, 0x00, 0x00, 0x01, 0x35], "MCHOSE K87"),
         ([0x03, 0x00, 0x00, 0x00, 0x03, 0x35], "MCHOSE G75 V2"), ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x34], "MCHOSE G87 V2"),
+        // Darmoshark's keyboards behind this receiver: each model's Psd in its driver's KB.ini (darmoshark.cn, TOP87, K6, K3PRO,
+        // K9 PRO, K2PRO, SK88 packages; names only). The TOP87 and the K6 share a code; the K3PRO's (00 11) is RK's R87RGB's and
+        // the K2PRO's (01 35) MCHOSE's K87's, so those two keep the names already given.
+        ([0x03, 0x00, 0x00, 0x00, 0x00, 0x06], "Darmoshark TOP87 / K6"), ([0x03, 0x00, 0x00, 0x00, 0x00, 0x0F], "Darmoshark K9 PRO"),
+        ([0x03, 0x00, 0x00, 0x00, 0x03, 0xBE], "Darmoshark SK88"), ([0x03, 0x00, 0x00, 0x00, 0x03, 0xE5], "Darmoshark SK88 PRO"),
     ];
     private static bool AulaChecked(byte[] r)
     {
@@ -453,6 +468,8 @@ public static class Dongles
         if (!AulaChecked(r) || r[1] != 0x05 || r[2] != 0x01 || r[3] != 0x00 || r.AsSpan(0, 20).SequenceEqual(AulaRequest(0x05))) return null;
         foreach (var (code, name) in AulaModels)
             if (r.AsSpan(5, 6).SequenceEqual(code)) return (name, true);
+        // RK's keyboards on this receiver (its M70, for one): the identities RK's own driver lists.
+        if (RkKeyboard.Model(r) is { } rk) return (rk, true);
         return (null, false);
     }
     // The keyboard an answer to 13 05 names; null for another report or a code not known.
@@ -835,7 +852,32 @@ public static class Dongles
     // The answer to 0x03: whether the mouse is online; null for another report.
     public static bool? CompxSplitOnline(byte[] r) => CompxSplitFrame(r, 0x03) && r[2] == 0 ? r[6] == 1 : null;
 
-    // ----- The 0x83 feature exchange (WLmouse, G-Wolves, LAMZU, MCHOSE A5 Pro Max) -----
+    // ----- The YZW 2.4 GHz keyboard receiver -----
+
+    // 25A7:2420 ("2.4G Wireless Keyboard"), the receiver of the keyboards on Rongyuan's older YZW firmware: Akko's, and
+    // Darmoshark's K7 PRO, K980, SK63, SK66 and older K9 PRO and KT75 (Darmoshark's driver lists them on it). The read is
+    // Akko's web driver's (web.akkogear.com, its device filter "DeviceYZW", 9639/9248, usage page 1, usage 6, interface 0, and
+    // its class ZF): on the keyboard collection's 64-byte feature report 0, set FD and get it back 10 ms later: AA 55 says a
+    // keyboard is on 2.4 GHz; then set FB and get back <1 can read> <percent> <0 online> <1 can write> (after the report id).
+    // Darmoshark's iot_driver.exe (yzw_vender.rs) keeps the same four fields as its Status24 (is_ready_read, battery,
+    // is_online, is_write_finish). No charging state; while the keyboard is away the receiver keeps its last percent and the
+    // online byte says so (asleep). The keyboard collection is opened without access, as Windows keeps it for itself. Battery
+    // Hub's table.js (MIT; issue #456) reads it the same way. Not measured by us.
+    public const int YzwVendor = 0x25A7, YzwReceiver = 0x2420;
+    public const byte YzwMode = 0xFD, YzwStatus = 0xFB;
+    public static bool YzwCollection(int usagePage, int usage, int iface, int featureLength) => usagePage == 0x0001 && usage == 0x0006 && iface is 0 or -1 && featureLength >= 65;
+    public static byte[] YzwRequest(byte command) => BrandFamilies.Frame(65, 0x00, command);
+    // The answer to FD, report id first: a keyboard on 2.4 GHz.
+    public static bool YzwOn24G(byte[] r) => r.Length >= 3 && r[0] == 0x00 && r[1] == 0xAA && r[2] == 0x55;
+    // The answer to FB, report id first; null for the request read back or anything else.
+    public static BatteryRead? YzwBattery(byte[] r)
+    {
+        if (r.Length < 5 || r[0] != 0x00 || r[1] > 1 || r[4] > 1) return null;
+        if (r[3] != 0) return new(null, Asleep: true);
+        return r[2] is > 0 and <= 100 ? new(r[2]) : null;
+    }
+
+    // ----- The 0x83 feature exchange (WLmouse, G-Wolves, LAMZU, MCHOSE A5 Pro Max, Darmoshark M3 4K) -----
 
     // One firmware family's exchange, on a vendor collection with a 64-byte feature report and no report id (FeatureLength 65
     // with the id byte): set feature report 0 to 00 00 02 02 00 83 (marker, route 2, length 2, page 0, command 0x83) and read
@@ -886,6 +928,12 @@ public static class Dongles
             new(0x2023, 0xF017, "MCHOSE A5 Pro", true, Clamp: true, Interface: 2), new(0x2023, 0xF022, "MCHOSE AX5 Pro Max", true, Clamp: true, Interface: 2),
             new(0x2023, 0xF024, "MCHOSE AX5 Pro", false, Clamp: true, Interface: 2),
             new(0x2023, 0xF026, "MCHOSE AX5 Pro", true, Clamp: true, Interface: 2, Receiver: 0xF024),
+            // Darmoshark's M3 4K on the same vendor id: its 4K receiver F006, 1K receiver F00A and cable F008, interface 2, by its driver's
+            // model table (darmoshark.cn, DriverCore 2023-07-10, Config/xvi_models.xlsx); the driver's GetBattery sends this exchange
+            // (feature report 0, 65 bytes, 00 00 00 02 02 00 83) and reads the charging state at 7 and the percent at 8. Its bootloader
+            // ids (F005, F007) are left out. Not measured by us.
+            new(0x2023, 0xF006, "Darmoshark M3 4K", false, Clamp: true, Interface: 2), new(0x2023, 0xF00A, "Darmoshark M3 4K", false, Clamp: true, Interface: 2),
+            new(0x2023, 0xF008, "Darmoshark M3 4K", true, Clamp: true, Interface: 2, Receiver: 0xF006),
             // The shared 8K receiver does not say which mouse is behind it.
             new(GwolvesVendor, 0x3854, "G-Wolves", false, Strict: true),
         };
@@ -1420,6 +1468,7 @@ public static class Dongles
         void Pair(int vendor, int receiver, int cable) => twins.Add((Devices.Hardware(vendor, receiver), Devices.Hardware(vendor, cable)));
         foreach (var cable in F83Models.Where(model => model.Receiver >= 0)) Pair(cable.Vendor, cable.Receiver, cable.Product);
         Pair(0x2023, 0xF013, 0xF019); Pair(0x2023, 0xF015, 0xF019);
+        Pair(0x2023, 0xF00A, 0xF008);
         foreach (int receiver in new[] { 0xAE1C, 0xAE8A, 0xAE8C })
             foreach (int cable in new[] { 0xAE11, 0xAE12, 0xAE13, 0xAE14, 0xAE15, 0xAE16 })
                 Pair(NordicVendor, receiver, cable);
@@ -1715,7 +1764,7 @@ public static class Dongles
     public enum Protocol
     {
         BitMouse, Compx, Vgn, Endgame, Vaxee, Inphic, Mchose, Ajazz, CompxFramed, F83, Nordic, MchoseRealtek, Gmouse, Lingbao, Nzxt, Cherry, Hecate,
-        Asus, SteelSeries, RapooGen1, Aula, MchoseKeyboard, CompxSplit, AtkSerial, RapooQuery, EposSerial
+        Asus, SteelSeries, RapooGen1, Aula, MchoseKeyboard, CompxSplit, AtkSerial, RapooQuery, EposSerial, Yzw
     }
 
     // The Compx receivers atkctl documents (the ATK A9 Ultra), by vendor, product and usage page.
@@ -1737,6 +1786,7 @@ public static class Dongles
         int inputLength = 0, int outputLength = 0, int collection = -1, IReadOnlySet<byte>? outputIds = null)
     {
         if (IsAjazz(vendor, product)) return AjazzCollection(iface, usagePage, usage, inputLength, outputLength) ? Protocol.Ajazz : null;
+        if (vendor == YzwVendor && product == YzwReceiver) return YzwCollection(usagePage, usage, iface, featureLength) ? Protocol.Yzw : null;
         if (vendor == AulaVendor && product == AulaF87Pro)
             return usagePage == 0xFF02 && usage == 0x0002 && inputLength == 20 && outputLength == 20 && featureLength == 0 && (outputIds is null || outputIds.Contains(0x13)) ? Protocol.Aula : null;
         if (IsCompxFramed(vendor, product)) return CompxFramedCollection(usagePage, usage, inputLength, outputLength) ? Protocol.CompxFramed : null;

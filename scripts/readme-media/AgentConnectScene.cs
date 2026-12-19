@@ -56,10 +56,10 @@ internal sealed partial class Renderer
                 row.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             }
             // A session of the name reports, as its hook would.
-            void Arrive(string tool) => Program.Call(agents, "Report", [typeof(NoticeMessage)], new NoticeMessage
+            void Arrive(string tool) => Program.Call(agents, "Report", [typeof(NoticeMessage), typeof(bool)], new NoticeMessage
             {
                 Type = NoticeTypes.Agent, AppId = BrimCommandLine.ToolId(tool), AppName = tool, Session = "s-" + Guid.NewGuid().ToString("N"), State = AgentSessionStates.Working
-            });
+            }, false);
 
             await Shot("hooks", false, "My Agent");
             await Shot("script", true, "My Agent", d => Moment(d, AgentSessionStates.Question));
@@ -71,6 +71,8 @@ internal sealed partial class Renderer
             await Shot("hooks-quotes", false, "Say \"hi\" $HOME");
             await Shot("hooks-connected", false, "My Agent", _ => Arrive("My Agent"));
             await Shot("script-connected", true, "我的编程助手", _ => Arrive("我的编程助手"));
+            // A short screen: the steps scroll under the fixed title and switch (the limit set as a work area 560 high sets it).
+            await Shot("script-short", true, "My Agent", d => Descendants<ScrollViewer>(d).First(v => v.MaxHeight is > 300 and < double.PositiveInfinity).MaxHeight = 410);
             // Closing a shown settings window saves its size into the invented settings, which the app here cannot; it is hidden instead.
             settings.Hide();
         }

@@ -32,6 +32,7 @@ public partial class MainWindow
     private Border? _noticeSearchClear;
     private Border? _noticeFilter;
     private string _noticeFilterKey = "";
+    private IReadOnlyList<NoticeFamily> _toolbarFamilies = [];
 
     // The query while the search is open; empty otherwise.
     private string NoticeQuery => _noticeSearching ? _noticeQuery : "";
@@ -56,7 +57,7 @@ public partial class MainWindow
     // can change the available families. A preview without a change subscription reads directly.
     private IReadOnlyList<NoticeFamily> ShownFamilies(NoticeCenter center)
     {
-        bool agents = AgentHookPresence.Present || _app.Agents?.Count > 0;
+        bool agents = Settings.AgentDesktopOn.Count > 0 || AgentHookPresence.Present || _app.Agents?.Count > 0;
         bool mail = Settings.MailAccounts.Count > 0;
         if (_noticesSubscribed && _shownNoticeFamilies is { } known && known.Agents == agents && known.Mail == mail) return known.Items;
         var items = NoticeFamilies.Shown(center.Hub.Notices, agents, mail);
@@ -113,7 +114,7 @@ public partial class MainWindow
             return;
         }
         NoticeToolbar.Visibility = Visibility.Visible;
-        var families = ShownFamilies(center!);
+        var families = _toolbarFamilies = ShownFamilies(center!);
         _noticeFamily = NoticeFamilies.Settle(_noticeFamily, families);
         double width = ContentCanvas.Width;
         double clock = ClockTextWidth();
@@ -437,6 +438,7 @@ public partial class MainWindow
         Grid.SetColumn(list, 1);
         NoticesContent.Children.RemoveAt(1);
         NoticesContent.Children.Insert(1, list);
+        FitListColumn();
         _pageKey = NoticePageKey(center);
         WatchPageLive();
     }

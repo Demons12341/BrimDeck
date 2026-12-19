@@ -110,7 +110,7 @@ public static partial class PanelThemes
 
     // On one line, where the template has it commented out.
     private static string MotionJson(ThemeMotion m) => FormattableString.Invariant(
-        $"\"motion\": {{ \"hover\": {Quote(m.Hover.ToString().ToLowerInvariant())}, \"hoverStrength\": {m.HoverStrength:R}, \"pace\": {m.Pace:R}, \"color\": {Quote(m.Color)}, \"secondary\": {Quote(m.Secondary)} }}");
+        $"\"motion\": {{ \"hover\": {Quote(m.Hover.ToString().ToLowerInvariant())}, \"hoverStrength\": {m.HoverStrength:R}, \"press\": {Quote(m.Press.ToString().ToLowerInvariant())}, \"pressStrength\": {m.PressStrength:R}, \"focus\": {Quote(m.Focus.ToString().ToLowerInvariant())}, \"pace\": {m.Pace:R}, \"color\": {Quote(m.Color)}, \"secondary\": {Quote(m.Secondary)} }}");
 
     private static string DecorJson(PanelDecor decor)
     {

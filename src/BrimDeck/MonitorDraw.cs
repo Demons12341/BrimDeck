@@ -12,7 +12,7 @@ namespace BrimDeck;
 // one redraw of the panel and no measuring. The look follows ftop by Nongfsq (https://github.com/Nongfsq/ftop, MIT License;
 // see ThirdPartyNotices.txt). The page and the collapsed strip lead their figures alike: CPU, memory and GPU with a dial
 // carrying the reading's letter (Dial), the rates with an arrow and the temperatures with a thermometer (Arrow), the drives with a
-// box carrying their letter (DriveBox) and their rates with an arrow on a line (DriveRead, DriveWrite).
+// box carrying their letter (DriveBox) and their rates with an eye and a pencil (DriveRead, DriveWrite).
 internal enum MonitorGlyph { Down, Up, Thermometer, Screen, DownTotal, UpTotal, DriveRead, DriveWrite }
 // What is drawn of a dial (MonitorDraw.Dial): its track and letter, the arc of its share, or both.
 [Flags] internal enum DialParts { Face = 1, Share = 2, All = Face | Share }
@@ -32,11 +32,19 @@ internal static class MonitorDraw
         // pair spans 4 to 12 about the box's centre.
         [MonitorGlyph.DownTotal] = Frozen("M4.67,4 L8,7.33 L11.33,4 M4.67,8.67 L8,12 L11.33,8.67"),
         [MonitorGlyph.UpTotal] = Frozen("M4.67,12 L8,8.67 L11.33,12 M4.67,7.33 L8,4 L11.33,7.33"),
-        // A drive's rates: an arrow leaving a line (read) and one coming down onto it (written), so they are not taken for the network's
-        // arrows; after Lucide's arrow-up-from-line and arrow-down-to-line (ISC License), scaled from 24 to 16.
-        [MonitorGlyph.DriveRead] = Frozen("M8,11.33 V2 M4,6 L8,2 L12,6 M3.33,14 H12.67"),
-        [MonitorGlyph.DriveWrite] = Frozen("M8,2 V11.33 M4,7.33 L8,11.33 L12,7.33 M3.33,14 H12.67"),
+        // A drive's rates: an eye (read) and a pencil (written). Arrows on a line, in the network's colors, were taken for the
+        // network's arrows (#612). Lucide's eye and pencil (ISC License) on their 24 unit box, scaled to 16 (Lucide): both are
+        // centred on the box, the eye from 5 to 19 and the pencil from 2 to 22.
+        [MonitorGlyph.DriveRead] = Lucide("M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0 M9,12 A3,3 0 1 1 15,12 A3,3 0 1 1 9,12 Z"),
+        [MonitorGlyph.DriveWrite] = Lucide("M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z M15,5 L19,9"),
     };
+    private static Geometry Lucide(string data)
+    {
+        var geometry = Geometry.Parse(data).Clone();
+        geometry.Transform = new ScaleTransform(2 / 3.0, 2 / 3.0);
+        geometry.Freeze();
+        return geometry;
+    }
     private static Geometry Frozen(string data) { var geometry = Geometry.Parse(data); geometry.Freeze(); return geometry; }
 
     // Text set once per string, size, weight and color: the same figures come back every second, so they are not laid out again.

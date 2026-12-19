@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
+using BrimDeck.Protocol;
 using BrimDeck.Core.Notices;
 
 namespace BrimDeck;
@@ -14,8 +15,8 @@ namespace BrimDeck;
 // The coding agents' sessions on the notices page. A session takes one row, which changes in place as the session moves on
 // (working, waiting for the user, finished), in place of the notices its hooks send for each moment: those still show on the
 // island, and the page hides them while their session is known. "Agent" lists the sessions, the most urgent first; "全部" puts
-// each among the other notices by when it last changed. While the panel is open the rows keep their places; they are sorted
-// again when the page comes into view.
+// each among the other notices by when it last changed. A session keeps its time in the mixed list until the
+// page comes back into view, but follows its state in the ranked list.
 //
 // A session's row is a notice of the page's own, never in the hub (and never saved): its words and its revision follow the
 // session, so the list and the focus are built again by the page's usual comparison of rows. The focus of a session shows its
@@ -26,13 +27,14 @@ public partial class MainWindow
     private const string SessionKeyPrefix = "agent-session:";
     // The page's notice of each session, by the notice's key, with what it was last drawn from.
     private readonly Dictionary<string, (Notice Notice, string Look)> _sessionNotices = new(StringComparer.Ordinal);
-    // Where each session stands in the list while the panel is open: its rank (the most urgent first, for "Agent") and its time
-    // (for "全部"), as they were when it was first listed.
-    private readonly Dictionary<string, (int Rank, long Time)> _sessionPlaces = new(StringComparer.Ordinal);
+    // The mixed list holds each session at the time it was first listed.
+    private readonly Dictionary<string, long> _sessionPlaces = new(StringComparer.Ordinal);
     // The session whose turns the list shows in place of the notices, and the turn in the focus (0: the newest).
     private string? _turnsOf;
     private int _turnShown;
     private bool _sessionsSubscribed;
+    // Last jump failure feedback for the focused session, shown inline when target window is no longer available.
+    private (string SessionKey, string Message)? _jumpFeedback;
 
     private void SubscribeSessions()
     {
@@ -93,16 +95,19 @@ public partial class MainWindow
     {
         string key = SessionNoticeKey(session);
         var state = session.State;
+        bool privacy = Settings.AgentPrivacyMode;
+        string shownTitle = AgentPrivacy.SafeSessionTitle(session.Shown, session.Name, session.Project, privacy);
+        string safeProject = AgentPrivacy.SafeProject(session.Project, privacy);
         string envBadge = session.Identity.EnvironmentBadge;
-        string hostLabel = BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp);
-        string contextText = string.Join(" · ", new[] { session.Project, envBadge, hostLabel, session.IsReadOnly ? Loc.T("只读", "Read-only") : "", session.Pinned ? Loc.T("置顶", "Pinned") : "" }.Where(x => !string.IsNullOrWhiteSpace(x)));
-        string look = string.Join('\u0001', session.Shown, session.Name, contextText, state, session.UpdatedAt.UtcTicks, session.Since.UtcTicks, session.Prompt,
-            session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running, session.Icon,
-            session.PendingAskCount, session.HandedBack, session.Pinned, session.Muted, session.ActiveTool);
+        string hostLabel = AgentPrivacy.SanitizeForDiagnostics(BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp));
+        string contextText = string.Join(" · ", new[] { safeProject, envBadge, hostLabel, session.IsReadOnly ? Loc.T("只读", "Read-only") : "", session.Pinned ? Loc.T("置顶", "Pinned") : "" }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        string look = string.Join('\u0001', shownTitle, session.Name, contextText, state, session.UpdatedAt.UtcTicks, session.Since.UtcTicks,
+            session.Prompt, session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running,
+            session.Icon, session.PendingAskCount, session.HandedBack, session.Pinned, session.Muted, session.ActiveTool, SessionSpeed(session)?.Text, session.Model, session.TokenInput, session.TokenOutput, session.CostUsd, privacy);
         if (_sessionNotices.TryGetValue(key, out var kept) && kept.Look == look) return kept.Notice;
         var notice = kept.Notice ?? new Notice { Id = key, ReplaceKey = key, InstanceKey = key, Origin = NoticeOrigin.Internal, Viewed = true, Category = NoticeCategory.Info };
         notice.AppKey = NoticeKeys.Cli(session.Distro, session.Name); notice.AppName = session.Name; notice.AppId = session.Harness;
-        notice.Title = session.Shown; notice.Context = contextText; notice.Body = "";
+        notice.Title = shownTitle; notice.Context = contextText; notice.Body = "";
         notice.IconRef = session.Icon ?? AgentIcons.Ref(session.Harness);
         notice.CreatedAt = session.StartedAt; notice.ReceivedAt = notice.UpdatedAt = session.UpdatedAt;
         notice.Revision++;
@@ -123,8 +128,8 @@ public partial class MainWindow
             if (filter.Family == NoticeFamily.Agents && !ShownRank(session)) continue;
             var notice = SessionNotice(session);
             if (terms.Count > 0 && !NoticeSearch.Matches(notice, terms, filter.CodesHidden)) continue;
-            if (!_sessionPlaces.TryGetValue(key, out var place)) _sessionPlaces[key] = place = (SessionRank(session), session.UpdatedAt.UtcTicks);
-            listed.Add((notice, place.Rank, session.Pinned, place.Time));
+            if (!_sessionPlaces.TryGetValue(key, out var place)) _sessionPlaces[key] = place = session.UpdatedAt.UtcTicks;
+            listed.Add((notice, SessionRank(session), session.Pinned, place));
         }
         if (filter.Family == NoticeFamily.Agents)
             return [.. listed.OrderBy(s => s.Rank).ThenByDescending(s => s.Pinned).ThenByDescending(s => s.Time).Select(s => s.Notice), .. StatesChosen ? [] : heads];
@@ -191,6 +196,80 @@ public partial class MainWindow
     };
 
 
+    // How fast the model wrote in the session's last turn (AgentSpeedWatch), so far while it runs; null when nothing timed it.
+    internal static AgentSpeed? SessionSpeed(AgentSession session) => session.Turns.Count > 0 ? session.Turns[^1].Speed : null;
+
+    // The speed's tooltip, built when it opens: the turn's tokens as the token statistics split them, how long the model took
+    // and in how many responses, a name on the left and its figure on the right of each line. The cache write line is left out when it is 0 (Codex),
+    // and a figure a reported speed left out (NoticeTurnSpeed) has no line.
+    internal static void SpeedTip(FrameworkElement owner, AgentSpeed speed)
+    {
+        owner.ToolTip = "";
+        owner.ToolTipOpening += (_, _) =>
+        {
+            if (owner.ToolTip is FrameworkElement) return;
+            static string N(long n) => n.ToString("#,0", CultureInfo.InvariantCulture);
+            var lines = new List<(string Name, string Figure)>();
+            if (speed.Input is { } input) lines.Add((Loc.T("输入", "Input"), N(input)));
+            if (speed.CacheWrite is > 0 and { } write) lines.Add((Loc.T("缓存写入", "Cache write"), N(write)));
+            if (speed.CacheRead is { } read) lines.Add((Loc.T("缓存读取", "Cache read"), N(read)));
+            lines.Add((Loc.T("输出", "Output"), N(speed.Output)));
+            lines.Add((Loc.T("生成用时", "Generation time"), GenerationTime(TimeSpan.FromMilliseconds(speed.Millis))));
+            if (speed.Responses is { } responses) lines.Add((Loc.T("回应次数", "Responses"), N(responses)));
+            var table = new Grid();
+            table.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            table.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            for (int i = 0; i < lines.Count; i++)
+            {
+                table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var name = new TextBlock { Text = lines[i].Name, Foreground = UI.Brush(UI.Secondary) };
+                var figure = new TextBlock { Text = lines[i].Figure, Margin = new Thickness(16, 0, 0, 0), TextAlignment = TextAlignment.Right };
+                Grid.SetRow(name, i); Grid.SetRow(figure, i); Grid.SetColumn(figure, 1);
+                table.Children.Add(name); table.Children.Add(figure);
+            }
+            owner.ToolTip = table;
+        };
+    }
+
+    // The speed at the right end of a row's second line, drawn as that line is (the same font, size and line), so that both
+    // stand on one baseline.
+    internal static BrowserLabel SpeedLabel(AgentSpeed speed)
+    {
+        var label = new BrowserLabel
+        {
+            Text = speed.Text, FontFamily = UI.PanelFont, FontSize = 12, LineHeight = NoticeLines.RowPreviewLine, Foreground = UI.Brush(UI.Tertiary),
+            TextWrapping = TextWrapping.NoWrap
+        };
+        SpeedTip(label, speed);
+        return label;
+    }
+
+    // "8 秒", "2 分 8 秒", "1 小时 3 分".
+    private static string GenerationTime(TimeSpan span)
+    {
+        int seconds = (int)Math.Round(span.TotalSeconds);
+        if (seconds < 60) return Loc.T($"{seconds} 秒", $"{seconds} s");
+        if (seconds < 3600) return seconds % 60 == 0 ? Loc.T($"{seconds / 60} 分钟", $"{seconds / 60} min") : Loc.T($"{seconds / 60} 分 {seconds % 60} 秒", $"{seconds / 60} min {seconds % 60} s");
+        return Loc.T($"{seconds / 3600} 小时 {seconds % 3600 / 60} 分", $"{seconds / 3600} h {seconds % 3600 / 60} min");
+    }
+
+    // The right of the focus's status line: how long the turn shown waited, worked or took, then its speed. Where the column
+    // is too narrow for both, the speed is left out whole (the list still shows it). Hovering over the speed shows the turn's tokens.
+    internal static FrameworkElement StatusAside(string aside, AgentSpeed? speed)
+    {
+        if (speed is null)
+        {
+            var only = UI.Fixed(aside, 11.5, 20, UI.Tertiary); only.HorizontalAlignment = HorizontalAlignment.Right;
+            return only;
+        }
+        var line = new DroppingLine { Height = 20, HorizontalAlignment = HorizontalAlignment.Right };
+        if (aside.Length > 0) line.Children.Add(UI.Fixed(aside, 11.5, 20, UI.Tertiary));
+        var rate = UI.Fixed((aside.Length > 0 ? " · " : "") + Loc.T("本轮 " + speed.Text, speed.Text + " this turn"), 11.5, 20, UI.Tertiary);
+        SpeedTip(rate, speed);
+        line.Children.Add(rate);
+        return line;
+    }
+
     private static string TurnTime(AgentTurn turn, DateTimeOffset now)
         => turn.EndedAt is { } ended ? Loc.T("用时 ", "took ") + Minutes(ended - turn.StartedAt) : Loc.T("已运行 ", "running for ") + Minutes(now - turn.StartedAt);
 
@@ -233,10 +312,10 @@ public partial class MainWindow
         if (!past && AskOf(session, center) is { } ask) return FocusColumn(ask, center, now, allWords, session);
 
         _focusScroll = null;
-        _focusWords.Clear();
         var column = new Grid { Margin = new Thickness(0, 4, 20, 0), ClipToBounds = false };
         var glow = new Border { Height = 300, Margin = new Thickness(-60, -64, 0, 0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false };
         PaintGlow(glow, notice);
+        FitGlow(column, glow);
         _focusGlow = (glow, notice);
         column.Children.Add(glow);
         var stack = new DockPanel { LastChildFill = true };
@@ -245,7 +324,7 @@ public partial class MainWindow
         var turn = past ? turns[_turnShown] : null;
         var (status, color) = turn is not null ? TurnWord(turn, session) : SessionWord(session);
         string aside = turn is not null ? Loc.T($"{Clock(turn.StartedAt, now)} 开始 · ", $"Started {Clock(turn.StartedAt, now)} · ") + TurnTime(turn, now) : SessionMeta(session, now);
-        stack.Children.Add(StatusLine(status, color, aside));
+        stack.Children.Add(StatusLine(status, color, aside, turn is not null ? turn.Speed : SessionSpeed(session)));
         stack.Children.Add(SessionHero(notice, session, center, null));
 
         var buttons = SessionButtons(session, center);
@@ -261,21 +340,35 @@ public partial class MainWindow
             words.Children.Add(SelectableWords(text, 13, 21, UI.Primary, line: false));
         }
         var shown = turn ?? (turns.Count > 0 ? turns[0] : null);
+        bool privacy = Settings.AgentPrivacyMode;
+        if (_jumpFeedback is { } fb && fb.SessionKey == session.Key)
+            Words(Loc.T("窗口跳转", "Window jump"), fb.Message);
         if (session.HandedBack)
-            Words(Loc.T("等待原工具处理", "Waiting in tool"), Loc.T($"该审批已交回 {session.Name} 处理。", $"This request was handed back to {session.Name}."));
+            Words(Loc.T("等待原工具处理", "Waiting in tool"), Loc.T($"该审批已交回 {session.Name} 处理，可点击下方按钮切回原窗口。", $"This request was handed back to {session.Name}. Use the jump button below to return to its window."));
+        if (session.IsReadOnly && AgentStacks.Waits(session))
+            Words(Loc.T("只读观测", "Read-only"), Loc.T($"当前来源为只读扩展状态，请在 {session.Name} 窗口内确认操作。", $"Observed via read-only local state. Confirm this action directly in {session.Name}."));
         if (session.ActiveTool is { Length: > 0 } toolName && turn is null && session.State is AgentState.Working or AgentState.Approval or AgentState.Question)
-            Words(Loc.T("当前工具", "Active tool"), string.IsNullOrWhiteSpace(session.ToolSummary) ? toolName : session.ToolSummary, words.Children.Count > 0 ? 8 : 0);
+        {
+            string summary = AgentPrivacy.MaskIfPrivate(session.ToolSummary, privacy, toolName);
+            Words(Loc.T("当前工具", "Active tool"), summary);
+        }
+        var metaChips = BuildTelemetrySummary(session);
+        if (metaChips.Length > 0 && turn is null)
+            Words(Loc.T("用量与关联", "Telemetry"), metaChips, words.Children.Count > 0 ? 8 : 0);
         // The current turn's prompt: the session's last words from its tool may be what it asks ("需要你选择"), not the prompt.
-        string prompt = shown?.Prompt is { Length: > 0 } asked ? asked : turn is null ? session.Prompt : "";
+        string rawPrompt = shown?.Prompt is { Length: > 0 } asked ? asked : turn is null ? session.Prompt : "";
+        string prompt = AgentPrivacy.MaskIfPrivate(rawPrompt, privacy, rawPrompt.Length > 0 ? Loc.T("（已开启隐私脱敏）", "(Redacted by privacy mode)") : "");
         bool ended = turn is not null ? turn.End != AgentTurnEnd.Running : session.State is AgentState.Done or AgentState.Failed or AgentState.Idle or AgentState.Ended;
-        string reply = shown?.Reply is { Length: > 0 } said ? said : turn is null && ended ? (session.ErrorDetail ?? session.Message) : "";
+        string rawReply = shown?.Reply is { Length: > 0 } said ? said : turn is null && ended ? (session.ErrorDetail ?? session.Message) : "";
+        string reply = AgentPrivacy.MaskIfPrivate(rawReply, privacy, rawReply.Length > 0 ? Loc.T("（已开启隐私脱敏）", "(Redacted by privacy mode)") : "");
         if (turn is null && session.State == AgentState.Started && prompt.Length == 0)
             words.Children.Add(SelectableWords(Loc.T("会话已开始，尚未收到指令。", "The session started; no prompt yet."), 13, 21, UI.Primary, line: false));
         if (prompt.Length > 0) Words(Loc.T("指令", "Prompt"), prompt, words.Children.Count > 0 ? 10 : 0);
         if (ended)
         {
             bool stopped = shown?.End == AgentTurnEnd.Stopped;
-            bool failedTurn = shown?.End == AgentTurnEnd.Failed || session.State == AgentState.Failed;
+            // A turn picked from the session's history is judged by its own end; the current one by the session's state too.
+            bool failedTurn = turn is not null ? turn.End == AgentTurnEnd.Failed : shown?.End == AgentTurnEnd.Failed || session.State == AgentState.Failed;
             string label = failedTurn ? Loc.T("错误信息", "Error") : stopped ? Loc.T("停止前的回复", "Last reply before it stopped") : Loc.T("回复", "Reply");
             Words(label, reply.Length > 0 ? reply : stopped ? Loc.T("这一轮在回复前被停止。", "The turn was stopped before any reply.")
                 : shown?.End == AgentTurnEnd.Unknown ? Loc.T("这一轮没有报告结束，结果未知。", "The turn never reported its end.") : Loc.T("这一轮没有回复。", "No reply in this turn."), prompt.Length > 0 || words.Children.Count > 0 ? 12 : 0);
@@ -302,13 +395,12 @@ public partial class MainWindow
     }
 
     // The status line of the focus: a dot and the state in its color, and on the right what goes with it.
-    private static DockPanel StatusLine(string status, string color, string aside)
+    private static DockPanel StatusLine(string status, string color, string aside, AgentSpeed? speed)
     {
         var meta = new DockPanel { Height = 20 };
         DockPanel.SetDock(meta, System.Windows.Controls.Dock.Top);
         meta.Children.Add(DotWords(status, 12, 20, color, color, 6, FontWeights.SemiBold));
-        var asideText = UI.Fixed(aside, 11.5, 20, UI.Tertiary); asideText.HorizontalAlignment = HorizontalAlignment.Right;
-        meta.Children.Add(asideText);
+        meta.Children.Add(StatusAside(aside, speed));
         return meta;
     }
 
@@ -323,8 +415,11 @@ public partial class MainWindow
         hero.Children.Add(cover);
         var who = new StackPanel { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(who, 1); hero.Children.Add(who);
-        who.Children.Add(TrimmedLine(SelectableWords(session.Name + (session.Project.Length > 0 ? " · " + session.Project : ""), 12, 17, UI.Secondary, line: true)));
-        var title = SelectableWords(session.Shown, 19, 25, UI.Primary, line: true, FontWeights.SemiBold);
+        bool heroPrivacy = Settings.AgentPrivacyMode;
+        string heroProject = AgentPrivacy.SafeProject(session.Project, heroPrivacy);
+        who.Children.Add(TrimmedLine(SelectableWords(session.Name + (heroProject.Length > 0 ? " · " + heroProject : ""), 12, 17, UI.Secondary, line: true)));
+        string heroTitle = AgentPrivacy.SafeSessionTitle(session.Shown, session.Name, session.Project, heroPrivacy);
+        var title = SelectableWords(heroTitle, 19, 25, UI.Primary, line: true, FontWeights.SemiBold);
         title.Margin = new Thickness(0, 2, 0, 0);
         who.Children.Add(TrimmedLine(title));
         if (asks is { Length: > 0 }) { var line = SelectableWords(asks, 12, 17, UI.Tertiary, line: true); line.Margin = new Thickness(0, 2, 0, 0); who.Children.Add(TrimmedLine(line)); }
@@ -338,6 +433,33 @@ public partial class MainWindow
         return hero;
     }
 
+    private string BuildTelemetrySummary(AgentSession session)
+    {
+        var parts = new List<string>();
+        string env = session.Identity.EnvironmentBadge;
+        if (env.Length > 0) parts.Add(env);
+        string host = AgentPrivacy.SanitizeForDiagnostics(BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp));
+        if (host.Length > 0) parts.Add(host);
+        if (session.Model is { Length: > 0 } model)
+        {
+            string safeModel = AgentPrivacy.SanitizeForDiagnostics(model);
+            if (safeModel.Length > 0) parts.Add(safeModel);
+        }
+        string tok = AgentUsageLinker.FormatTokens(session.TokenInput, session.TokenOutput);
+        if (tok.Length > 0) parts.Add(tok);
+        if (session.CostUsd is > 0 and var cost) parts.Add($"${cost:0.000}");
+        var (rem, qLabel) = AgentUsageLinker.MatchProviderQuota(session, Snapshots, Settings);
+        if (rem is { } pct)
+            parts.Add(string.IsNullOrWhiteSpace(qLabel) ? Loc.T($"配额余 {pct:0}%", $"Quota {pct:0}% left") : $"{qLabel} {pct:0}%");
+        if (_app.Agents is { } agents)
+        {
+            int children = agents.ChildrenOf(session.Key).Count;
+            if (children > 0) parts.Add(Loc.T($"{children} 个子任务", $"{children} subagents"));
+        }
+        return string.Join(" · ", parts);
+    }
+
+    // The buttons of a session: delete, turns, pin, mute, and accurate jump-to-source window/IDE.
     private NoticeButtons SessionButtons(AgentSession session, NoticeCenter center)
     {
         var row = new NoticeButtons { Margin = new Thickness(0, 12, 0, 0) };
@@ -345,6 +467,8 @@ public partial class MainWindow
         row.Children.Add(TurnsButton(session));
         row.Children.Add(PinSessionButton(session));
         row.Children.Add(MuteSessionButton(session));
+        if (session.HostHwnd is > 0 || session.HostPid is > 0 || !string.IsNullOrWhiteSpace(session.HostApp) || !string.IsNullOrWhiteSpace(session.WorkspacePath))
+            row.Children.Add(JumpSessionButton(session));
         return row;
     }
 
@@ -354,7 +478,7 @@ public partial class MainWindow
         var button = PillButton(session.Pinned ? Loc.T("已置顶", "Pinned") : Loc.T("置顶", "Pin"), tip, () =>
         {
             _app.Agents?.SetPinned(session, !session.Pinned);
-            RenderNotices();
+            if (!UpdateNoticeRows()) RenderNotices();
         }, fill: session.Pinned ? UI.FillSelected : null);
         button.Margin = new Thickness(0);
         return button;
@@ -366,8 +490,22 @@ public partial class MainWindow
         var button = PillButton(session.Muted ? Loc.T("已静音", "Muted") : Loc.T("静音", "Mute"), tip, () =>
         {
             _app.Agents?.SetMuted(session, !session.Muted);
-            RenderNotices();
+            if (!UpdateNoticeRows()) RenderNotices();
         }, fill: session.Muted ? UI.FillSelected : null);
+        button.Margin = new Thickness(0);
+        return button;
+    }
+
+    private Button JumpSessionButton(AgentSession session)
+    {
+        string host = BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp);
+        string label = host.Length > 0 ? Loc.T($"切回 {host}", $"Focus {host}") : Loc.T("切回原窗口", "Focus window");
+        var button = PillButton(label, label, () =>
+        {
+            var res = BrimDeck.Native.AgentWindowActivator.TryJump(session);
+            _jumpFeedback = res.Activated ? null : (session.Key, res.FailureReason ?? Loc.T("无法定位目标窗口。", "Could not focus target window."));
+            RenderNotices();
+        }, primary: session.HandedBack || session.IsReadOnly);
         button.Margin = new Thickness(0);
         return button;
     }
@@ -405,7 +543,7 @@ public partial class MainWindow
         center.Delete(SessionHookNotices(session, center.Hub.Notices).ToList());
         _app.Agents?.Forget(session);
         _noticeFocus = null; _turnsOf = null; _turnShown = 0;
-        RenderNotices();
+        if (!UpdateNoticeRows()) RenderNotices();
     }
 
     // The notices of a session's moments that the hub keeps (its approvals, questions, starts and finished turns).
@@ -439,6 +577,20 @@ public partial class MainWindow
         return unread ? Loc.T($"没有未读的{text}会话", $"No unread {text.ToLowerInvariant()} sessions") : Loc.T($"没有{text}的会话", $"No {text.ToLowerInvariant()} sessions");
     }
 
+    private string _sessionCounts = "";
+
+    private static string SessionCounts(IEnumerable<AgentSession> sessions) =>
+        string.Join(',', sessions.GroupBy(SessionRank).OrderBy(g => g.Key).Select(g => (g.Key, g.Count())));
+
+    private void RefreshSessionSummary(ICollection<AgentSession> sessions)
+    {
+        if (_pageScroll?.Parent is not DockPanel column || _listReveal is not { } reveal || _sessionCounts == SessionCounts(sessions)) return;
+        if (reveal.Summary is { } old) column.Children.Remove(old);
+        reveal.Summary = sessions.Count > 0 ? SessionSummary(sessions) : null;
+        if (reveal.Summary != null) column.Children.Insert(column.Children.Count - 1, reveal.Summary);
+        else _sessionCounts = "";
+    }
+
     // Under the head of "Agent": how many sessions are in each state, in the states' colors; only states that have any, and the
     // one chosen. A click on a state lists only its sessions, a click on it again all of them; the chosen one keeps the selected
     // fill, as "未读" does. The words keep their place: each state's fill reaches 4 beyond them on each side.
@@ -447,6 +599,7 @@ public partial class MainWindow
         var line = new WrapPanel { Margin = new Thickness(-4, 2, 0, 0) };
         DockPanel.SetDock(line, System.Windows.Controls.Dock.Top);
         var all = sessions.ToList();
+        _sessionCounts = SessionCounts(all);
         var spoken = new List<string>();
         for (int rank = 0; rank <= 4; rank++)
         {
@@ -455,7 +608,7 @@ public partial class MainWindow
             if (count == 0 && !on) continue;
             var (text, color) = RankWord(rank);
             string words = $"{count} {text}";
-            var item = DotWords(words, 11, 16, color, on ? Look.Primary : UI.Secondary, 4);
+            var item = DotWords(words, 11, 16, color, on ? Look.Primary : Look.Secondary, 4);
             var face = new Border { CornerRadius = new CornerRadius(5), Padding = new Thickness(4, 1, 4, 1), Background = on ? UI.Brush(Look.FillSelected) : Brushes.Transparent, Child = item };
             var button = new Button { Content = face, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 2, 0), FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"), Template = NoticeButtonTemplate };
             Feel(button, (over, down) => face.Background = down ? UI.Brush(Look.Hex("pressed")) : on ? UI.Brush(Look.FillSelected) : over ? UI.Brush(Look.Hex("hover")) : Brushes.Transparent);
@@ -479,7 +632,7 @@ public partial class MainWindow
     {
         var column = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
         // The hairline on its left can be dragged (NoticeListDivider).
-        var border = new Border { BorderBrush = UI.Brush(UI.Hairline), BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(ListPadding, 0, 0, 0), Child = new Grid { Children = { column, NoticeListDivider() } } };
+        var border = new Border { Padding = new Thickness(ListLead, 0, 0, 0), Child = new Grid { Children = { column, NoticeListDivider() } } };
         var turns = TurnsOf(session);
         var head = new DroppingLine { Height = 22 };
         DockPanel.SetDock(head, System.Windows.Controls.Dock.Top); column.Children.Add(head);
@@ -514,25 +667,32 @@ public partial class MainWindow
     private FrameworkElement TurnRow(AgentTurn turn, AgentSession session, int index, DateTimeOffset now)
     {
         bool selected = index == _turnShown;
-        var row = new Border { CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Padding = new Thickness(8, 7, 8, 7), Cursor = Cursors.Hand };
+        var row = new Border { CornerRadius = new CornerRadius(Look.Corner(10)), Padding = new Thickness(8, 7, 8, 7), Cursor = Cursors.Hand };
         var texts = new NoticeRowTexts();
         row.Child = texts;
-        var prompt = UI.Fixed(turn.Prompt.Length > 0 ? turn.Prompt : Loc.T("（没有收到指令）", "(no prompt received)"), 12.5, NoticeLines.RowTitleLine, UI.Primary, FontWeights.SemiBold);
+        string displayPrompt = turn.Prompt.Length > 0
+            ? AgentPrivacy.MaskIfPrivate(turn.Prompt, Settings.AgentPrivacyMode, Loc.T("（已开启隐私脱敏）", "(Redacted by privacy mode)"))
+            : Loc.T("（没有收到指令）", "(no prompt received)");
+        var prompt = UI.Fixed(displayPrompt, 12.5, NoticeLines.RowTitleLine, Look.Primary, FontWeights.SemiBold);
         prompt.TextTrimming = TextTrimming.CharacterEllipsis;
         texts.Children.Add(prompt);
-        var when = UI.Fixed(Clock(turn.StartedAt, now), 11, NoticeLines.RowTitleLine, UI.Tertiary);
+        var when = UI.Fixed(Clock(turn.StartedAt, now), 11, NoticeLines.RowTitleLine, Look.Tertiary);
         texts.Children.Add(when);
         var (word, color) = TurnWord(turn, session);
-        var second = new BrowserLabel { FontFamily = UI.PanelFont, FontSize = 12, LineHeight = NoticeLines.RowPreviewLine, Foreground = UI.Brush(UI.Secondary), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+        var second = new BrowserLabel { FontFamily = UI.PanelFont, FontSize = 12, LineHeight = NoticeLines.RowPreviewLine, Foreground = UI.Brush(Look.Secondary), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         second.Inlines.Add(new System.Windows.Documents.Run(word) { Foreground = UI.Brush(color) });
         second.Inlines.Add(new System.Windows.Documents.Run(" · " + TurnTime(turn, now)));
         texts.Children.Add(second);
+        // How fast the model wrote in the turn, under its time.
+        var rate = turn.Speed is { } speed ? SpeedLabel(speed) : null;
+        if (rate is not null) texts.Children.Add(rate);
         bool over = false, down = false;
         void Paint()
         {
             string? fill = down ? "pressed" : selected ? "fillSelected" : over ? "hover" : null;
             row.Background = UI.Brush(fill is null ? "Transparent" : PanelTheme.Hex(fill));
             when.Foreground = UI.Brush(fill is null ? UI.Tertiary : UI.Secondary);
+            rate?.Foreground = UI.Brush(fill is null ? UI.Tertiary : UI.Secondary);
             BrowserLabel.RefreshBackground(texts);
         }
         Paint();
@@ -544,7 +704,7 @@ public partial class MainWindow
         row.Focusable = true;
         row.FocusVisualStyle = (Style)Application.Current.FindResource("PanelRowKeyboardFocus");
         row.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space && e.OriginalSource == row) { Pick(); e.Handled = true; } };
-        AutomationProperties.SetName(row, turn.Prompt + ", " + word + ", " + TurnTime(turn, now));
+        AutomationProperties.SetName(row, displayPrompt + ", " + word + ", " + TurnTime(turn, now) + (turn.Speed is { } said ? ", " + said.Text : ""));
         return row;
     }
 }

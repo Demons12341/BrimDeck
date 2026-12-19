@@ -41,6 +41,8 @@ public sealed partial class SettingsWindow
         public string Key => Wsl is null ? Harness.Id : Wsl.Key;
         public string SeenKey => Wsl is null ? Harness.Id : WslAgentHarnesses.SeenKey(Wsl.Distro, Harness.Id);
         public bool IsWsl => Wsl is not null;
+        // Qoder's step is for the token switch, a Windows user variable that Qoder in WSL never sees (SwitchOnQoderTokens).
+        public IReadOnlyList<Func<string>> Steps => Wsl is not null && Harness.Id is "qoder" or "qoder-cn" ? [] : Harness.Steps;
         public bool NeedsWslNotices(DeckSettings settings)
             => Wsl is not null && !settings.NoticeWslDistros.Contains(Wsl.Distro, StringComparer.OrdinalIgnoreCase);
     }
@@ -99,14 +101,86 @@ public sealed partial class SettingsWindow
             again.Style = (Style)FindResource("SettingsOutlineButton");
             again.IsEnabled = !_agentsLooking;
         }
+        var desktop = S.AgentHarnessesFound.Select(DesktopAgents.Find).OfType<DesktopAgent>().ToList();
         SectionTitle(Loc.T("本机的工具", "Tools on this PC"), again, () => Loc.T(
-            $"支持：{SupportedAgents()}。\n不支持：{UnsupportedAgents()}。\n开启时在工具的设置文件中加入 Hooks，关闭时删除。",
-            $"Supported: {SupportedAgents()}.\nNot supported: {UnsupportedAgents()}.\nOn adds hooks to the tool’s settings file; off removes them."));
-        WatchAgents(targets);
-        AgentToolsGroup(targets, states, brim);
+            $"支持：{SupportedAgents()}。\n不支持：{UnsupportedAgents()}。\n开启时，多数工具在设置文件中加入 Hooks，关闭时删除；豆包在你的账号中安装插件；Dola、Grok Bot、小米 MiMo 桌面版只读取本机记录，不修改工具。",
+            $"Supported: {SupportedAgents()}.\nNot supported: {UnsupportedAgents()}.\nMost tools get hooks in their settings file when turned on, removed when turned off. Doubao gets a plugin in your account. Dola, Grok Bot and Xiaomi MiMo desktop are only read from their local records; nothing of theirs is changed."));
+        WatchAgents(targets, [.. desktop.Select(tool => tool.Id)]);
+        AgentToolsGroup(targets, states, brim, desktop);
 
-        AgentStylesSection([.. targets.Where(t => IsOn(states[t.Key])).Select(t => t.Harness).DistinctBy(h => h.Id)]);
+        AgentStylesSection([.. targets.Where(t => IsOn(states[t.Key])).Select(t => t.Harness).DistinctBy(h => h.Id),
+            .. desktop.Where(tool => S.AgentDesktopOn.Contains(tool.Id))]);
+        AgentAdvancedAndDiagnosticsSection();
         OtherToolsSection();
+    }
+
+    private void AgentAdvancedAndDiagnosticsSection()
+    {
+        SectionTitle(Loc.T("扩展监听与诊断", "Watchers & Diagnostics"));
+        var localWatchRow = Toggle(Loc.T("只读监听本地扩展会话状态", "Read-only local extension watcher"), S.AgentLocalStateWatch, v =>
+        {
+            Change(s => s.AgentLocalStateWatch = v);
+            _app.Agents?.RefreshLocalWatch();
+        }, help: Loc.T("按需只读观测 Cline、Roo Code、Kilo Code 与 Continue 的本地会话状态（不伪造审批按钮）。",
+            "Opt-in read-only observation of local Cline, Roo Code, Kilo Code, and Continue task state (never creates fake approvals)."));
+        var privacyRow = Toggle(Loc.T("隐私脱敏模式", "Privacy redaction mode"), S.AgentPrivacyMode, v => Change(s => s.AgentPrivacyMode = v),
+            help: Loc.T("在会话详情与诊断输出中隐藏敏感命令参数、提示词正文与用户名路径。",
+                "Redact sensitive command arguments, prompt text, credentials, and usernames in session views and diagnostics."));
+
+        var pingStatus = TextLine(Loc.T("验证本机 Named Pipe 通信通道是否正常。", "Verify that the local Named Pipe IPC channel responds."), 11.5, TextSecondary);
+        pingStatus.TextWrapping = TextWrapping.Wrap; pingStatus.Margin = new Thickness(0, 1, 0, 0);
+        Button? pingBtn = null;
+        pingBtn = ActionButton(Loc.T("测试连接", "Test connection"), () =>
+        {
+            if (pingBtn is null) return;
+            pingBtn.IsEnabled = false;
+            pingStatus.Text = Loc.T("正在测试本地管道…", "Testing local IPC…");
+            Task.Run(async () =>
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                using var proc = System.Diagnostics.Process.GetCurrentProcess();
+                using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                string pipeName = BrimDeck.Protocol.NoticeProtocol.PipeName(proc.SessionId, id.User?.Value ?? Environment.UserName);
+                try
+                {
+                    using var client = new System.IO.Pipes.NamedPipeClientStream(".", pipeName, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
+                    await client.ConnectAsync(1500);
+                    var (reply, _) = await BrimDeck.Protocol.NoticeFrames.ExchangeAsync(client, new BrimDeck.Protocol.NoticeMessage { Type = BrimDeck.Protocol.NoticeTypes.Status, EventId = "diag-" + Guid.NewGuid().ToString("N")[..8] }, TimeSpan.FromSeconds(2));
+                    sw.Stop();
+                    return reply?.Result == BrimDeck.Protocol.NoticeResults.Accepted
+                        ? (true, Loc.T($"通道正常（{sw.ElapsedMilliseconds} ms）：{reply.Detail}", $"Connected ({sw.ElapsedMilliseconds} ms): {reply.Detail}"))
+                        : (false, Loc.T($"通道返回异常：{reply?.Result ?? "无响应"}{(string.IsNullOrWhiteSpace(reply?.Detail) ? "" : " (" + reply.Detail + ")")}",
+                            $"Unexpected reply: {reply?.Result ?? "no response"}{(string.IsNullOrWhiteSpace(reply?.Detail) ? "" : " (" + reply.Detail + ")")}"));
+                }
+                catch (Exception ex)
+                {
+                    return (false, Loc.T($"连接失败：{ex.Message}", $"Connection failed: {ex.Message}"));
+                }
+            }).ContinueWith(t => Dispatcher.BeginInvoke(() =>
+            {
+                pingBtn.IsEnabled = true;
+                pingStatus.Text = t.IsCompletedSuccessfully ? t.Result.Item2 : Loc.T("连接测试异常。", "Connection test failed.");
+            }), TaskScheduler.Default);
+        });
+        pingBtn.Style = (Style)FindResource("SettingsOutlineButton");
+
+        var diagStatus = TextLine(Loc.T("导出已脱敏的工具覆盖、Hook 与会话状态 JSON 以便排查。", "Copy sanitized tool coverage, hook, and session diagnostics as JSON."), 11.5, TextSecondary);
+        diagStatus.TextWrapping = TextWrapping.Wrap; diagStatus.Margin = new Thickness(0, 1, 0, 0);
+        var diagBtn = ActionButton(Loc.T("复制脱敏诊断", "Copy diagnostics"), () =>
+        {
+            string json = _app.Agents?.BuildSanitizedDiagnostics(S) ?? "{}";
+            diagStatus.Text = NoticeCenter.Copy(json)
+                ? Loc.T("已复制脱敏诊断信息到剪贴板。", "Sanitized diagnostics copied to clipboard.")
+                : Loc.T("复制失败。", "Copy failed.");
+        });
+        diagBtn.Style = (Style)FindResource("SettingsOutlineButton");
+
+        Group(
+            localWatchRow,
+            privacyRow,
+            Row(Loc.T("连接健康检查", "Connection health test"), pingBtn, pingStatus),
+            Row(Loc.T("脱敏诊断报告", "Sanitized diagnostics"), diagBtn, diagStatus)
+        );
     }
 
     // Probes only currently running WSL distributions on page open so stopped distributions are never woken by
@@ -158,12 +232,10 @@ public sealed partial class SettingsWindow
     }
 
     // Each name kept on one line where the list wraps ("TRAE CN" broke after "TRAE").
-    private static string SupportedAgents() => AgentNames(AgentHarnesses.All.Select(h => h.Name));
+    private static string SupportedAgents() => AgentNames(AgentHarnesses.All.Select(h => h.Name).Concat(DesktopAgents.All.Select(tool => tool.Name)));
 
     // The tools found but not supported: they are not listed, and are named here. Why each is not is in docs/agents.md.
-    private static string UnsupportedAgents() => AgentNames(Loc.IsEnglish
-        ? ["QwenWork CN", "QwenWork"]
-        : ["千问办公", "QwenWork"]);
+    private static string UnsupportedAgents() => Loc.T("QwenWork 国际版", "QwenWork (international)");
 
     private static string AgentNames(IEnumerable<string> names) => string.Join(Loc.T("、", ", "), names.Select(name => name.Replace(' ', ' ')));
 
@@ -185,10 +257,11 @@ public sealed partial class SettingsWindow
 
         Task.Run(() =>
         {
-            var paths = AgentPaths.Current();
             var running = new DesktopDataDirectories();
+            var paths = AgentPaths.Current() with { AppData = running.Find };
             var winFound = only is not null ? null
-                : AgentHarnesses.All.Where(h => AgentHarnesses.Detected(h, paths, p => File.Exists(p) || Directory.Exists(p), running.Find)).Select(h => h.Id).ToList();
+                : AgentHarnesses.All.Where(h => AgentHarnesses.Detected(h, paths, p => File.Exists(p) || Directory.Exists(p), running.Find)).Select(h => h.Id)
+                    .Concat(DesktopAgents.All.Where(tool => DesktopAgents.Detected(tool, paths)).Select(tool => tool.Id)).ToList();
             var targetDistros = WslAgentHarnesses.TargetDistributions(listDistros(), enabledDistros);
             var wslFound = targetDistros.Count > 0 ? discoverWsl(targetDistros) : [];
             var wslStates = new Dictionary<string, HookState>(StringComparer.Ordinal);
@@ -245,15 +318,19 @@ public sealed partial class SettingsWindow
         var winTargets = list.Where(t => !t.IsWsl).ToList();
         var wslTargets = list.Where(t => t.IsWsl && !_agentWslBusy.Contains(t.Key)).ToList();
         var changed = new List<string>();
+        var qoder = new List<string>();
         _agentFlyout = null;
         foreach (var target in winTargets)
         {
             _agentProblems.Remove(target.Key);
+            bool wasOn = on && IsOn(AgentHookState(target.Harness));
             string? failed = AgentHookChange(target.Harness, on);
             if (failed is not null) { _agentProblems[target.Key] = (on, failed); continue; }
             changed.Add(target.SeenKey);
-            if (one && on && target.Harness.Steps.Count > 0) _agentFlyout = target.Key;
+            if (on && !wasOn && target.Harness.Id is "qoder" or "qoder-cn") qoder.Add(target.Harness.Id);
+            if (one && on && target.Steps.Count > 0) _agentFlyout = target.Key;
         }
+        if (qoder.Count > 0) SwitchOnQoderTokens(qoder);
         if (changed.Count > 0 && S.AgentHarnessesSeen.Intersect(changed).Any()) Change(s => s.AgentHarnessesSeen.RemoveAll(changed.Contains));
         if (wslTargets.Count == 0) { ShowPage(AgentsSettingsPage); return; }
 
@@ -302,7 +379,7 @@ public sealed partial class SettingsWindow
                     _agentWslChecked.Add(target.Key);
                     _agentWslStopped.Remove(target.Key);
                     wslChanged.Add(target.SeenKey);
-                    if (one && on && (!hasBrim && !target.NeedsWslNotices(S) || target.Harness.Steps.Count > 0)) _agentFlyout = target.Key;
+                    if (one && on && (!hasBrim && !target.NeedsWslNotices(S) || target.Steps.Count > 0)) _agentFlyout = target.Key;
                 }
             }
             if (wslChanged.Count > 0 && S.AgentHarnessesSeen.Intersect(wslChanged).Any()) Change(s => s.AgentHarnessesSeen.RemoveAll(wslChanged.Contains));
@@ -328,10 +405,11 @@ public sealed partial class SettingsWindow
 
     // The first report from a listed tool changes its status to "Connected". A list the user is choosing from
     // keeps its place until it closes, then the page can show the new status.
-    private void WatchAgents(IReadOnlyList<AgentTarget> targets)
+    private void WatchAgents(IReadOnlyList<AgentTarget> targets, IReadOnlyList<string> desktop)
     {
-        if (targets.Count == 0) return;
-        string Seen() => string.Join(",", targets.Where(t => S.AgentHarnessesSeen.Contains(t.SeenKey)).Select(t => t.Key));
+        if (targets.Count == 0 && desktop.Count == 0) return;
+        string Seen() => string.Join(",", targets.Where(t => S.AgentHarnessesSeen.Contains(t.SeenKey)).Select(t => t.Key)
+            .Concat(desktop.Where(S.AgentHarnessesSeen.Contains)));
         string built = Seen();
         var watcher = new Border();
         var retry = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };

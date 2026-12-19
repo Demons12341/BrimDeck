@@ -86,7 +86,7 @@ public partial class MainWindow
         else if (count > 0) Say((words is not null ? "  " : "") + (count > 99 ? "99+" : count.ToString(CultureInfo.InvariantCulture)), Look.Primary);
         else if (!waits && stack is not null && level <= 1)
         {
-            Say(AgentWords(stack), Look.Secondary);
+            Say(AgentWords(stack), stack.Label == AgentLabel.Failed ? Look.Hex("danger") : Look.Secondary);
             if (stack.Label == AgentLabel.Elapsed)
             {
                 // The clock sets the words' text (CompactWords.Text), its only run.
@@ -111,6 +111,7 @@ public partial class MainWindow
         AgentLabel.Approval => Loc.T("待批准", "Approval"),
         AgentLabel.Question => Loc.T("待回答", "Question"),
         AgentLabel.Waiting => Loc.T($"{stack.Count} 个待处理", $"{stack.Count} waiting"),
+        AgentLabel.Failed => stack.Count > 1 ? Loc.T($"{stack.Count} 个出错", $"{stack.Count} failed") : Loc.T("出错", "Failed"),
         AgentLabel.Working => Loc.T($"{stack.Count} 个运行中", $"{stack.Count} working"),
         AgentLabel.Elapsed => AgentStacks.Elapsed(DateTimeOffset.UtcNow - stack.Front.Since),
         _ => Loc.T("已完成", "Done")

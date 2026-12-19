@@ -26,9 +26,26 @@ internal static class ThemeMotionTests
             && Custom("""{ "motion": { "hover": "reveal", "press": "sink", "focus": "ring", "particles": "dust" } }""").Motion.Hover == HoverFx.Reveal
             && Night("null") == own && Custom("""{ "base": "github-dark", "motion": null }""").Motion == ThemeMotion.Default);
 
+        check("Press and focus styles load alongside hover; unknown motion members are ignored",
+            Custom("""{ "motion": { "hover": "reveal", "press": "sink", "focus": "ring", "particles": "dust", "trail": 0.3 } }""").Motion
+                is { Hover: HoverFx.Reveal, Press: PressFx.Sink, Focus: FocusFx.Ring });
+        const string Interaction = """
+            { "motion": { "press": " ripple ", "pressStrength": 0.8, "focus": "neon" },
+              "night": { "motion": { "press": "none", "focus": "ring, glow" } } }
+            """;
+        var interaction = PanelThemes.Parse(Interaction);
+        check("Press and focus preserve old aliases, clamp strengths and allow an explicit night-time override",
+            PanelThemes.Build("custom", interaction).Motion is
+                { Press: PressFx.Shade, PressStrength: MotionSafety.PressMax, Focus: FocusFx.Brackets, HasHover: false, AnyInteraction: true }
+            && PanelThemes.Build("custom", interaction, night: true).Motion is
+                { Press: PressFx.None, Focus: FocusFx.Brackets, HasPress: false }
+            && PanelThemes.Warnings(interaction) is { Count: 1 });
+        check("A press-only theme with zero strength subscribes to no motion",
+            !Custom("""{ "motion": { "press": "sink", "pressStrength": 0 } }""").Motion.AnyInteraction);
+
         var nightSource = PanelThemes.Parse("""{ "base": "github-dark", "night": { "motion": { "hover": "reveal", "hoverStrength": 0.2 } } }""");
         var nightCopy = PanelThemes.Parse(PanelThemes.FillTemplate("copy", Palette("github-dark"), "github-dark", nightSource));
-        var daySource = PanelThemes.Parse("""{ "id": "own", "motion": { "hover": "lift", "hoverStrength": 0.2, "pace": 1.3, "color": "#336699", "secondary": "rim" } }""");
+        var daySource = PanelThemes.Parse("""{ "id": "own", "motion": { "hover": "lift", "hoverStrength": 0.2, "press": "shade", "pressStrength": 0.25, "focus": "ring", "pace": 1.3, "color": "#336699", "secondary": "rim" } }""");
         var dayStart = PanelThemes.Build("own", daySource);
         var copyFolder = Directory.CreateTempSubdirectory("brimdeck-motion-copy").FullName;
         try
