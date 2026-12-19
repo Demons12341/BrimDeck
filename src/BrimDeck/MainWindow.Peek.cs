@@ -1,5 +1,6 @@
 using System.Windows;
 using BrimDeck.Core;
+using BrimDeck.Core.Notices;
 
 namespace BrimDeck;
 
@@ -17,8 +18,10 @@ public partial class MainWindow
     // The monitor's top-left corner in device pixels (UpdateCollapsedGeometry).
     private Point _monitorOriginPx;
 
-    // The style shown without the capsule or the notch: the line where a window rule asks for it, else the chosen style.
-    private CompactStyle RestStyle => !_preview && Settings.Behavior(_context, _host.App.Name, _host.App.Path, _host.BackgroundKind) == WindowBehavior.Line ? CompactStyle.Line : Settings.Style;
+    // The style shown without the capsule or the notch: the line where a window rule asks for it, else the chosen style. While a
+    // notice breaks through a hidden panel or the indicator (MainWindow.Notices), it is the style the notice takes.
+    private CompactStyle RestStyle => _noticePeek && !_preview ? NoticeBreakthrough.Style(Settings.Style)
+        : !_preview && Settings.Behavior(_context, _host.App.Name, _host.App.Path, _host.BackgroundKind) == WindowBehavior.Line ? CompactStyle.Line : Settings.Style;
     // The style the line shown opens into; null when it opens the panel.
     private CompactStyle? LineIsland => _preview || RestStyle != CompactStyle.Line ? null
         : Settings.LineOpens switch { IndicatorOpens.Capsule => CompactStyle.Capsule, IndicatorOpens.Notch => CompactStyle.Notch, _ => null };

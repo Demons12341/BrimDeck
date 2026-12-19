@@ -241,20 +241,21 @@ public partial class MainWindow
     }
 
     // Deep-link from a weather warning island notice: decides upfront whether to open the weather page (warning still active)
-    // or the notices page (weather page disabled or warning gone), selecting only a single target page.
-    internal void OpenWeatherWarningPage(bool byKey, BrimDeck.Core.Notices.Notice notice)
+    // or the notices page (weather page disabled or warning gone), selecting only a single target page. fromNotice: the notice's
+    // own "open", which may open a panel a hidden rule keeps hidden (IslandNotice.OpenPage).
+    internal void OpenWeatherWarningPage(bool byKey, BrimDeck.Core.Notices.Notice notice, bool fromNotice = false)
     {
         _app.Notices.Hub.MarkViewed(notice.Id);
         if (!HasActiveWeatherWarning(notice.Title))
         {
-            OpenNoticesPage(byKey, notice.Id);
+            OpenNoticesPage(byKey, notice.Id, fromNotice);
             return;
         }
         if (!_expanded)
         {
             SelectPage(DeckPage.Weather, remember: false);
             _keepPageOnOpen = true;
-            try { OpenFromHotkey(byKey: byKey); } finally { _keepPageOnOpen = false; }
+            try { OpenFromHotkey(byKey: byKey, fromNotice: fromNotice); } finally { _keepPageOnOpen = false; }
         }
         else
         {
@@ -272,15 +273,15 @@ public partial class MainWindow
 
     // From a rain alert on the island: the weather page, where the next two hours' bars are, or the notice on the notices page when
     // the weather page is not shown.
-    internal void OpenWeatherRainPage(bool byKey, BrimDeck.Core.Notices.Notice notice)
+    internal void OpenWeatherRainPage(bool byKey, BrimDeck.Core.Notices.Notice notice, bool fromNotice = false)
     {
         _app.Notices.Hub.MarkViewed(notice.Id);
-        if (!DeckPages.Shown(Settings, DeckPage.Weather)) { OpenNoticesPage(byKey, notice.Id); return; }
+        if (!DeckPages.Shown(Settings, DeckPage.Weather)) { OpenNoticesPage(byKey, notice.Id, fromNotice); return; }
         if (!_expanded)
         {
             SelectPage(DeckPage.Weather, remember: false);
             _keepPageOnOpen = true;
-            try { OpenFromHotkey(byKey: byKey); } finally { _keepPageOnOpen = false; }
+            try { OpenFromHotkey(byKey: byKey, fromNotice: fromNotice); } finally { _keepPageOnOpen = false; }
         }
         else SelectPage(DeckPage.Weather);
     }

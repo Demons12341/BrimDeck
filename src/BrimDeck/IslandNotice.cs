@@ -528,19 +528,19 @@ internal sealed partial class IslandNotice : Window
         if (Track is not null) { _deck.OpenFromHotkey(byKey: byKey); return; }
         if (ClipboardNotices.Owns(Notice))
         {
-            if (acted) _deck.OpenClipboardPage(byKey);
-            else _deck.OpenFromHotkey(byKey: byKey);
+            if (acted) _deck.OpenClipboardPage(byKey, fromNotice: !byKey);
+            else _deck.OpenFromHotkey(byKey: byKey, fromNotice: true);
             return;
         }
-        if (WeatherNotices.Owns(Notice)) { _deck.OpenWeatherWarningPage(byKey, Notice!); return; }
-        if (WeatherNotices.OwnsRain(Notice)) { _deck.OpenWeatherRainPage(byKey, Notice!); return; }
+        if (WeatherNotices.Owns(Notice)) { _deck.OpenWeatherWarningPage(byKey, Notice!, fromNotice: !byKey); return; }
+        if (WeatherNotices.OwnsRain(Notice)) { _deck.OpenWeatherRainPage(byKey, Notice!, fromNotice: !byKey); return; }
         // A release of memory's notice is in no list and has no page: a click ends it.
         if (MemoryNotice.Owns(Notice)) { Center.Dismiss(_deck, reportToSource: false); return; }
         // The notice owns the pointer even when this display only shows notices in its collapsed form.
         // Open the panel normally in that case, keeping the click to dismiss a persistent notice.
-        if (DeckPages.Shown(_deck.PanelSettings, DeckPage.Notices)) _deck.OpenNoticesPage(byKey, Notice?.Id);
+        if (DeckPages.Shown(_deck.PanelSettings, DeckPage.Notices)) _deck.OpenNoticesPage(byKey, Notice?.Id, fromNotice: !byKey);
         else if (acted && _item is { Persistent: true }) Center.Dismiss(_deck, reportToSource: false);
-        else _deck.OpenFromHotkey(byKey: byKey);
+        else _deck.OpenFromHotkey(byKey: byKey, fromNotice: !byKey);
     }
 
     // ----- Pointer -----
