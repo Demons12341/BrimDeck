@@ -206,6 +206,9 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         buttons.Children.Add(WindowButton("minimize", Loc.T("最小化", "Minimize"), () => SystemCommands.MinimizeWindow(this)));
         _maximize = WindowButton("maximize", Loc.T("最大化", "Maximize"), () => { if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this); else SystemCommands.MaximizeWindow(this); }); buttons.Children.Add(_maximize);
         buttons.Children.Add(WindowButton("close", Loc.T("关闭设置", "Close settings"), Close, true));
+        _sourceLayer = new Canvas();
+        Grid.SetColumnSpan(_sourceLayer, 2);
+        outer.Children.Add(_sourceLayer);
         // Focusable only to hold focus after a click on empty space; Tab never stops on it and it draws no outline.
         var frame = new Border { Child = outer, BorderBrush = UI.Brush(_palette.Border), BorderThickness = new Thickness(1), Focusable = true, FocusVisualStyle = null };
         KeyboardNavigation.SetIsTabStop(frame, false);
@@ -1096,28 +1099,34 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         select.Background = UI.Brush(_palette.Input); select.BorderBrush = UI.Brush(_palette.InputBorder);
         AutomationProperties.SetName(select, role + " " + entry.Name);
         AutomationProperties.SetAutomationId(select, (quota ? "quota-" : "usage-") + entry.InstanceId.ToString("N"));
-        // The application menu is a styled popup list: dark surface, rounded corners, no icon column.
-        var menu = new Popup { PlacementTarget = select, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 4 };
-        select.Tag = menu;
-        select.Menu = menu;
-        Action? fit = null;
+        Action? open = null;
         select.Click += (_, _) =>
         {
-            if (menu.IsOpen) return;
-            using (OwnFonts()) fit ??= BuildSourceMenu(select, menu, entry, quota, selected, Label);
-            fit();
+            if (select.CloseMenu is { } close) { close(); return; }
+            using (OwnFonts()) open ??= BuildSourceMenu(select, entry, quota, selected, Label);
+            open();
         };
-        TogglePopup(select, menu);
         return select;
     }
 
+    // WPF Popups can give the box WPF focus while Windows still sends IME messages to the owner.
+    // Keep the search field and its caret in the settings window, like the display-name field.
+    private Canvas _sourceLayer = null!;
+
     // The lists have dozens of buttons each. Only the selector itself is needed until the list opens.
-    private Action BuildSourceMenu(Button select, Popup menu, AppEntry entry, bool quota, ProviderId selected, Func<ProviderId, string> label)
+    private Action BuildSourceMenu(DropDownButton select, AppEntry entry, bool quota, ProviderId selected, Func<ProviderId, string> label)
     {
-        var items = new StackPanel { Width = 208 };
+        var layer = _sourceLayer;
+        var scroll = _scroll;
+        var sources = quota ? ProviderCatalog.Sources : ProviderCatalog.UsageSources;
+        var search = new SourceSearch(sources, label);
+        var field = SearchField(quota ? Loc.T("搜索配额来源", "Search quota sources") : Loc.T("搜索统计应用", "Search usage apps"), out var input);
+        field.Margin = new Thickness(2, 2, 2, 5);
+        var items = new StackPanel();
+        var options = new Dictionary<ProviderId, Button>();
         Button? current = null;
         string? group = null;
-        foreach (var id in quota ? ProviderCatalog.Sources : ProviderCatalog.UsageSources)
+        foreach (var id in sources)
         {
             if (quota && ProviderCatalog.Group(id) != group)
             {
@@ -1126,12 +1135,13 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
                 var header = TextLine(group, 10.5, TextTertiary); header.Margin = new Thickness(10, 4, 10, 3); items.Children.Add(header);
             }
             var item = MenuEntry(label(id), "", true, id == selected);
+            options.Add(id, item);
             // Each option carries the same note as the selector shows once it is chosen.
             item.ToolTip = quota ? ProviderCatalog.QuotaTip(id) : ProviderCatalog.UsageTip(id);
             if (id == selected) current = item;
             item.Click += (_, _) =>
             {
-                menu.IsOpen = false;
+                select.CloseMenu?.Invoke();
                 PopupMotion.AfterClose(Choose);
             };
             void Choose()
@@ -1154,30 +1164,95 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             }
             AutomationProperties.SetName(item, Loc.T("选择 ", "Select ") + label(id)); items.Children.Add(item);
         }
-        // The list grows as sources are added; past the room on screen it scrolls instead of running off the screen.
+        var original = items.Children.Cast<UIElement>().ToArray();
+        var empty = TextLine(Loc.T("没有匹配的结果", "No matches"), 12, TextSecondary);
+        empty.Margin = new Thickness(10, 8, 10, 8);
+        // Only the results scroll. Keep the search field in reach even when the selected source is far down the list.
         var list = new ScrollViewer
         {
             Style = (Style)FindResource("SettingsScrollViewer"), Content = items, Focusable = false,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
+        // Keep the field the same width when filtering removes the scroll bar.
+        var panel = new DockPanel { Width = 224 };
+        DockPanel.SetDock(field, Dock.Top);
+        panel.Children.Add(field);
+        panel.Children.Add(list);
         var surface = new Border
         {
-            Child = list, Background = UI.Brush(_palette.Popup), BorderBrush = UI.Brush(_palette.Border), BorderThickness = new Thickness(1),
+            Child = panel, Background = UI.Brush(_palette.Popup), BorderBrush = UI.Brush(_palette.Border), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8), Padding = new Thickness(5)
         };
-        menu.Child = surface;
-        // A long list opens at the selected source.
-        menu.Opened += (_, _) =>
+        KeyboardNavigation.SetTabNavigation(surface, KeyboardNavigationMode.Cycle);
+        input.TextChanged += (_, _) =>
         {
+            // Rank across quota groups while searching. Restore their headings and original order when cleared.
+            items.Children.Clear();
+            if (string.IsNullOrWhiteSpace(input.Text))
+                foreach (var row in original) items.Children.Add(row);
+            else
+                foreach (var id in search.Find(input.Text)) items.Children.Add(options[id]);
+            if (items.Children.Count == 0) items.Children.Add(empty);
             list.ScrollToTop();
-            if (current is { } chosen) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => chosen.BringIntoView());
         };
+        panel.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                CloseMenu();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key is not (Key.Down or Key.Up or Key.Enter) || Keyboard.Modifiers != ModifierKeys.None) return;
+            var visible = items.Children.OfType<Button>().ToList();
+            if (e.Key == Key.Enter)
+            {
+                if (!input.IsKeyboardFocused || visible.Count == 0) return;
+                if (!string.IsNullOrWhiteSpace(input.Text)) visible[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                else visible[0].Focus();
+            }
+            else
+            {
+                int index = visible.FindIndex(b => b.IsKeyboardFocused);
+                int next = e.Key == Key.Down ? index + 1 : index < 0 ? visible.Count - 1 : index - 1;
+                if (next < 0 || next >= visible.Count) input.Focus();
+                else visible[next].Focus();
+            }
+            e.Handled = true;
+        };
+        void Outside(object sender, MouseButtonEventArgs e)
+        {
+            if (!surface.IsMouseOver && !select.IsMouseOver) CloseMenu();
+        }
+        void Scrolled(object sender, ScrollChangedEventArgs e)
+        {
+            if (e.OriginalSource == scroll && e.VerticalChange != 0) CloseMenu();
+        }
+        void Dismiss(object? sender, EventArgs e) => CloseMenu();
+        void CloseMenu()
+        {
+            if (select.CloseMenu is null) return;
+            select.CloseMenu = null;
+            PreviewMouseDown -= Outside;
+            Deactivated -= Dismiss;
+            SizeChanged -= Dismiss;
+            select.Unloaded -= Dismiss;
+            scroll.ScrollChanged -= Scrolled;
+            _shownPopups.Remove(surface);
+            if (surface.IsKeyboardFocusWithin && select.IsLoaded && IsActive) select.Focus();
+            surface.IsHitTestVisible = false;
+            if (Soft.At(surface) && layer.IsLoaded) Soft.Leave(surface, () => layer.Children.Remove(surface));
+            else layer.Children.Remove(surface);
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, QuotasChanged);
+        }
         // At most MenuRows sources show at once, with the next one cut through the middle so the list reads as one that scrolls.
         // Headers and the divider above them count toward the height but not the rows. A shorter list shows whole.
         double MenuLimit()
         {
-            items.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double height = surface.Padding.Top + surface.Padding.Bottom + surface.BorderThickness.Top + surface.BorderThickness.Bottom;
+            var available = new Size(double.PositiveInfinity, double.PositiveInfinity);
+            items.Measure(available);
+            field.Measure(available);
+            double height = field.DesiredSize.Height + surface.Padding.Top + surface.Padding.Bottom + surface.BorderThickness.Top + surface.BorderThickness.Bottom;
             int shown = 0;
             foreach (UIElement row in items.Children)
             {
@@ -1188,8 +1263,39 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             }
             return double.PositiveInfinity;
         }
-        // The list sits right against its button, as the other drop-downs of the settings do.
-        return () => { FitMenuToScreen(select, menu, surface, MenuLimit()); menu.VerticalOffset = 0; };
+        return () =>
+        {
+            input.Clear();
+            if (surface.Parent is null) layer.Children.Add(surface);
+            surface.IsHitTestVisible = true;
+            surface.BeginAnimation(OpacityProperty, null);
+            surface.RenderTransform = Transform.Identity;
+            var at = select.TranslatePoint(new Point(), layer);
+            double above = at.Y - 8, below = layer.ActualHeight - at.Y - select.ActualHeight - 8;
+            surface.Height = double.NaN;
+            surface.MaxHeight = MenuLimit();
+            surface.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            bool down = surface.DesiredSize.Height <= below || below >= above;
+            surface.MaxHeight = Math.Max(0, Math.Min(surface.MaxHeight, down ? below : above));
+            // Keep the field still when an upward-opening list gets shorter.
+            if (!down) surface.Height = Math.Min(surface.DesiredSize.Height, surface.MaxHeight);
+            Canvas.SetLeft(surface, Math.Clamp(at.X, 0, Math.Max(0, layer.ActualWidth - surface.DesiredSize.Width)));
+            Canvas.SetTop(surface, down ? at.Y + select.ActualHeight : at.Y - surface.Height);
+            select.CloseMenu = CloseMenu;
+            _shownPopups.Add(surface);
+            PreviewMouseDown += Outside;
+            Deactivated += Dismiss;
+            SizeChanged += Dismiss;
+            select.Unloaded += Dismiss;
+            scroll.ScrollChanged += Scrolled;
+            Soft.Enter(surface);
+            list.ScrollToTop();
+            input.Focus();
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                if (select.CloseMenu is not null && input.Text.Length == 0) current?.BringIntoView();
+            });
+        };
     }
     private const int MenuRows = 10;
 
@@ -1235,7 +1341,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             popup.IsOpen = !popup.IsOpen;
         };
     }
-    private readonly HashSet<Popup> _shownPopups = [];
+    private readonly HashSet<FrameworkElement> _shownPopups = [];
 
     // One line of the application menu: the name at the left, an optional note at the right.
     private Button MenuEntry(string name, string note, bool enabled, bool current)

@@ -107,6 +107,66 @@ internal static class SettingsLineChecks
         return 0;
     }
 
+    private static int CheckSourceMenus(SettingsWindow window)
+    {
+        var selector = typeof(SettingsWindow).GetMethod("SourceSelector", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var layer = (Canvas)typeof(SettingsWindow).GetField("_sourceLayer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+        int failures = 0;
+        foreach (bool quota in new[] { true, false })
+        {
+            var anchor = (DropDownButton)selector.Invoke(window, [new AppEntry(), quota])!;
+            layer.Children.Add(anchor);
+            anchor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Func<ProviderId, string> label = quota ? AppPresets.Name : ProviderCatalog.UsageName;
+            var panel = (DockPanel)layer.Children.OfType<Border>().Single().Child;
+            var field = panel.Children.OfType<Grid>().Single();
+            var input = field.Children.OfType<TextBox>().Single(b => !b.IsReadOnly);
+            if (!window.RootVisual.IsAncestorOf(input) || !System.Windows.Input.InputMethod.GetIsInputMethodEnabled(input))
+            {
+                Console.Error.WriteLine($"Source search quota={quota} needs an IME-enabled field in the settings window.");
+                failures++;
+            }
+            var rows = ((StackPanel)panel.Children.OfType<ScrollViewer>().Single().Content).Children.Cast<UIElement>();
+            void Check(string text, params ProviderId[] expected)
+            {
+                input.Text = text;
+                var shown = rows.Where(row => row.Visibility == Visibility.Visible).ToArray();
+                var names = shown.OfType<Button>().Select(AutomationProperties.GetName);
+                int groups = quota && text.Length == 0 ? expected.Select(ProviderCatalog.Group).Distinct().Count() : 0;
+                if (names.SequenceEqual(expected.Select(id => Loc.T("选择 ", "Select ") + label(id))) &&
+                    shown.OfType<Border>().Count() == Math.Max(0, groups - 1) &&
+                    shown.Length == (expected.Length == 0 ? 1 : expected.Length + groups + Math.Max(0, groups - 1))) return;
+                Console.Error.WriteLine($"Source search quota={quota} '{text}': {string.Join(", ", names)}");
+                failures++;
+            }
+            Check("Gemini", ProviderId.Antigravity);
+            Check(" CHAT-gPt ", ProviderId.Codex);
+            Check("gpt", ProviderId.Codex, ProviderId.Copilot);
+            Check("cdx", ProviderId.Codex);
+            Check("Anthropic", ProviderId.Claude);
+            Check("no-such-source");
+            if (quota)
+            {
+                Check("自定义", ProviderId.Custom);
+                Check("DeepSeek", ProviderId.DeepSeek, ProviderId.Dsh);
+                Check("Hermes");
+            }
+            else
+            {
+                Check("自定义");
+                Check("DeepSeek", ProviderId.Dsh);
+                Check("Hermes", ProviderId.Hermes);
+            }
+            anchor.CloseMenu!();
+            anchor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (input.Text.Length != 0) failures++;
+            Check("", quota ? ProviderCatalog.Sources : ProviderCatalog.UsageSources);
+            anchor.CloseMenu!();
+            layer.Children.Remove(anchor);
+        }
+        return failures;
+    }
+
     private static int CheckPickChips(string? folder)
     {
         const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
@@ -129,6 +189,7 @@ internal static class SettingsLineChecks
             try
             {
                 failures += CheckNavigation(window);
+                failures += CheckSourceMenus(window);
                 var copilot = typeof(SettingsWindow).GetMethod("CopilotAccountDetails", Any)!;
                 foreach (bool signedIn in new[] { false, true, false })
                 {

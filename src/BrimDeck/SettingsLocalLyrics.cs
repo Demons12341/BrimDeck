@@ -256,37 +256,18 @@ public partial class SettingsWindow
         return button;
     }
 
-    // The search box: a magnifier, the words, and a cross that empties it.
     private FrameworkElement LyricSearch()
     {
-        // The typed words and the hint are centred by their letters as drawn (LetterBox): centred by its line box, the hint's
-        // Chinese sat a device pixel high at 100%. The hint is a box like this one, so it is where the typed words will be.
-        var box = new LetterBox { Style = (Style)FindResource("SettingsField"), Height = 30, FontSize = 12.5, Padding = new Thickness(28, 0, 28, 0),
-            FontFamily = SettingsFont(UiFontRole.Panel), Sample = "中" };
-        string hint = Loc.T("搜索歌名、歌手或专辑", "Search titles, artists or albums");
-        AutomationProperties.SetName(box, hint);
-        var placeholder = AgendaFields.Hint(box, hint, TextTertiary);
-        placeholder.Height = 30;
-        var glass = Stroke("M 6.5,11.5 A 5,5 0 1 1 6.51,11.5 M 10.2,10.2 L 14,14", 16, 16, TextTertiary);
-        glass.IsHitTestVisible = false; glass.HorizontalAlignment = HorizontalAlignment.Left; glass.Margin = new Thickness(9, 0, 0, 0);
-        var cross = Stroke("M 1,1 L 9,9 M 9,1 L 1,9", 10, 10, TextSecondary);
-        var clear = new Button { Style = (Style)FindResource("SettingsGlyphButton"), Content = cross, Width = 24, Height = 24, Padding = new Thickness(0),
-            HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 3, 0), Visibility = Visibility.Collapsed };
-        AutomationProperties.SetName(clear, Loc.T("清除搜索", "Clear search"));
-        clear.Click += (_, _) => { box.Clear(); box.Focus(); };
+        var field = SearchField(Loc.T("搜索歌名、歌手或专辑", "Search titles, artists or albums"), out var box);
+        field.Margin = new Thickness(0, 12, 0, 0);
         box.TextChanged += (_, _) =>
         {
-            bool any = box.Text.Length > 0;
-            placeholder.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
-            clear.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
             if (_lyricPage is not { } page) return;
             page.Query = box.Text;
             if (box.Text.Trim().Length > 0 && page.Folder is not null) { page.Folder = null; RefreshLyricPage(folders: true, list: true); }
             else RefreshLyricPage(folders: false, list: true);
         };
-        var grid = new Grid { Margin = new Thickness(0, 12, 0, 0) };
-        grid.Children.Add(box); grid.Children.Add(placeholder); grid.Children.Add(glass); grid.Children.Add(clear);
-        return grid;
+        return field;
     }
 
     private void FillLyricSongs(LyricPage page, IReadOnlyList<LocalLyricSong> all, bool keepPlace)
