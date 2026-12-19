@@ -1,8 +1,11 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BrimDeck;
+using BrimDeck.Core;
 using BrimDeck.Core.Notices;
+using BrimDeck.Protocol;
 
 internal static class NoticeRenderingChecks
 {
@@ -46,6 +49,7 @@ internal static class NoticeRenderingChecks
 
     public static void Run()
     {
+        CheckSessionStatus();
         bool near = false;
         int entries = 0;
         foreach (int distance in new[] { 400, 240, 200, 0, 0, 241, 239, 280, 239 })
@@ -76,6 +80,43 @@ internal static class NoticeRenderingChecks
             foreach (var dpi in new[] { 1, 1.25, 1.5, 2 })
                 CheckOverlay(form, dpi);
         Console.WriteLine("PASS: notification frame pacing, shadow reuse and liquid frames at four display scales");
+    }
+
+    private static void CheckSessionStatus()
+    {
+        string language = Loc.Language;
+        try
+        {
+            Loc.Use(Loc.Chinese);
+            foreach (var (seconds, text) in new[] { (-1, "刚刚更新"), (59, "刚刚更新"), (60, "1 分钟前更新"),
+                (3599, "59 分钟前更新"), (3600, "1 小时前更新"), (86400, "1 天前更新") })
+                if (MainWindow.SessionUpdated(TimeSpan.FromSeconds(seconds)) != text)
+                    throw new InvalidOperationException($"Wrong session update age at {seconds} seconds.");
+
+            var line = (Panel)MainWindow.StatusAside("用时 2 分钟", new AgentSpeed(100, 0, 0, 350, 10000, 1));
+            var bitmap = new RenderTargetBitmap(400, 20, 96, 96, PixelFormats.Pbgra32);
+            void Draw(double width)
+            {
+                line.Measure(new Size(width, 20));
+                line.Arrange(new Rect(line.DesiredSize));
+                bitmap.Render(line);
+            }
+            Draw(400);
+            double time = line.Children[0].DesiredSize.Width;
+            bool Hit(double x) => VisualTreeHelper.HitTest(line, new Point(x, 10)) is not null;
+            if (line.ToolTip is null || line.DesiredSize.Width <= time || !Hit(time / 2) || !Hit(time + 12))
+                throw new InvalidOperationException("The duration and rate should share a tooltip.");
+            Draw(time + 1);
+            if (Math.Abs(line.DesiredSize.Width - time) > .01 || !Hit(time / 2))
+                throw new InvalidOperationException("The duration must still show usage when the rate is hidden.");
+            if (MainWindow.StatusAside("用时 2 分钟", null).ToolTip is not null)
+                throw new InvalidOperationException("No empty usage tooltip when the turn has no data.");
+            Loc.Use(Loc.English);
+            if (MainWindow.SessionUpdated(TimeSpan.FromMinutes(120)) != "Updated 2 h ago")
+                throw new InvalidOperationException("Wrong English session update age.");
+        }
+        finally { Loc.Use(language); }
+        Console.WriteLine("PASS: session update ages and shared duration/rate tooltip");
     }
 
     private static void CheckOverlay(IslandForm form, double dpi)

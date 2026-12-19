@@ -72,6 +72,8 @@ internal sealed class NoticeHead : Panel
 internal sealed class DroppingLine : Panel
 {
     private bool _drop;
+    // A neighbouring label that must fit before this line's optional part is shown.
+    public UIElement? ReserveFor { get; init; }
 
     protected override Size MeasureOverride(Size available)
     {
@@ -82,7 +84,8 @@ internal sealed class DroppingLine : Panel
             child.Measure(open);
             width += child.DesiredSize.Width; height = Math.Max(height, child.DesiredSize.Height);
         }
-        _drop = InternalChildren.Count > 1 && width > available.Width;
+        ReserveFor?.Measure(open);
+        _drop = InternalChildren.Count > 1 && width + (ReserveFor?.DesiredSize.Width ?? 0) > available.Width;
         if (_drop) width -= InternalChildren[^1].DesiredSize.Width;
         return new Size(Math.Min(width, available.Width), height);
     }

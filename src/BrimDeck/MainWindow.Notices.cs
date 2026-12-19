@@ -1393,30 +1393,33 @@ public partial class MainWindow
         // The status line: what kind of notice is in front, and how many of the same conversation it stands for.
         string conversation = Conversation(notice);
         var group = center.Hub.Notices.Where(n => Conversation(n) == conversation).ToList();
-        var meta = new DockPanel { Height = 20 };
+        var meta = asSession is null ? new DockPanel { Height = 20 } : SessionStatusLine(asSession, now);
         FrameworkElement? mailStatus = null;
         DockPanel.SetDock(meta, System.Windows.Controls.Dock.Top); stack.Children.Add(meta);
         void UpdateMeta()
         {
+            if (asSession is not null) return;
             meta.Children.Clear();
-            var (status, color) = asSession is not null ? SessionWord(asSession) : StatusOf(notice, center);
+            var (status, color) = StatusOf(notice, center);
             // A dot and the words centred together by the letters as drawn (DotWords).
             if (color is not null) meta.Children.Add(DotWords(status, 12, 20, color, color, 6, FontWeights.SemiBold));
             else meta.Children.Add(UI.Fixed(status, 12, 20, UI.Secondary, FontWeights.SemiBold));
             // A notice closed at its source says so here, ahead of what else the line says: the hero has no line for it.
             string merged = group.Count > 1 ? Loc.T($"{group.Count} 条合并", $"{group.Count} merged") : "";
-            string aside = asSession is not null ? SessionMeta(asSession, now)
-                : !ShownPresent(notice) ? Loc.T("来源已关闭", "Closed at the source") + (merged.Length > 0 ? " · " + merged : "")
+            string aside = !ShownPresent(notice) ? Loc.T("来源已关闭", "Closed at the source") + (merged.Length > 0 ? " · " + merged : "")
                 : merged.Length > 0 ? merged : NoticeText.OriginName(notice.Origin, notice.Distro);
-            meta.Children.Add(mailStatus ?? StatusAside(aside, asSession is not null ? SessionSpeed(asSession) : null, asSession));
+            meta.Children.Add(mailStatus ?? StatusAside(aside, null));
         }
-        UpdateMeta();
         bool latest = center.Hub.Notices.FirstOrDefault() == notice;
-        _focusTimes.Add(_ =>
+        if (asSession is null)
         {
-            bool first = center.Hub.Notices.FirstOrDefault() == notice;
-            if (first != latest) { latest = first; UpdateMeta(); }
-        });
+            UpdateMeta();
+            _focusTimes.Add(_ =>
+            {
+                bool first = center.Hub.Notices.FirstOrDefault() == notice;
+                if (first != latest) { latest = first; UpdateMeta(); }
+            });
+        }
 
         // The hero: the icon as the cover, the application and when, the title, and where it came from.
         var hero = new Grid { Margin = new Thickness(0, 12, 0, 0) };

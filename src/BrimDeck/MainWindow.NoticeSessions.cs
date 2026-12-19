@@ -264,8 +264,7 @@ public partial class MainWindow
     private static string ShortDuration(double ms) => ms < 1000
         ? Loc.T($"{ms:0.##} 毫秒", $"{ms:0.##} ms") : Loc.T($"{ms / 1000:0.##} 秒", $"{ms / 1000:0.##} s");
 
-    // The right of the focus's status line: how long the turn shown waited, worked or took, then its speed. Where the column
-    // is too narrow for both, the speed is left out whole (the list still shows it). Hovering over the speed shows the turn's tokens.
+    // The time and speed share a tooltip, even when the column is too narrow to show the speed.
     internal static FrameworkElement StatusAside(string aside, AgentSpeed? speed, AgentSession? session = null)
     {
         if (speed is null)
@@ -276,11 +275,11 @@ public partial class MainWindow
             if (usage) SpeedTip(only, null, session);
             return only;
         }
-        var line = new DroppingLine { Height = 20, HorizontalAlignment = HorizontalAlignment.Right };
+        var line = new DroppingLine { Height = 20, HorizontalAlignment = HorizontalAlignment.Right, Background = Brushes.Transparent };
         if (aside.Length > 0) line.Children.Add(UI.Fixed(aside, 11.5, 20, UI.Tertiary));
         var rate = UI.Fixed((aside.Length > 0 ? " · " : "") + Loc.T("本轮 " + speed.Text, speed.Text + " this turn"), 11.5, 20, UI.Tertiary);
-        SpeedTip(rate, speed);
         line.Children.Add(rate);
+        SpeedTip(line, speed);
         return line;
     }
 
@@ -333,9 +332,7 @@ public partial class MainWindow
         column.Children.Add(stack);
 
         var turn = past ? turns[^(1 + _turnShown)] : null;
-        var (status, color) = turn is not null ? TurnWord(turn, session) : SessionWord(session);
-        string aside = turn is not null ? Loc.T($"{Clock(turn.StartedAt, now)} 开始 · ", $"Started {Clock(turn.StartedAt, now)} · ") + TurnTime(turn, now) : SessionMeta(session, now);
-        stack.Children.Add(StatusLine(status, color, aside, turn is not null ? turn.Speed : SessionSpeed(session), past ? null : session));
+        stack.Children.Add(SessionStatusLine(session, now, turn));
         stack.Children.Add(SessionHero(notice, session, center, null));
 
         var buttons = SessionButtons(session, center);
@@ -392,13 +389,45 @@ public partial class MainWindow
         return line;
     }
 
-    // The status line of the focus: a dot and the state in its color, and on the right what goes with it.
-    private static DockPanel StatusLine(string status, string color, string aside, AgentSpeed? speed, AgentSession? session = null)
+    internal static string SessionUpdated(TimeSpan age)
+    {
+        if (age < TimeSpan.FromMinutes(1)) return Loc.T("刚刚更新", "Updated just now");
+        if (age < TimeSpan.FromHours(1)) return Loc.T($"{age.Minutes} 分钟前更新", $"Updated {age.Minutes} min ago");
+        if (age < TimeSpan.FromDays(1)) return Loc.T($"{age.Hours} 小时前更新", $"Updated {age.Hours} h ago");
+        return Loc.T($"{age.Days} 天前更新", $"Updated {age.Days} d ago");
+    }
+
+    private DockPanel SessionStatusLine(AgentSession session, DateTimeOffset now, AgentTurn? past = null)
     {
         var meta = new DockPanel { Height = 20 };
         DockPanel.SetDock(meta, System.Windows.Controls.Dock.Top);
-        meta.Children.Add(DotWords(status, 12, 20, color, color, 6, FontWeights.SemiBold));
-        meta.Children.Add(StatusAside(aside, speed, session));
+        var (status, color) = past is null ? SessionWord(session) : TurnWord(past, session);
+        var state = DotWords(status, 12, 20, color, color, 6, FontWeights.SemiBold);
+        if (past is not null)
+        {
+            meta.Children.Add(state);
+            string start = Clock(past.StartedAt, now);
+            meta.Children.Add(StatusAside(Loc.T($"{start} 开始 · ", $"Started {start} · ") + TurnTime(past, now), past.Speed));
+            return meta;
+        }
+
+        var right = StatusAside(SessionMeta(session, now), SessionSpeed(session), session);
+        // A report can move UpdatedAt without changing the session's state or rebuilding the focus.
+        string key = session.Key;
+        string Updated(DateTimeOffset at) => " · " + SessionUpdated(at - (_app.Agents?.Find(key) ?? session).UpdatedAt);
+        var updated = UI.Fixed(Updated(now), 11.5, 20, UI.Tertiary);
+        updated.Margin = new Thickness(0, 0, 8, 0);
+        _focusTimes.Add(at =>
+        {
+            string text = Updated(at);
+            if (updated.Text != text) updated.Text = text;
+        });
+        // Keep the elapsed time visible before the last update when space is tight.
+        var left = new DroppingLine { ReserveFor = right is DroppingLine parts ? parts.Children[0] : right };
+        left.Children.Add(state);
+        left.Children.Add(updated);
+        meta.Children.Add(left);
+        meta.Children.Add(right);
         return meta;
     }
 
