@@ -79,10 +79,10 @@ public partial class SettingsWindow
         SectionTitle(Loc.T("提示", "Notices"));
         int charged = DeviceArrivals.ChargedPercent;
         Group([
-            Toggle(Loc.T("设备接入时提示", "Notify when a device connects"), S.DeviceConnectNotice, v => Change(s => s.DeviceConnectNotice = v),
+            Toggle(Loc.T("设备接入时提示", "Notify when a device connects"), S.DeviceConnectNotice, v => Change(s => s.DeviceConnectNotice = v, DeckRefresh.None),
                 help: Loc.T("设备接入后，名称和电量在岛上显示几秒。BrimDeck 只在收起时显示设备或打开了设备页时读取设备，其他时候不会提示。",
                     "When a device connects, its name and battery show on the island for a few seconds. BrimDeck reads the devices only while the collapsed island shows them or the devices page is open; at other times nothing shows.")),
-            Toggle(Loc.T("电量提示", "Battery notices"), S.DeviceBatteryNotice, v => Change(s => s.DeviceBatteryNotice = v),
+            Toggle(Loc.T("电量提示", "Battery notices"), S.DeviceBatteryNotice, v => Change(s => s.DeviceBatteryNotice = v, DeckRefresh.None),
                 help: Loc.T($"充电中的设备电量达到 {charged}%，或未充电的设备电量降到预警阈值、告警阈值时，在岛上显示几秒。",
                     $"When a charging device reaches {charged}%, or a device not charging falls to the warning or the critical threshold, it shows on the island for a few seconds."))]);
 
@@ -95,7 +95,8 @@ public partial class SettingsWindow
             (Loc.T("预警", "Warning"), 6, Loc.T("电量不高于预警阈值时的颜色。", "The color at or under the warning threshold.")),
             (Loc.T("告警", "Critical"), 7, Loc.T("电量不高于告警阈值时的颜色。", "The color at or under the critical threshold.")),
             (Loc.T("收起时", "Collapsed"), 8, ""), (Loc.T("展开页", "Page"), 9, ""),
-            (Loc.T("读取", "Read"), 10, Loc.T("关闭后不再向该设备发送任何请求。读取时设备出现异常会自动关闭。", "Turned off, nothing is sent to the device. It turns off by itself if the device misbehaves while read."))
+            (Loc.T("读取", "Read"), 10, Loc.T("关闭后不再向该设备发送任何请求。读取时设备出现异常会自动关闭。耳机读取左右耳电量时会连接它的控制通道，可能与手机上的耳机应用冲突。",
+                "Turned off, nothing is sent to the device. It turns off by itself if the device misbehaves while read. Earbuds are read over their control channel, which may conflict with their app on a phone."))
         });
         var nameHeading = headings.Children.OfType<FrameworkElement>().First(heading => Grid.GetColumn(heading) == 2);
         nameHeading.HorizontalAlignment = HorizontalAlignment.Left; nameHeading.Margin = new Thickness(4, 0, 6, 0);
@@ -151,10 +152,10 @@ public partial class SettingsWindow
         if (_deviceRows is not null) FillDeviceRows(_deviceRows);
         FillDevicePreview();
     }
-    // What the rows were built for (each device's key, name and switches, and whether it is connected), and each row's detail line
-    // and ring by key, so a new reading only changes those and the switches keep the keyboard's focus.
+    // Keep the controls in place while a switch slides. Several rows can share a hardware read switch.
     private string _deviceRowsKey = "";
     private readonly Dictionary<string, (TextBlock Detail, DeviceRing Ring)> _deviceDetails = [];
+    private readonly Dictionary<string, Action<DeviceChoice>> _deviceSwitches = [];
 
     private static Grid DeviceColumns()
     {
@@ -171,7 +172,7 @@ public partial class SettingsWindow
     {
         if (_devicePreview is null) return;
         var all = _app.Devices?.All ?? [];
-        var devices = DeviceLists.Collapsed(all, S.DeviceChoices);
+        var devices = DeviceLists.Collapsed(all, S.DeviceChoices, DeviceReadStore.Book.Stopped);
         if (devices.Count == 0)
         {
             var words = TextLine(_app.Devices?.Settled == true ? Loc.T("没有要显示的设备", "No devices to show") : Loc.T("正在查找设备…", "Looking for devices…"), 12, TextSecondary);
@@ -193,16 +194,18 @@ public partial class SettingsWindow
     {
         var all = _app.Devices?.All ?? [];
         var listed = DeviceLists.Remember(all, S.DeviceChoices);
-        string key = string.Join("|", listed.Select(choice => $"{choice.Key}={choice.Name}={choice.Label}={choice.Collapsed}={choice.Expanded}={choice.Color}={choice.ChargeColor}={choice.WarningColor}={choice.CriticalColor}={ReadState(all.FirstOrDefault(device => device.Key == choice.Key), choice)}={all.Any(device => device.Key == choice.Key)}"))
+        string key = string.Join("|", listed.Select(choice => $"{choice.Key}={choice.Name}={choice.Label}={choice.Color}={choice.ChargeColor}={choice.WarningColor}={choice.CriticalColor}={ReadSwitchable(all.FirstOrDefault(device => device.Key == choice.Key), choice)}={all.Any(device => device.Key == choice.Key)}"))
             + "#" + (_app.Devices?.Settled == true);
         if (key == _deviceRowsKey && rows.Children.Count > 0)
         {
+            foreach (var choice in listed)
+                if (_deviceSwitches.TryGetValue(choice.Key, out var sync)) sync(choice);
             foreach (var device in all)
                 if (_deviceDetails.TryGetValue(device.Key, out var parts)) { parts.Detail.Text = DeviceDetail(device); parts.Ring.Show(device); }
             return;
         }
         _deviceRowsKey = key;
-        rows.Children.Clear(); _deviceDetails.Clear();
+        rows.Children.Clear(); _deviceDetails.Clear(); _deviceSwitches.Clear();
         if (listed.Count == 0)
         {
             var empty = TextLine(_app.Devices?.Settled == true ? Loc.T("没有已连接的无线设备。连接后会自动出现在这里。", "No wireless devices connected. They show here once connected.")
@@ -275,13 +278,18 @@ public partial class SettingsWindow
             ring.Opacity = .55; labels.Opacity = .55;
         }
 
+        bool syncing = false;
         CheckBox Switch(bool on, string label, Action<DeviceChoice, bool> set, int column)
         {
             var toggle = new CheckBox { Style = (Style)FindResource("SettingsToggle"), Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center, IsChecked = on };
             AutomationProperties.SetName(toggle, label + " " + name);
-            toggle.Checked += (_, _) => EditDevices(choices => set(DeviceLists.Find(choices, choice.Key)!, true));
-            toggle.Unchecked += (_, _) => EditDevices(choices => set(DeviceLists.Find(choices, choice.Key)!, false));
+            void Changed(object sender, RoutedEventArgs e)
+            {
+                if (!syncing) EditDevices(choices => set(DeviceLists.Find(choices, choice.Key)!, toggle.IsChecked == true));
+            }
+            toggle.Checked += Changed;
+            toggle.Unchecked += Changed;
             Grid.SetColumn(toggle, column); row.Children.Add(toggle);
             return toggle;
         }
@@ -301,12 +309,13 @@ public partial class SettingsWindow
         // Dimmed, its choice kept, while neither the notch nor the capsule shows the devices.
         var collapsed = Switch(choice.Collapsed, Loc.T("收起时显示", "Show when collapsed"), (c, on) => c.Collapsed = on, 8);
         collapsed.Opacity = S.NotchDevices || S.CapsuleDevices ? 1 : .4;
-        Switch(choice.Expanded, Loc.T("在展开页显示", "Show on the page"), (c, on) => c.Expanded = on, 9);
+        var expanded = Switch(choice.Expanded, Loc.T("在展开页显示", "Show on the page"), (c, on) => c.Expanded = on, 9);
+        CheckBox? reading = null;
         // Only the readers that send requests or listen (DeviceReadSwitches). The switch is the hardware's: every remembered key
         // of it takes it. A device stopped for misbehaving shows off, and turned on is tried afresh (DeviceReadBook.Resume).
         if (ReadSwitchable(device, choice) is { } hardware)
         {
-            var reading = new CheckBox { Style = (Style)FindResource("SettingsToggle"), Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center,
+            reading = new CheckBox { Style = (Style)FindResource("SettingsToggle"), Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center, IsChecked = ReadState(device, choice) == true };
             AutomationProperties.SetName(reading, Loc.T("读取电量", "Read battery") + " " + name);
             void SetReading(bool on) => EditDevices(choices =>
@@ -315,11 +324,19 @@ public partial class SettingsWindow
                 DeviceLists.SetRead(choices, hardware, on);
                 if (on) DeviceReadStore.Book.Resume(hardware);
             });
-            reading.Checked += (_, _) => SetReading(true);
-            reading.Unchecked += (_, _) => SetReading(false);
+            reading.Checked += (_, _) => { if (!syncing) SetReading(true); };
+            reading.Unchecked += (_, _) => { if (!syncing) SetReading(false); };
             Grid.SetColumn(reading, 10); row.Children.Add(reading);
         }
 
+        _deviceSwitches[choice.Key] = current =>
+        {
+            syncing = true;
+            collapsed.IsChecked = current.Collapsed;
+            expanded.IsChecked = current.Expanded;
+            if (reading is not null) reading.IsChecked = ReadState(device, current) == true;
+            syncing = false;
+        };
         if (device is not null) _deviceDetails[choice.Key] = (detail, ring);
         AttachDrag(handle, name, () => rows, DeviceRowHeight, list =>
         {
@@ -342,7 +359,8 @@ public partial class SettingsWindow
     // The hardware whose reading the user can turn off: a device read through its USB collections (a choice keeps hardware
     // only for those, DeviceLists.Remember).
     private static string? ReadSwitchable(DeviceBattery? device, DeviceChoice choice)
-        => device is null ? choice.Hardware : DeviceLists.ReadSwitchable(device.Source) ? device.Hardware ?? choice.Hardware : null;
+        => device is null ? choice.Hardware : DeviceLists.ReadSwitchable(device.Source) ? device.Hardware ?? choice.Hardware
+            : BudsLinks.Readable(device) ? BudsLinks.SwitchKey(device) : null;
     // Whether the device is read: not turned off for its hardware by any of its keys, and not stopped for misbehaving; null
     // where it has no switch.
     private bool? ReadState(DeviceBattery? device, DeviceChoice choice)

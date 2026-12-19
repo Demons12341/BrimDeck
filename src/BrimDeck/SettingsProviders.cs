@@ -17,7 +17,7 @@ public sealed partial class SettingsWindow
 {
     private Guid? _expandedSource;
     private CancellationTokenSource? _sourceTestCancellation;
-    private readonly Dictionary<Guid, (Border Row, FrameworkElement Detail, Button Arrow)> _sourceRows = [];
+    private readonly Dictionary<Guid, (Border Row, StackPanel Detail, Button Arrow)> _sourceRows = [];
 
     // The quotas each application row's ring lines were built with (RingDetails), so a reading that brings other quotas (a row just
     // added, a source that answered late) builds the row again (QuotasChanged).
@@ -105,14 +105,11 @@ public sealed partial class SettingsWindow
         row.Children.Insert(handle + 1, arrow);
         var detail = new StackPanel { Margin = new Thickness(0, 0, 0, 12) }; Grid.SetIsSharedSizeScope(detail, true);
         Grid.SetRow(detail, 1); Grid.SetColumnSpan(detail, 9);
-        if (SourceDetails(entry) is { } source) { source.Margin = new Thickness(0); detail.Children.Add(source); }
-        if (entry.UsageSource is ProviderId.Qoder or ProviderId.QoderCn) detail.Children.Add(QoderTokenDetails(entry.UsageSource));
-        detail.Children.Add(RingDetails(entry));
-        detail.Children.Add(OffPeakDetails(entry));
         bool open = _expandedSource == entry.InstanceId;
         detail.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         row.Children.Add(detail);
-        if (open) border.Height = double.NaN;
+        _ringChoices.Remove(entry.InstanceId);
+        if (open) { FillSourceDetails(detail, entry); border.Height = double.NaN; }
         PointArrow(arrow, open);
         _sourceRows[entry.InstanceId] = (border, detail, arrow);
         row.MouseLeftButtonDown += (_, e) =>
@@ -122,12 +119,28 @@ public sealed partial class SettingsWindow
             if (ReferenceEquals(e.OriginalSource, row)) { ToggleSourceRow(entry.InstanceId); e.Handled = true; }
         };
     }
+    // Collapsed rows need neither account lookups nor editors. Read the latest quotas on first expansion.
+    private void FillSourceDetails(StackPanel detail, AppEntry entry)
+    {
+        if (SourceDetails(entry) is { } source) { source.Margin = new Thickness(0); detail.Children.Add(source); }
+        if (entry.UsageSource is ProviderId.Qoder or ProviderId.QoderCn) detail.Children.Add(QoderTokenDetails(entry.UsageSource));
+        detail.Children.Add(RingDetails(entry));
+        detail.Children.Add(OffPeakDetails(entry));
+    }
+
     internal void ToggleSourceRow(Guid id)
     {
         bool open = _expandedSource != id;
         CollapseSourceRows();
         if (open && _sourceRows.TryGetValue(id, out var view))
-        { _expandedSource = id; view.Detail.Visibility = Visibility.Visible; view.Row.Height = double.NaN; PointArrow(view.Arrow, true); }
+        {
+            if (view.Detail.Children.Count == 0 && S.Entry(id) is { } entry)
+                using (OwnFonts()) FillSourceDetails(view.Detail, entry);
+            _expandedSource = id;
+            view.Detail.Visibility = Visibility.Visible;
+            view.Row.Height = double.NaN;
+            PointArrow(view.Arrow, true);
+        }
     }
 
     // The same help mark as the column headings of the application list, for a label inside an expanded row.
@@ -193,10 +206,72 @@ public sealed partial class SettingsWindow
         return grid;
     }
 
+    private FrameworkElement CopilotAccountDetails(AppEntry entry)
+    {
+        var grid = AppColumns();
+        var panel = new WrapPanel { Margin = new Thickness(16, 6, 0, 12) };
+        var state = TextLine("", 12, TextSecondary);
+        state.VerticalAlignment = VerticalAlignment.Center;
+        state.TextWrapping = TextWrapping.Wrap;
+        var login = new Button
+        {
+            Style = (Style)FindResource("SettingsOutlineButton"),
+            Height = 30, Margin = new Thickness(0, 0, 12, 0)
+        };
+        panel.Children.Add(login);
+        void Show(string? message = null)
+        {
+            bool waiting = _browserLogins.ContainsKey(entry.InstanceId), selected = !string.IsNullOrEmpty(CurrentLogin(entry).CopilotAccountId);
+            login.Content = waiting ? Loc.T("取消", "Cancel")
+                : selected ? Loc.T("退出登录", "Sign out") : Loc.T("登录 Copilot", "Sign in to Copilot");
+            AutomationProperties.SetAutomationId(login, waiting ? "copilot-cancel" : selected ? "copilot-sign-out" : "copilot-sign-in");
+            login.ToolTip = selected && !waiting
+                ? Loc.T("退出后恢复自动读取，不会退出其他客户端的账户。", "Resume automatic detection without signing out of other clients.") : null;
+            state.Text = message ?? (waiting ? Loc.T("请在浏览器中登录", "Sign in in the browser")
+                : selected ? Loc.T("使用已选择的 Copilot 账户", "Using the selected Copilot account")
+                : Loc.T("自动读取顺序为桌面版、Copilot CLI、VS Code 快照", "Automatic order is desktop app, Copilot CLI, then VS Code snapshot"));
+        }
+        login.Click += async (_, _) =>
+        {
+            if (_browserLogins.TryGetValue(entry.InstanceId, out var pending)) { pending.Cancel(); return; }
+            if (!string.IsNullOrEmpty(CurrentLogin(entry).CopilotAccountId))
+            {
+                SelectLogin(entry);
+                return;
+            }
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_app.Lifetime.Token);
+            var revision = CurrentLogin(entry).LoginRevision;
+            _browserLogins[entry.InstanceId] = cancel;
+            LoginChanged?.Invoke(entry.InstanceId, null);
+            string? message = null;
+            try
+            {
+                var id = await Task.Run(() => CopilotRuntime.SignInAsync(url =>
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }), cancel.Token));
+                if (!string.IsNullOrEmpty(id) && !cancel.IsCancellationRequested && S.Entry(entry.InstanceId)?.LoginRevision == revision)
+                {
+                    SelectLogin(entry, id);
+                }
+                else message = Loc.T("未完成登录。也可在 VS Code 中登录并使用 Copilot。", "Sign-in incomplete. You can also sign in and use Copilot in VS Code.");
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException
+                or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+            { message = Loc.T("请更新 Copilot 后重试，或在客户端登录。", "Update Copilot and retry, or sign in in the client."); }
+            finally { _browserLogins.Remove(entry.InstanceId); LoginChanged?.Invoke(entry.InstanceId, message); }
+        };
+        WatchLogin(panel, entry.InstanceId, Show);
+        Show();
+        panel.Children.Add(state);
+        Grid.SetColumn(panel, 1);
+        Grid.SetColumnSpan(panel, 6);
+        grid.Children.Add(panel);
+        return grid;
+    }
+
     // Xiaomi MiMo reads its membership with a Xiaomi account signed in to here (MiMoAccount): the line says whether one is, and
     // signs in on Xiaomi's own page in a browser window of its own, or signs out.
-    private CancellationTokenSource? _mimoSignIn;
-    private FrameworkElement MiMoAccountDetails()
+    private FrameworkElement MiMoAccountDetails(AppEntry entry)
     {
         var grid = AppColumns(); grid.Margin = new Thickness(0, 0, 0, 12);
         var line = new Grid();
@@ -219,29 +294,33 @@ public sealed partial class SettingsWindow
         controls.Children.Add(state); controls.Children.Add(signIn); controls.Children.Add(signOut);
         void Show()
         {
-            bool waiting = _mimoSignIn is not null, signedIn = _app.MiMo.SignedIn;
+            bool waiting = _browserLogins.ContainsKey(entry.InstanceId), signedIn = _app.MiMo.SignedIn(CurrentLogin(entry).LoginKey);
             state.Text = waiting ? Loc.T("请在浏览器窗口中登录", "Sign in in the browser window") : signedIn ? Loc.T("已登录", "Signed in") : Loc.T("未登录", "Not signed in");
             signIn.Content = waiting ? Loc.T("取消", "Cancel") : signedIn ? Loc.T("重新登录", "Sign in again") : Loc.T("登录", "Sign in");
             signOut.Visibility = signedIn && !waiting ? Visibility.Visible : Visibility.Collapsed;
         }
         signIn.Click += async (_, _) =>
         {
-            if (_mimoSignIn is { } running) { running.Cancel(); return; }
-            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_app.Lifetime.Token); _mimoSignIn = cancellation;
+            if (_browserLogins.TryGetValue(entry.InstanceId, out var running)) { running.Cancel(); return; }
+            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_app.Lifetime.Token); _browserLogins[entry.InstanceId] = cancellation;
             Show();
             try
             {
-                await Task.Run(() => _app.MiMo.SignInAsync(cancellation.Token));
+                if (!await SignInRowAsync(entry, async (key, ct) =>
+                {
+                    await Task.Run(() => _app.MiMo.SignInAsync(key, ct));
+                    return true;
+                }, cancellation.Token)) return;
                 SaveStatus(Loc.T("已登录小米账号", "Signed in to the Xiaomi account"));
-                _ = _app.Deck.RefreshAsync();
             }
             catch (OperationCanceledException) { }
             catch (Native.MiMoAccount.SignInException ex) { SaveStatus(ex.Message, true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Net.WebSockets.WebSocketException or System.Net.Http.HttpRequestException or System.Text.Json.JsonException)
             { SaveStatus(Loc.T("登录失败，请重试", "Signing in failed. Try again."), true); }
-            finally { if (_mimoSignIn == cancellation) _mimoSignIn = null; cancellation.Dispose(); Show(); }
+            finally { _browserLogins.Remove(entry.InstanceId); cancellation.Dispose(); Show(); LoginChanged?.Invoke(entry.InstanceId, null); }
         };
-        signOut.Click += (_, _) => { _app.MiMo.SignOut(); Show(); _ = _app.Deck.RefreshAsync(); };
+        signOut.Click += (_, _) => { SelectLogin(entry); Show(); };
+        WatchLogin(controls, entry.InstanceId, _ => Show());
         Show();
         Grid.SetColumn(controls, 1); line.Children.Add(controls);
         line.Margin = new Thickness(0, 5, 0, 5);
@@ -251,7 +330,6 @@ public sealed partial class SettingsWindow
     }
 
     // Doubao (including DoubaoWork) and Dola read subscription quotas with a browser sign-in captured in an isolated profile (DoubaoQuotaAccount).
-    private static readonly Dictionary<ProviderId, CancellationTokenSource> _doubaoSignIns = [];
     private FrameworkElement DoubaoQuotaDetails(AppEntry entry)
     {
         var id = entry.QuotaSource;
@@ -286,7 +364,7 @@ public sealed partial class SettingsWindow
         void Failed(string message) { failure.Text = message; failure.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed; }
         void Show()
         {
-            bool waiting = _doubaoSignIns.ContainsKey(id), signedIn = _app.DoubaoQuota.SignedIn(id);
+            bool waiting = _browserLogins.ContainsKey(entry.InstanceId), signedIn = _app.DoubaoQuota.SignedIn(id, CurrentLogin(entry).LoginKey);
             // The Dola session is read once its window is closed (DoubaoQuotaAccount.ReadClosedAsync).
             string waitingText = edition.China ? Loc.T("请在浏览器窗口中登录", "Sign in in the browser window") : Loc.T("登录后关闭浏览器窗口", "Sign in, then close the browser window");
             state.Text = waiting ? waitingText : signedIn ? Loc.T("已登录", "Signed in") : Loc.T("未登录", "Not signed in");
@@ -295,24 +373,28 @@ public sealed partial class SettingsWindow
         }
         signIn.Click += async (_, _) =>
         {
-            if (_doubaoSignIns.TryGetValue(id, out var running)) { running.Cancel(); return; }
+            if (_browserLogins.TryGetValue(entry.InstanceId, out var running)) { running.Cancel(); return; }
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_app.Lifetime.Token);
-            _doubaoSignIns[id] = cancellation;
+            _browserLogins[entry.InstanceId] = cancellation;
             Failed("");
             Show();
             try
             {
-                await Task.Run(() => _app.DoubaoQuota.SignInAsync(id, cancellation.Token));
+                if (!await SignInRowAsync(entry, async (key, ct) =>
+                {
+                    await Task.Run(() => _app.DoubaoQuota.SignInAsync(id, key, ct));
+                    return true;
+                }, cancellation.Token)) return;
                 SaveStatus(Loc.T($"已登录 {name} 账号", $"Signed in to {name}"));
-                _ = _app.Deck.RefreshAsync();
             }
             catch (OperationCanceledException) { }
             catch (Native.DoubaoQuotaAccount.SignInException ex) { Failed(ex.Message); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Net.WebSockets.WebSocketException or System.Net.Http.HttpRequestException or System.Text.Json.JsonException)
             { Failed(Loc.T("登录失败，请重试", "Signing in failed. Try again.")); }
-            finally { if (_doubaoSignIns.TryGetValue(id, out var current) && current == cancellation) _doubaoSignIns.Remove(id); cancellation.Dispose(); Show(); }
+            finally { _browserLogins.Remove(entry.InstanceId); cancellation.Dispose(); Show(); LoginChanged?.Invoke(entry.InstanceId, null); }
         };
-        signOut.Click += (_, _) => { _app.DoubaoQuota.SignOut(id); Failed(""); Show(); _ = _app.Deck.RefreshAsync(); };
+        signOut.Click += (_, _) => { SelectLogin(entry); Failed(""); Show(); };
+        WatchLogin(controls, entry.InstanceId, _ => Show());
         Show();
         Grid.SetColumn(controls, 1); line.Children.Add(controls);
         line.Margin = new Thickness(0, 5, 0, 5);
@@ -335,7 +417,8 @@ public sealed partial class SettingsWindow
     {
         if (ProviderCatalog.HasOnlineSwitch(entry.QuotaSource)) return OnlineQuotaDetails(entry);
         if (entry.QuotaSource == ProviderId.Antigravity) return AntigravityCliDetails(entry);
-        if (entry.QuotaSource == ProviderId.MiMo) return MiMoAccountDetails();
+        if (entry.QuotaSource == ProviderId.Copilot) return CopilotAccountDetails(entry);
+        if (entry.QuotaSource == ProviderId.MiMo) return MiMoAccountDetails(entry);
         if (entry.QuotaSource is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy or ProviderId.CodeBuddyCn) return WorkBuddyDetails(entry);
         if (entry.QuotaSource is ProviderId.Qianwen or ProviderId.QwenCloud) return QianwenDetails(entry);
         if (entry.QuotaSource is ProviderId.Doubao or ProviderId.Dola) return DoubaoQuotaDetails(entry);

@@ -146,6 +146,9 @@ public sealed record AgentPaths(string Home, string Roaming, string Local, Func<
     internal string OpenCodeConfig => DataLocations.AbsolutePath(Variable("OPENCODE_CONFIG_DIR"))
         ?? Under("XDG_CONFIG_HOME", ".config", "opencode");
 
+    // GEMINI_CLI_HOME replaces the home directory, not the .gemini folder inside it.
+    internal string GeminiCliSettings => Path.Combine(DataLocations.AbsolutePath(Variable("GEMINI_CLI_HOME")) ?? Home, ".gemini", "settings.json");
+
     internal string MiMoConfig => DataLocations.AbsolutePath(Variable("MIMOCODE_HOME")) is { } home
         ? Path.Combine(home, "config") : Under("XDG_CONFIG_HOME", ".config", "mimocode");
 
@@ -214,7 +217,7 @@ public static class AgentHarnesses
     private static readonly HookEntry[] CopilotHooks =
     [
         new("sessionStart", null, false), new("userPromptSubmitted", null, false),
-        new("preToolUse", null, true), new("postToolUse", null, false),
+        new("preToolUse", null, true), new("postToolUse", null, false), new("postToolUseFailure", null, false),
         new("subagentStart", null, false), new("subagentStop", null, false),
         new("agentStop", null, false), new("errorOccurred", null, false), new("sessionEnd", null, false)
     ];
@@ -363,18 +366,18 @@ public static class AgentHarnesses
             p => Path.Combine(p.Home, ".cursor", "hooks.json"),
             p => [Path.Combine(p.Local, "Programs", "cursor", "Cursor.exe"), Path.Combine(p.Home, ".cursor", "cli-config.json"), Path.Combine(p.Home, ".cursor", "hooks.json"), Path.Combine(p.EditorData("Cursor"), "User", "globalStorage", "state.vscdb"), .. p.OnPath("cursor-agent.cmd"), .. p.OnPath("cursor-agent.exe"), .. p.OnPath("cursor.cmd")],
             HookFileShape.Flat, HookCommandStyle.PowerShell, CursorHooks, Approvals: true, Questions: false, Versioned: true),
-        new("copilot", "GitHub Copilot", AgentHookFormats.Copilot, () => Loc.T("VS Code Agent、Copilot CLI", "VS Code Agent, Copilot CLI"),
+        new("copilot", "GitHub Copilot", AgentHookFormats.Copilot, () => Loc.T("Copilot 桌面版、CLI、VS Code", "Copilot app, CLI, VS Code"),
             p => Path.Combine(p.Under("COPILOT_HOME", ".copilot"), "hooks", "brimdeck.json"),
             p => [Path.Combine(p.Under("COPILOT_HOME", ".copilot"), "hooks"), p.Under("COPILOT_HOME", ".copilot"), Path.Combine(p.EditorData("Code"), "User", "globalStorage", "github.copilot-chat"), Path.Combine(p.EditorData("Code - Insiders"), "User", "globalStorage", "github.copilot-chat"), .. p.OnPath("copilot.exe"), .. p.OnPath("copilot.cmd")],
             HookFileShape.Flat, HookCommandStyle.PowerShell, CopilotHooks, Approvals: true, Questions: false, Versioned: true, CopilotFormat: true,
-            AfterInstall: [() => Loc.T("在 VS Code 设置 chat.hookFilesLocations 中加入 ~/.copilot/hooks（Copilot CLI 自动读取）。", "Add ~/.copilot/hooks to VS Code's chat.hookFilesLocations setting (Copilot CLI loads it automatically).")]),
+            AfterInstall: [() => Loc.T("请新建 Copilot 会话。VS Code 的 Copilot 模式会自动读取钩子，本地模式可在 chat.hookFilesLocations 中加入 ~/.copilot/hooks。", "Start a new Copilot session. VS Code Copilot sessions load user hooks automatically. For Local sessions, add ~/.copilot/hooks to chat.hookFilesLocations.")]),
         new("windsurf", "Windsurf", AgentHookFormats.Windsurf, () => Loc.T("编辑器（Cascade）", "Editor (Cascade)"),
             p => Path.Combine(p.Home, ".codeium", "windsurf", "hooks.json"),
             p => [Path.Combine(p.Home, ".codeium", "windsurf"), Path.Combine(p.EditorData("Windsurf"), "User", "globalStorage", "state.vscdb"), Path.Combine(p.Local, "Programs", "Windsurf", "Windsurf.exe")],
             HookFileShape.Flat, HookCommandStyle.PowerShell, WindsurfHooks, Approvals: true, Questions: false),
         new("gemini-cli", "Gemini CLI", AgentHookFormats.GeminiCli, () => Loc.T("命令行", "CLI"),
-            p => Path.Combine(p.Under("GEMINI_CLI_HOME", ".gemini"), "settings.json"),
-            p => [Path.Combine(p.Under("GEMINI_CLI_HOME", ".gemini"), "settings.json"), .. p.OnPath("gemini.cmd"), .. p.OnPath("gemini.exe")],
+            p => p.GeminiCliSettings,
+            p => [p.GeminiCliSettings, .. p.OnPath("gemini.cmd"), .. p.OnPath("gemini.exe")],
             HookFileShape.Nested, HookCommandStyle.Cmd, GeminiCliHooks, Approvals: true, Questions: false, Async: false, TimeoutInMilliseconds: true),
         new("augment", "Augment Code", AgentHookFormats.Augment, () => Loc.T("IDE 扩展、命令行", "IDE extensions, CLI"),
             p => Path.Combine(p.Home, ".augment", "settings.json"),

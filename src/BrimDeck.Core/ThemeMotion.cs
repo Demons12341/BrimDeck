@@ -222,8 +222,9 @@ internal sealed class PanelThemeMotionConverter : JsonConverter<PanelThemeMotion
 
     private static double? Number(ref Utf8JsonReader reader, string field, List<string> problems)
     {
-        if (reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out double value)) return value;
-        if (reader.TokenType != JsonTokenType.Null) problems.Add(Wrong(field, Raw(ref reader), Loc.T("数字", "a number")));
+        // An overflowing JSON number can parse as infinity, which a draft cannot serialize.
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out double value) && double.IsFinite(value)) return value;
+        if (reader.TokenType != JsonTokenType.Null) problems.Add(Wrong(field, Raw(ref reader), Loc.T("有限数值", "a finite number")));
         return null;
     }
 

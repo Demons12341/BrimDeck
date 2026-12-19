@@ -23,9 +23,9 @@ internal static class WindowsLocation
     {
         bool cached;
         lock (Lock) cached = _last is { } kept && DateTime.UtcNow - kept.At < TimeSpan.FromMinutes(5);
-        // 权限被撤销后 5 分钟内的缓存坐标不该继续发给和风：复用前先用 RequestAccessAsync 快速确认
-        // 定位权限仍然有效（已授权时它只返回当前状态，不弹窗）；已拒绝或查询失败时不返回缓存坐标。
-        if (cached && await AllowedAsync(token))
+        // 权限被撤销后 5 分钟内的缓存坐标不该继续发给和风：复用前先确认定位权限仍然有效；
+        // 已拒绝或查询失败时不返回缓存坐标。
+        if (cached && await AllowedAsync(token).ConfigureAwait(false))
         {
             lock (Lock)
             {
@@ -34,10 +34,7 @@ internal static class WindowsLocation
         }
         try
         {
-            // RequestAccessAsync 要求前台窗口的 UI 线程；调用方多为 UI 事件，跨线程时借调度器回去。
-            var dispatcher = System.Windows.Application.Current?.Dispatcher;
-            if (dispatcher is { } d && !d.CheckAccess()) return await await d.InvokeAsync(() => ReadAsync(token), System.Windows.Threading.DispatcherPriority.Normal, token);
-            return await ReadAsync(token);
+            return await ReadAsync(token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch { return null; }
@@ -47,13 +44,31 @@ internal static class WindowsLocation
     {
         try
         {
-            var dispatcher = System.Windows.Application.Current?.Dispatcher;
-            if (dispatcher is { } d && !d.CheckAccess()) return await await d.InvokeAsync(() => AllowedAsync(token), System.Windows.Threading.DispatcherPriority.Normal, token);
             token.ThrowIfCancellationRequested();
-            if (System.Windows.Application.Current?.Windows.OfType<System.Windows.Window>().Any(window => window.IsActive) != true)
-                return Windows.Security.Authorization.AppCapabilityAccess.AppCapability.Create("location").CheckAccess()
-                    == Windows.Security.Authorization.AppCapabilityAccess.AppCapabilityAccessStatus.Allowed;
-            return await Geolocator.RequestAccessAsync().AsTask(token) == GeolocationAccessStatus.Allowed;
+            bool hasActiveWindow = false;
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher is { } d)
+            {
+                if (d.CheckAccess())
+                    hasActiveWindow = System.Windows.Application.Current?.Windows.OfType<System.Windows.Window>().Any(window => window.IsActive) == true;
+                else
+                    hasActiveWindow = await d.InvokeAsync(() => System.Windows.Application.Current?.Windows.OfType<System.Windows.Window>().Any(window => window.IsActive) == true,
+                        System.Windows.Threading.DispatcherPriority.Normal, token);
+            }
+            if (!hasActiveWindow)
+            {
+                // AppCapability.CheckAccess is a synchronous WinRT IPC call (~80 ms on UI thread): run it off the UI thread.
+                return await Task.Run(() =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    return Windows.Security.Authorization.AppCapabilityAccess.AppCapability.Create("location").CheckAccess()
+                        == Windows.Security.Authorization.AppCapabilityAccess.AppCapabilityAccessStatus.Allowed;
+                }, token).ConfigureAwait(false);
+            }
+            // RequestAccessAsync requires the foreground window's UI thread when an active window exists.
+            if (dispatcher is { } ui && !ui.CheckAccess())
+                return await (await ui.InvokeAsync(() => Geolocator.RequestAccessAsync().AsTask(token), System.Windows.Threading.DispatcherPriority.Normal, token).Task.ConfigureAwait(false)).ConfigureAwait(false) == GeolocationAccessStatus.Allowed;
+            return await Geolocator.RequestAccessAsync().AsTask(token).ConfigureAwait(false) == GeolocationAccessStatus.Allowed;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch { return false; }
@@ -64,14 +79,18 @@ internal static class WindowsLocation
         try
         {
             token.ThrowIfCancellationRequested();
-            if (!await AllowedAsync(token)) return null;
-            var locator = new Geolocator { DesiredAccuracy = PositionAccuracy.Default };
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
-            cts.CancelAfter(TimeSpan.FromSeconds(12));
-            var position = await locator.GetGeopositionAsync(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(10)).AsTask(cts.Token);
-            var coordinate = position.Coordinate;
-            var point = coordinate.Point.Position;
-            var fix = new Fix(point.Latitude, point.Longitude, coordinate.Accuracy, coordinate.PositionSource);
+            if (!await AllowedAsync(token).ConfigureAwait(false)) return null;
+            // Construct and query Geolocator off the UI thread so WinRT activation never blocks animations.
+            var fix = await Task.Run(async () =>
+            {
+                var locator = new Geolocator { DesiredAccuracy = PositionAccuracy.Default };
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                cts.CancelAfter(TimeSpan.FromSeconds(12));
+                var position = await locator.GetGeopositionAsync(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(10)).AsTask(cts.Token).ConfigureAwait(false);
+                var coordinate = position.Coordinate;
+                var point = coordinate.Point.Position;
+                return new Fix(point.Latitude, point.Longitude, coordinate.Accuracy, coordinate.PositionSource);
+            }, token).ConfigureAwait(false);
             lock (Lock) _last = (DateTime.UtcNow, fix);
             return fix;
         }

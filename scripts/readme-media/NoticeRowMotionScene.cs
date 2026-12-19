@@ -377,7 +377,7 @@ internal sealed partial class Renderer
             _deck.SetExpanded(false, true); Add("Interrupted", "one");
             _deck.SetExpanded(true); await clock.At(0); await clock.At(.1);
             _deck.SetExpanded(false); await clock.At(.2);
-            bool closed = Field("_noticeOpening") is false && ((Queue<Action>)Field("_heldBatches")!).Count == 0;
+            bool closed = Field("_noticeOpening") is false && Field("_buildingNoticeBatch") is false;
             _deck.SetExpanded(true, keyboard: true); await clock.At(.2); await clock.At(.56);
             bool keyboard = Field("_noticeOpening") is false && NoticeElements().Count() == 5;
             _deck.SetExpanded(false, true); Add("Instant", "two");

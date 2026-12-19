@@ -58,7 +58,7 @@ internal sealed partial class PlannerPage
         var time = TimeSpan.FromSeconds(0.18);
         grow.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.55, 1, time) { EasingFunction = ease });
         grow.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.55, 1, time) { EasingFunction = ease });
-        full.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, time) { EasingFunction = ease });
+        full.BeginAnimation(OpacityProperty, new OpacityFade(0, 1, time) { EasingFunction = ease });
     }
 
     private void ClosePicture()

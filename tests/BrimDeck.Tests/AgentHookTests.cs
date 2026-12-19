@@ -495,6 +495,32 @@ internal static partial class AgentHookTests
             && Antigravity("""{"hookEventName":"PreToolUse","conversationId":"c1","toolCall":{"args":{"CommandLine":"ls"},"name":"run_command"}}""") is { Report: null, Notice: null, Quiet: null }
             && Antigravity("""{"hookEventName":"PostInvocation","conversationId":"c1"}""") is { Report: null, Ask: null, Quiet: "{}" }
             && Antigravity("""{"x":1}""").Quiet == "{}" && AgentHook.Quiet(AgentHookFormats.Claude, "stop") is null);
+
+        var sessions = new AgentSessions();
+        AgentSession Current() => sessions.Find("antigravity", "c1")!;
+        var prompt = Antigravity("""{"hookEventName":"PreInvocation","conversationId":"c1","lastUserInput":"fix it","invocationNum":0}""").Report!;
+        var again = Antigravity("""{"hookEventName":"PreInvocation","conversationId":"c1","lastUserInput":"fix it","invocationNum":2}""").Report!;
+        sessions.Apply(start.Report!, T0);
+        sessions.Apply(prompt, T0.AddSeconds(1));
+        string id = Current().Turns.Single().Id!;
+        var speed = new AgentSpeed(10, 0, 0, 200, 2000, 1);
+        sessions.Apply(AgentSessions.SpeedReport(Current(), id, speed), T0.AddSeconds(3));
+        sessions.Apply(asking.Report!, T0.AddSeconds(4));
+        sessions.Apply(again, T0.AddSeconds(5));
+        check("Antigravity: answering a question resumes the same prompt, timer and speed",
+            Current() is { State: AgentState.Working, Prompt: "fix it", PendingAskCount: 0, Turns: [var resumed] }
+            && resumed.Id == id && resumed.Speed == speed && Current().Since == T0.AddSeconds(1));
+        sessions.Apply(Antigravity("""{"hookEventName":"Stop","conversationId":"c1","fullyIdle":false}""").Report!, T0.AddSeconds(6));
+        for (int i = 0; i < 70; i++) sessions.Apply(again, T0.AddSeconds(7 + i));
+        sessions.Apply(done.Report!, T0.AddSeconds(80));
+        check("Antigravity: model calls across a continuation count as one turn and retain late speed samples",
+            Current().Turns is [{ End: AgentTurnEnd.Done } turn] && turn.Id == id && turn.StartedAt == T0.AddSeconds(1)
+            && sessions.Speed(AgentSessions.SpeedReport(Current(), id, new AgentSpeed(20, 0, 0, 500, 5000, 2))) == TurnSpeedResult.Changed);
+        sessions.Apply(prompt, T0.AddSeconds(81));
+        check("Antigravity: sending identical words after Stop starts a new turn with its own speed",
+            Current().Turns is [{ Speed.Output: 500 }, { Speed: null } next] && next.Id != id);
+        sessions.Apply(Antigravity("""{"hookEventName":"PreInvocation","conversationId":"c1","lastUserInput":"change it"}""").Report!, T0.AddSeconds(82));
+        check("Antigravity: different input while busy starts a new turn", Current().Turns is [_, _, { Prompt: "change it" }]);
     }
 
     private static void Settings(Action<string, bool> check)

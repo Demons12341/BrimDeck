@@ -183,12 +183,12 @@ public sealed partial class SettingsWindow
             Background = UI.Brush(_palette.Input), BorderBrush = UI.Brush(_palette.InputBorder), Padding = new Thickness(10, 5, 12, 5) };
         AutomationProperties.SetName(chip, title + " " + color); chip.ToolTip = Loc.T("选择颜色", "Choose a color");
         var popup = new Popup { PlacementTarget = chip, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 4 };
-        popup.Child = ColorPicker(color.WithAlpha(255).ToString(), !canUndo, value =>
+        UIElement Picker() => ColorPicker(color.WithAlpha(255).ToString(), !canUndo, value =>
         {
             popup.IsOpen = false;
             PopupMotion.AfterClose(() => choose(value.Length == 0 ? null : ThemeColor.Parse(value)));
         }, Loc.T("撤销", "Undo"));
-        TogglePopup(chip, popup);
+        TogglePopup(chip, popup, Picker);
         return chip;
     }
 

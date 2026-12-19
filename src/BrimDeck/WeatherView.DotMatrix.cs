@@ -219,13 +219,13 @@ internal sealed partial class WeatherView
         dotRoot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(54, GridUnitType.Star) });
 
         // Left: recessed dot-matrix sky card + bottom temperature & condition overlay + optional top-left warning pill.
-        var skyLayer = new Grid { ClipToBounds = true };
+        var skyLayer = new ClipGrid { ClipToBounds = true };
         double corner = Look.Corner(12);
         double borderThick = palette.IsPixel ? 2 : 1;
         skyLayer.SizeChanged += (_, e) =>
         {
             double r = Math.Max(0, corner - borderThick);
-            skyLayer.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), r, r);
+            if (r > 0) skyLayer.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), r, r);
         };
 
         _dotSkyCanvas ??= new WeatherDotSkyCanvas(palette);
@@ -354,7 +354,7 @@ internal sealed partial class WeatherView
         bottomOverlay.Children.Add(condText);
         skyLayer.Children.Add(bottomOverlay);
 
-        var skyCard = new Border
+        var skyCard = new ClipBorder
         {
             Child = skyLayer,
             CornerRadius = new CornerRadius(corner),

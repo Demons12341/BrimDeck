@@ -20,7 +20,10 @@ public static class KimiQuotaCache
     // How old the kept reading may grow before a refresh that read the same values writes the file again.
     public static readonly TimeSpan RewriteAfter = TimeSpan.FromMinutes(10);
 
-    private sealed record StoredMetric(MetricKind Kind, string Label, string? Id, int? Window, double? Percent, decimal? Amount, decimal? Total, string? Currency, DateTimeOffset? ResetAt);
+    private sealed record StoredMetric(MetricKind Kind, string Label, string? Id, int? Window, double? Percent, decimal? Amount, decimal? Total, string? Currency, DateTimeOffset? ResetAt)
+    {
+        public DateTimeOffset? Start { get; init; }
+    }
     private sealed record Stored(string? Account, DateTimeOffset Time, string? Plan, List<StoredMetric?>? Metrics);
     private static readonly JsonSerializerOptions Options = new() { Converters = { new JsonStringEnumConverter() } };
 
@@ -30,7 +33,7 @@ public static class KimiQuotaCache
         : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("BrimDeck Kimi account " + baseUrl.Trim().ToLowerInvariant() + "\n" + account.Trim())))[..32];
 
     public static string Serialize(KimiQuotaReading reading, string accountHash) => JsonSerializer.Serialize(new Stored(accountHash, reading.Time, reading.Plan,
-        reading.Metrics.Select(m => (StoredMetric?)new StoredMetric(m.Kind, m.Label, m.Id, m.Window, m.Percent, m.Amount, m.Total, m.Currency, m.ResetAt)).ToList()), Options);
+        reading.Metrics.Select(m => (StoredMetric?)new StoredMetric(m.Kind, m.Label, m.Id, m.Window, m.Percent, m.Amount, m.Total, m.Currency, m.ResetAt) { Start = m.Start }).ToList()), Options);
 
     public static KimiQuotaReading? Parse(string json, DateTimeOffset now, string accountHash)
     {
@@ -40,7 +43,7 @@ public static class KimiQuotaCache
         if (stored?.Metrics is null || accountHash.Length == 0 || stored.Account != accountHash) return null;
         var metrics = stored.Metrics.Where(m => m is not null && !string.IsNullOrWhiteSpace(m.Label) && m.Kind is MetricKind.Percent or MetricKind.Balance or MetricKind.Spend
                 && (m.Kind != MetricKind.Percent || m.Percent is { } p && double.IsFinite(p)) && (m.Kind == MetricKind.Percent || m.Amount is not null))
-            .Select(m => new UsageMetric(m!.Kind, m.Label) { Id = m.Id ?? m.Label, Window = m.Window, Percent = m.Percent, Amount = m.Amount, Total = m.Total, Currency = m.Currency ?? "", ResetAt = m.ResetAt })
+            .Select(m => new UsageMetric(m!.Kind, m.Label) { Id = m.Id ?? m.Label, Window = m.Window, Percent = m.Percent, Amount = m.Amount, Total = m.Total, Currency = m.Currency ?? "", Start = m.Start, ResetAt = m.ResetAt })
             .ToList();
         return Usable(new(stored.Time, stored.Plan ?? "", metrics), now);
     }

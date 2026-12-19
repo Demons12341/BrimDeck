@@ -54,6 +54,10 @@ public partial class MainWindow
     // The page being resized, and when its content was last laid out again during the drag.
     private DeckPage _resizePage;
     private long _resizeRendered;
+    // Saving the size can rebuild the page once more after the spring stops. Its first
+    // layout still replaces visible content, even though pointer tracking has resumed.
+    private bool _savingPageSize;
+    internal bool ResizingPage => _expanded && !_resizeCompact && (Resizing || _savingPageSize) && CurrentPage == _resizePage;
     // The widest a page can be on this monitor, and the limits of the page being resized.
     private double PageMaxWidth => DeckPages.MaxWidthOn(WorkDip.Width, _scale);
     private (double MinWidth, double MaxWidth, double MinHeight, double MaxHeight) PageLimits => PageLimitsOf(_resizePage);
@@ -94,7 +98,7 @@ public partial class MainWindow
     private DipRect IslandBox()
     {
         if (PresentationSource.FromVisual(Island) is null || Island.ActualWidth <= 0) return default;
-        var origin = Island.TranslatePoint(new Point(), Stage);
+        var origin = PixelClip.ToAncestor(Island, Stage).Transform(new Point());
         return new DipRect(origin.X, origin.Y, Island.ActualWidth, Island.ActualHeight);
     }
 
@@ -120,7 +124,7 @@ public partial class MainWindow
     // handles as the pointer nears them. Returns the grip under the pointer.
     private ResizeEdges TrackGrips(Point screen)
     {
-        // At rest collapsed (no animation/resize in flight and island dimensions match the grip rect), skip repeated TranslatePoint calls.
+        // At rest collapsed (no animation/resize in flight and island dimensions match the grip rect), skip repeated transforms.
         long now = Environment.TickCount64;
         bool settledCompact = !_expanded && !Resizing && !_moveArmed && _grips.Shape == ResizeGripLayer.Form.Compact
             && now > _collapseEnds + 100 && now > _contentResizeEnds + 100
@@ -363,6 +367,9 @@ public partial class MainWindow
         // released FinishResize builds it, with the settings saved.
         if (_resizeCompact && !_resizeSettling) CatchUpRow();
         if (_resizeSettling) FinishResize();
+        // The last movement may have fallen between two throttled layouts. A held grip
+        // must show the final cover and lyric sizes even before the user releases it.
+        else if (!_resizeCompact && _resizePage == DeckPage.Music && _resizeChanged) RenderMusic();
         // The pointer held still during a drag: the weather page is drawn for the size it stopped at.
         else if (_weatherResizeStale && !_resizeCompact && _resizePage == DeckPage.Weather) ResizeWeather();
     }
@@ -422,7 +429,6 @@ public partial class MainWindow
             UpdateMotion();
             LayoutExpansion(expanded: true, wasExpanded: true, instant: true, keyboard: false);
             PlaceClock(); PlacePageCapsule();
-            if (IsMusicPage) UpdateMusicPosition();
             UpdateGrips();
         }
         // The surface follows every frame. The monitor page, the usage page's columns and the model details are built again only
@@ -511,6 +517,11 @@ public partial class MainWindow
     private void FinishResize()
     {
         bool compact = _resizeCompact, byKey = _resizeByKey;
+        if (_resizeChanged && ResizingPage)
+        {
+            _savingPageSize = true;
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => _savingPageSize = false);
+        }
         _resizeSettling = false; _resizeCompact = false; _resizeByKey = false; _keyEdges = ResizeEdges.None; _weatherResizeStale = false;
         // Saved like any change from the settings window, which applies it to every panel and fits the window again. A press that
         // moved nothing only fits the window again. The notices page is not built anew for what is only a copy of the

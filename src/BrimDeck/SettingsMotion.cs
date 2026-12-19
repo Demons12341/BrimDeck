@@ -58,6 +58,9 @@ internal static class SettingsMotion
     {
         toggle.ApplyTemplate();
         if (toggle.Template?.FindName("KnobShift", toggle) is not TranslateTransform shift) return;
-        Soft.Glide(shift, TranslateTransform.XProperty, toggle.IsChecked == true ? SwitchTravel : 0, animate && Soft.Enabled, Soft.Quick);
+        double to = toggle.IsChecked == true ? SwitchTravel : 0;
+        bool slide = animate && Soft.Enabled && shift.X != to;
+        if (slide) Native.FramePump.FollowSwitch(Soft.Quick);
+        Soft.Glide(shift, TranslateTransform.XProperty, to, slide, Soft.Quick);
     }
 }

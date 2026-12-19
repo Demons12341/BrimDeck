@@ -25,7 +25,7 @@ internal sealed partial class MonitorView
     public MonitorView(IReadOnlyList<ExpandedGridTile> tiles, int columns, MonitorLayout layout, MonitorColors colors, MonitorMain main, ProcessSort sort,
         Action<ProcessSort> sortChanged, Action<bool> hold, Action<GpuSample> gpuChanged, bool temperatures,
         PowerOptions power, CoreDisplay coreDisplay = CoreDisplay.Auto, bool free = false, int matrixColumns = 0,
-        FrameworkElement? emptyMessage = null)
+        FrameworkElement? emptyMessage = null, Action? grantNetwork = null)
     {
         _gridMode = true;
         _layout = layout;
@@ -41,7 +41,7 @@ internal sealed partial class MonitorView
         }
 
         int rowCount = Math.Max(1, tiles.Max(tile => tile.Row + tile.Rows));
-        var surface = _gridSurface = new Grid { ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Center };
+        var surface = _gridSurface = new ClipGrid { ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Center };
         for (int column = 0; column < columns; column++)
             surface.ColumnDefinitions.Add(new ColumnDefinition());
         // A row's height: room for a gauge's figure, the tallest single line, with air around it; and the least, the figure's alone.
@@ -54,11 +54,11 @@ internal sealed partial class MonitorView
         foreach (var tile in tiles)
         {
             var reading = GridReading(tile, layout, colors, sort, sortChanged, hold, gpuChanged, temperatures,
-                power, coreDisplay, free, matrixColumns);
+                power, coreDisplay, free, matrixColumns, grantNetwork);
             // A reading sits in the middle of its tile's height, so readings side by side in a row line up however many lines each has.
             if (tile.Item is not (ExpandedItem.Cpu or ExpandedItem.Gpu or ExpandedItem.Processes))
                 reading.VerticalAlignment = VerticalAlignment.Center;
-            var frame = new Border
+            var frame = new ClipBorder
             {
                 Child = reading,
                 BorderThickness = new Thickness(0),
@@ -73,7 +73,7 @@ internal sealed partial class MonitorView
             surface.Children.Add(frame);
         }
 
-        var scroll = _gridScroll = new ScrollViewer
+        var scroll = _gridScroll = new ClipScrollViewer
         {
             Content = surface,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -105,7 +105,7 @@ internal sealed partial class MonitorView
 
     private FrameworkElement GridReading(ExpandedGridTile tile, MonitorLayout layout, MonitorColors colors, ProcessSort sort,
         Action<ProcessSort> sortChanged, Action<bool> hold, Action<GpuSample> gpuChanged, bool temperatures,
-        PowerOptions power, CoreDisplay coreDisplay, bool free, int matrixColumns)
+        PowerOptions power, CoreDisplay coreDisplay, bool free, int matrixColumns, Action? grantNetwork)
     {
         switch (tile.Item)
         {
@@ -154,7 +154,7 @@ internal sealed partial class MonitorView
                 return _power = new PowerBlock(colors, power, layout.Body, layout.Caption, layout.StorageRow)
                 { VerticalAlignment = VerticalAlignment.Top };
             case ExpandedItem.Processes:
-                _list = new ProcessListView(layout, sort, sortChanged, hold, Open);
+                _list = new ProcessListView(layout, sort, sortChanged, hold, Open, colors, grantNetwork);
                 return _list!;
             default:
                 return new BrowserLabel { Text = Loc.T("暂无读数", "No reading"), Foreground = UI.Brush(Look.Tertiary),

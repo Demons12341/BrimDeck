@@ -111,13 +111,44 @@ public static class Hidpp
         => (product == G535 ? usagePage == 0x000C && usage == 0x0001 : UsagePages.Is(usagePage, 0xFF43) && usage == 0x0202)
             && inputLength >= LongLength && outputIds.Contains(Long);
 
+    // Every HID++ collection, as Logitech G HUB and Logi Options+ take one: their shared devio Win32Device::open (strings in
+    // lghub_agent.exe and logioptionsplus_agent.exe) opens a Logitech collection only on a vendor-defined usage page
+    // (NonVendorUsagePage), with a HID++ usage (NotHidppUsageCode) and HID++ report ids of matching sizes. The pages differ by
+    // generation: receivers and cabled devices put the pair on 0xFF00 (usage 0x0001 short, 0x0002 long), the G headsets one
+    // collection on 0xFF43 usage 0x0202 (the G535 on its consumer collection, HeadsetCollection), the later G keyboards the long
+    // one on 0xFF43 usage 0x0602 (OpenRGB; GPL, facts only), and the PRO X3 SUPERSTRIKE's receiver (046D:C54F) and cable (C0A9)
+    // the long one alone on 0xFF43 usage 0x0302 (ldkv/battery-notify, MIT, measured on Windows; logitech-mouse-battery-tray-icon,
+    // GPL, facts only). Taken here: usage low byte 0x02 for the long one, which sends and takes report 0x11 of 20 bytes; 0x01 for
+    // a short one, report 0x10 of 7 bytes; each report declared both ways. A short one goes with the long one of its page and
+    // usage high byte. Logitech's other vendor collections (Centurion's 0xFFA0 with report 0x50 or 0x51, the ASTRO A50's 0xFF32
+    // usage 0x74 with report 0x02, the G321's 0xFF00 usage 0x0212 with report 0x24, the very long 0x12 ones, webcams and
+    // microphones) have neither shape.
+    private static bool Carries(HidShape s, byte id, int length)
+        => s.InputIds.Contains(id) && s.OutputIds.Contains(id) && s.InputLength >= length && s.OutputLength >= length;
+    public static bool LongCollection(HidShape s) => s.Vendor == Vendor && Carries(s, Long, LongLength)
+        && (HeadsetCollection(s.Product, s.UsagePage, s.Usage, s.InputLength, s.OutputIds) || UsagePages.Vendor(s.UsagePage) && (s.Usage & 0xFF) == 0x02);
+    public static bool ShortCollection(HidShape s) => s.Vendor == Vendor && UsagePages.Vendor(s.UsagePage) && (s.Usage & 0xFF) == 0x01 && Carries(s, Short, ShortLength);
+    // A long collection that takes the short reports too (a G headset's one collection): sent HID++ 1.0 register reads.
+    public static bool CarriesShort(HidShape s) => Carries(s, Short, ShortLength);
+    // The pair whose receiver has its wireless notices turned on (HidppEvents): only the 0xFF00 one this was measured on.
+    public static bool NoticePair(HidShape longOne, HidShape? shortOne)
+        => longOne.UsagePage == 0xFF00 && longOne.Usage == 0x0002 && shortOne is { UsagePage: 0xFF00, Usage: 0x0001 };
+    public static bool Pair(HidShape longOne, HidShape shortOne) => shortOne.UsagePage == longOne.UsagePage && shortOne.Usage >> 8 == longOne.Usage >> 8;
+    // The order a device's long collections are tried in when it has more than one: 0xFF00 first, then the G535's consumer
+    // collection, then any other vendor page.
+    public static int LongRank(int usagePage) => UsagePages.Is(usagePage, 0xFF00) ? 0 : usagePage == 0x000C ? 1 : 2;
+    // Whether a long collection is a receiver's (devices 1 to 6) rather than its own device's (0xFF). A G headset's dongle carries
+    // its headset alone, whatever its name says.
+    public static bool ReceiverCollection(HidShape s)
+        => HeadsetName(s.Product) is null && !HeadsetCollection(s.Product, s.UsagePage, s.Usage, s.InputLength, s.OutputIds) && IsReceiver(s.Product, s.Name);
+
     // The name a G headset is shown under when it reports none (myfinder-device-battery's logitech.py, after HeadsetControl's
-    // device list); null for any other product.
+    // device list; G735 0x0AD8 from Logitech G HUB's plaintext devices_0010.json); null for any other product.
     public static string? HeadsetName(int product) => product switch
     {
         0x0A66 => "Logitech G533", 0x0AC4 => "Logitech G535", 0x0A5C => "Logitech G633", 0x0A89 => "Logitech G635", 0x0A5B => "Logitech G933",
-        0x0A87 => "Logitech G935", 0x0AB5 or 0x0AFE or 0x0B1F => "Logitech G733", 0x0AA7 => "Logitech G PRO", 0x0AAA or 0x0ABA => "Logitech G PRO X",
-        0x0AFB or 0x0AFC => "Logitech G PRO X 2", _ => null
+        0x0A87 => "Logitech G935", 0x0AB5 or 0x0AFE or 0x0B1F => "Logitech G733", 0x0AD8 => "Logitech G735",
+        0x0AA7 => "Logitech G PRO", 0x0AAA or 0x0ABA => "Logitech G PRO X", 0x0AFB or 0x0AFC => "Logitech G PRO X 2", _ => null
     };
 
     // A receiver (Unifying, Bolt, Lightspeed, Nano) holds devices 1 to 6; a device on a cable or its own dongle is 0xFF.
@@ -162,19 +193,21 @@ public static class Hidpp
         return 0;
     }
 
-    // The battery replies as myfinder-device-battery's logitech.py reads them (after Solaar; AGPL, facts only). Each is null when
-    // it carries no valid level, and the next battery feature the device has is asked instead.
-    // A 0x1004 and 0x1000 status at 1 to 4 (charging, almost full, full, charging slowly) is on the charger: a full battery still
-    // on it counts as charging.
+    // The battery replies as the Linux driver (hid-logitech-hidpp.c; GPL, facts only) and myfinder-device-battery's logitech.py
+    // read them. Each is null when it carries no valid level, and the next battery feature the device has is asked instead.
+    // 0x1004 Unified Battery status: 0 discharging, 1 charging, 2 slow charging, 3 full on charger, 4 charging error (not charging;
+    // Linux hid-logitech-hidpp.c hidpp20_unifiedbattery_map_status). 0x1000 Battery Status: 1 charging, 2 almost full, 3 full on
+    // charger, 4 slow charging, 5..7 errors. A full battery still on the charger counts as charging.
+    private static bool UnifiedOnCharger(byte status) => status is >= 1 and <= 3;
     private static bool OnCharger(byte status) => status is >= 1 and <= 4;
 
     // 0x1004 function 1: the state of charge 1 to 100; at 0, the level flags give an approximate step (8 full 90 %, 4 good 50 %,
     // 2 low 20 %, 1 critical 5 %); any other byte is no reading. Byte 2 is the status.
     public static BatteryRead? Unified(byte[] status)
     {
-        if (status[0] is > 0 and <= 100) return new(status[0], OnCharger(status[2]));
+        if (status[0] is > 0 and <= 100) return new(status[0], UnifiedOnCharger(status[2]));
         int? step = status[0] == 0 ? status[1] switch { 8 => 90, 4 => 50, 2 => 20, 1 => 5, _ => null } : null;
-        return step is { } percent ? new(percent, OnCharger(status[2]), BatteryAccuracy.Steps) : null;
+        return step is { } percent ? new(percent, UnifiedOnCharger(status[2]), BatteryAccuracy.Steps) : null;
     }
 
     // 0x1000 function 0: the level 1 to 100 (any other byte is no reading) and the status in byte 2. At status 3 (charge

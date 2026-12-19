@@ -11,8 +11,8 @@ namespace BrimDeck;
 
 // The notices list folded into a strip (DeckSettings.NoticeListCollapsed, MainWindow.NoticeColumns.cs): each row is its icon with
 // the unread dot, where the row's icon stands unfolded, so that folding and unfolding leave the icons in place; a click shows the
-// notice in the focus. Over the rows, in the header's place, how many of them are unread,
-// as the header pairs its title and its count.
+// notice in the focus. Over the rows, in the header's place, how many of them are unread (or how many there are, while the list
+// shows them all), as the header pairs its title and its count.
 public partial class MainWindow
 {
     // The rows' icons sit 8 into their fill, which reaches 8 out of the column's padding: the fill is the icon and 8 on each side.
@@ -20,14 +20,17 @@ public partial class MainWindow
     private const int RailCountMost = 999;
     // The strip's number and word sit this far over the title's line, the rows staying where they are, so that the word stays
     // clear of the first row's fill.
-    private const double RailHeadLift = 3;
+    private const double RailHeadLift = 6;
 
     private (Grid Head, TextBlock Number, TextBlock Word) RailHead(NoticeCenter center, bool moving = false)
     {
         // The number on the title's line (a little over it: RailHeadLift), the word smaller under it in the gap the header leaves over
         // the list (NoticeListGap), which the strip's list does without: the rows start where they do unfolded.
         var count = UI.Fixed("", 13, NoticeLines.HeadLine, UI.Primary, FontWeights.SemiBold);
-        var word = UI.InkCentered(Loc.T("未读", "unread"), 10, NoticeListGap, UI.Tertiary);
+        // Under the number, what it counts: the unread ones while only those are listed, else everything the list covers (PageShown).
+        bool unreadOnly = NoticeUnread;
+        string what = unreadOnly ? Loc.T("未读", "unread") : _noticeFamily == NoticeFamily.Agents ? Loc.T("会话", "sessions") : Loc.T("通知", "notices");
+        var word = UI.InkCentered(what, 10, NoticeListGap, UI.Tertiary);
         // Raised 2 into the number's line, close under the number's ink.
         word.Margin = new Thickness(0, word.Margin.Top - 2, 0, 0);
         count.HorizontalAlignment = word.HorizontalAlignment = HorizontalAlignment.Center;
@@ -35,17 +38,17 @@ public partial class MainWindow
         var line = new StackPanel { Height = NoticeLines.HeadLine + NoticeListGap, Margin = new Thickness(0, -RailHeadLift, 0, RailHeadLift), Children = { count, word } };
         // Centered over the icons, which lie 8 left of the column's content (the rows' fill reaches out of the padding).
         var head = new Grid { Width = RailRowWidth, Margin = new Thickness(-8, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Children = { line } };
-        void Refresh()
+        void Refresh(int shown)
         {
-            int unread = PageScope(center).Unread;
-            // From a thousand on, 999+; the name says the whole count.
-            count.Text = unread > RailCountMost ? RailCountMost.ToString(System.Globalization.CultureInfo.CurrentCulture) + "+" : unread.ToString(System.Globalization.CultureInfo.CurrentCulture);
-            line.Visibility = unread > 0 ? Visibility.Visible : Visibility.Hidden;
+            // From a thousand on, 999+; the name says the whole count. Shown at 0 too: "0 未读".
+            count.Text = shown > RailCountMost ? RailCountMost.ToString(System.Globalization.CultureInfo.CurrentCulture) + "+" : shown.ToString(System.Globalization.CultureInfo.CurrentCulture);
             if (moving) return;
-            string name = unread > 0 ? Loc.T($"{unread} 条未读", $"{unread} unread") : Loc.T("没有未读", "Nothing unread");
+            string name = unreadOnly ? Loc.T($"{shown} 条未读", $"{shown} unread")
+                : _noticeFamily == NoticeFamily.Agents ? Loc.T($"共 {shown} 个会话", Loc.Count(shown, "session", "sessions"))
+                : Loc.T($"共 {shown} 条通知", Loc.Count(shown, "notice", "notices"));
             AutomationProperties.SetName(head, name);
         }
-        Refresh();
+        Refresh(PageShown(center));
         if (moving)
         {
             ((BrowserLabel)count).Silent = ((BrowserLabel)word).Silent = true;
@@ -53,7 +56,7 @@ public partial class MainWindow
         }
         // Brought up to date with the header's "mark all read" (built, not shown), as a notice is read on the page.
         var allRead = _refreshAllRead;
-        _refreshAllRead = () => { allRead?.Invoke(); Refresh(); };
+        _refreshAllRead = unread => { allRead?.Invoke(unread); Refresh(unreadOnly ? unread : PageTotal(center)); };
         return (head, count, word);
     }
 
@@ -67,7 +70,7 @@ public partial class MainWindow
             CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Width = RailRowWidth, Height = rowHeight, Padding = new Thickness(8, (rowHeight - 24) / 2, 8, 0),
             HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand
         };
-        var icon = new Grid { Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Top, Opacity = ShownPresent(notice) ? 1 : .78 };
+        var icon = new Grid { Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Top };
         icon.Children.Add(NoticePlate(notice, 24));
         Ellipse? dot = null;
         var (_, fresh) = ConversationOf(notice);

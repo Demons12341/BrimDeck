@@ -4,7 +4,7 @@ internal sealed partial class NeteaseCdpConnection
 {
     // The page keeps a bridge until the player restarts, so a bridge with new abilities needs a new name; the script
     // below installs and looks for this one.
-    internal const string BridgeObject = "__brimDeckMusicV3";
+    internal const string BridgeObject = "__brimDeckMusicV4";
     internal const string BridgeScript = """
     (() => {
       const binding = '__brimDeckMediaPush';
@@ -39,8 +39,8 @@ internal sealed partial class NeteaseCdpConnection
         bridge.leaseVersion = 1;
         return bridge;
       };
-      const existing = window.__brimDeckMusicV3;
-      if (existing && existing.version === 3) return withLeases(existing).attach(binding);
+      const existing = window.__brimDeckMusicV4;
+      if (existing && existing.version === 4) return withLeases(existing).attach(binding);
       // Startup still changes window visibility and restores playback asynchronously.
       if (typeof window._enterAppTime === 'number') return { ready: false };
       let loader = window.__brimDeckMusicLoaderV1;
@@ -64,11 +64,11 @@ internal sealed partial class NeteaseCdpConnection
       if (!store.getState().playing) return { ready: false };
       // Bridges from earlier BrimDecks keep their native subscriptions, which have no removal; their clients are
       // released so that they stop pushing.
-      for (const older of [window.__brimDeckMusicV1, window.__brimDeckMusicV2])
+      for (const older of [window.__brimDeckMusicV1, window.__brimDeckMusicV2, window.__brimDeckMusicV3])
         if (older && typeof older.detach === 'function')
           for (const name of Object.getOwnPropertyNames(window)) if (/^__brimDeckMediaPush(_[a-f0-9]{32})?$/.test(name)) older.detach(name);
       const outputs = new Set();
-      let position = null, positionTrack = '', latest = null, lastWire = '', lastProgress = 0;
+      let position = null, positionTrack = '', moving = false, latest = null, lastWire = '', lastProgress = 0;
       // The four list modes, and heart mode ('playAi'), which the client leaves for any of them. Private FM ('playFm') has
       // modes of its own.
       const modes = ['playOrder', 'playCycle', 'playOneCycle', 'playRandom'], switchable = [...modes, 'playAi'];
@@ -82,16 +82,19 @@ internal sealed partial class NeteaseCdpConnection
         const rawDuration = t.duration ?? t.dt;
         const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : null;
         const title = clean(p.resourceName || t.name);
-        if (id !== positionTrack) { position = null; positionTrack = id; }
+        if (id !== positionTrack) { position = null; positionTrack = id; moving = false; }
         const artist = (p.resourceArtists || t.artists || t.ar || []).map(a => clean(a.name)).filter(Boolean).join(' / ');
         const album = t.album || t.al || {};
         const state = p.playingState === 2 ? 'playing' : states.includes(p.playingState) ? 'paused' : 'unknown';
+        if (state !== 'playing') moving = false;
+        const speed = p.isEnableSpeedTrack ? p.playingSpeedTrack : p.playingSpeed;
+        const rate = moving ? (Number.isFinite(speed) && speed > 0 ? speed : 1) : 0;
         // The client's own liked songs, keyed by song id. Liking needs a signed-in, online client; podcasts are not songs.
         const likes = s['async:hostResource']?.likeTracksMap;
         const canLike = !!title && p.resourceType === 'track' && /^\d+$/.test(id) && !!likes && typeof likes === 'object' && !!s.host?.uid && s.app?.isOnline === true;
         return { title, artist, album: clean(album.albumName || album.name), songId: /^\d+$/.test(id) ? id : '', canLike, liked: canLike && likes[id] === true,
           coverUrl: clean(p.resourceCoverUrl || album.picUrl), durationMs: duration, positionMs: position,
-          state, mode: switchable.includes(p.playingMode) ? p.playingMode : '',
+          state, rate, mode: switchable.includes(p.playingMode) ? p.playingMode : '',
           previousRestricted: firstFm(s), canControl: !!title, canSeek: !!title && !!duration, canMode: switchable.includes(p.playingMode) };
       };
       // Private FM goes back within its own songs; the client's mini bar offers previous on all but its first.
@@ -103,10 +106,13 @@ internal sealed partial class NeteaseCdpConnection
         return (current?.currentIndex ?? 0) === 0;
       };
       const publish = progress => {
-        latest = info();
         if (outputs.size === 0) return;
         const now = performance.now();
-        if (progress && now - lastProgress < 900) return;
+        // Keep ordinary updates sparse. Send the first moving sample and corrections immediately.
+        if (progress && latest && latest.songId === positionTrack && latest.positionMs !== null &&
+            moving === (latest.rate > 0) && now - lastProgress < 900 &&
+            Math.abs(position - latest.positionMs - (now - lastProgress) * latest.rate) < 100) return;
+        latest = info();
         const wire = JSON.stringify(latest);
         if (wire === lastWire) return;
         lastWire = wire; lastProgress = now;
@@ -122,11 +128,15 @@ internal sealed partial class NeteaseCdpConnection
       };
       const onProgress = event => {
         if (!validEvent(event) || !Number.isFinite(event.current) || event.current < 0) return;
-        positionTrack = songId(store.getState().playing); position = event.current * 1000; publish(true);
+        // The player can stay at zero while starting, or at a seek target while buffering.
+        // Extrapolating from that first report makes the lyrics run ahead of the audio.
+        const id = songId(store.getState().playing), next = event.current * 1000;
+        if (positionTrack !== id || next !== position) moving = next > 0;
+        positionTrack = id; position = next; publish(true);
       };
       const onSeek = event => {
         if (!validEvent(event) || !Number.isFinite(event.position) || event.position < 0 || (event.code !== undefined && event.code !== 0)) return;
-        positionTrack = songId(store.getState().playing); position = event.position * 1000; publish(false);
+        positionTrack = songId(store.getState().playing); position = event.position * 1000; moving = false; publish(false);
       };
       // Read only the saved position of the current paused track; never inspect other storage keys.
       // After a restart the client reports the paused state before the restored track id, so this
@@ -150,7 +160,7 @@ internal sealed partial class NeteaseCdpConnection
         player.subscribePlayStatus({ type: 'playstate', callback: onState });
       }
       const bridge = {
-        version: 3,
+        version: 4,
         attach(name) {
           if (outputs.size >= 64 && !outputs.has(name)) return { ready: false };
           outputs.add(name); lastWire = ''; publish(false); return { ready: true, snapshot: latest };
@@ -195,7 +205,7 @@ internal sealed partial class NeteaseCdpConnection
           return { dispatched: true };
         }
       };
-      window.__brimDeckMusicV3 = withLeases(bridge);
+      window.__brimDeckMusicV4 = withLeases(bridge);
       restoreSaved();
       return bridge.attach(binding);
     })()

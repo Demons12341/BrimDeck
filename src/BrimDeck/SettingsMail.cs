@@ -66,6 +66,15 @@ public sealed partial class SettingsWindow
             Group([.. rows]);
         }
 
+        SectionTitle(Loc.T("邮件正文", "Message body"));
+        Group(NoticeChoice(Loc.T("首选显示方式", "Preferred format"), "MailBodyFormat", S.MailPreferRichText,
+                [(true, Loc.T("富文本", "Rich text")), (false, Loc.T("纯文本", "Plain text"))],
+                value => Change(s => s.MailPreferRichText = value, DeckRefresh.Notices), 200,
+                () => Loc.T("右键点击正文可单独切换这封邮件的显示方式。", "Right-click the message body to change the format for that message.")),
+            Toggle(Loc.T("加载邮件图片", "Load email images"), S.MailLoadImages, value => Change(s => s.MailLoadImages = value, DeckRefresh.Notices),
+                help: Loc.T("富文本中，开启后加载内嵌图片和远程图片，关闭后用“[图片]”标出图片位置。发件人可能通过远程图片得知你打开了邮件。",
+                    "Load inline and remote images in rich text. When off, “[Image]” marks each picture’s location. Remote images may tell the sender you opened the message.")));
+
         // Recognizing codes applies to every notice, not only mail; it sits here, where codes matter most.
         SectionTitle(Loc.T("验证码", "Verification codes"));
         var hide = Toggle(Loc.T("遮住验证码", "Hide verification codes"), S.NoticeCodes, value => Change(s => s.NoticeCodes = value, DeckRefresh.Notices),

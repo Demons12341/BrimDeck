@@ -59,7 +59,7 @@ internal sealed class SystemSampler : IDisposable
     // _gpuWanted: the graphics adapters' counters, for the page, the row's GPU reading and the power.
     // Whether the processor, memory and the network are read (SetReads): a page that does not show one does not ask for it.
     private volatile bool _readCpu = true, _readMemory = true, _readNetwork = true;
-    private volatile bool _temperatures, _storageWanted, _driveTemperatures, _driveActivity, _powerWanted, _batteryWanted, _gpuWanted;
+    private volatile bool _temperatures, _storageWanted, _driveTemperatures, _driveActivity, _powerWanted, _batteryWanted, _gpuWanted, _processNetworkWanted;
     // Where the adapters' usage comes from (DeckSettings.MonitorGpuUsage), set on the UI thread and read on the sampling thread.
     private volatile GpuUsageSource _gpuUsage;
     public GpuUsageSource GpuUsage { set => _gpuUsage = value; }
@@ -83,6 +83,8 @@ internal sealed class SystemSampler : IDisposable
     private readonly PowerTrail _cpuPower = new(HistoryLength), _gpuPower = new(HistoryLength);
     // The frame rate of the program in front, while a collapsed row or an open page shows it (SetExtras; FrameRates).
     private readonly FrameRates _frames = new();
+    // Per-process network download/upload speeds, while the process list is open and sorted by Network (SetExtras; ProcessNetwork).
+    private readonly ProcessNetwork _processNetwork = new();
     private readonly NetworkProvider _network = new();
     private readonly TrafficRecord _traffic = new();
     private readonly ProcessProvider _processes = new();
@@ -214,18 +216,33 @@ internal sealed class SystemSampler : IDisposable
         if (_readCpu && !cpu) CpuOff(Now());
         _readCpu = cpu; _readMemory = memory; _readNetwork = network;
     }
-    public void SetExtras(bool temperatures, bool storage, bool driveTemperatures, bool power = false, bool battery = false, bool frames = false, bool gpu = false, bool driveActivity = false)
+    public void SetExtras(bool temperatures, bool storage, bool driveTemperatures, bool power = false, bool battery = false, bool frames = false, bool gpu = false, bool driveActivity = false, bool processNetwork = false)
     {
         if (_disposed) return;
         _frames.Want(frames);
+        _processNetwork.Want(processNetwork);
+        bool newlyNet = processNetwork && !_processNetworkWanted;
+        _processNetworkWanted = processNetwork;
         bool newly = power && !_powerWanted || gpu && !_gpuWanted || storage && driveActivity && !_driveActivity;
         _temperatures = temperatures; _storageWanted = storage; _driveTemperatures = storage && driveTemperatures; _driveActivity = storage && driveActivity;
         _powerWanted = power; _batteryWanted = power || battery;
         _gpuWanted = gpu || power;
         // Power, the adapters or the drives' activity asked for while the sampler already runs (the collapsed row's readings kept it going): the counters are read
         // at once and again after the short priming window, so the first figure comes with the next snapshot and not a second reading later.
-        if (newly && _wanted && _thread is not null) { _primeCounters = true; _wake.Set(); }
+        if ((newly || newlyNet) && _wanted && _thread is not null)
+        {
+            if (newly) _primeCounters = true;
+            if (newlyNet) _primeProcesses = true;
+            _wake.Set();
+        }
         if (storage && (_storage.Drives == SensorState.Unknown || _driveTemperatures && _storage.Temperatures == SensorState.Unknown)) _storage.Start(_driveTemperatures);
+    }
+    // Re-checks Performance Log Users permission after the user grants it from the process list.
+    public void RefreshProcessNetworkPermission()
+    {
+        if (_disposed) return;
+        _processNetwork.RefreshPermission();
+        if (_wanted && _thread is not null) { _primeProcesses = true; _wake.Set(); }
     }
     // Whether the processor's zones, the graphics adapters and the drives have given temperatures, and whether drives were found and
     // how many (-1 until read); the page keeps room for what has turned up or has not been asked yet.
@@ -309,7 +326,12 @@ internal sealed class SystemSampler : IDisposable
                         // collection there would cover little more than the panel opening, which keeps the busiest engine (the
                         // desktop composing the animation) at 40 to 60 %, and the GPU figure read high for a second.
                         holdGpu = !(primeCounters && PrimeCounters());
-                        if (_listProcesses && (primeProcesses || !_lastProcesses.HasValue)) _processes.Sample(Now());
+                        if (_listProcesses && (primeProcesses || !_lastProcesses.HasValue))
+                        {
+                            double primeNow = Now();
+                            _processes.Sample(primeNow);
+                            if (_processNetworkWanted) _processNetwork.Sample(primeNow);
+                        }
                     }
                     primed = true; first = true;
                     Pause(PrimeMilliseconds);
@@ -480,8 +502,11 @@ internal sealed class SystemSampler : IDisposable
         else if (sampleProcesses)
         {
             _processCachesCleared = false;
+            var (netState, netRates, netReason) = _processNetworkWanted ? _processNetwork.Sample(now) : (ProcessNetworkState.Inactive, null, null);
             // Named after the first list is shown (Resolve): the executables' descriptions and icons take 200 to 480 ms on the first list.
-            _lastProcesses = _processes.Sample(now, _gpu.ProcessUsage, _gpu.ProcessUsageReadable, name: !listProcesses); _processesAt = now;
+            _lastProcesses = _processes.Sample(now, _gpu.ProcessUsage, _gpu.ProcessUsageReadable, name: !listProcesses,
+                networkState: netState, network: netRates, networkReason: netReason);
+            _processesAt = now;
         }
         // Asked on every tick, so the zones' counters leave the query once temperatures are no longer wanted or a better source gives them.
         if (_zones!.Sample(temperatures && !_processorHeat && counters, now) is { } zone) cpu = cpu.Map(sample => sample with { Temperature = zone.Celsius, TemperatureZone = zone.Zone });
@@ -656,6 +681,7 @@ internal sealed class SystemSampler : IDisposable
         }
         _linger.Stop();
         _frames.Dispose();
+        _processNetwork.Dispose();
         thread?.Join(1000);
     }
     private void ReleaseShared() { _processes.Dispose(); _network.Dispose(); _wake.Dispose(); }
@@ -804,7 +830,7 @@ internal sealed class ProcessProvider : IDisposable
     private int _capacity;
     private Dictionary<int, (long Created, long Time)> _previous = [];
     private double? _time;
-    private readonly SteadyRanking _cpuRanking = SteadyRanking.Cpu(), _memoryRanking = SteadyRanking.Memory(), _gpuRanking = SteadyRanking.Gpu();
+    private readonly SteadyRanking _cpuRanking = SteadyRanking.Cpu(), _memoryRanking = SteadyRanking.Memory(), _gpuRanking = SteadyRanking.Gpu(), _networkRanking = SteadyRanking.Network();
     // By executable name: its path and the name the page shows, once found.
     private readonly Dictionary<string, (string? Path, string Name)> _apps = new(StringComparer.OrdinalIgnoreCase);
     private const int MaximumApps = 256;
@@ -812,25 +838,32 @@ internal sealed class ProcessProvider : IDisposable
     public volatile bool Hold;
 
     // The rows of the last list that were left without their names and icons (Sample with name false), for Resolve.
-    private List<ProcessSample>? _unnamedByCpu, _unnamedByMemory, _unnamedByGpu, _plainByCpu, _plainByMemory, _plainByGpu;
+    private List<ProcessSample>? _unnamedByCpu, _unnamedByMemory, _unnamedByGpu, _unnamedByNetwork, _plainByCpu, _plainByMemory, _plainByGpu, _plainByNetwork;
     private bool _gpuReadable = true;
+    private ProcessNetworkState _networkState;
+    private string? _networkReason;
 
     // The list left unnamed is let go: it is old once the readings pause or the page no longer lists processes.
-    public void Forget() => _unnamedByCpu = _unnamedByMemory = _unnamedByGpu = _plainByCpu = _plainByMemory = _plainByGpu = null;
+    public void Forget() => _unnamedByCpu = _unnamedByMemory = _unnamedByGpu = _unnamedByNetwork = _plainByCpu = _plainByMemory = _plainByGpu = _plainByNetwork = null;
 
     // name false: the rows carry the executables' names (or the descriptions already found) and no icons, and Resolve names them later.
     // gpu: the processes' shares of the graphics engines (GpuProvider.ProcessUsage); null while the engines are not read, which
     // leaves every GPU figure unknown. gpuReadable: false once the machine is known to give none (ProcessList.GpuReadable).
-    public Reading<ProcessList> Sample(double now, GpuProcessUsage? gpu = null, bool gpuReadable = true, bool name = true)
+    // network: per-PID non-loopback (down, up) rates in bytes per second when networkState is Active.
+    public Reading<ProcessList> Sample(double now, GpuProcessUsage? gpu = null, bool gpuReadable = true, bool name = true,
+        ProcessNetworkState networkState = ProcessNetworkState.Inactive, IReadOnlyDictionary<int, (double Down, double Up)>? network = null, string? networkReason = null)
     {
         Forget();
         _gpuReadable = gpuReadable;
+        _networkState = networkState;
+        _networkReason = networkReason;
         if (!Read()) return Reading<ProcessList>.Unavailable(Why.NoProcesses);
         var current = new Dictionary<int, (long, long)>(_previous.Count);
         var then = _time;
         // The first kernel table only establishes CPU baselines. No process name, group or icon is shown from it.
         var samples = then.HasValue ? new List<ProcessSample>(Math.Max(512, _previous.Count)) : null;
         double seconds = then is { } start ? now - start : 0;
+        bool hasNetwork = networkState == ProcessNetworkState.Active && network is not null;
         for (int offset = 0; ;)
         {
             var entry = _buffer + offset;
@@ -845,7 +878,22 @@ internal sealed class ProcessProvider : IDisposable
                     int length = Marshal.ReadInt16(entry, 56) & 0xFFFF;
                     var image = length > 0 ? Marshal.PtrToStringUni(Marshal.ReadIntPtr(entry, 64), length / 2) : pid == 4 ? "System" : "";
                     double cpu = _previous.TryGetValue(pid, out var before) && before.Created == created ? MonitorMetrics.CpuPercent(before.Time, time, seconds) ?? 0 : 0;
-                    if (image.Length > 0) samples.Add(new ProcessSample(pid, image, cpu, memory, image.ToLowerInvariant()) { GpuPercent = gpu?.Of(pid) });
+                    if (image.Length > 0)
+                    {
+                        double? netDown = null, netUp = null;
+                        if (hasNetwork)
+                        {
+                            var rates = network!.TryGetValue(pid, out var found) ? found : (0d, 0d);
+                            netDown = rates.Item1;
+                            netUp = rates.Item2;
+                        }
+                        samples.Add(new ProcessSample(pid, image, cpu, memory, image.ToLowerInvariant())
+                        {
+                            GpuPercent = gpu?.Of(pid),
+                            NetDownBytesPerSecond = netDown,
+                            NetUpBytesPerSecond = netUp
+                        });
+                    }
                 }
             }
             int next = Marshal.ReadInt32(entry);
@@ -858,28 +906,50 @@ internal sealed class ProcessProvider : IDisposable
         // One entry for each executable ever seen would grow for as long as the app runs: past the limit, the ones not running are let go.
         NameCache.Trim(_apps, samples.Select(sample => sample.AppKey ?? sample.Name), MaximumApps);
         double elapsed = seconds;
-        var folded = ProcessSample.FoldedRanks(samples, gpu);
+        var folded = ProcessSample.FoldedRanks(samples, gpu, includeNetwork: hasNetwork);
         var top = _cpuRanking.Arrange(folded.Top, sample => sample.CpuPercent, elapsed, Hold);
         var byMemory = _memoryRanking.Arrange(folded.ByMemory, sample => sample.MemoryBytes, elapsed, Hold);
         var byGpu = _gpuRanking.Arrange(folded.ByGpu, sample => sample.GpuPercent ?? 0, elapsed, Hold);
-        if (name) return new ProcessList(Named(top.Take(Kept)), Named(byMemory.Take(Kept)), Named(byGpu.Take(Kept))) { GpuReadable = gpuReadable };
+        var byNetwork = hasNetwork ? _networkRanking.Arrange(folded.ByNetwork, sample => sample.NetTotalBytesPerSecond ?? 0, elapsed, Hold) : [];
+        if (name)
+            return new ProcessList(Named(top.Take(Kept)), Named(byMemory.Take(Kept)), Named(byGpu.Take(Kept)))
+            {
+                ByNetwork = hasNetwork ? Named(byNetwork.Take(Kept)) : [],
+                GpuReadable = gpuReadable,
+                NetworkState = networkState,
+                NetworkReason = networkReason
+            };
         _unnamedByCpu = top.Take(Kept).ToList(); _unnamedByMemory = byMemory.Take(Kept).ToList(); _unnamedByGpu = byGpu.Take(Kept).ToList();
+        _unnamedByNetwork = hasNetwork ? byNetwork.Take(Kept).ToList() : [];
         _plainByCpu = Plain(_unnamedByCpu); _plainByMemory = Plain(_unnamedByMemory); _plainByGpu = Plain(_unnamedByGpu);
-        return new ProcessList(_plainByCpu, _plainByMemory, _plainByGpu) { GpuReadable = gpuReadable };
+        _plainByNetwork = hasNetwork ? Plain(_unnamedByNetwork) : [];
+        return new ProcessList(_plainByCpu, _plainByMemory, _plainByGpu)
+        {
+            ByNetwork = _plainByNetwork,
+            GpuReadable = gpuReadable,
+            NetworkState = networkState,
+            NetworkReason = networkReason
+        };
     }
 
     // The list left unnamed by the last Sample, named now (the descriptions and the icons are looked up here); null when there is none, or
     // when nothing changed from the list shown (every name known, every icon already read), so no second list is raised for it.
     public Reading<ProcessList>? Resolve()
     {
-        if (_unnamedByCpu is not { } cpu || _unnamedByMemory is not { } memory || _unnamedByGpu is not { } gpu
-            || _plainByCpu is not { } plainCpu || _plainByMemory is not { } plainMemory || _plainByGpu is not { } plainGpu) return null;
+        if (_unnamedByCpu is not { } cpu || _unnamedByMemory is not { } memory || _unnamedByGpu is not { } gpu || _unnamedByNetwork is not { } net
+            || _plainByCpu is not { } plainCpu || _plainByMemory is not { } plainMemory || _plainByGpu is not { } plainGpu || _plainByNetwork is not { } plainNet) return null;
         Forget();
         int icons = ProcessIcons.Prepared;
-        var byCpu = Named(cpu); var byMemory = Named(memory); var byGpu = Named(gpu);
-        bool same = ProcessIcons.Prepared == icons && Same(byCpu, plainCpu) && Same(byMemory, plainMemory) && Same(byGpu, plainGpu);
+        var byCpu = Named(cpu); var byMemory = Named(memory); var byGpu = Named(gpu); var byNet = net.Count > 0 ? Named(net) : [];
+        bool same = ProcessIcons.Prepared == icons && Same(byCpu, plainCpu) && Same(byMemory, plainMemory) && Same(byGpu, plainGpu) && Same(byNet, plainNet);
         if (same) return null;
-        return new ProcessList(byCpu, byMemory, byGpu) { GpuReadable = _gpuReadable };
+        return new ProcessList(byCpu, byMemory, byGpu)
+        {
+            ByNetwork = byNet,
+            GpuReadable = _gpuReadable,
+            NetworkState = _networkState,
+            NetworkReason = _networkReason
+        };
     }
     private static bool Same(List<ProcessSample> named, List<ProcessSample> plain)
         => named.Count == plain.Count && named.Zip(plain).All(pair => pair.First.Name == pair.Second.Name && pair.First.Path == pair.Second.Path);

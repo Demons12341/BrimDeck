@@ -5,8 +5,8 @@ using System.Text.RegularExpressions;
 namespace BrimDeck.Core;
 
 // Bodian Music (波点音乐, Kuwo's Flutter player, bodian_pc.exe) reports no system media session, but it writes what it plays to
-// its own log (%LOCALAPPDATA%\cn.wenyu.bodian\bodian_pc\bdlog\log_0.log, appended to at every start), each line opening with
-// its local time to the millisecond. Measured on version 1.1.7 (2026-12-17):
+// its own log (in %LOCALAPPDATA%\cn.wenyu.bodian\bodian_pc\bdlog, LogFiles), each line opening with its local time to the
+// millisecond. Measured on version 1.1.7 (2026-12-17):
 //   "[I] initLogger init finish"                 the first line of every start of the player
 //   "[I] 歌曲的完整参数信息:{id: 51387397, name: 偏爱, albumId: 55897, album: …, albumPic: https://…webp, albumPic120: …,
 //    artist: 张芸京, artistId: 5219, …, duration: 212, …}"   a song is loaded, from its start; also when the same song is
@@ -123,9 +123,26 @@ public static partial class BodianLog
 {
     public const string SongIdPrefix = "bodian:";
 
-    // The log's path for the current Windows user.
-    public static string DefaultPath() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cn.wenyu.bodian", "bodian_pc", "bdlog", "log_0.log");
+    // The log's folder for the current Windows user. The player's logger (mixin_logger.dll) writes log_<n>.log, always to the one
+    // with the highest number: a file that reaches the size limit is followed by the next number, and once the files reach the
+    // count limit the lowest is deleted (read from mixin_logger's source, whose file name pattern its DLL in 1.1.7 holds; its
+    // defaults are 10 MB and 10 files, the player's own limits were not read). A player used for long writes to log_1.log or
+    // later, while log_0.log stops changing or is gone (#625).
+    public static string DefaultFolder() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cn.wenyu.bodian", "bodian_pc", "bdlog");
+
+    // The number n of a file named log_<n>.log, or -1 for any other file.
+    public static int Number(string path)
+    {
+        var name = Path.GetFileName(path.AsSpan());
+        if (!name.StartsWith("log_", StringComparison.OrdinalIgnoreCase) || !name.EndsWith(".log", StringComparison.OrdinalIgnoreCase)) return -1;
+        var digits = name[4..^4];
+        return digits.Length is > 0 and <= 9 && digits.IndexOfAnyExceptInRange('0', '9') < 0 ? int.Parse(digits, CultureInfo.InvariantCulture) : -1;
+    }
+
+    // The log files among paths, oldest first: the last is the one the player writes to.
+    public static IReadOnlyList<string> LogFiles(IEnumerable<string> paths) =>
+        paths.Select(path => (Path: path, Number: Number(path))).Where(file => file.Number >= 0).OrderBy(file => file.Number).Select(file => file.Path).ToList();
 
     // The song's Kuwo ID from the SongId this source gives it, or "" for another player's song.
     public static string KuwoId(string songId) =>
@@ -200,6 +217,35 @@ public static partial class BodianLog
             offset += count;
         }
         return (state, started, next);
+    }
+
+    // What the player is on, from the log files (oldest first, the last one written to): from the newest backwards, a window read
+    // from a file's end doubles from tail until it holds a song or a start of the player, or reaches the file's start, and the
+    // file before it is looked in next, until budget bytes have been covered; the lines from there to the end of the newest are
+    // applied in order. Next: where the newest file's whole lines end. Without a song or a start in reach, the newest file's
+    // lines alone are applied.
+    public static async Task<(BodianLogState State, long Next)> ReplayAsync(IReadOnlyList<Stream> files, BodianLogState seed, long tail, long budget, CancellationToken token)
+    {
+        if (files.Count == 0) return (seed, 0);
+        (BodianLogState State, long Next)? newest = null;
+        for (int i = files.Count - 1; i >= 0 && budget > 0; i--)
+        {
+            long length = files[i].Length;
+            for (long window = Math.Min(tail, budget); ; window = Math.Min(window * 2, budget))
+            {
+                long start = Math.Max(0, length - window);
+                var (state, started, next) = await ReadLinesAsync(files[i], start, length, true, seed, token).ConfigureAwait(false);
+                if (i == files.Count - 1) newest = (state, next);
+                if (state.Track is not null || started)
+                {
+                    for (int later = i + 1; later < files.Count; later++)
+                        (state, _, next) = await ReadLinesAsync(files[later], 0, files[later].Length, false, state, token).ConfigureAwait(false);
+                    return (state, next);
+                }
+                if (start == 0 || window >= budget) { budget -= length - start; break; }
+            }
+        }
+        return newest ?? (seed, 0);
     }
 
     // Dart's printing of the song's map: "key: value" pairs joined by ", ", in a fixed order. A title with ", albumId: " in it

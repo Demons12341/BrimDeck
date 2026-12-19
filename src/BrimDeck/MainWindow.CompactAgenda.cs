@@ -118,13 +118,13 @@ public partial class MainWindow
     }
 
     // The part for a side edge's column.
-    private FrameworkElement? CompactAgendaColumn(double scale, double column)
+    private FrameworkElement? CompactAgendaColumn(double scale, double column, double wrap)
     {
         var state = AgendaStripContent();
         _agendaStripShown = AgendaStripKey(state); _compactAgenda = null; _compactAgendaKinds = []; _compactAgendaDown = true; _agendaStripRested = null;
         ScheduleAgendaStrip();
         if (state is not var (content, shown, now)) return null;
-        return AgendaStripPart(AgendaStripView.Column(content, shown, now, column, scale, VisualTreeHelper.GetDpi(this).DpiScaleX, Look), content, shown, now);
+        return AgendaStripPart(AgendaStripView.Column(content, shown, now, Settings.AgendaStripEventForm, Settings.AgendaStripTodoForm, column, wrap, scale, VisualTreeHelper.GetDpi(this).DpiScaleX, Look), content, shown, now);
     }
 
     private FrameworkElement AgendaStripPart(AgendaStripView.Built built, AgendaStripContent content, IReadOnlyList<AgendaStripKind> shown, DateTime now)

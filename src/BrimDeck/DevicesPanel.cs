@@ -30,7 +30,7 @@ public partial class MainWindow
             var choices = Settings.DeviceChoices;
             if (!ReferenceEquals(all, _shownFrom.All) || !ReferenceEquals(choices, _shownFrom.Choices))
             {
-                _shown = DeviceLists.Expanded(all, choices);
+                _shown = DeviceLists.Expanded(all, choices, DeviceReadStore.Book.Stopped);
                 _shownFrom = (all, choices);
             }
             return _shown;
@@ -116,7 +116,7 @@ public partial class MainWindow
     private StripDevices CurrentStripDevices()
     {
         var inks = Inks;
-        return new([.. DeviceLists.Collapsed(_app.Devices?.Showing ?? [], Settings.DeviceChoices).Select(device => StripDevice.Of(device, inks))], Settings.DeviceFigures);
+        return new([.. DeviceLists.Collapsed(_app.Devices?.Showing ?? [], Settings.DeviceChoices, DeviceReadStore.Book.Stopped).Select(device => StripDevice.Of(device, inks))], Settings.DeviceFigures);
     }
     // What the collapsed row shows: the devices as they are, kept while they are being listed again (the display came back on, a
     // suppression ended), so the part does not drop out for the moment the sources take to report.
@@ -158,9 +158,12 @@ public partial class MainWindow
         RenderDevices();
     }
 
+    private bool _devicesStale;
     // handover: a page on screen crossfades into the new build; false replaces it at once.
     private void RenderDevices(bool handover = true)
     {
+        if (!_expanded && !_preview) { _devicesStale = true; ShowPageContent(DeckPage.Devices); return; }
+        _devicesStale = false;
         bool shown = handover && DevicesContent.Visibility == Visibility.Visible && _devicesView is not null && DevicesContent.Children.Contains(_devicesView);
         RefreshStatus();
         ShowPageContent(DeckPage.Devices);

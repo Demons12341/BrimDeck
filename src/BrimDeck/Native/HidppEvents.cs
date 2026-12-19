@@ -179,7 +179,9 @@ internal sealed class HidppEvents : IDisposable
         open.Add((longDevice, group.Key));
         HidDevice? shortDevice = null;
         if (group.Short is not null) try { shortDevice = new HidDevice(group.Short); open.Add((shortDevice, group.Key)); } catch { }
-        if (group.Receiver && shortDevice is not null) EnableNotices([longDevice, shortDevice], shortDevice);
+        // Only the 0xFF00 pair of the receivers this was measured on (Hidpp.NoticePair): any other is listened to, never written to.
+        if (group.Receiver && shortDevice is not null && Hidpp.NoticePair(HidBatteries.Shape(group.Long), group.Short is { } s ? HidBatteries.Shape(s) : null))
+            EnableNotices([longDevice, shortDevice], shortDevice);
     }
 
     // Register 0x00 read, and written back with the wireless bit only if it was off.

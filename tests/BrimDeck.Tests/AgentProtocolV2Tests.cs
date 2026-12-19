@@ -11,6 +11,102 @@ internal static class AgentProtocolV2Tests
         NewNativeProtocols(check);
         HarnessesAndWslCoverage(check);
         SchemaAndFailSafeRegressions(check);
+        NativeEvents(check);
+        AcpConnection(check);
+    }
+
+    private static void NativeEvents(Action<string, bool> check)
+    {
+        static AgentHookPlan Copilot(string evt, string json) =>
+            AgentHook.Plan("copilot", "copilot", "GitHub Copilot", JsonSerializer.Deserialize<JsonElement>(json), false, evt);
+        var sessions = new AgentSessions();
+        var now = DateTimeOffset.UtcNow;
+        sessions.Apply(Copilot("preToolUse", """{"sessionId":"c","toolName":"bash","toolArgs":{"command":"git status"}}""").Report!, now);
+        var start = Copilot("subagentStart", """{"sessionId":"c","agentName":"explore"}""");
+        var stop = Copilot("subagentStop", """{"sessionId":"c","agentId":"a","agentType":"explore","stopReason":"end_turn"}""");
+        sessions.Apply(start.Report!, now.AddSeconds(1));
+        sessions.Apply(stop.Report!, now.AddSeconds(2));
+        check("Copilot subagent events preserve the parent approval",
+            stop.Report is { SubagentId: "a", SubagentType: "explore" }
+            && Copilot("subagentStop", """{"sessionId":"c"}""").Report is null
+            && sessions.Find("copilot", "c") is { State: AgentState.Approval, PendingAskCount: 1 });
+        var retry = Copilot("errorOccurred", """{"sessionId":"c","error":{"message":"retrying"},"recoverable":true}""");
+        var fatal = Copilot("errorOccurred", """{"sessionId":"c","error":{"message":"bad input","name":"Error"},"recoverable":false}""");
+        check("Copilot recoverable errors leave the turn running and fatal errors carry their message",
+            retry is { Report: null, Notice: null } && fatal.Report is { State: AgentSessionStates.Failed, ErrorDetail: "bad input" }
+            && fatal.Notice?.Body == "bad input");
+
+        static AgentHookPlan Stop(string cause) => AgentHook.Plan("augment", "augment", "Augment Code",
+            JsonSerializer.SerializeToElement(new { hook_event_name = "Stop", conversation_id = "a", agent_stop_cause = cause }), false);
+        check("Augment distinguishes errors and interruptions from normal completion",
+            Stop("error").Notice?.Category == "error" && Stop("end_turn").Report?.State == AgentSessionStates.Done
+            && Stop("interrupted") is { Report.State: AgentSessionStates.Interrupted, Notice: null });
+
+        var gemini = AgentHarnesses.Find("gemini-cli")!;
+        static AgentPaths Paths(string? home) => new(@"C:\Users\u", "", "", key => key == "GEMINI_CLI_HOME" ? home : null);
+        const string custom = @"D:\custom\.gemini\settings.json";
+        check("Gemini CLI always uses .gemini under the selected home for detection and installation",
+            gemini.SettingsFile(Paths(@"D:\custom")) == custom && gemini.Evidence(Paths(@"D:\custom")).Contains(custom)
+            && gemini.SettingsFile(Paths(null)) == @"C:\Users\u\.gemini\settings.json"
+            && gemini.SettingsFile(Paths("relative")) == @"C:\Users\u\.gemini\settings.json");
+    }
+
+    private static void AcpConnection(Action<string, bool> check)
+    {
+        const string lines = """
+            {"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/work/sample","mcpServers":[]}}
+            {"jsonrpc":"2.0","id":1,"result":{"sessionId":"a"}}
+            {"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"a","prompt":[{"type":"text","text":"fix"},{"type":"image","data":"hidden"},{"type":"text","text":"tests"}]}}
+            {"jsonrpc":"2.0","id":"2","method":"session/prompt","params":{"sessionId":"b","prompt":[{"type":"text","text":"review"}]}}
+            not-json
+            {"jsonrpc":"2.0","id":2,"method":"session/request_permission","params":{"sessionId":"a","toolCall":{"toolCallId":"tc1","title":"Test"}}}
+            {"jsonrpc":"2.0","id":2,"result":{"outcome":{"outcome":"selected","optionId":"once"}}}
+            {"jsonrpc":"2.0","id":"2","error":{"code":-32603,"message":"failed to start"}}
+            {"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}
+            {"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}
+            {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"a","prompt":[]}}
+            {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"a"}}
+            {"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}
+            {"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"b","prompt":[]}}
+            {"jsonrpc":"2.0","id":4,"result":{"stopReason":"cancelled"}}
+            """;
+        var sent = new List<NoticeMessage>();
+        var sender = new NotifySender("test", message =>
+        {
+            sent.Add(message);
+            return Task.FromResult<NoticeMessage?>(NoticeProtocol.Reply(NoticeResults.Accepted));
+        }, _ => (null, 1, false), "", "")
+        {
+            Input = () => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(lines))
+        };
+        int code = NotifyCli.RunAsync(BrimCommandLine.Parse(["hook", "acp"]), sender).GetAwaiter().GetResult();
+        var reports = sent.Where(m => m.Type == NoticeTypes.Agent).ToArray();
+        check("ACP reads both directions, distinguishes numeric and string ids and finishes each prompt once",
+            code == 0 && reports is [
+                { Session: "a", State: AgentSessionStates.Started, Workspace: "/work/sample" },
+                { Session: "a", State: AgentSessionStates.Working, Title: "fix tests" },
+                { Session: "b", State: AgentSessionStates.Working, Title: "review" },
+                { Session: "a", State: AgentSessionStates.Approval, RequestId: "tc1" },
+                { Session: "b", State: AgentSessionStates.Failed, ErrorDetail: "failed to start" },
+                { Session: "a", State: AgentSessionStates.Done },
+                { Session: "a", State: AgentSessionStates.Working },
+                { Session: "a", State: AgentSessionStates.Interrupted },
+                { Session: "b", State: AgentSessionStates.Working },
+                { Session: "b", State: AgentSessionStates.Interrupted }]
+            && sent.Count(m => m.Category == "success") == 1);
+
+        var longId = new string('x', AgentKeysWire.RequestLimit + 1);
+        var approval = AgentHook.Plan("acp", "acp", "ACP", JsonSerializer.SerializeToElement(new
+        {
+            method = "session/request_permission", @params = new { sessionId = "a", toolCall = new { toolCallId = longId } }
+        }), false);
+        var finished = AgentHook.Plan("acp", "acp", "ACP", JsonSerializer.SerializeToElement(new
+        {
+            method = "session/update", @params = new { sessionId = "a", update = new { sessionUpdate = "tool_call_update", toolCallId = longId, status = "completed" } }
+        }), false);
+        check("ACP uses the same bounded request id for the approval, its notice and completion",
+            approval.Report?.RequestId is { Length: <= AgentKeysWire.RequestLimit } key
+            && approval.Notice?.ReplaceId == AgentKeysWire.For("acp", "a", key) && finished.Report?.RequestId == key);
     }
 
     private static void NewNativeProtocols(Action<string, bool> check)

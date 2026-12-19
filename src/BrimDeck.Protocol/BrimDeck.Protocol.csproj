@@ -10,4 +10,7 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="BrimDeck.Tests" />
+  </ItemGroup>
 </Project>

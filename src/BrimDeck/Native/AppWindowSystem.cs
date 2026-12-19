@@ -40,10 +40,20 @@ internal sealed class AppWindowSystem : IAppWindowSystem
     // notice's application hung there on the UI thread until Windows closed BrimDeck.
     private static bool HasTitle(nint handle) => InternalGetWindowText(handle, new StringBuilder(2), 2) > 0;
 
+    internal static string WindowTitle(nint handle)
+    {
+        var title = new StringBuilder(512);
+        InternalGetWindowText(handle, title, title.Capacity);
+        return title.ToString();
+    }
+
     public string? ImagePath(int pid) => AppIdentity.ImagePath(pid);
+    internal nint RequestedWindow { get; private set; }
+    internal bool IsRequestedWindowActive => RequestedWindow != 0 && GetForegroundWindow() == RequestedWindow;
 
     public bool Foreground(nint handle, bool restore)
     {
+        RequestedWindow = handle;
         if (restore) ShowWindow(handle, SwRestore);
         if (SetForegroundWindow(handle) && GetForegroundWindow() == handle) return true;
         nint front = GetForegroundWindow();

@@ -72,7 +72,7 @@ public sealed record IgnoredMediaApp(string AppId = "", string Name = "", string
 // VolcengineArk and BytePlusArk read Coding Plan, Agent Plan (personal, team and enterprise seats) and account balance with an AccessKey ID and Secret Access Key entered by hand, or with an OAuth device sign-in from settings (VolcengineArkUsage).
 // Statistics sources are saved as numbers. 8 and 9 were a short-lived split of Claude and are retired:
 // SettingsMigrations maps them back to Claude, and later members keep their saved numbers.
-public enum ProviderId { Claude, Codex, Antigravity, Cursor, GlmChina, NewApi, Sub2Api, Custom, ZCode = 10, GlmGlobal = 11, Dsh = 12, DeepSeek = 13, GrokBot = 14, Kimi = 15, KimiApi = 16, OpenCode = 17, OpenCodeGo = 18, OpenRouter = 19, Pi = 20, CodeAgent = 21, CommandCode = 22, CommandCodeApi = 23, WorkBuddy = 24, WorkBuddyAi = 25, MiMo = 26, MiMoApi = 27, MiMoTokenPlan = 28, MiMoLinked = 29, KimiPlatform = 30, Qoder = 31, QoderCn = 32, Qianwen = 33, QwenCloud = 34, QwenWorkCn = 35, QwenWork = 36, Trae = 37, TraeCn = 38, Doubao = 39, Dola = 40, VolcengineArk = 41, BytePlusArk = 42, Hermes = 43, CodeBuddy = 44, CodeBuddyCn = 45 }
+public enum ProviderId { Claude, Codex, Antigravity, Cursor, GlmChina, NewApi, Sub2Api, Custom, ZCode = 10, GlmGlobal = 11, Dsh = 12, DeepSeek = 13, GrokBot = 14, Kimi = 15, KimiApi = 16, OpenCode = 17, OpenCodeGo = 18, OpenRouter = 19, Pi = 20, CodeAgent = 21, CommandCode = 22, CommandCodeApi = 23, WorkBuddy = 24, WorkBuddyAi = 25, MiMo = 26, MiMoApi = 27, MiMoTokenPlan = 28, MiMoLinked = 29, KimiPlatform = 30, Qoder = 31, QoderCn = 32, Qianwen = 33, QwenCloud = 34, QwenWorkCn = 35, QwenWork = 36, Trae = 37, TraeCn = 38, Doubao = 39, Dola = 40, VolcengineArk = 41, BytePlusArk = 42, Hermes = 43, CodeBuddy = 44, CodeBuddyCn = 45, Copilot = 46 }
 public enum SettingsTheme { System, Light, Dark }
 // Pages are saved as numbers, so new members go at the end; their order in the page switch is DeckSettings.PageOrder.
 public enum DeckPage { Usage, Music, Monitor, Clipboard, Devices, Notices, Agenda, Weather }
@@ -120,6 +120,15 @@ public sealed record City(string Name, double Latitude, double Longitude, string
     {
         var levels = SplitLevels(full);
         return levels.Length <= 2 ? full : string.Join(Separator, levels[..2]);
+    }
+    // The place a weather notice names: Brief's two levels written as a place is in its own script, so that they do not run into
+    // the " · " between the source, the place and the time. Chinese goes from the larger to the smaller without a separator
+    // ("五常街道 · 余杭区" → "余杭区五常街道"); other names from the smaller, with commas ("Brooklyn · New York" → "Brooklyn, New York").
+    public static string NoticePlaceOf(string full)
+    {
+        var levels = SplitLevels(full);
+        if (levels.Length > 2) levels = levels[..2];
+        return levels.Any(level => level.Any(c => c is >= '\u3400' and <= '\u9FFF')) ? string.Concat(Enumerable.Reverse(levels)) : string.Join(", ", levels);
     }
     public static string FirstOf(string full)
     {
@@ -298,6 +307,13 @@ public sealed class AppEntry
     public string Site { get; set; } = "";
     public string Script { get; set; } = "";
     public Guid SecretRevision { get; set; }
+    // A new login gets a new storage key and cache lifetime, separate from any API key on the row.
+    // Empty keeps the old shared session until this particular row signs in or out.
+    // Sharing the original grant avoids renewing the same refresh token twice.
+    public Guid LoginRevision { get; set; }
+    public string CopilotAccountId { get; set; } = "";
+    [JsonIgnore] public Guid LoginKey => LoginRevision == Guid.Empty ? Guid.Empty : new Guid(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"quota/{QuotaSource}/{InstanceId:N}/{LoginRevision:N}")).AsSpan(0, 16));
     // Claude and Grok Bot rows only: read the quota from the account API. When off, the row sends no request and shows the
     // quota the desktop app (Claude or Grok Bot) recorded on this PC. Each row has its own choice.
     public bool QuotaOnline { get; set; } = true;
@@ -442,7 +458,7 @@ public static class AppPresets
     public static string Name(ProviderId id) => ProviderCatalog.Name(id);
     // The original preset colors: coral for Claude, mint for Codex, periwinkle for Antigravity, light gray for Cursor.
     public static string ThemeColor(ProviderId id) => id switch
-    { ProviderId.Claude => "#E5A385", ProviderId.Codex => "#98DBB0", ProviderId.Antigravity => "#9CB9FF", ProviderId.ZCode => "#3A538D", ProviderId.Dsh => "#6081DA", ProviderId.Kimi => "#68CDEB", ProviderId.OpenCode => "#8E8E93", ProviderId.CodeAgent => "#22D3C5", ProviderId.CommandCode => "#7A60E3", ProviderId.CodeBuddy or ProviderId.CodeBuddyCn => "#684AF5", ProviderId.WorkBuddy or ProviderId.WorkBuddyAi => "#98DBB0", ProviderId.MiMo or ProviderId.MiMoLinked => "#FF6900", ProviderId.Qoder or ProviderId.QoderCn => "#27BD51", ProviderId.QwenWorkCn or ProviderId.QwenWork => "#1DCA63", ProviderId.Trae or ProviderId.TraeCn => "#32F08C", ProviderId.Doubao or ProviderId.Dola => "#5BA4FF", ProviderId.VolcengineArk or ProviderId.BytePlusArk => "#4F8CFF",
+    { ProviderId.Claude => "#E5A385", ProviderId.Codex => "#98DBB0", ProviderId.Antigravity => "#9CB9FF", ProviderId.ZCode => "#3A538D", ProviderId.Copilot => "#A68CFF", ProviderId.Dsh => "#6081DA", ProviderId.Kimi => "#68CDEB", ProviderId.OpenCode => "#8E8E93", ProviderId.CodeAgent => "#22D3C5", ProviderId.CommandCode => "#7A60E3", ProviderId.CodeBuddy or ProviderId.CodeBuddyCn => "#684AF5", ProviderId.WorkBuddy or ProviderId.WorkBuddyAi => "#98DBB0", ProviderId.MiMo or ProviderId.MiMoLinked => "#FF6900", ProviderId.Qoder or ProviderId.QoderCn => "#27BD51", ProviderId.QwenWorkCn or ProviderId.QwenWork => "#1DCA63", ProviderId.Trae or ProviderId.TraeCn => "#32F08C", ProviderId.Doubao or ProviderId.Dola => "#5BA4FF", ProviderId.VolcengineArk or ProviderId.BytePlusArk => "#4F8CFF",
       ProviderId.GlmChina or ProviderId.GlmGlobal or ProviderId.MiMoApi or ProviderId.MiMoTokenPlan or ProviderId.Qianwen or ProviderId.QwenCloud or ProviderId.DeepSeek or ProviderId.KimiApi or ProviderId.KimiPlatform or ProviderId.OpenCodeGo or ProviderId.CommandCodeApi or ProviderId.OpenRouter or ProviderId.NewApi or ProviderId.Sub2Api or ProviderId.Custom => ManualColor, _ => "#D4D5DF" };
     // Sources entered by hand share one purple by default.
     public const string ManualColor = "#CC9EED";
@@ -518,6 +534,8 @@ public sealed class DeckSettings
     public StartupMode StartupMode { get => _startupMode; set => _startupMode = Enum.IsDefined(value) ? value : StartupMode.Off; }
     // The on/off switch StartupMode replaced (SettingsMigrations.StartupModeFromSwitch). Written to match the mode, for older versions.
     public bool LaunchAtStartup => StartupMode != StartupMode.Off;
+    // 提高运行优先级: tells Windows not to slow BrimDeck down (ProcessSpeed). Off, Windows decides from the window's state.
+    public bool FullSpeed { get; set; }
     // Off, the notification area has no BrimDeck icon. Starting BrimDeck again then shows the panels and the settings
     // (App.ShowFromRelaunch), and the settings window has its own exit button.
     public bool ShowTrayIcon { get; set; } = true;
@@ -875,6 +893,8 @@ public sealed class DeckSettings
     // Kept while Display is Primary, so that choosing displays again restores them.
     public List<ChosenDisplay> DisplayMonitors { get; set; } = [];
     public bool UsagePage { get; set; } = true;
+    // Previous versions stored one Copilot selector here. Normalize transfers it to every existing Copilot row.
+    public string CopilotAccountId { get; set; } = "";
     // The system monitor page; it reads the system only while it is open on screen.
     public bool MonitorPage { get; set; } = true;
     public double MonitorWidth { get; set; } = MonitorSizes.Default.Width;
@@ -1060,10 +1080,6 @@ public sealed class DeckSettings
     // user's own. AgentStyleOf names the style of each tool that does not use the default, by AgentHarnesses id.
     public List<BrimDeck.Core.Agents.AgentStyle> AgentStyles { get; set; } = [BrimDeck.Core.Agents.AgentStyle.Default()];
     public Dictionary<string, string> AgentStyleOf { get; set; } = new(StringComparer.Ordinal);
-    // Opt-in read-only local state observer for IDE extensions without live hooks (Cline, Roo Code, Kilo Code, Continue).
-    public bool AgentLocalStateWatch { get; set; }
-    // Redacts credentials, sensitive paths and command/prompt payloads in Agent session cards and diagnostics.
-    public bool AgentPrivacyMode { get; set; }
 
     // The style a tool's moments show with: its own choice, else the default. A tool the settings do not know (one connected
     // by hand) uses the default.
@@ -1201,14 +1217,11 @@ public sealed class DeckSettings
     public int NoticeHistoryHours { get; set; } = 24;
     public string NoticeHotkey { get; set; } = "";
     public bool NoticesPage { get; set; } = true;
-    // A notice also shows while this profile's panel is hidden (a full-screen rule or the hide hotkey): the panel takes its
-    // collapsed style for the notice and goes back to hidden once the last one has ended (MainWindow.Notices, NoticeBreakthrough).
-    // Off by default: a hidden panel stays hidden. Its own switch when the panel is the indicator is NoticeWhileIndicator.
-    public bool NoticeWhileHidden { get; set; }
-    // A notice also shows while this profile's panel is the indicator: the line turns into the collapsed style for the notice and
-    // goes back to the line once the last one has ended (NoticeBreakthrough). On by default: the indicator has room for a bare
-    // glow only, and the notice's words are what it is for. Its own switch when the panel is hidden is NoticeWhileHidden.
-    public bool NoticeWhileIndicator { get; set; } = true;
+    // Per profile. Turning popups off preserves both choices.
+    public bool NoticePopupsEnabled { get; set; }
+    public bool NoticePopupsIncludePlain { get; set; }
+    public NoticePopupStyle IndicatorNoticeStyle { get; set; } = NoticePopupStyle.Auto;
+    public NoticePopupStyle HiddenNoticeStyle { get; set; } = NoticePopupStyle.Auto;
     public double NoticesWidth { get; set; } = 460;
     public double NoticesHeight { get; set; } = 280;
     // The notices page's list column, its share of the page's width in percent: set by dragging the line at its left edge, back
@@ -1225,6 +1238,8 @@ public sealed class DeckSettings
     public bool NoticeClockUnlisted { get; set; }
     // The mailboxes whose new mail comes as notices (MailCenter); what signs each in is kept in secrets.dat, not here.
     public List<BrimDeck.Core.Mail.MailAccount> MailAccounts { get; set; } = [];
+    public bool MailPreferRichText { get; set; } = true;
+    public bool MailLoadImages { get; set; }
     // The named profiles (DeckProfile, Profiles). The current one's settings are the ordinary members of this class; ReturnProfile is
     // the profile a rule replaced while it holds (ProfileRule), to come back to when it stops holding or BrimDeck starts again.
     public List<DeckProfile> Profiles { get; set; } = [];
@@ -1300,13 +1315,20 @@ public sealed class DeckSettings
     }
     // The quick size whose width and height equal the current ones, if any.
     [JsonIgnore] public PanelSize? CurrentPreset => Enum.GetValues<PanelSize>().Cast<PanelSize?>().FirstOrDefault(size => PresetSize(size!.Value) == (Width, Height));
+    public IEnumerable<AppEntry> UnusedLogins(DeckSettings next)
+    {
+        var kept = next.Apps.Select(a => (a.QuotaSource, a.LoginKey)).ToHashSet();
+        return Apps.Where(a => ProviderCatalog.HasLogin(a.QuotaSource) && !kept.Contains((a.QuotaSource, a.LoginKey)))
+            .DistinctBy(a => (a.QuotaSource, a.LoginKey));
+    }
+
     public AppEntry? Entry(ProviderId id) => Apps.FirstOrDefault(app => app.QuotaSource == id);
     public AppEntry? Entry(Guid instanceId) => Apps.FirstOrDefault(app => app.InstanceId == instanceId);
     public bool Enabled(ProviderId id) => RequiredProviders.Contains(id);
     public void SetEnabled(ProviderId id, bool enabled)
     {
         var entries = Apps.Where(app => app.QuotaSource == id || app.UsageSource == id).ToList();
-        if (entries.Count == 0) { if (enabled) Apps.Add(new AppEntry { QuotaSource = id, UsageSource = id, Enabled = !ShownAppsFull }); }
+        if (entries.Count == 0) { if (enabled) Apps.Add(new AppEntry { QuotaSource = id, UsageSource = id, LoginRevision = ProviderCatalog.HasLogin(id) ? Guid.NewGuid() : Guid.Empty, Enabled = !ShownAppsFull }); }
         else foreach (var entry in entries) entry.Enabled = enabled;
     }
     // The behavior a context calls for: the app's own rule first, where it chooses one for that context, and the global
@@ -1405,7 +1427,14 @@ public sealed class DeckSettings
             {
                 do { app.InstanceId = Guid.NewGuid(); } while (!seen.Add(app.InstanceId));
             }
+            if (app.QuotaSource != ProviderId.Copilot) app.CopilotAccountId = "";
             app.Normalize();
+        }
+        if (!string.IsNullOrEmpty(CopilotAccountId))
+        {
+            foreach (var copilot in Apps.Where(a => a.QuotaSource == ProviderId.Copilot && a.LoginRevision == Guid.Empty))
+                copilot.CopilotAccountId = CopilotAccountId;
+            CopilotAccountId = "";
         }
         Width = double.IsFinite(Width) ? Math.Clamp(Width, DeckPages.MinWidth, DeckPages.MaxWidth) : 760;
         Width = Math.Max(Width, MinimumWidth);
@@ -1528,6 +1557,8 @@ public sealed class DeckSettings
         if (!Enum.IsDefined(NotchEdge)) NotchEdge = ScreenEdge.Top;
         if (!Enum.IsDefined(LineEdge)) LineEdge = ScreenEdge.Top;
         if (!Enum.IsDefined(LineOpens)) LineOpens = IndicatorOpens.Panel;
+        if (!Enum.IsDefined(IndicatorNoticeStyle)) IndicatorNoticeStyle = NoticePopupStyle.Auto;
+        if (!Enum.IsDefined(HiddenNoticeStyle)) HiddenNoticeStyle = NoticePopupStyle.Auto;
         if (NotchAnchor is { } notchAnchor && !Enum.IsDefined(notchAnchor)) NotchAnchor = null;
         if (LineAnchor is { } lineAnchor && !Enum.IsDefined(lineAnchor)) LineAnchor = null;
         if (!Enum.IsDefined(GripDoubleClick)) GripDoubleClick = GripDoubleClick.AutoWidth;

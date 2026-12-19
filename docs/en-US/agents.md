@@ -17,13 +17,28 @@ Everything stays on this PC: the hooks hand the session state to BrimDeck over a
 
 The table's "Approvals" and "Questions" columns say what the island can do: "On the island" means that both the island and the tool can answer, and the first answer counts; "Notice only" means that the island only tells you and you answer in the tool; "No notice" means that the tool does not report it. An item with an arrow can be changed to "Island only"; see "Approvals and questions" below.
 
+### Cline, Roo Code, Kilo Code and Continue
+
+Use “Find installed tools” and turn on the extensions you want individually. All four are off by default. BrimDeck reads each enabled extension's local records every 15 seconds and stops when you turn it off.
+
+Answer questions and review requests from Cline, Roo Code and Kilo Code in the editor. Continue shows recent sessions only.
+
+### Checking usage and returning to a window
+
+Hover over the output speed at the top right of a session to see the turn's token counts, average time to first token, model and estimated cost. BrimDeck uses reported costs when available and estimates the rest from model prices. If only session totals are available, hover over “Session usage”.
+
+Each model response counts as one step. When every step has complete timing, BrimDeck divides total output tokens by the sum of streaming times. Otherwise it keeps the original speed calculation. The average time to first token includes only steps with a recorded wait. It shows “—” when no step has one.
+
+Choose the Open button at the bottom right of the session details (for example, “Open Codex”) to return to the original application window. When space is limited, the button shows only the Open icon. If the window contains several conversations or terminal tabs, select the tab in the app.
+
 ### Doubao and Doubao Work
 
 Doubao keeps its plugins in your Doubao account and syncs them to Doubao and Doubao Work signed in to that account, so the table has one Doubao row.
 
 - **Turning it on**: if the account has no plugin yet, BrimDeck asks first. Once you confirm, BrimDeck opens Doubao, goes to “插件 · 技能 › 添加 › 上传插件” (Plugins & skills › Add › Upload plugin) and chooses the plugin file. This takes about 10 seconds; leave the Doubao window alone meanwhile, and sign in to Doubao first. Then send a message in Work mode, and the status says "Connected".
 - **If the automatic install does not finish** (Doubao is not signed in, or its window differs from what BrimDeck knows), the status says "Upload needed"; click it for the steps: in Doubao, press Ctrl+Shift+S to open “插件 · 技能”, select “添加 › 上传插件 › 选择文件” and choose `brimdeck-status.zip`. "Show plugin file" finds the file in File Explorer.
-- **How it works**: the plugin runs in Work mode only. Through the Windows `brim` command it hands each turn's prompt and last reply to BrimDeck on this PC, which keeps them as your notice history settings say. The plugin runs `brim` by name, so BrimDeck's folder must be in PATH (the installer adds it); when it is not, the status says "brim not found", where you can add it. Right after installing BrimDeck, restart Doubao so that it reads the new PATH. Approvals and questions are still handled in Doubao.
+- To **update the plugin**, select “Needs update” in the Doubao row and choose “Update plugin”, or select “Update all”. After you confirm the account, BrimDeck uploads the new plugin in Doubao. The update syncs to other devices on that account.
+- The plugin runs in **Work mode** only. It sends each turn’s prompt and last reply to BrimDeck on this PC through `brim.exe`. Your notice history settings control retention. The installer adds BrimDeck’s folder to PATH so Doubao can find `brim.exe`. If you see “brim not found”, select it to add the folder. Restart Doubao after installation to load the new PATH. Approvals and questions stay in Doubao.
 - **Turning it off**: BrimDeck stops showing Doubao's sessions. The plugin stays in the account, so turning Doubao on again needs no new install. To uninstall it, in Doubao's “插件 · 技能 › 管理” (Plugins & skills › Manage) select “BrimDeck 会话状态” (BrimDeck session status), then “…” at the lower right, and choose “卸载” (Uninstall); "Open plugin manager" opens the manager. The plugin syncs with the account: once uninstalled, BrimDeck on your other PCs stops receiving Doubao sessions too.
 
 ### Dola, Grok Bot and Xiaomi MiMo desktop
@@ -44,7 +59,7 @@ Installing changes the tool's user settings file:
 - Before the first change, a copy is kept beside the file as `<file name>.brimdeck-backup`.
 - Removing deletes only the entries BrimDeck added.
 - A file that is not valid JSON is left as it is, and the settings page says so.
-- After BrimDeck moves to another folder, the tool's status says "Needs update"; click it and choose "Update the hooks".
+- A change to BrimDeck’s location, hooks or plugin files can trigger “Needs update”. Select that status and choose “Update the hooks” or “Update plugin”, or select “Update all” above the list. BrimDeck checks both the DeepSeek Harness plugin and its registration. Restart the tool or start a new session if prompted.
 
 ## Supported tools
 
@@ -61,9 +76,9 @@ The table lists default locations. For TRAE and Cursor, `--user-data-dir` change
 | Codex (CLI, desktop app) | `%USERPROFILE%\.codex\hooks.json` (or `CODEX_HOME`) | State, finished notices, approvals (allow, deny; needs its switch); a reminder for a plan-mode question |
 | Antigravity (desktop app, IDE, CLI) | `%USERPROFILE%\.gemini\config\hooks.json` | State, finished notices; a reminder for a question |
 | Cursor (editor, CLI) | `%USERPROFILE%\.cursor\hooks.json` | State, subagent activity, finished notices, approvals (allow, deny; needs its switch) |
-| GitHub Copilot (VS Code Agent, Copilot CLI) | `%USERPROFILE%\.copilot\hooks\brimdeck.json` (or `COPILOT_HOME`) | State, subagent activity, finished/error notices, approvals (allow, deny; needs its switch) |
+| GitHub Copilot (desktop app, CLI, VS Code) | `%USERPROFILE%\.copilot\hooks\brimdeck.json` (or `COPILOT_HOME`) | State, subagent activity, finished/error notices, approvals (allow, deny; needs its switch) |
 | Windsurf (Cascade) | `%USERPROFILE%\.codeium\windsurf\hooks.json` | State, finished notices, approvals (allow, deny via exit code 2; needs its switch) |
-| Gemini CLI | `%USERPROFILE%\.gemini\settings.json` (or `GEMINI_CLI_HOME`) | State, finished notices, approvals (allow, deny; needs its switch) |
+| Gemini CLI | `%USERPROFILE%\.gemini\settings.json` (or `%GEMINI_CLI_HOME%\.gemini\settings.json`) | State, finished notices, approvals (allow, deny; needs its switch) |
 | Augment Code (IDE extensions, CLI) | `%USERPROFILE%\.augment\settings.json` | State, finished notices, approvals (allow, deny via exit code 2; needs its switch) |
 | Kiro (editor, CLI) | Standalone hook file `%USERPROFILE%\.kiro\hooks\brimdeck.json` | State, finished notices, approvals (allow, deny via exit code 2; needs its switch) |
 | CodeAgent CLI | `%USERPROFILE%\.cac\settings.json` (or `CODEAGENT3_CONFIG_DIR`) | State, finished notices, approvals, answering questions (needs its switch) |
@@ -92,12 +107,10 @@ Notes:
 - **Codex** runs only hooks you have reviewed. After installing, enter `/hooks` in Codex (in the desktop app, Settings › Hooks) and trust BrimDeck's hooks before they run. Changed hooks (after "Update", for example) need another review. "Allow similar commands" in Codex's prompt cannot be chosen by a hook; with "approve on the island" switched on, choose "Handle in Codex" on the island and pick it in Codex. With "Approve for me" (auto review) selected in Codex, its automatic reviewer decides each approval, and none is shown on the island. The requests the Codex desktop app sends by itself after a turn do not show as sessions.
 - **Antigravity**'s desktop app, IDE and CLI read one hooks file, so they count as one tool. Its hooks have no approval event, so approvals stay in Antigravity; for a question the island shows a reminder, which closes once you answered in Antigravity.
 - **Cursor** supports shell allow/deny approvals via `beforeShellExecution` (switchable to "Island only"; handback/timeout returns `{"permission":"ask"}`) and reports `postToolUse`, `afterFileEdit`, `afterShellExecution`, `afterMCPExecution`, `subagentStart`, and `subagentStop`.
-- **GitHub Copilot** uses a dedicated `~/.copilot/hooks/brimdeck.json` manifest written in the official `type: "command"`, `powershell`/`bash`, `timeoutSec` schema with `--event <Event>` (loaded automatically by Copilot CLI; add `~/.copilot/hooks` to `chat.hookFilesLocations` in VS Code).
+- **GitHub Copilot** uses `~/.copilot/hooks/brimdeck.json`. Start a new session after enabling hooks. The desktop app, Copilot CLI and VS Code Copilot sessions load user hooks automatically. For VS Code Local sessions, add `~/.copilot/hooks` to `chat.hookFilesLocations`.
 - **Windsurf, Augment Code, and Kiro** block denied pre-tool hooks with exit code `2` (fail-closed exit code `2` on dismiss/timeout so unapproved actions are never silently allowed, with no "Handle in tool" hand-back button); **Gemini CLI** emits strict JSON `{"decision":"allow|deny"}` on stdout (denying blocks immediately, while passing the hook does not override Gemini CLI's own `ASK_USER` terminal confirmation policy). All four default to "Notice only" until switched to "Island only".
-- **ACP agents** (Zed, JetBrains Junie `--acp`, Goose, etc.) can feed JSON-RPC 2.0 session events through `brim hook acp`.
+- **ACP** requires an editor or plugin to copy both directions of one connection to the same `brim hook acp` process. Write one UTF-8 JSON-RPC message per line to standard input in the original order. BrimDeck matches session creation and turn completion replies by request ID. The island shows permission requests for you to answer in the original tool. For status updates alone, you can also use `brim agent report` below.
 - **Cursor** also runs the hooks in Claude Code's settings file by default. BrimDeck shows a Cursor session only from Cursor's own hooks, so install the hooks of the Cursor row to see its sessions.
-- **Read-only local extension watcher** (Settings › Notices › Agents › Watchers & Diagnostics, off by default): opt-in incremental observation of Cline, Roo Code, Kilo Code, and Continue local task state and token/cost totals; strictly read-only, never fabricates approval buttons, and provides one-click jump back to the IDE window.
-- **Privacy & diagnostics**: Settings › Notices › Agents includes "Privacy redaction mode" (masking secrets, user paths, command arguments, and prompts), a live local IPC connection test, and sanitized JSON diagnostics export.
 - **CodeAgent, Qoder and Qoder CN** use Claude Code's hook format; BrimDeck installs and answers in that format. When the Qoder and Qoder CN CLIs ask a question, their own prompt and the island both work; the desktop apps and CodeAgent show no question of their own while the island waits. Turning on Qoder or Qoder CN also sets the user environment variable `QODER_EXPOSE_TOKEN_USAGE=1` (Qoder CN: `QODERCN_EXPOSE_TOKEN_USAGE=1`), the "CLI and desktop tokens" switch in Settings › Quotas and usage, so that the CLI and the desktop app record token counts for the output speed of sessions and the token statistics; turning it off leaves the switch alone. A Qoder CLI or desktop app already running then records them only once opened again, the CLI from a newly opened terminal.
 - **The Qoder IDE and Qoder CN IDE** read the desktop app's settings file, but their hooks behave differently: the IDE waits for the hook to return before it shows its own approval card or question. Its approvals are therefore only a reminder by default, answered on the island once "approve on the island (Qoder IDE)" is switched on; its questions are a reminder only and are answered in the IDE. The IDE ends its session after every turn, and the island keeps the session as idle.
 - **WorkBuddy and WorkBuddy AI**'s hooks cannot add an "always allow" rule or answer a question (the question's hook runs only after you answered), so the island offers Allow and Deny, and questions stay in the app. By default both run commands without asking for approval, and then no approval shows on the island; a confirmation their sandbox rules ask for (such as a file write that matches an ask rule) does not reach the hooks either and shows only in the app. When WorkBuddy AI asks a question, the island shows a reminder, which closes once you answered in WorkBuddy AI.

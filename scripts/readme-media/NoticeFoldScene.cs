@@ -52,12 +52,38 @@ internal sealed partial class Renderer
             // The glow as it was: stretched across the whole column.
             var glowField = Program.Field(_deck, "_focusGlow");
             if (glowField is null) continue;
-            var glow = (Border)glowField.GetType().GetField("Item1")!.GetValue(glowField)!;
+            if (glowField.GetType().GetField("Item1")!.GetValue(glowField) is not FrameworkElement glow) continue;
             glow.Width = double.NaN; glow.HorizontalAlignment = HorizontalAlignment.Stretch;
             await Settle();
             await Save(name + "-glow-stretched", 2);
         }
         _settings.PanelTheme = PanelThemes.Dark; look.Invoke(null, [_settings, false, false]);
+        // The head's count and the strip's number: everything listed ("共 9 条", "9 / 通知"), only the unread ones ("6 条未读",
+        // "6 / 未读"), and none unread ("没有未读", "0 / 未读").
+        // Read away from the page: the page's own fresh set would keep them unread as read on it (MainWindow.Fresh).
+        var fresh = _deck.GetType().GetField("_freshNotices", Program.Any)!;
+        void ReadAway(IEnumerable<Notice> read)
+        {
+            var ids = read.Select(notice => notice.Id).ToList();
+            hub.MarkViewed(ids);
+            fresh.SetValue(_deck, ((HashSet<string>)fresh.GetValue(_deck)!).Where(id => !ids.Contains(id)).ToHashSet());
+        }
+        ReadAway(hub.Notices.Take(3));
+        foreach (var (unreadOnly, allRead, label) in new[] { (false, false, "total"), (true, false, "unread"), (true, true, "none-unread") })
+        {
+            if (allRead) ReadAway(hub.Notices);
+            Program.SetProperty(_deck, "NoticeUnread", unreadOnly);
+            foreach (bool folded in new[] { false, true })
+            {
+                _settings.NoticeListCollapsed = folded;
+                Refresh();
+                _deck.SetExpanded(true, true);
+                Program.Call(_deck, "RenderNotices", [typeof(bool)], true);
+                await Settle();
+                await Save("notice-count-" + label + (folded ? "-folded" : "-unfolded"), 2);
+            }
+        }
+        Program.SetProperty(_deck, "NoticeUnread", false);
         _settings.NoticeListCollapsed = false;
         Refresh();
         UseScale(1);

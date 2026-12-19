@@ -11,14 +11,13 @@ namespace BrimDeck;
 
 public partial class MainWindow
 {
-    // Music backdrop for expanded page or collapsed notch (MusicWashMode). Two cover layers crossfade on track change.
-    // _musicWashInner holds the clip so that _musicWash.CacheMode caches the ALREADY-clipped bitmap, avoiding per-frame
-    // Bezier StreamGeometry clipping on the compositor thread.
-    private Grid? _musicWash, _musicWashInner;
-    private (FrameworkElement Layer, Image Image) _musicWashA, _musicWashB;
-    private Image? _musicWashFront;
-    private System.Windows.Shapes.Rectangle? _musicWashGlow;
-    private System.Windows.Shapes.Rectangle? _musicWashScrim;
+    // Music backdrop for expanded page or collapsed notch (MusicWashMode). Two cover fields crossfade on track change.
+    // _musicWash draws them as fills of the island's outline, with no clip or opacity of its own (MusicWashSurface);
+    // _musicWashHost holds it, sized to the island, and is what the row at rest keeps as one picture (UpdateMusicWashCache).
+    private MusicWashSurface? _musicWash;
+    private Grid? _musicWashHost;
+    // Which of the surface's two fields is the one in front: 0, 1, or -1 for none.
+    private int _musicWashFront = -1;
     private BitmapSource? _musicWashCover;
     private bool _musicWashCoverReady;
     private Color? _musicWashColor;
@@ -39,15 +38,14 @@ public partial class MainWindow
         }
         if (_mediaCover is not null || _mediaTrack is not { } track || _musicWashTrack is not { } staged) return;
         if (staged.Id == track.Id && SameMediaSong(staged, track)) return;
-        _musicWashTrack = null; _musicWashCover = null; _musicWashCoverReady = false; _musicWashColor = null; _musicWashFront = null;
-        ClearMusicWashLayer(_musicWashA);
-        ClearMusicWashLayer(_musicWashB);
-        if (_musicWashGlow is not null) _musicWashGlow.Fill = null;
-    }
-    private static void ClearMusicWashLayer((FrameworkElement Layer, Image Image) slot)
-    {
-        if (slot.Layer is not null) Soft.Glide(slot.Layer, UIElement.OpacityProperty, 0, false);
-        if (slot.Image is not null) slot.Image.Source = null;
+        _musicWashTrack = null; _musicWashCover = null; _musicWashCoverReady = false; _musicWashColor = null; _musicWashFront = -1;
+        if (_musicWash is not { } wash) return;
+        for (int slot = 0; slot < 2; slot++)
+        {
+            Soft.Glide(wash, MusicWashSurface.FadeProperty(slot), 0, false);
+            wash.SetSource(slot, null);
+        }
+        wash.SetGlow(null);
     }
 
     // Mounted on IslandContent so the backdrop stays in place while the expanded page is hidden. Sized to Island (not
@@ -55,40 +53,28 @@ public partial class MainWindow
     private void EnsureMusicWash()
     {
         if (_musicWash is not null) return;
-        _musicWash = new Grid
+        _musicWashHost = new Grid
         {
             IsHitTestVisible = false,
-            Opacity = 0,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
         };
-        _musicWashInner = new Grid
-        {
-            IsHitTestVisible = false,
-            ClipToBounds = true,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-        };
-        _musicWash.Children.Add(_musicWashInner);
-        IslandContent.Children.Insert(0, _musicWash);
+        _musicWash = new MusicWashSurface { IsHitTestVisible = false };
+        // The cover's colour field (MusicVisuals.CoverField) is blurred and already enlarged smoothly; each of the panel's pixels
+        // takes the nearest one of it.
+        RenderOptions.SetBitmapScalingMode(_musicWash, BitmapScalingMode.NearestNeighbor);
+        _musicWashHost.Children.Add(_musicWash);
+        IslandContent.Children.Insert(0, _musicWashHost);
         Island.SizeChanged += OnMusicWashSizeChanged;
-        _musicWashA = CreateMusicWashCoverLayer();
-        _musicWashB = CreateMusicWashCoverLayer();
-        _musicWashInner.Children.Add(_musicWashA.Layer);
-        _musicWashInner.Children.Add(_musicWashB.Layer);
-        _musicWashScrim = new System.Windows.Shapes.Rectangle { IsHitTestVisible = false };
-        _musicWashInner.Children.Add(_musicWashScrim);
-        _musicWashGlow = new System.Windows.Shapes.Rectangle { IsHitTestVisible = false };
-        _musicWashInner.Children.Add(_musicWashGlow);
     }
     private void OnMusicWashSizeChanged(object sender, SizeChangedEventArgs e) => FitMusicWash();
     private void FitMusicWash()
     {
-        if (_musicWash is not { Visibility: Visibility.Visible }) return;
+        if (_musicWash is not { Visibility: Visibility.Visible } || _musicWashHost is null) return;
         double w = Island.ActualWidth, h = Island.ActualHeight;
         if (w <= 0 || h <= 0) return;
-        // Size to the island and clip to its drawn outline. After collapse SettledClip switches the island's layout clip to a
-        // rectangle so scrolling text stays cheap; without this the wash would spill into the corners a moment later.
+        // Size to the island and fill its drawn outline. After collapse SettledClip switches the island's layout clip to a
+        // rectangle so scrolling text stays cheap; a wash that filled its box would spill into the corners a moment later.
         var clip = Island.SurfaceClip();
         // The island is measured and drawn in the edge's frame, and the wash lies in the content, which is turned back upright
         // (MainWindow.Edge.cs): on another edge than the top the island's size and outline are turned the same way. Left as they
@@ -103,32 +89,28 @@ public partial class MainWindow
             (w, h) = (box.Width, box.Height);
             clip = TurnedMusicWashClip(clip, turn);
         }
-        if (_musicWash.Width != w) _musicWash.Width = w;
-        if (_musicWash.Height != h) _musicWash.Height = h;
-        var target = _musicWashInner ?? _musicWash;
-        if (!ReferenceEquals(target.Clip, clip)) target.Clip = clip.IsEmpty() ? null : clip;
-        // The outline lies within the wash, which is the island's size. Clipped to its bounds as well, WPF intersected the two in a
-        // CombinedGeometry that it combined afresh on every frame in which the wash changed.
-        target.ClipToBounds = target.Clip is null;
+        if (_musicWashHost.Width != w) _musicWashHost.Width = w;
+        if (_musicWashHost.Height != h) _musicWashHost.Height = h;
+        _musicWash.Fit(w, h, clip.IsEmpty() ? null : clip);
         UpdateMusicWashCache();
     }
 
     private BitmapCache? _musicWashCache;
     private void UpdateMusicWashCache()
     {
-        if (_musicWash is null) return;
-        bool cache = !_expanded && Island.SettledClip && _musicWash.Visibility == Visibility.Visible && _musicWash.Width > 0 && _musicWash.Height > 0;
+        if (_musicWash is null || _musicWashHost is not { } host) return;
+        bool cache = !_expanded && Island.SettledClip && _musicWash.Visibility == Visibility.Visible && host.Width > 0 && host.Height > 0;
         if (!cache)
         {
-            if (_musicWash.CacheMode is not null) _musicWash.CacheMode = null;
+            if (host.CacheMode is not null) host.CacheMode = null;
             return;
         }
         double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         double render = dpi > 0 ? dpi / SystemScale : 1;
         _musicWashCache ??= new BitmapCache { EnableClearType = false, SnapsToDevicePixels = true };
         if (_musicWashCache.RenderAtScale != render) _musicWashCache.RenderAtScale = render;
-        RenderOptions.SetBitmapScalingMode(_musicWash, BitmapScalingMode.NearestNeighbor);
-        if (!ReferenceEquals(_musicWash.CacheMode, _musicWashCache)) _musicWash.CacheMode = _musicWashCache;
+        RenderOptions.SetBitmapScalingMode(host, BitmapScalingMode.NearestNeighbor);
+        if (!ReferenceEquals(host.CacheMode, _musicWashCache)) host.CacheMode = _musicWashCache;
     }
     // The island's outline in the upright content's coordinates; kept for as long as the outline and the edge stay the same.
     private (Geometry Outline, Matrix Turn, Geometry Clip)? _musicWashClip;
@@ -142,35 +124,14 @@ public partial class MainWindow
         _musicWashClip = (outline, turn, clip);
         return clip;
     }
-    // The cover's colour field (MusicVisuals.CoverField) scaled from its centre to fill the panel. The field is already blurred,
-    // so the layer has no effect and no bitmap cache.
-    private static (FrameworkElement Layer, Image Image) CreateMusicWashCoverLayer()
-    {
-        var image = new Image
-        {
-            Stretch = Stretch.UniformToFill,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.Linear);
-        var layer = new Grid
-        {
-            Opacity = 0,
-            IsHitTestVisible = false,
-            ClipToBounds = true,
-        };
-        layer.Children.Add(image);
-        return (layer, image);
-    }
     private void DressMusicWashScrim()
     {
-        if (_musicWashScrim is null) return;
+        if (_musicWash is null) return;
         var surface = Look.ColorOf("surface");
         surface.A = (byte)(Look.Current.IsDark ? 150 : 170);
         if (_musicWashScrimColor == surface) return;
         _musicWashScrimColor = surface;
-        var brush = new SolidColorBrush(surface); brush.Freeze();
-        _musicWashScrim.Fill = brush;
+        _musicWash.SetScrim(surface);
     }
     // A scrolling line fades at its ends by painting them over in the surface's color (MusicMarquee.Backdrop). Over the blurred
     // cover or the cover's glow that paint showed as a dark block at each end, so wherever a backdrop may show the text fades
@@ -207,9 +168,9 @@ public partial class MainWindow
         {
             if (_musicWash is { Visibility: Visibility.Visible } wash)
             {
-                wash.CacheMode = null;
+                if (_musicWashHost is { } host) { host.CacheMode = null; host.Visibility = Visibility.Collapsed; }
                 wash.Visibility = Visibility.Collapsed;
-                Soft.Glide(wash, UIElement.OpacityProperty, 0, false);
+                Soft.Glide(wash, MusicWashSurface.LevelProperty, 0, false);
             }
             return false;
         }
@@ -229,7 +190,7 @@ public partial class MainWindow
         bool compact = !_expanded, dark = Look.Current.IsDark;
         if (_coverGlow is { } glow && (_musicWashColor != glow || _musicWashCompact != compact || _musicWashDark != dark))
         {
-            _musicWashGlow!.Fill = MusicVisuals.CoverGlow(glow, dark, compact);
+            _musicWash!.SetGlow(MusicVisuals.CoverGlow(glow, dark, compact));
             _musicWashColor = glow;
             _musicWashCompact = compact;
             _musicWashDark = dark;
@@ -239,43 +200,39 @@ public partial class MainWindow
         bool show = MusicWashTargetOpacity(mode) > 0;
         bool showCover = show && mode == MusicBackdrop.Cover && _musicWashCover is not null;
         bool showGlow = show && mode == MusicBackdrop.Glow && _musicWashColor is not null;
-        var coverVis = showCover ? Visibility.Visible : Visibility.Collapsed;
-        _musicWashA.Layer.Visibility = coverVis;
-        _musicWashB.Layer.Visibility = coverVis;
-        _musicWashScrim!.Visibility = coverVis;
-        _musicWashGlow!.Visibility = showGlow ? Visibility.Visible : Visibility.Collapsed;
-        _musicWash!.Visibility = showCover || showGlow ? Visibility.Visible : Visibility.Collapsed;
+        _musicWash!.Show(showCover, showGlow);
+        _musicWash.Visibility = _musicWashHost!.Visibility = showCover || showGlow ? Visibility.Visible : Visibility.Collapsed;
         FitMusicWash();
     }
     private void ShowMusicWashCover(BitmapSource cover, bool crossfade)
     {
-        var front = _musicWashFront is not null && ReferenceEquals(_musicWashFront, _musicWashA.Image) ? _musicWashA : _musicWashB;
-        var back = ReferenceEquals(front.Image, _musicWashA.Image) ? _musicWashB : _musicWashA;
-        bool hasFront = _musicWashFront is not null && front.Layer.Opacity > .05;
-        back.Image.Source = MusicVisuals.CoverField(cover);
+        var wash = _musicWash!;
+        int front = _musicWashFront == 0 ? 0 : 1, back = 1 - front;
+        bool hasFront = _musicWashFront >= 0 && wash.Fade(front) > .05;
+        wash.SetSource(back, MusicVisuals.CoverField(cover));
         _musicWashCoverReady = true;
         if (!(crossfade && hasFront && Animates))
         {
-            Soft.Glide(front.Layer, UIElement.OpacityProperty, 0, false);
-            front.Image.Source = null;
-            Soft.Glide(back.Layer, UIElement.OpacityProperty, 1, false);
-            _musicWashFront = back.Image;
+            Soft.Glide(wash, MusicWashSurface.FadeProperty(front), 0, false);
+            wash.SetSource(front, null);
+            Soft.Glide(wash, MusicWashSurface.FadeProperty(back), 1, false);
+            _musicWashFront = back;
             return;
         }
-        Soft.Glide(back.Layer, UIElement.OpacityProperty, 1, true, Soft.Short, .02);
-        var fadeOut = Soft.Fade(front.Layer.Opacity, 0, Soft.Short, Soft.Follow);
+        Soft.Glide(wash, MusicWashSurface.FadeProperty(back), 1, true, Soft.Short, .02);
+        var fadeOut = Soft.Fade(wash.Fade(front), 0, Soft.Short, Soft.Follow);
         fadeOut.FillBehavior = FillBehavior.Stop;
-        var retiring = front.Image;
+        int retiring = front;
         fadeOut.Completed += (_, _) =>
         {
-            if (!ReferenceEquals(_musicWashFront, retiring))
+            if (_musicWashFront != retiring && ReferenceEquals(_musicWash, wash))
             {
-                Soft.Glide(front.Layer, UIElement.OpacityProperty, 0, false);
-                retiring.Source = null;
+                Soft.Glide(wash, MusicWashSurface.FadeProperty(retiring), 0, false);
+                wash.SetSource(retiring, null);
             }
         };
-        front.Layer.BeginAnimation(UIElement.OpacityProperty, fadeOut);
-        _musicWashFront = back.Image;
+        wash.BeginAnimation(MusicWashSurface.FadeProperty(front), fadeOut);
+        _musicWashFront = back;
     }
     private void SyncMusicWash(bool instant = false)
     {
@@ -291,18 +248,18 @@ public partial class MainWindow
         if (!MusicWashWanted || target <= 0)
         {
             StageMusicWash();
-            Soft.Glide(_musicWash!, UIElement.OpacityProperty, 0, animate ? Animates : false, Soft.Short, .02);
+            Soft.Glide(_musicWash!, MusicWashSurface.LevelProperty, 0, animate ? Animates : false, Soft.Short, .02);
             return;
         }
         if (pendingCover)
         {
-            StageMusicWash(crossfadeCover: animate && _musicWash!.Opacity > .05);
-            Soft.Glide(_musicWash!, UIElement.OpacityProperty, target, animate, Soft.Short, .02);
+            StageMusicWash(crossfadeCover: animate && _musicWash!.Level > .05);
+            Soft.Glide(_musicWash!, MusicWashSurface.LevelProperty, target, animate, Soft.Short, .02);
             return;
         }
-        if (pendingGlow && _musicWash!.Opacity > .05 && animate)
+        if (pendingGlow && _musicWash!.Level > .05 && animate)
         {
-            var fadeOut = Soft.Fade(_musicWash.Opacity, 0, Soft.Quick, Soft.Follow);
+            var fadeOut = Soft.Fade(_musicWash.Level, 0, Soft.Quick, Soft.Follow);
             fadeOut.FillBehavior = FillBehavior.Stop;
             fadeOut.Completed += (_, _) =>
             {
@@ -310,15 +267,15 @@ public partial class MainWindow
                 // no longer wanted is set to 0 here rather than left to come back with the old glow.
                 if (gen != _musicWashGeneration) return;
                 double nextTarget = MusicWashWanted ? MusicWashTargetOpacity(MusicWashMode) : 0;
-                Soft.Glide(_musicWash, UIElement.OpacityProperty, 0, false);
+                Soft.Glide(_musicWash, MusicWashSurface.LevelProperty, 0, false);
                 StageMusicWash();
-                if (nextTarget > 0) Soft.Glide(_musicWash, UIElement.OpacityProperty, nextTarget, Animates, Soft.Short, .02);
+                if (nextTarget > 0) Soft.Glide(_musicWash, MusicWashSurface.LevelProperty, nextTarget, Animates, Soft.Short, .02);
             };
-            _musicWash.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+            _musicWash.BeginAnimation(MusicWashSurface.LevelProperty, fadeOut);
             return;
         }
         StageMusicWash();
-        Soft.Glide(_musicWash!, UIElement.OpacityProperty, target, animate, Soft.Short, .02);
+        Soft.Glide(_musicWash!, MusicWashSurface.LevelProperty, target, animate, Soft.Short, .02);
     }
 
     // Called after the settings' ReleaseAfter, so trying a backdrop switch can reuse the pictures.
@@ -327,16 +284,16 @@ public partial class MainWindow
         if (_musicWash is null || UsesBackdrop(MusicBackdrop.Cover)) return false;
         if (UsesBackdrop(MusicBackdrop.Glow))
         {
-            if (_musicWashFront is null) return false;
-            _musicWashA.Image.Source = _musicWashB.Image.Source = null;
-            _musicWashFront = null; _musicWashCoverReady = false;
+            if (_musicWashFront < 0) return false;
+            _musicWash.SetSource(0, null); _musicWash.SetSource(1, null);
+            _musicWashFront = -1; _musicWashCoverReady = false;
             return true;
         }
         ++_musicWashGeneration;
         Island.SizeChanged -= OnMusicWashSizeChanged;
-        IslandContent.Children.Remove(_musicWash);
-        _musicWash = null; _musicWashA = _musicWashB = default; _musicWashFront = null;
-        _musicWashScrim = _musicWashGlow = null; _musicWashClip = null;
+        IslandContent.Children.Remove(_musicWashHost);
+        _musicWash = null; _musicWashHost = null; _musicWashFront = -1;
+        _musicWashClip = null;
         _musicWashTrack = null; _musicWashCover = null; _musicWashCoverReady = false; _musicWashColor = null; _musicWashScrimColor = null;
         return true;
     }

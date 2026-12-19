@@ -52,6 +52,23 @@ static class UsageLastSeenTests
                 && claude.Entries.Count == 2 && claude.Entries.Where(e => e.Model == "test-model").Sum(e => e.Total) == 190
                 && claude.Entries.Where(e => e.Model == "test-model").Sum(e => e.ReportedCostUsd ?? 0) == .75m
                 && claude.Entries.All(e => e.Key == "last-seen" && e.Time.LocalDateTime == e.Time.LocalDateTime.Date));
+
+            // Metric Start round-trips and remains compatible with older files lacking Start.
+            var startPath = File("start-round-trip.json");
+            var periodStart = now.AddDays(-10);
+            var periodReset = now.AddDays(20);
+            var withStart = Read(ProviderId.Claude, now);
+            withStart.Metrics = [new UsageMetric(MetricKind.Percent, "每月额度") { Id = "month", Percent = 33, Start = periodStart, ResetAt = periodReset }];
+            new UsageLastSeen(startPath, () => now).Save([withStart], settings);
+            var startRestored = new UsageLastSeen(startPath, () => now).Load(settings).Single().Metrics.Single();
+            var legacyPath = File("start-legacy.json");
+            var startJson = System.IO.File.ReadAllText(startPath);
+            var legacyJson = System.Text.RegularExpressions.Regex.Replace(startJson, @",?""Start"":""[^""]*""|""Start"":null,?", "");
+            System.IO.File.WriteAllText(legacyPath, legacyJson);
+            var legacyRestored = new UsageLastSeen(legacyPath, () => now).Load(settings).Single().Metrics.Single();
+            check("UsageLastSeen preserves metric Start across save/load and reads older files without Start",
+                startRestored.Start == periodStart && startRestored.ResetAt == periodReset
+                && legacyRestored.Start is null && legacyRestored.ResetAt == periodReset);
         }
 
         // Filtering: custom, disabled, restored, and unwanted usage.

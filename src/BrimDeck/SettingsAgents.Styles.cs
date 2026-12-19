@@ -119,8 +119,13 @@ public sealed partial class SettingsWindow
     {
         var users = on.Where(harness => S.AgentStyleFor(harness.Id).Id == style.Id).ToList();
         var rows = new List<FrameworkElement>();
-        if ((S.AgentStyles?.Count ?? 1) > 1) rows.Add(StyleUsers(style, on, users, refresh));
-        foreach (var moment in AgentMoments) rows.Add(MomentRow(style, moment, users.FirstOrDefault()));
+        if ((S.AgentStyles?.Count ?? 1) > 1)
+        {
+            var holder = new Border { Child = StyleUsers(style, on, users, refresh) };
+            _refreshStyleUsers = () => holder.Child = StyleUsers(style, on, [.. on.Where(tool => S.AgentStyleFor(tool.Id).Id == style.Id)], refresh);
+            rows.Add(holder);
+        }
+        foreach (var moment in AgentMoments) rows.Add(MomentRow(style, moment, on));
         var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
         foreach (var row in rows)
         {
@@ -435,17 +440,17 @@ public sealed partial class SettingsWindow
     // ----- The moments -----
 
     // One moment on one line: its name, what it is, the list of how it shows, and "发送示例" (a play mark) while it shows. A look of
-    // its own opens its form under the line. sample: the tool the example names, or none. A choice in the list builds this moment
+    // its own opens its form under the line. The example uses the first enabled tool with this style. A choice in the list builds this moment
     // again in its place, not the page.
-    private FrameworkElement MomentRow(AgentStyle style, AgentMoment moment, IAgentTool? sample)
+    private FrameworkElement MomentRow(AgentStyle style, AgentMoment moment, IReadOnlyList<IAgentTool> on)
     {
         var holder = new Border();
-        holder.Child = MomentBody(holder, style, moment, sample, false);
+        holder.Child = MomentBody(holder, style, moment, on, false);
         return holder;
     }
 
     // What MomentRow holds. focus: give the list the keyboard focus once it shows (it had it when a choice built it again).
-    private FrameworkElement MomentBody(Border holder, AgentStyle style, AgentMoment moment, IAgentTool? sample, bool focus)
+    private FrameworkElement MomentBody(Border holder, AgentStyle style, AgentMoment moment, IReadOnlyList<IAgentTool> on, bool focus)
     {
         var look = style.Of(moment);
         string name = MomentName(moment), id = style.Id;
@@ -467,7 +472,7 @@ public sealed partial class SettingsWindow
             bool focused = combo!.IsKeyboardFocusWithin;
             if (S.AgentStyles?.FirstOrDefault(known => known.Id == id) is not { } now) return;
             // After the list has closed and handed its choice over.
-            Dispatcher.BeginInvoke(() => holder.Child = MomentBody(holder, now, moment, sample, focused));
+            Dispatcher.BeginInvoke(() => holder.Child = MomentBody(holder, now, moment, on, focused));
         }, 160);
         combo.VerticalAlignment = VerticalAlignment.Center;
         if (focus) combo.Loaded += (_, _) => combo.Focus();
@@ -475,7 +480,7 @@ public sealed partial class SettingsWindow
 
         var send = SampleButton(name, () =>
         {
-            if (S.AgentStyles?.FirstOrDefault(known => known.Id == id) is { } now) _app.Notices.SendAgentSample(now, moment, sample);
+            if (S.AgentStyles?.FirstOrDefault(known => known.Id == id) is { } now) _app.Notices.SendAgentSample(now, moment, on.FirstOrDefault(tool => S.AgentStyleFor(tool.Id).Id == id));
         });
         // The column stays while the moment does not show, so that every list keeps its place.
         send.Visibility = look.Show == AgentShow.None ? Visibility.Hidden : Visibility.Visible;

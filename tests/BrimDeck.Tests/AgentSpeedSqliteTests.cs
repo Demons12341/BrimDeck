@@ -46,7 +46,7 @@ internal static class AgentSpeedSqliteTests
             db.Exec($$"""
                 INSERT INTO session_message VALUES
                 ('m1', 'ses_main', 'assistant', 6, {{Ms(1)}}, {{Ms(25)}},
-                 '{"time":{"created":{{Ms(1)}},"streamed":{{Ms(5)}},"completed":{{Ms(25)}} },"finish":"tool-calls","tokens":{"input":500,"output":120,"reasoning":280,"cache":{"read":4000,"write":100} } }'),
+                 '{"time":{"created":{{Ms(1)}},"firstToken":{{Ms(3)}},"streamed":{{Ms(5)}},"completed":{{Ms(25)}} },"finish":"tool-calls","tokens":{"input":500,"output":120,"reasoning":280,"cache":{"read":4000,"write":100} } }'),
                 ('m_sub', 'ses_sub', 'assistant', 2, {{Ms(6)}}, {{Ms(8)}},
                  '{"time":{"created":{{Ms(6)}},"streamed":{{Ms(8)}},"completed":{{Ms(8)}} },"finish":"stop","tokens":{"input":99,"output":9999,"reasoning":0,"cache":{"read":0,"write":0} } }'),
                 ('m_err', 'ses_main', 'assistant', 10, {{Ms(26)}}, {{Ms(30)}},
@@ -88,6 +88,7 @@ internal static class AgentSpeedSqliteTests
             check("AgentSpeedSqlite: OpenCode times created..streamed (excluding tools, subagents, errors, unfinished) and picks up completed steps incrementally",
                 feed is not null && first.Count == 1
                 && speed1 is { Input: 500, CacheWrite: 100, CacheRead: 4000, Output: 400, Millis: 4000, Responses: 1 }
+                && speed1 is { AverageFirstTokenMs: 2000, PerSecond: 200 }
                 && second.Count == 2
                 && speed2 is { Input: 700, CacheWrite: 100, CacheRead: 8500, Output: 600, Millis: 6000, Responses: 2 }
                 && Math.Abs(speed2.PerSecond - 100) < 0.001 && badRejected);
@@ -177,6 +178,10 @@ internal static class AgentSpeedSqliteTests
             && speed2 is { Input: 5000, CacheWrite: 1000, CacheRead: 45000, Output: 800, Millis: 8000, Responses: 2 }
             && Math.Abs(speed2.PerSecond - 100) < 0.001
             && AgentSpeedFeeds.Open(new SpeedTarget("zcode", "sess_bad'", null, t0), places, t0) is null);
+        db.Exec("ALTER TABLE model_usage ADD COLUMN time_to_first_token_ms INTEGER; UPDATE model_usage SET time_to_first_token_ms=1000;");
+        var measured = AgentSpeedFeeds.Open(new SpeedTarget("zcode", "sess_main", null, t0), places, t0)!;
+        check("ZCode: optional TTFT excludes first-token latency while retaining support for older schemas",
+            TranscriptSpeed.Of(measured.Read(t0.AddSeconds(22))) is { AverageFirstTokenMs: 1000, GenerationMs: 6000 });
     }
 
     internal sealed class WinSqliteSources : IDesktopSources

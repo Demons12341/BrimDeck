@@ -27,7 +27,7 @@ public static class AgentApps
         ["commandcode"] = ["ai.commandcode.desktop", "electron.app.Command Code"],
         // Checked 2026-12-11 (0.2.2-rc.5).
         ["dsh"] = ["com.deepseek.dsh"],
-        ["copilot"] = ["Microsoft.VisualStudioCode", "Microsoft.VisualStudioCode.Insiders"],
+        ["copilot"] = ["com.github.githubapp", "Microsoft.VisualStudioCode", "Microsoft.VisualStudioCode.Insiders"],
         ["windsurf"] = ["Codeium.Windsurf", "Windsurf.Windsurf"],
         ["kiro"] = ["AWS.Kiro"],
         ["doubao"] = ["Doubao.ChatApp"],

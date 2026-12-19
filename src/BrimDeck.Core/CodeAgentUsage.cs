@@ -86,11 +86,13 @@ public static class CodeAgentUsage
                     _ => (type, (int?)null)
                 };
                 var label = group.Length == 0 ? name : group + " · " + name;
+                var reset = ResetAt(item.Get("reset_at").Text());
+                var period = type switch { "CPD_Peak" => CreditPeriod.Busy, "CPD_Valley" => CreditPeriod.Idle, _ => (CreditPeriod?)null };
                 result.Add(new UsageMetric(MetricKind.Count, label)
                 {
                     Id = (field + ":" + type).ToLowerInvariant(), Window = window, Unit = "积分",
-                    Used = (decimal)Math.Max(0, used), Total = (decimal)total, ResetAt = ResetAt(item.Get("reset_at").Text()),
-                    Hours = hours, Period = type switch { "CPD_Peak" => CreditPeriod.Busy, "CPD_Valley" => CreditPeriod.Idle, _ => null }
+                    Used = (decimal)Math.Max(0, used), Total = (decimal)total, Start = type == "CPM" ? reset?.AddMonths(-1) : null, ResetAt = reset,
+                    Hours = period is not null ? hours : null, Period = period
                 });
             }
         return result;

@@ -18,15 +18,21 @@ namespace BrimDeck;
 // reorders the rows the same way. The rows keep their order while the pointer is over the list (hold). The highlight under the
 // pointer glides from row to row and fades in and out, the chosen sort's pill slides, a pressed row gives a little, and a click
 // opens its card.
-// A row shows CPU, memory and GPU, each under its pill, where the list is wide enough for them beside the name; a narrower list
-// shows the sorted figure alone at the right. The rest is on the app's card. On a machine that gives no process's GPU (ProcessList.GpuReadable) the GPU pill is left out and a GPU sort
-// chosen before shows as CPU, without changing the choice.
+// A row shows CPU, memory and GPU (or upload and download when sorted by Network), each under its pill, where the list is wide
+// enough for them beside the name; a narrower list shows the sorted figure alone at the right. The rest is on the app's card. On a
+// machine that gives no process's GPU (ProcessList.GpuReadable) the GPU pill is left out and a GPU sort chosen before shows as CPU,
+// without changing the choice.
 internal sealed class ProcessListView : RasterTextElement
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
     private const double ColumnGap = 18;
+    private const double NetColumnGap = 12;
+    private static readonly ProcessSort[] AllPills = [ProcessSort.Network, ProcessSort.Cpu, ProcessSort.Memory, ProcessSort.Gpu];
+    private static readonly ProcessSort[] NoGpuPills = [ProcessSort.Network, ProcessSort.Cpu, ProcessSort.Memory];
     private readonly MonitorLayout _layout;
+    private readonly MonitorColors _colors;
+    private readonly Action? _grantNetwork;
     private ProcessSort _sort;
     private readonly Action<ProcessSort> _sortChanged;
     private readonly Action<bool> _hold;
@@ -34,6 +40,9 @@ internal sealed class ProcessListView : RasterTextElement
     private IReadOnlyList<ProcessSample> _rows = [];
     private int _cores = 1;
     private string _message = "";
+    private bool _showGrantButton, _hoverGrant, _grantingNetwork;
+    private string? _networkGrantError;
+    private Rect _grantRect = Rect.Empty;
     // Per app: its place as a slot number (eased, so a short move slides) and its opacity (a new or far-moved row fades in).
     private readonly Dictionary<string, (Eased Slot, Eased Alpha)> _motion = [];
     private string? _hover, _pressed, _pressedShown;
@@ -46,43 +55,61 @@ internal sealed class ProcessListView : RasterTextElement
     private double[] _pillMiddles = [];
     private Reading<ProcessList> _reading = Reading<ProcessList>.Unavailable("");
     // The highlight: its place as a slot (it glides between rows of a column) and its opacity; the pills' hover and the chosen
-    // pill's place (0 for CPU, 1 for memory, 2 for GPU); how far a pressed row gives.
+    // pill's place (index in Pills: Network, CPU, Memory, GPU); how far a pressed row gives.
     private Eased _highlightSlot = new(0, Eased.Hover * 1.25), _highlight = new(0, Eased.Hover), _chosen, _press = new(0, Eased.Hover);
-    private readonly Eased[] _pillHover = [new(0, Eased.Hover), new(0, Eased.Hover), new(0, Eased.Hover)];
+    private readonly Eased[] _pillHover = [new(0, Eased.Hover), new(0, Eased.Hover), new(0, Eased.Hover), new(0, Eased.Hover)];
     // Each row's drawing, kept while its figures and its width stay the same: during a move the rows are only placed again.
     private readonly Dictionary<string, DrawingCache<(ProcessSample, ProcessSort, bool, double, double, bool, double)>> _rowDrawings = [];
 
-    public ProcessListView(MonitorLayout layout, ProcessSort sort, Action<ProcessSort> sortChanged, Action<bool> hold, Action<ProcessSample, Rect> open)
+    public ProcessListView(MonitorLayout layout, ProcessSort sort, Action<ProcessSort> sortChanged, Action<bool> hold, Action<ProcessSample, Rect> open,
+        MonitorColors? colors = null, Action? grantNetwork = null)
     {
         _layout = layout; _sort = sort; _sortChanged = sortChanged; _hold = hold; _open = open;
-        _chosen = new Eased((int)sort, Eased.Seconds * .75);
+        _colors = colors ?? MonitorColors.For(MonitorPalette.Sea);
+        _grantNetwork = grantNetwork;
+        _chosen = new Eased(Math.Max(0, PillIndex(sort)), Eased.Seconds * .75);
         AutomationProperties.SetName(this, Loc.T("进程列表", "Process list"));
         ClipToBounds = true;
     }
 
+    private ProcessSort[] Pills => GpuPill ? AllPills : NoGpuPills;
+    private int PillIndex(ProcessSort sort) => Array.IndexOf(Pills, sort);
+
     private (int Rows, int Columns) Grid => MonitorLayout.ListGrid(ActualWidth, ActualHeight, _layout.RowHeight);
 
-    // For screen readers: the sort pills, then each app's row as it shows ("Chrome，CPU 12%，GPU 4%，内存 1.2 GB"); invoking a row
-    // opens its card, as a click does.
+    // For screen readers: the sort pills, then each app's row as it shows; invoking a row opens its card, as a click does.
     protected override AutomationPeer OnCreateAutomationPeer() => new DrawnPeer(this, AutomationControlType.List, () => Loc.T("进程列表", "Process list"), parts: Parts);
     private IEnumerable<DrawnPart> Parts()
     {
-        string[] sorts = [Loc.T("按 CPU 排序", "Sort by CPU"), Loc.T("按内存排序", "Sort by memory"), Loc.T("按 GPU 排序", "Sort by GPU")];
-        for (int i = 0; i < _sortRects.Length && i < sorts.Length; i++)
+        var pills = Pills;
+        for (int i = 0; i < _sortRects.Length && i < pills.Length; i++)
         {
-            var sort = (ProcessSort)i;
-            yield return new DrawnPart("sort " + i, sorts[i] + ((int)Shown == i ? Loc.T("（当前）", " (current)") : ""), _sortRects[i], AutomationControlType.Button,
+            var sort = pills[i];
+            string label = sort switch
+            {
+                ProcessSort.Network => Loc.T("按网络速度排序", "Sort by network speed"),
+                ProcessSort.Memory => Loc.T("按内存排序", "Sort by memory"),
+                ProcessSort.Gpu => Loc.T("按 GPU 排序", "Sort by GPU"),
+                _ => Loc.T("按 CPU 排序", "Sort by CPU")
+            };
+            yield return new DrawnPart("sort " + i, label + (Shown == sort ? Loc.T("（当前）", " (current)") : ""), _sortRects[i], AutomationControlType.Button,
                 () => { if (sort != _sort) _sortChanged(sort); });
         }
+        if (_showGrantButton && !_grantRect.IsEmpty && _grantNetwork is not null)
+            yield return new DrawnPart("grant-network", Loc.T("授权读取各进程网络速度", "Allow reading per-process network speed"), _grantRect, AutomationControlType.Button, _grantNetwork);
         var (rows, columns) = Grid;
         for (int i = 0; i < _rows.Count && i < rows * columns; i++)
         {
             var sample = _rows[i];
             var box = RowRect(i, rows, columns);
             if (box.Bottom > ActualHeight + .5) continue;
-            yield return new DrawnPart(sample.Id, sample.Name + Loc.T("，CPU ", ", CPU ") + MonitorFormat.ProcessShare(sample.CpuPercent, _cores) + "%"
-                + (sample.GpuPercent is null ? "" : Loc.T("，GPU ", ", GPU ") + MonitorFormat.ProcessGpu(sample.GpuPercent))
-                + Loc.T("，内存 ", ", memory ") + MonitorFormat.ProcessMemory(sample.MemoryBytes), box, Invoke: () => _open(sample, box));
+            string description = Shown == ProcessSort.Network
+                ? sample.Name + Loc.T("，上传 ", ", upload ") + MonitorFormat.Rate(sample.NetUpBytesPerSecond ?? 0).Text
+                    + Loc.T("，下载 ", ", download ") + MonitorFormat.Rate(sample.NetDownBytesPerSecond ?? 0).Text
+                : sample.Name + Loc.T("，CPU ", ", CPU ") + MonitorFormat.ProcessShare(sample.CpuPercent, _cores) + "%"
+                    + (sample.GpuPercent is null ? "" : Loc.T("，GPU ", ", GPU ") + MonitorFormat.ProcessGpu(sample.GpuPercent))
+                    + Loc.T("，内存 ", ", memory ") + MonitorFormat.ProcessMemory(sample.MemoryBytes);
+            yield return new DrawnPart(sample.Id, description, box, Invoke: () => _open(sample, box));
         }
     }
     private double ColumnWidth(int columns) => columns <= 1 ? ActualWidth : (ActualWidth - ColumnGap * (columns - 1)) / columns;
@@ -92,12 +119,47 @@ internal sealed class ProcessListView : RasterTextElement
     private ProcessSort Shown => _reading.OrDefault?.Shown(_sort) ?? _sort;
     private bool GpuPill => _reading.OrDefault?.GpuReadable ?? true;
 
+    public void SetNetworkGrantState(bool granting, string? error)
+    {
+        if (_grantingNetwork == granting && _networkGrantError == error) return;
+        _grantingNetwork = granting;
+        _networkGrantError = error;
+        UpdateNetworkMessage();
+        InvalidateVisual();
+        DrawnPeer.Refresh(this);
+    }
+
+    private void UpdateNetworkMessage()
+    {
+        if (Shown != ProcessSort.Network || !_reading.TryGet(out var list)) { _showGrantButton = false; return; }
+        _showGrantButton = false;
+        switch (list.NetworkState)
+        {
+            case ProcessNetworkState.AccessDenied:
+                _message = _grantingNetwork ? Loc.T("正在授权…", "Allowing…")
+                    : _networkGrantError is { Length: > 0 } err ? Loc.T("授权失败：", "Could not allow: ") + err
+                    : Loc.T("读取网络速度需要“Performance Log Users”组权限", "Per-process network speed needs Performance Log Users permission");
+                _showGrantButton = !_grantingNetwork && _grantNetwork is not null;
+                break;
+            case ProcessNetworkState.SignInAgain:
+                _message = Loc.T("已授权，重新登录 Windows 后显示各进程网络速度", "Allowed; sign in to Windows again to see per-process network speed");
+                break;
+            case ProcessNetworkState.Unavailable:
+                _message = Loc.T("无法读取网络速度", "Could not read network speed")
+                    + (list.NetworkReason is { Length: > 0 } reason ? Loc.T("：", ": ") + reason : "");
+                break;
+            default:
+                _message = Loc.T("正在读取网络速度…", "Reading network speed…");
+                break;
+        }
+    }
+
     // A new sort from another panel or from this one's pills: the rows reorder as a new reading would, and the pill slides.
     public void SetSort(ProcessSort sort, bool motion)
     {
         if (sort == _sort) return;
         _sort = sort;
-        _chosen.Set((int)Shown, motion);
+        _chosen.Set(Math.Max(0, PillIndex(Shown)), motion);
         HoverPill(_hoverSort);
         Set(_reading, _cores, motion);
         Motion.Start(this, Step);
@@ -106,14 +168,28 @@ internal sealed class ProcessListView : RasterTextElement
     public void Set(Reading<ProcessList> reading, int cores, bool motion)
     {
         var shownBefore = Shown;
+        bool gpuBefore = GpuPill;
         _reading = reading;
-        // Found unreadable, a GPU sort turns to CPU: the pill moves there.
-        if (Shown != shownBefore) { _chosen.Set((int)Shown, motion); Motion.Start(this, Step); }
+        // Found unreadable, a GPU sort turns to CPU (or the GPU pill disappeared, shifting indices): the pill moves there.
+        if (Shown != shownBefore || GpuPill != gpuBefore) { _chosen.Set(Math.Max(0, PillIndex(Shown)), motion); Motion.Start(this, Step); }
         _cores = Math.Max(1, cores);
         var (rows, columns) = Grid;
         int capacity = Math.Max(rows * columns, MonitorLayout.MaximumRows * MonitorLayout.MaximumColumns);
-        if (!reading.TryGet(out var list)) { _rows = []; _message = Loc.T("正在读取进程…", "Reading processes…"); _motion.Clear(); InvalidateVisual(); DrawnPeer.Refresh(this); return; }
-        var ranked = list.Ranked(list.Shown(_sort)).Take(capacity).ToList();
+        if (!reading.TryGet(out var list))
+        {
+            _rows = []; _showGrantButton = false; _grantRect = Rect.Empty;
+            _message = Loc.T("正在读取进程…", "Reading processes…");
+            _motion.Clear(); InvalidateVisual(); DrawnPeer.Refresh(this); return;
+        }
+        var shown = list.Shown(_sort);
+        if (shown == ProcessSort.Network && list.NetworkState != ProcessNetworkState.Active)
+        {
+            _rows = []; _motion.Clear();
+            UpdateNetworkMessage();
+            InvalidateVisual(); DrawnPeer.Refresh(this); return;
+        }
+        _showGrantButton = false; _grantRect = Rect.Empty;
+        var ranked = list.Ranked(shown).Take(capacity).ToList();
         _message = ranked.Count == 0 ? Loc.T("没有进程", "No processes") : "";
         bool moving = false;
         var seen = new HashSet<string>();
@@ -172,8 +248,8 @@ internal sealed class ProcessListView : RasterTextElement
 
     // Every figure under its pill where the name keeps at least MinimumName beside them (Header measures where the figures go).
     private const double MinimumName = 80;
-    private double _figuresWidth;
-    private bool Detailed(double columnWidth) => columnWidth - _figuresWidth - NameLeft >= MinimumName;
+    private double _cpuFiguresWidth, _netFiguresWidth, _netSlotWidth, _netArrow;
+    private bool Detailed(double columnWidth) => columnWidth - (Shown == ProcessSort.Network ? _netFiguresWidth : _cpuFiguresWidth) - NameLeft >= MinimumName;
     // Where a row's name starts: after its icon (Row).
     private double NameLeft => Math.Min(16, _layout.RowHeight - 5) + 7;
 
@@ -195,10 +271,29 @@ internal sealed class ProcessListView : RasterTextElement
         var (rows, columns) = Grid;
         if (_message.Length > 0 || rows == 0)
         {
-            var text = MonitorDraw.Text(_message, _layout.Caption, Look.Tertiary, ppd);
-            if (_message.Length > 0) GlyphPaint.Draw(drawing, text, new Point((w - text.Width) / 2, MonitorLayout.ListHead + 6), this);
+            _grantRect = Rect.Empty;
+            if (_message.Length > 0)
+            {
+                double maxTextWidth = Math.Max(40, w - 16);
+                var text = new FormattedText(_message, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                    Fonts.Face(UiFontRole.Panel), _layout.Caption, UI.Brush(Look.Tertiary), ppd)
+                { MaxTextWidth = maxTextWidth, TextAlignment = TextAlignment.Center };
+                double top = MonitorLayout.ListHead + 12;
+                GlyphPaint.Draw(drawing, text, new Point((w - maxTextWidth) / 2, top), this);
+                if (_showGrantButton && _grantNetwork is not null)
+                {
+                    var label = MonitorDraw.Text(Loc.T("授权", "Allow"), _layout.Caption, Look.Primary, ppd);
+                    double bw = Math.Ceiling(label.WidthIncludingTrailingWhitespace + 24), bh = Math.Ceiling(Math.Max(24, _layout.Caption + 12));
+                    _grantRect = new Rect(Math.Round((w - bw) / 2), Math.Round(top + text.Height + 10), bw, bh);
+                    drawing.DrawRoundedRectangle(UI.Brush(_hoverGrant ? Look.Hex("hover") : Look.FillSelected), null, _grantRect, bh / 2, bh / 2);
+                    double baseline = Math.Round(_grantRect.Y + bh / 2 + _layout.Caption * .38);
+                    using (MonitorDraw.WithGround(MonitorDraw.Over(MonitorDraw.CurrentGround, _hoverGrant ? Look.Hex("hover") : Look.FillSelected)))
+                        MonitorDraw.BaselineKept(drawing, label, _grantRect.X + (bw - label.WidthIncludingTrailingWhitespace) / 2, baseline);
+                }
+            }
             return;
         }
+        _grantRect = Rect.Empty;
         double columnWidth = ColumnWidth(columns);
         bool detailed = Detailed(columnWidth);
         double highlight = Math.Clamp(_highlight.At(now), 0, 1);
@@ -234,6 +329,7 @@ internal sealed class ProcessListView : RasterTextElement
             }
             drawing.PushTransform(MonitorDraw.Offset(ox, oy));
             using (MonitorDraw.Within(rowGrid))
+            using (alpha < .999 || pressed ? MonitorDraw.WithGround(null) : default)
                 drawing.DrawDrawing(cache.Get(key, context => Row(context, row, sample, detailed, ppd)));
             drawing.Pop();
             if (pressed) drawing.Pop();
@@ -250,8 +346,10 @@ internal sealed class ProcessListView : RasterTextElement
         if (hkey != _headerKey)
         {
             _headerKey = hkey;
-            // Pills at the right: CPU, memory and, where it can be read, GPU; the shown one filled.
-            string[] names = gpuPill ? ["CPU", Loc.T("内存", "Memory"), "GPU"] : ["CPU", Loc.T("内存", "Memory")];
+            // Pills at the right: Network, CPU, memory and, where it can be read, GPU; the shown one filled.
+            string[] names = gpuPill
+                ? [Loc.T("网络", "Network"), "CPU", Loc.T("内存", "Memory"), "GPU"]
+                : [Loc.T("网络", "Network"), "CPU", Loc.T("内存", "Memory")];
             _sortNames = names;
             double pad = 8, x = w;
             // A pill is at least as wide as the widest figure under it ("100%", "1.2G"), so neighbouring columns keep apart.
@@ -282,19 +380,24 @@ internal sealed class ProcessListView : RasterTextElement
                 x -= 2;
             }
             var middles = new double[names.Length];
-            double maxMid = 0;
             for (int i = 0; i < names.Length; i++)
-            {
-                double m = w - (_sortRects[i].X + _sortRects[i].Width / 2);
-                middles[i] = m;
-                if (m > maxMid) maxMid = m;
-            }
-            // From a row's right edge to the left of its leftmost figure, with the gap before the name.
-            _figuresWidth = maxMid + column / 2 + 4;
+                middles[i] = w - (_sortRects[i].X + _sortRects[i].Width / 2);
+            // From a row's right edge to the left of the CPU figure, with the gap before the name.
+            // (The Network pill sits to the left of CPU and switches the rows to a two-column upload/download view.)
+            int cpuIdx = PillIndex(ProcessSort.Cpu);
+            double cpuMid = cpuIdx >= 0 && cpuIdx < middles.Length ? middles[cpuIdx] : 0;
+            _cpuFiguresWidth = cpuMid + column / 2 + 4;
+            _netArrow = Math.Round(_layout.Body * 0.72);
+            double rateWidth = Math.Ceiling(Math.Max(
+                MonitorDraw.Text("888 KB/s", _layout.Body, Look.Primary, ppd).WidthIncludingTrailingWhitespace,
+                MonitorDraw.Text("999.5 MB/s", _layout.Body, Look.Primary, ppd).WidthIncludingTrailingWhitespace));
+            _netSlotWidth = Math.Ceiling(_netArrow + 3 + rateWidth);
+            _netFiguresWidth = _netSlotWidth * 2 + NetColumnGap + 4;
             // The rows are drawn once and kept; new places for the figures (the GPU pill gone, another width) draw them again.
             if (!middles.SequenceEqual(_pillMiddles)) { _pillMiddles = middles; _rowDrawings.Clear(); }
         }
         var sortNames = _sortNames;
+        var pills = Pills;
         var strip = new Rect(_sortRects[0].X - 1, 0, _sortRects[^1].Right - _sortRects[0].X + 2, line);
         drawing.DrawRoundedRectangle(UI.Brush(Look.Fill), null, strip, line / 2, line / 2);
         double now = Eased.Now, radius = (line - 2) / 2;
@@ -313,11 +416,14 @@ internal sealed class ProcessListView : RasterTextElement
         var a = _sortRects[from]; var b = _sortRects[to];
         var pill = new Rect(a.X + (b.X - a.X) * t, 1, a.Width + (b.Width - a.Width) * t, line - 2);
         drawing.DrawRoundedRectangle(UI.Brush(Look.FillSelected), null, pill, radius, radius);
+        var stripGround = MonitorDraw.Over(MonitorDraw.CurrentGround, Look.Fill);
+        var chosenGround = MonitorDraw.Over(stripGround, Look.FillSelected);
         for (int i = 0; i < sortNames.Length; i++)
         {
-            bool chosen = (int)Shown == i;
-            var text = MonitorDraw.Text(sortNames[i], _layout.Caption, chosen ? Look.Primary : Look.Secondary, ppd, strong: chosen);
-            MonitorDraw.BaselineKept(drawing, text, _sortRects[i].X + (_sortRects[i].Width - text.WidthIncludingTrailingWhitespace) / 2, baseline);
+            bool chosen = pills[i] == Shown;
+            var text = MonitorDraw.Text(sortNames[i], _layout.Caption, chosen ? Look.Primary : Look.Secondary, ppd);
+            using (MonitorDraw.WithGround(chosen ? chosenGround : stripGround))
+                MonitorDraw.BaselineKept(drawing, text, _sortRects[i].X + (_sortRects[i].Width - text.WidthIncludingTrailingWhitespace) / 2, baseline);
         }
     }
 
@@ -334,32 +440,66 @@ internal sealed class ProcessListView : RasterTextElement
             GlyphPaint.Draw(drawing, letter, new Point(iconRect.X + (icon - letter.Width) / 2, iconRect.Y + (icon - letter.Height) / 2), this, paintedBackground: true);
         }
         var sort = Shown;
-        string cpu = MonitorFormat.ProcessShare(sample.CpuPercent, _cores) + "%", gpu = MonitorFormat.ProcessGpu(sample.GpuPercent),
-            memory = MonitorFormat.ProcessMemory(sample.MemoryBytes);
-        // Each figure is centred under its pill (the same distance from the row's right edge as the pill from the list's), so a
-        // column reads with its heading; a list in two columns places the left one's figures the same way.
         double left = r.Right;
-        void Figure(string text, ProcessSort column, bool primary)
+        if (sort == ProcessSort.Network)
         {
-            var f = MonitorDraw.Text(text, _layout.Body, primary ? Look.Primary : Look.Tertiary, ppd);
-            double middle = (int)column < _pillMiddles.Length ? r.Right - _pillMiddles[(int)column] : r.Right - f.WidthIncludingTrailingWhitespace / 2;
-            double x = Math.Round(Math.Min(middle - f.WidthIncludingTrailingWhitespace / 2, r.Right - f.WidthIncludingTrailingWhitespace));
-            MonitorDraw.Baseline(drawing, f, x, baseline);
-            left = Math.Min(left, x);
-        }
-        if (detailed)
-        {
-            // How many processes an app has is on its card.
-            Figure(cpu, ProcessSort.Cpu, sort == ProcessSort.Cpu);
-            Figure(memory, ProcessSort.Memory, sort == ProcessSort.Memory);
-            if (GpuPill) Figure(gpu, ProcessSort.Gpu, sort == ProcessSort.Gpu);
+            double up = sample.NetUpBytesPerSecond ?? 0, down = sample.NetDownBytesPerSecond ?? 0;
+            if (detailed)
+            {
+                double arrow = _netArrow > 0 ? _netArrow : Math.Round(_layout.Body * 0.72);
+                double scaleX = MonitorDraw.CurrentGrid?.X ?? ppd, scaleY = MonitorDraw.CurrentGrid?.Y ?? ppd;
+                double arrowY = Math.Round((r.Y + (r.Height - arrow) / 2) * scaleY) / scaleY;
+                double thickness = Math.Max(1, arrow * 0.16);
+                void NetFigure(double rightEdge, double rate, MonitorGlyph glyph, string accent)
+                {
+                    bool active = rate >= 500;
+                    string label = MonitorFormat.Rate(rate).Text;
+                    var f = MonitorDraw.Text(label, _layout.Body, active ? Look.Primary : Look.Tertiary, ppd);
+                    double textX = Math.Round((rightEdge - f.WidthIncludingTrailingWhitespace) * scaleX) / scaleX;
+                    double arrowX = Math.Round((textX - 3 - arrow) * scaleX) / scaleX;
+                    MonitorDraw.Arrow(drawing, new Point(arrowX, arrowY), arrow, thickness, glyph, active ? accent : MonitorDraw.Faint(accent, 0.55));
+                    MonitorDraw.Baseline(drawing, f, textX, baseline);
+                    left = Math.Min(left, arrowX);
+                }
+                NetFigure(r.Right - _netSlotWidth - NetColumnGap, up, MonitorGlyph.Up, _colors.Upload);
+                NetFigure(r.Right, down, MonitorGlyph.Down, _colors.Download);
+            }
+            else
+            {
+                var f = MonitorDraw.Text(MonitorFormat.Rate(up + down).Text, _layout.Body, Look.Primary, ppd);
+                left = Math.Round(r.Right - f.WidthIncludingTrailingWhitespace);
+                MonitorDraw.Baseline(drawing, f, left, baseline);
+            }
         }
         else
         {
-            // Too narrow for every column: the sorted figure alone, at the right, so the name keeps the rest.
-            var f = MonitorDraw.Text(sort switch { ProcessSort.Memory => memory, ProcessSort.Gpu => gpu, _ => cpu }, _layout.Body, Look.Primary, ppd);
-            left = Math.Round(r.Right - f.WidthIncludingTrailingWhitespace);
-            MonitorDraw.Baseline(drawing, f, left, baseline);
+            string cpu = MonitorFormat.ProcessShare(sample.CpuPercent, _cores) + "%", gpu = MonitorFormat.ProcessGpu(sample.GpuPercent),
+                memory = MonitorFormat.ProcessMemory(sample.MemoryBytes);
+            // Each figure is centred under its pill (the same distance from the row's right edge as the pill from the list's), so a
+            // column reads with its heading; a list in two columns places the left one's figures the same way.
+            void Figure(string text, ProcessSort column, bool primary)
+            {
+                var f = MonitorDraw.Text(text, _layout.Body, primary ? Look.Primary : Look.Tertiary, ppd);
+                int idx = PillIndex(column);
+                double middle = idx >= 0 && idx < _pillMiddles.Length ? r.Right - _pillMiddles[idx] : r.Right - f.WidthIncludingTrailingWhitespace / 2;
+                double x = Math.Round(Math.Min(middle - f.WidthIncludingTrailingWhitespace / 2, r.Right - f.WidthIncludingTrailingWhitespace));
+                MonitorDraw.Baseline(drawing, f, x, baseline);
+                left = Math.Min(left, x);
+            }
+            if (detailed)
+            {
+                // How many processes an app has is on its card.
+                Figure(cpu, ProcessSort.Cpu, sort == ProcessSort.Cpu);
+                Figure(memory, ProcessSort.Memory, sort == ProcessSort.Memory);
+                if (GpuPill) Figure(gpu, ProcessSort.Gpu, sort == ProcessSort.Gpu);
+            }
+            else
+            {
+                // Too narrow for every column: the sorted figure alone, at the right, so the name keeps the rest.
+                var f = MonitorDraw.Text(sort switch { ProcessSort.Memory => memory, ProcessSort.Gpu => gpu, _ => cpu }, _layout.Body, Look.Primary, ppd);
+                left = Math.Round(r.Right - f.WidthIncludingTrailingWhitespace);
+                MonitorDraw.Baseline(drawing, f, left, baseline);
+            }
         }
         double right = left - 4;
         // The name takes what the figures leave; each figure's slot is wider than its text.
@@ -368,7 +508,7 @@ internal sealed class ProcessListView : RasterTextElement
     }
 
     // Whether the pointer is on an app's row: a click there opens or closes its card (Open), so the page leaves the card to it.
-    public bool PointerOnRow => IsMouseOver && At(Mouse.GetPosition(this), out _) is not null;
+    public bool PointerOnRow => IsMouseOver && At(PixelClip.Position(this), out _) is not null;
 
     private ProcessSample? At(Point point, out Rect box)
     {
@@ -386,26 +526,29 @@ internal sealed class ProcessListView : RasterTextElement
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e); _hold(false);
-        if (_hover is null && _pressed is null && _hoverSort < 0) return;
-        _hover = _pressed = null; Cursor = null;
+        if (_hover is null && _pressed is null && _hoverSort < 0 && !_hoverGrant) return;
+        _hover = _pressed = null; _hoverGrant = false; Cursor = null;
         HoverPill(-1);
         _highlight.Fade(false, Motion.Enabled); _press.Set(0, Motion.Enabled);
         Motion.Start(this, Step);
     }
     private void HoverPill(int sort)
     {
-        for (int i = 0; i < _pillHover.Length; i++) _pillHover[i].Fade(i == sort && i != (int)Shown, Motion.Enabled);
+        int current = PillIndex(Shown);
+        for (int i = 0; i < _pillHover.Length; i++) _pillHover[i].Fade(i == sort && i != current, Motion.Enabled);
         _hoverSort = sort;
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        var point = e.GetPosition(this);
+        var point = PixelClip.Position(e, this);
         int sort = Array.FindIndex(_sortRects, r => r.Contains(point));
-        string? hover = sort < 0 ? At(point, out _)?.Id : null;
-        Cursor = sort >= 0 || hover is not null ? Cursors.Hand : null;
-        if (hover == _hover && sort == _hoverSort) return;
+        bool grant = sort < 0 && _showGrantButton && _grantRect.Contains(point);
+        string? hover = sort < 0 && !grant ? At(point, out _)?.Id : null;
+        Cursor = sort >= 0 || grant || hover is not null ? Cursors.Hand : null;
+        if (hover == _hover && sort == _hoverSort && grant == _hoverGrant) return;
         _hover = hover;
+        _hoverGrant = grant;
         HoverPill(sort);
         Highlight(hover, Motion.Enabled);
         Motion.Start(this, Step);
@@ -413,15 +556,27 @@ internal sealed class ProcessListView : RasterTextElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
-        var point = e.GetPosition(this);
-        if (Array.FindIndex(_sortRects, r => r.Contains(point)) is var sort and >= 0) { e.Handled = true; if (sort != (int)_sort) _sortChanged((ProcessSort)sort); return; }
+        var point = PixelClip.Position(e, this);
+        if (Array.FindIndex(_sortRects, r => r.Contains(point)) is var sort and >= 0)
+        {
+            e.Handled = true;
+            var pills = Pills;
+            if (sort < pills.Length && pills[sort] != _sort) _sortChanged(pills[sort]);
+            return;
+        }
+        if (_showGrantButton && _grantRect.Contains(point) && _grantNetwork is not null)
+        {
+            e.Handled = true;
+            _grantNetwork();
+            return;
+        }
         if (At(point, out _) is { } sample) { _pressed = _pressedShown = sample.Id; _press.Set(1, Motion.Enabled); Motion.Start(this, Step); e.Handled = true; }
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
         if (_pressed is null) return;
-        var sample = At(e.GetPosition(this), out var box);
+        var sample = At(PixelClip.Position(e, this), out var box);
         bool same = sample?.Id == _pressed;
         _pressed = null; _press.Set(0, Motion.Enabled); Motion.Start(this, Step); e.Handled = true;
         if (same && sample is not null) _open(sample, box);
@@ -546,7 +701,7 @@ internal sealed class ProcessCard : Border
     public void Appear(bool motion)
     {
         if (!motion) return;
-        BeginAnimation(OpacityProperty, Soft.Fade(0, 1, Soft.Quick));
+        BeginAnimation(OpacityProperty, Soft.FadeOpacity(0, 1, Soft.Quick));
         var scale = (ScaleTransform)RenderTransform;
         scale.BeginAnimation(ScaleTransform.ScaleXProperty, Soft.Fade(.94, 1, Soft.Short));
         scale.BeginAnimation(ScaleTransform.ScaleYProperty, Soft.Fade(.94, 1, Soft.Short));
@@ -556,7 +711,7 @@ internal sealed class ProcessCard : Border
     public void Leave(Action done)
     {
         IsHitTestVisible = false;
-        var fade = Soft.Fade(Opacity, 0, Soft.Quick, Soft.InOut);
+        var fade = Soft.FadeOpacity(Opacity, 0, Soft.Quick, Soft.InOut);
         fade.Completed += (_, _) => done();
         BeginAnimation(OpacityProperty, fade);
         var scale = (ScaleTransform)RenderTransform;

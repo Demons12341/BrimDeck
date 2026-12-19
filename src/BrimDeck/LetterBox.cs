@@ -74,7 +74,7 @@ internal sealed class LetterBox : TextBox
         // Where the line's top is in the box without the shift, and the whole pixels that bring the letters' middle to the box's.
         // Where none does (an odd number of pixels left above and below them), they go half a pixel up rather than down: rounded to
         // even, the time fields' figures sat half a pixel low at some scales and high at others.
-        double at = line.TransformToAncestor(this).Transform(new Point()).Y - _shift.Y;
+        double at = PixelClip.ToAncestor(line, this).Transform(new Point()).Y - _shift.Y;
         // Rounded first: on a tie the shift taken back out of at leaves a different last bit each time, and unrounded the line went
         // a pixel up and down again after every layout (a moving pointer, the caret's blink).
         double shift = Math.Ceiling(Math.Round((ActualHeight / 2 - (at + (top + bottom) / 2)) * pixels, 3) - .5) / pixels;
@@ -142,7 +142,7 @@ internal sealed class LetterBox : TextBox
         probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         probe.Arrange(new Rect(probe.DesiredSize));
         var (top, bottom) = InkCentredText.Ink(probe, pixels);
-        double lineTop = Line(probe) is { } line ? line.TransformToAncestor(probe).Transform(new Point()).Y : 0;
+        double lineTop = Line(probe) is { } line ? PixelClip.ToAncestor(line, probe).Transform(new Point()).Y : 0;
         span = (top - lineTop, bottom - lineTop);
         if (Spans.Count > 32) Spans.Clear();
         Spans[key] = span;

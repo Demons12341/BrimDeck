@@ -17,13 +17,28 @@
 
 表格的“审批”“提问”两列写明岛上能做什么：“可在岛上审批”表示岛上和工具内都可以处理，先作出的决定生效；“仅提醒”表示岛上只提醒，需要回到工具内处理；“不提醒”表示该工具不报告这一事件。带箭头的项目可以改为“仅在岛上审批”或“仅在岛上回答”，见下文“审批与提问”。
 
+### Cline、Roo Code、Kilo Code 和 Continue
+
+在“本机的工具”中查找已安装的扩展，分别开启需要的工具。它们默认关闭。开启后，BrimDeck 每 15 秒读取一次对应扩展的本地记录，关闭后停止读取。
+
+Cline、Roo Code 和 Kilo Code 的审批与提问需要在编辑器内处理。Continue 只显示近期会话。
+
+### 查看用量和打开应用窗口
+
+在会话详情右上角，将鼠标移到输出速度上，可以查看本轮的 Token 数、平均首 Token 耗时、模型和预计费用。费用优先采用工具记录的金额，其余按模型价格估算。只有会话汇总数据时，将鼠标移到“会话用量”上查看。
+
+模型每回复一次算一步。如果本轮每一步都有完整的计时数据，输出速度按本轮输出 Token 总数除以各步实际输出用时之和计算。否则速度沿用原来的算法。平均首 Token 耗时只统计记录了首次响应时间的步骤。整轮都没有记录时显示“—”。
+
+点击会话详情右下角的“打开”按钮（例如“打开 Codex”），可以返回原来的应用窗口。空间不足时，按钮只显示打开图标。若同一窗口打开了多个对话或终端标签页，仍需在应用内选择对应的标签页。
+
 ### 豆包和豆包工作
 
 豆包的插件保存在你的豆包账号中，随账号同步到登录同一账号的豆包和豆包工作，因此表格中只有“豆包”一行。
 
 - **开启**：如果账号中还没有插件，BrimDeck 会先询问。确认后，BrimDeck 打开豆包，依次进入“插件 · 技能 › 添加 › 上传插件”并选择插件文件，约需 10 秒，期间请勿操作豆包窗口。请先在豆包中登录。安装后，在工作模式中发送一条消息，状态变为“已连接”。
 - **自动安装未完成时**（豆包未登录，或界面与 BrimDeck 已知的不同），状态显示“需要手动上传”，单击后按步骤操作：在豆包中按 Ctrl+Shift+S 打开“插件 · 技能”，单击“添加 › 上传插件 › 选择文件”，选择 `brimdeck-status.zip`。“显示插件文件”可在资源管理器中找到这个文件。
-- **工作方式**：插件只在工作模式中运行，通过 Windows 的 `brim` 命令把每轮的提示词和最后一条回复交给本机 BrimDeck，按通知历史设置保留。插件按名称运行 `brim`，因此 BrimDeck 的文件夹需要在 PATH 中（安装程序会加入）；找不到时状态显示“找不到 brim”，可在那里加入。刚安装 BrimDeck 时，请重新启动豆包，让它读到新的 PATH。审批和提问仍在豆包中处理。
+- **更新插件**时，单击豆包一行的“需要更新”，选择“更新插件”，也可以选择“全部更新”。确认账号后，BrimDeck 会在豆包中上传新版插件。更新会同步到使用同一账号的其他设备。
+- 插件只在**工作模式**中运行，通过 Windows 的 `brim.exe` 把每轮的提示词和最后一条回复交给本机 BrimDeck，按通知历史设置保留。安装程序会将 BrimDeck 文件夹加入 PATH，方便豆包找到 `brim.exe`。如果显示“找不到 brim”，可在那里加入。刚安装 BrimDeck 时，请重新启动豆包，让它读到新的 PATH。审批和提问仍在豆包中处理。
 - **关闭**：BrimDeck 不再显示豆包的会话，插件仍留在账号中，再次开启时无需重新安装。如需卸载，请在豆包的“插件 · 技能 › 管理”中单击“BrimDeck 会话状态”，再单击右下角的“…”，选择“卸载”；“打开插件管理”会打开管理页面。插件随账号同步，卸载后其他电脑上的 BrimDeck 也不会再收到豆包的会话。
 
 ### Dola、Grok Bot、小米 MiMo 桌面版
@@ -44,7 +59,7 @@
 - 首次修改前，在同一目录保留一份 `<文件名>.brimdeck-backup` 副本。
 - 卸载只删除 BrimDeck 添加的条目。
 - 文件不是有效的 JSON 时不作修改，并在设置页说明。
-- BrimDeck 移动到其他目录后，该工具的状态显示“需要更新”，单击后点“更新 Hooks”即可。
+- BrimDeck 的安装位置、钩子或插件内容发生变化时，受影响的工具会显示“需要更新”。单击后选择“更新 Hooks”或“更新插件”，也可以在列表上方单击“全部更新”。DeepSeek Harness 会同时检查插件和加载它的配置。更新后请按提示重启工具或新建会话。
 
 ## 支持的工具
 
@@ -61,9 +76,9 @@
 | Codex（CLI、桌面版） | `%USERPROFILE%\.codex\hooks.json`（或 `CODEX_HOME`） | 显示状态、完成通知、审批（允许、拒绝；需打开开关）；计划模式提问时提醒 |
 | Antigravity（桌面版、IDE、CLI） | `%USERPROFILE%\.gemini\config\hooks.json` | 显示状态、完成通知；提问时提醒 |
 | Cursor（编辑器、CLI） | `%USERPROFILE%\.cursor\hooks.json` | 显示状态、子代理活动、完成通知、审批（允许、拒绝；需打开开关） |
-| GitHub Copilot（VS Code Agent、Copilot CLI） | `%USERPROFILE%\.copilot\hooks\brimdeck.json`（或 `COPILOT_HOME`） | 显示状态、子代理活动、完成/出错通知、审批（允许、拒绝；需打开开关） |
+| GitHub Copilot（桌面版、CLI、VS Code） | `%USERPROFILE%\.copilot\hooks\brimdeck.json`（或 `COPILOT_HOME`） | 显示状态、子代理活动、完成/出错通知、审批（允许、拒绝；需打开开关） |
 | Windsurf（Cascade） | `%USERPROFILE%\.codeium\windsurf\hooks.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
-| Gemini CLI | `%USERPROFILE%\.gemini\settings.json`（或 `GEMINI_CLI_HOME`） | 显示状态、完成通知、审批（允许、拒绝；需打开开关） |
+| Gemini CLI | `%USERPROFILE%\.gemini\settings.json`（或 `%GEMINI_CLI_HOME%\.gemini\settings.json`） | 显示状态、完成通知、审批（允许、拒绝；需打开开关） |
 | Augment Code（IDE 扩展、CLI） | `%USERPROFILE%\.augment\settings.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
 | Kiro（编辑器、CLI） | 独立钩子文件 `%USERPROFILE%\.kiro\hooks\brimdeck.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
 | CodeAgent CLI | `%USERPROFILE%\.cac\settings.json`（或 `CODEAGENT3_CONFIG_DIR`） | 显示状态、完成通知、审批、回答提问（需打开开关） |
@@ -92,12 +107,10 @@
 - **Codex** 只运行用户审阅过的钩子。安装后，在 Codex 中输入 `/hooks`（桌面版在“设置 › 钩子”中），审阅并信任 BrimDeck 的钩子后才会生效。钩子内容改变（例如“更新”之后）需要重新审阅。Codex 确认框中的“允许类似命令”不能由钩子选择；打开“在岛上审批”后，需要时点岛上的“在 Codex 中处理”，回到 Codex 中选择。Codex 选择“帮我批准”（自动审查）时，审批由 Codex 的自动审查处理，岛上不显示。Codex 桌面版每轮结束后自己发出的后台请求不会显示为会话。
 - **Antigravity** 的桌面版、IDE 与 CLI 读取同一个钩子文件，算作一个工具。它的钩子没有审批事件，审批仍在 Antigravity 中进行；提问时岛上显示一条提醒，在 Antigravity 中回答后自动收起。
 - **Cursor** 通过 `beforeShellExecution` 钩子支持命令允许/拒绝审批（需在设置中打开“仅在岛上审批”，交回或超时返回 `{"permission":"ask"}`），并通过 `postToolUse`、`afterFileEdit`、`afterShellExecution`、`afterMCPExecution`、`subagentStart`、`subagentStop` 上报执行与子代理活动。
-- **GitHub Copilot** 使用独立文件 `~/.copilot/hooks/brimdeck.json`（按官方 `type: "command"`、`powershell`/`bash`、`timeoutSec` 格式写入并附带 `--event <事件名>`），Copilot CLI 自动读取；在 VS Code 中需于 `chat.hookFilesLocations` 加入 `~/.copilot/hooks`。
+- **GitHub Copilot** 使用 `~/.copilot/hooks/brimdeck.json`。开启后请新建会话。桌面版、Copilot CLI 和 VS Code 的 Copilot 模式会自动加载用户钩子。使用 VS Code 本地模式时，可在 `chat.hookFilesLocations` 中加入 `~/.copilot/hooks`。
 - **Windsurf、Augment Code、Kiro** 的执行前钩子通过退出码 `2` 拒绝操作（关闭或超时时采用 fail-closed 退出码 `2` 直接拦截，不会误放行，也不提供“在工具中处理”交回按钮）；**Gemini CLI** 严格通过 stdout JSON 返回 `{"decision":"allow|deny"}`（拒绝会立即拦截，通过钩子不覆盖 Gemini CLI 原生 `ASK_USER` 终端确认策略）。四者均默认“仅提醒”，勾选后在岛上审批。
-- **ACP 协议代理**（Zed、JetBrains Junie `--acp`、Goose 等）可通过 `brim hook acp` 接入标准 JSON-RPC 2.0 会话事件。
+- **ACP** 需要编辑器或插件将同一条连接中双向传递的消息复制给同一个 `brim hook acp` 进程。通过标准输入按原顺序写入，每行一条 UTF-8 编码的 JSON-RPC 消息。BrimDeck 根据请求编号匹配会话创建和任务结束的回复。审批只在岛上提醒，仍由原工具处理。仅需上报会话状态时，也可以使用下文的 `brim agent report`。
 - **Cursor** 默认还会运行 Claude Code 设置文件中的钩子。BrimDeck 只按 Cursor 自己的钩子显示它的会话，所以要显示 Cursor 的会话，需要安装 Cursor 一行的钩子。
-- **只读本地状态监听**（设置 › 通知 › Agent › 扩展监听与诊断，默认关闭）：按用户授权增量只读观测 Cline、Roo Code、Kilo Code 与 Continue 的本地会话状态与 Token/费用；严格只读，不伪造审批按钮，可一键跳回原 IDE 处理。
-- **隐私脱敏与诊断**：可在设置页开启“隐私脱敏模式”隐藏命令参数、提示词正文与本机用户名路径，并支持一键“测试连接”与“复制脱敏诊断”。
 - **CodeAgent、Qoder、Qoder CN** 的钩子格式与 Claude Code 相同，BrimDeck 按 Claude Code 的格式安装和回复。Qoder 与 Qoder CN 的命令行在提问时，自己的提问框与岛上同时有效；桌面版与 CodeAgent 在岛上等待期间不显示提问框。开启 Qoder 或 Qoder CN 时，BrimDeck 还会为当前用户设置环境变量 `QODER_EXPOSE_TOKEN_USAGE=1`（Qoder CN 为 `QODERCN_EXPOSE_TOKEN_USAGE=1`），也就是 设置 › 配额与统计 中的“CLI 与桌面版 Token”开关，让命令行和桌面版记录 Token 数，用于会话的输出速度和 Token 统计；关闭时不改动这个开关。开启时已经在运行的 Qoder 命令行和桌面版需要重新打开才开始记录，命令行要在新打开的终端中启动。
 - **Qoder IDE、Qoder CN IDE** 与桌面版读取同一个设置文件，但钩子行为不同：IDE 先等待钩子返回，再显示自己的审批卡片和提问，所以审批默认只在岛上提醒，打开“在岛上审批（Qoder IDE）”后在岛上审批；提问时岛上只提醒，在 IDE 中回答。IDE 每轮结束都会结束会话，岛上的会话保留为空闲。
 - **WorkBuddy、WorkBuddy AI** 的钩子不能添加“总是允许”规则，也不能回答提问（提问的钩子在你回答之后才运行），所以岛上只有“允许”“拒绝”，提问仍在应用中回答。两者默认直接运行命令、不请求审批，这时岛上不会出现审批；沙箱规则要求的确认（例如“写入文件命中询问规则，需要确认”）不经过钩子，也只在应用中出现。WorkBuddy AI 提问时岛上显示一条提醒，在 WorkBuddy AI 中回答后自动收起。

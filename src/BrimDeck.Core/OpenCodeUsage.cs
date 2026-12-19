@@ -115,8 +115,8 @@ public sealed record OpenCodeCredential(string Token, DateTimeOffset? ExpiresAt,
 //     the active row of integration "opencode". 1.x kept API keys in auth.json ({ "<provider>": { type: "api", key } }).
 //   - Records: 2.x writes each model response to session_message (type "assistant", data { model: { id, providerID },
 //     cost, tokens: { input, output, reasoning, cache: { read, write } } }); 1.x writes them to message (data with role
-//     "assistant", modelID, providerID, and the same cost and tokens). Moving to 2.x leaves the 1.x tables as they were and
-//     does not copy them, so both are read. input excludes the cache, and reasoning is billed as output but not counted in
+//     "assistant", modelID, providerID, and the same cost and tokens). Read both tables and prefer the 2.x record for
+//     any message ID they share. input excludes the cache, and reasoning is billed as output but not counted in
 //     output. cost is what OpenCode charges at its own list prices; for Go models it is what the request counted against the
 //     allowance, and 0 for free models. A failed response has no tokens. A session also counts the request that names it,
 //     which has no record of its own and is not read.
@@ -206,7 +206,8 @@ public static class OpenCodeUsage
             var meter = usage.Get(name);
             if (meter.Get("percent").Number() is not { } percent) continue;
             limited |= meter.Get("status").Text() == "rate-limited";
-            quotas.Add(new(label, Math.Clamp(percent, 0, 100), meter.Get("resetsAt").Date(), minutes));
+            var reset = meter.Get("resetsAt").Date();
+            quotas.Add(new(label, Math.Clamp(percent, 0, 100), reset, minutes, name == "monthly" ? reset?.AddMonths(-1) : null));
         }
         return quotas;
     }
@@ -241,7 +242,14 @@ public static class OpenCodeUsage
             else complete = false;
         }
         Query("session_message", "type = 'assistant'");
+        var currentCount = rows.Count;
         Query("message", "json_extract(data, '$.role') = 'assistant'");
+        if (currentCount > 0 && rows.Count > currentCount)
+        {
+            // Keep the first (2.x) row for both token totals and the session count.
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            rows.RemoveAll(row => row.Length > 0 && row[0] is { Length: > 0 } id && !seen.Add(id));
+        }
         var built = OpenCodeSqliteReader.BuildResult(Parse(rows), rows, start, now, complete);
         if (cache is not null && stamp is { } st && complete) cache.Set(ProviderId.OpenCode, slot, (st, start), built);
         Apply(snapshot, built, start);

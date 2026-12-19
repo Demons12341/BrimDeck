@@ -19,26 +19,30 @@ public sealed class DoubaoQuotaAccount(string folder)
     private readonly object _gate = new();
     public event Action<ProviderId>? Changed;
 
-    private string FilePath(ProviderId id) => Path.Combine(folder, DoubaoQuotaUsage.For(id).SessionFile);
-
-    public bool SignedIn(ProviderId id) => File.Exists(FilePath(id));
-
-    public string? Read(ProviderId id)
+    private string FilePath(ProviderId id, Guid login)
     {
-        var path = FilePath(id);
+        var file = DoubaoQuotaUsage.For(id).SessionFile;
+        return Path.Combine(folder, login == Guid.Empty ? file : $"{Path.GetFileNameWithoutExtension(file)}-{login:N}.dat");
+    }
+
+    public bool SignedIn(ProviderId id, Guid login) => File.Exists(FilePath(id, login));
+
+    public string? Read(ProviderId id, Guid login)
+    {
+        var path = FilePath(id, login);
         lock (_gate) return ProtectedFile.ReadText(path);
     }
 
-    public void Save(ProviderId id, string session)
+    public void Save(ProviderId id, Guid login, string session)
     {
-        var path = FilePath(id);
+        var path = FilePath(id, login);
         lock (_gate) ProtectedFile.WriteText(path, session);
         Changed?.Invoke(id);
     }
 
-    public void SignOut(ProviderId id)
+    public void SignOut(ProviderId id, Guid login)
     {
-        var path = FilePath(id);
+        var path = FilePath(id, login);
         lock (_gate) { try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
         Changed?.Invoke(id);
     }
@@ -48,14 +52,15 @@ public sealed class DoubaoQuotaAccount(string folder)
 
     // Opens the edition's sign-in page and waits up to ten minutes for a sign-in the server accepts; the session is saved.
     // Closing the browser window ends the wait.
-    public async Task SignInAsync(ProviderId id, CancellationToken cancellation)
+    public async Task SignInAsync(ProviderId id, Guid login, CancellationToken cancellation)
     {
         var edition = DoubaoQuotaUsage.For(id);
         var browser = MiMoAccount.FindBrowser() ?? throw new SignInException(Loc.T("未找到 Chrome 或 Edge，无法打开登录页", "Chrome or Edge was not found, so the sign-in page cannot be opened."));
         var profiles = Path.Combine(folder, "doubao-sign-in");
         // A profile an earlier sign-in could not delete (its browser still held it) goes now; each sign-in uses a new one.
         if (Directory.Exists(profiles))
-            foreach (var stale in Directory.GetDirectories(profiles)) _ = Task.Run(() => Delete(stale));
+            foreach (var stale in Directory.GetDirectories(profiles))
+                if (Directory.GetCreationTimeUtc(stale) < DateTime.UtcNow.AddHours(-1)) _ = Task.Run(() => Delete(stale));
         var profile = Path.Combine(profiles, Convert.ToHexString(RandomNumberGenerator.GetBytes(8)));
         Directory.CreateDirectory(profile);
         // Google refuses to sign in to a browser that can be debugged ("This browser or app may not be secure"), and Dola offers
@@ -74,7 +79,8 @@ public sealed class DoubaoQuotaAccount(string folder)
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             deadline.CancelAfter(TimeSpan.FromMinutes(10));
             var session = afterClose ? await ReadClosedAsync(process, browser, profile, edition, deadline.Token) : await WaitAsync(process, profile, edition, deadline.Token);
-            Save(edition.Id, session.Serialize());
+            cancellation.ThrowIfCancellationRequested();
+            Save(edition.Id, login, session.Serialize());
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         { throw new SignInException(Loc.T("登录等待超时，请重新登录", "Signing in took too long. Sign in again.")); }

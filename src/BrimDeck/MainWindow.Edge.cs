@@ -43,8 +43,8 @@ public partial class MainWindow
         // Between the top and the bottom, or the left and the right, the row stays as it was built and keeps the width it asked for.
         bool turned = _framedEdge is not { } before || (before is ScreenEdge.Left or ScreenEdge.Right) != _frame.Across;
         _framedEdge = edge;
-        Stage.LayoutTransform = Turn(_frame.Matrix);
-        IslandContent.LayoutTransform = Turn(_frame.Upright);
+        PixelClip.SetLayout(Stage, Turn(_frame.Matrix));
+        PixelClip.SetLayout(IslandContent, Turn(_frame.Upright));
         // The music backdrop lies in the content and follows the island's outline, which is the frame's.
         FitMusicWash();
         // On the top and bottom edges the open page follows the island's width (InitializeScale). On a side edge it keeps the page's
@@ -134,7 +134,7 @@ public partial class MainWindow
             // Hidden meanwhile: showing again brings the island back (ApplySettings).
             if (!IsVisible || _hiding || _moveOverlay is not null) return;
             SetImmediate(HoverZone, OpacityProperty, 1d);
-            HoverZone.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(Math.Max(120, Settings.AnimationDuration * .6))) { EasingFunction = Soft.Out, FillBehavior = FillBehavior.Stop });
+            HoverZone.BeginAnimation(OpacityProperty, new OpacityFade(0, 1, TimeSpan.FromMilliseconds(Math.Max(120, Settings.AnimationDuration * .6))) { EasingFunction = Soft.Out, FillBehavior = FillBehavior.Stop });
         });
     }
 }

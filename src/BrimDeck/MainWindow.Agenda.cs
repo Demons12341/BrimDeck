@@ -70,10 +70,13 @@ public partial class MainWindow
     partial void TraceTyping(Control box, IntPtr foregroundBefore);
     partial void TraceSettings();
 
+    private bool _agendaStale;
     // RenderUsage on the planner page.
     private void RenderAgendaPage()
     {
         if (_app.Agenda is null) return;
+        if (!_expanded && !_preview) { _agendaStale = true; ShowPageContent(DeckPage.Agenda); return; }
+        _agendaStale = false;
         RefreshStatus();
         ShowPageContent(DeckPage.Agenda);
         ModelToolbar.Visibility = Visibility.Collapsed; ApplicationPages.Visibility = Visibility.Collapsed; ClockLabel.Visibility = Visibility.Visible;

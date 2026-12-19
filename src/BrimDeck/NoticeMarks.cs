@@ -9,8 +9,8 @@ namespace BrimDeck;
 // The marks of BrimDeck's own notices: a ring in the notice's color, as the collapsed row draws a quota or a device, with a solid
 // glyph in the text color inside. A call (green while it rings, the danger color once it has stopped), the bell of a summary, and
 // the notices BrimDeck sends itself that name a glyph ("glyph:<kind>", optionally ":<tone>"): mail, an event, a weather warning in
-// its level's color, rain. The inside is left clear, so the mark reads on any theme and on a see-through surface.
-internal enum NoticeMarkKind { Phone, Bell, Mail, Calendar, Warning, Rain }
+// its level's color, rain (snow, sleet). The inside is left clear, so the mark reads on any theme and on a see-through surface.
+internal enum NoticeMarkKind { Phone, Bell, Mail, Calendar, Warning, Rain, Snow, Sleet }
 
 internal static class NoticeMarks
 {
@@ -20,7 +20,7 @@ internal static class NoticeMarks
     public static double Stroke(double diameter) => Math.Max(diameter * .075, Math.Min(1.5, diameter * .094));
 
     // The ring colors of the kinds without a theme color of their own, made readable on the theme where they are drawn.
-    private static readonly Color Coral = Hex("#E5A385"), Blue = Hex("#6FA0F2"), Violet = Hex("#B9A8FF"), Teal = Hex("#7FD1C4"), Orange = Hex("#EDA067");
+    private static readonly Color Coral = Hex("#E5A385"), Blue = Hex("#6FA0F2"), Violet = Hex("#B9A8FF"), Sky = Hex("#5DB2EE"), Orange = Hex("#EDA067");
     private static Color Hex(string hex) => (Color)ColorConverter.ConvertFromString(hex);
 
     // The mark a glyph reference names, with its ring color in a look; null for a glyph without a mark (it is drawn as a line glyph
@@ -36,7 +36,7 @@ internal static class NoticeMarks
         {
             "mail" or "email" => (NoticeMarkKind.Mail, look.Readable(Blue)),
             "calendar" or "event" => (NoticeMarkKind.Calendar, look.Readable(Violet)),
-            "cloud" => (NoticeMarkKind.Rain, look.Readable(Teal)),
+            "cloud" => (tone switch { "snow" => NoticeMarkKind.Snow, "sleet" => NoticeMarkKind.Sleet, _ => NoticeMarkKind.Rain }, look.Readable(Sky)),
             "warning" => (NoticeMarkKind.Warning, tone switch
             {
                 "blue" => look.Readable(Blue), "orange" => look.Readable(Orange), "red" => look.ColorOf("danger"), _ => look.ColorOf("caution")
@@ -68,8 +68,10 @@ internal static class NoticeMarks
             NoticeMarkKind.Calendar => Calendar(),
             NoticeMarkKind.Warning => Cut(Parse("M 10.3 3.6 c 0.75 -1.3 2.65 -1.3 3.4 0 l 7.9 13.7 c 0.75 1.3 -0.2 2.9 -1.7 2.9 H 4.1 c -1.5 0 -2.45 -1.6 -1.7 -2.9 z"),
                 Union(Line("M 12 8.8 L 12 13.2", 2.4), new EllipseGeometry(new Point(12, 16.5), 1.4, 1.4))),
-            _ => Union(Parse("M 7.2 14.6 C 4.9 14.6 3 12.9 3 10.7 c 0 -2 1.6 -3.7 3.7 -3.9 C 7.4 4.1 9.7 2.2 12.5 2.2 c 3 0 5.4 2.2 5.8 5 2 0.2 3.5 1.8 3.5 3.8 0 2 -1.7 3.6 -3.8 3.6 z"),
-                Union(Line("M 8 17.8 L 7 20.2", 2.2), Union(Line("M 12.2 17.8 L 11.2 20.2", 2.2), Line("M 16.4 17.8 L 15.4 20.2", 2.2))))
+            // A cloud over what falls: three drops for rain, three flakes for snow, a flake between two drops for sleet.
+            NoticeMarkKind.Snow => Union(Cloud(), Union(Flake(7.5, 18.3), Union(Flake(11.7, 20.5), Flake(15.9, 18.3)))),
+            NoticeMarkKind.Sleet => Union(Cloud(), Union(Drop(8), Union(Flake(11.7, 19), Drop(16.4)))),
+            _ => Union(Cloud(), Union(Drop(8), Union(Drop(12.2), Drop(16.4))))
         };
         var bounds = shape.Bounds;
         double unit = 1 / Math.Max(bounds.Width, bounds.Height);
@@ -82,6 +84,11 @@ internal static class NoticeMarks
         geometry.Freeze();
         return Glyphs[kind] = geometry;
     }
+
+    private static Geometry Cloud() => Parse("M 7.2 14.6 C 4.9 14.6 3 12.9 3 10.7 c 0 -2 1.6 -3.7 3.7 -3.9 C 7.4 4.1 9.7 2.2 12.5 2.2 c 3 0 5.4 2.2 5.8 5 2 0.2 3.5 1.8 3.5 3.8 0 2 -1.7 3.6 -3.8 3.6 z");
+    // A drop falls slanting from x at the top; a flake is a dot. Snow's three flakes zigzag, so that they do not read as "…".
+    private static Geometry Drop(double x) => Line(FormattableString.Invariant($"M {x} 17.8 L {x - 1} 20.2"), 2.2);
+    private static Geometry Flake(double x, double y) => new EllipseGeometry(new Point(x, y), 1.4, 1.4);
 
     // The calendar: a page whose header rule, rings' gaps and a day are cut out, with the two rings standing above it.
     private static Geometry Calendar()

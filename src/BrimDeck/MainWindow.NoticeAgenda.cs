@@ -97,8 +97,9 @@ public partial class MainWindow
     {
         var code = NoticeCodes.Code(notice, Settings.NoticeCodeCopy);
         // A strip the user closed is not offered again (StripClose); the verification code still is. A planner reminder is about an
-        // event the planner has already. With the planner page off the notice is not read at all: no time is looked for.
-        if (!AgendaOffered || notice.AgendaDismissed || AgendaReminders.Owns(notice)) return new(NoticeAgendaRead.None, [], null, code);
+        // event the planner has already; a rain alert's times are when it rains, nothing to plan. With the planner page off the notice
+        // is not read at all: no time is looked for.
+        if (!AgendaOffered || notice.AgendaDismissed || AgendaReminders.Owns(notice) || WeatherNotices.OwnsRain(notice)) return new(NoticeAgendaRead.None, [], null, code);
         var read = AgendaRead(notice);
         if (read.Kind is NoticeAgendaKind.None or NoticeAgendaKind.Code) return new(NoticeAgendaRead.None, [], null, code);
         var open = NoticeAgenda.Open(read, now);

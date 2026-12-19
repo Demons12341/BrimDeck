@@ -74,6 +74,35 @@ public sealed partial class SettingsWindow
         info.Unloaded += (_, _) => tooltip.IsOpen = false;
     }
 
+    // The search box: a magnifier, the words, and a cross that empties it.
+    private Grid SearchField(string hint, out TextBox input)
+    {
+        // The typed words and the hint are centred by their letters as drawn (LetterBox): centred by its line box, the hint's
+        // Chinese sat a device pixel high at 100%. The hint is a box like this one, so it is where the typed words will be.
+        var box = new LetterBox { Style = (Style)FindResource("SettingsField"), Height = 30, FontSize = 12.5, Padding = new Thickness(28, 0, 28, 0),
+            FontFamily = SettingsFont(UiFontRole.Panel), Sample = "中" };
+        input = box;
+        AutomationProperties.SetName(box, hint);
+        var placeholder = AgendaFields.Hint(box, hint, TextTertiary);
+        placeholder.Height = 30;
+        var glass = Stroke("M 6.5,11.5 A 5,5 0 1 1 6.51,11.5 M 10.2,10.2 L 14,14", 16, 16, TextTertiary);
+        glass.IsHitTestVisible = false; glass.HorizontalAlignment = HorizontalAlignment.Left; glass.Margin = new Thickness(9, 0, 0, 0);
+        var cross = Stroke("M 1,1 L 9,9 M 9,1 L 1,9", 10, 10, TextSecondary);
+        var clear = new Button { Style = (Style)FindResource("SettingsGlyphButton"), Content = cross, Width = 24, Height = 24, Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 3, 0), Visibility = Visibility.Collapsed };
+        AutomationProperties.SetName(clear, Loc.T("清除搜索", "Clear search"));
+        clear.Click += (_, _) => { box.Clear(); box.Focus(); };
+        box.TextChanged += (_, _) =>
+        {
+            bool any = box.Text.Length > 0;
+            placeholder.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+            clear.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        };
+        var grid = new Grid();
+        grid.Children.Add(box); grid.Children.Add(placeholder); grid.Children.Add(glass); grid.Children.Add(clear);
+        return grid;
+    }
+
     // A text field's keyboard focus: the field draws no outline of its own (FocusVisualStyle is off in SettingsNumber), so its frame
     // turns to the accent color while input has the focus. rest: the frame's color without focus.
     private void FieldFocus(Border frame, UIElement input, Func<Brush> rest) =>
@@ -241,18 +270,18 @@ public sealed partial class SettingsWindow
 internal sealed class DropDownButton : System.Windows.Controls.Button
 {
     public Func<string> Value { get; init; } = () => "";
-    public System.Windows.Controls.Primitives.Popup? Menu
+    public Action? CloseMenu
     {
-        get => _menu;
+        get => _closeMenu;
         set
         {
-            _menu = value;
-            if (value is null) return;
-            value.Opened += (_, _) => Changed(ExpandCollapseState.Collapsed, ExpandCollapseState.Expanded);
-            value.Closed += (_, _) => Changed(ExpandCollapseState.Expanded, ExpandCollapseState.Collapsed);
+            var before = State;
+            _closeMenu = value;
+            if (before != State) Changed(before, State);
         }
     }
-    private System.Windows.Controls.Primitives.Popup? _menu;
+    private Action? _closeMenu;
+    private ExpandCollapseState State => CloseMenu is null ? ExpandCollapseState.Collapsed : ExpandCollapseState.Expanded;
     private void Changed(ExpandCollapseState from, ExpandCollapseState to) =>
         (UIElementAutomationPeer.FromElement(this) as Peer)?.RaisePropertyChangedEvent(ExpandCollapsePatternIdentifiers.ExpandCollapseStateProperty, from, to);
 
@@ -264,10 +293,9 @@ internal sealed class DropDownButton : System.Windows.Controls.Button
         protected override string GetClassNameCore() => nameof(DropDownButton);
         public override object GetPattern(PatternInterface pattern) =>
             pattern is PatternInterface.ExpandCollapse or PatternInterface.Value ? this : base.GetPattern(pattern);
-        public ExpandCollapseState ExpandCollapseState => owner._menu?.IsOpen == true ? ExpandCollapseState.Expanded : ExpandCollapseState.Collapsed;
-        // Opening goes through the button's own click, which first fits the list to the screen.
-        public void Expand() { if (owner._menu?.IsOpen != true) ((IInvokeProvider)this).Invoke(); }
-        public void Collapse() { if (owner._menu is { IsOpen: true } menu) menu.IsOpen = false; }
+        public ExpandCollapseState ExpandCollapseState => owner.State;
+        public void Expand() { if (owner.CloseMenu is null) ((IInvokeProvider)this).Invoke(); }
+        public void Collapse() => owner.CloseMenu?.Invoke();
         public string Value => owner.Value();
         public bool IsReadOnly => true;
         public void SetValue(string value) => throw new InvalidOperationException();

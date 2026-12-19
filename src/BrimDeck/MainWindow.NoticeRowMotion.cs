@@ -13,13 +13,11 @@ namespace BrimDeck;
 public partial class MainWindow
 {
     private bool _noticeOpening, _noticeListDue;
-    private readonly Queue<Action> _heldBatches = new();
 
     private void EndNoticeOpening()
     {
         _openingShown = null;
         _noticeOpening = false;
-        while (_heldBatches.TryDequeue(out var pass)) PostNoticeRows(pass);
     }
 
     private void FinishNoticeOpening()
@@ -35,7 +33,7 @@ public partial class MainWindow
         else
         {
             _refreshListCount?.Invoke();
-            _refreshAllRead?.Invoke();
+            RefreshAllRead();
         }
         if (_pageScroll?.VerticalOffset > 0) _pageScroll.ScrollToTop();
         BrowserLabel.RefreshAfterFade(NoticesContent);
@@ -149,7 +147,7 @@ public partial class MainWindow
     private const int RowMove = 150, GrowAt = 90;
     private const double SmallRow = .6;
 
-    private static double LayoutY(FrameworkElement row) => VisualTreeHelper.GetOffset(row).Y;
+    private static double LayoutY(FrameworkElement row) => PixelClip.Offset(row).Y;
     private static double DrawnY(FrameworkElement row) => LayoutY(row) + (row.RenderTransform is TransformGroup group
         && group.Children[1] is TranslateTransform slide ? slide.Y : row.RenderTransform is TranslateTransform t ? t.Y : 0);
 
@@ -409,7 +407,17 @@ public partial class MainWindow
             words.Children.Insert(index++, ProgressTrack(progress, PanelTheme.Readable(_app.Notices.Icons.AccentFor(newest, Settings.NoticeRule(newest.AppKey)))));
         words.Children.Insert(index++, rule);
         var retained = new List<(DockPanel Line, double Top)>();
-        foreach (var item in group.Skip(1).Take(20))
+        var earlier = group.Skip(1).Take(20).ToList();
+        // An arrival can interrupt the first set of batches. Only reconcile through the last
+        // existing message, leaving the unbuilt tail on the same incremental path.
+        int last = earlier.FindLastIndex(old.ContainsKey);
+        if (last + 1 < earlier.Count)
+        {
+            _wordBatches = new RowBatches<Notice>(earlier.GetRange(last + 1, earlier.Count - last - 1),
+                (_, item) => AddOtherWords(words, item, DateTimeOffset.UtcNow), PostNoticeRows, OtherWordsBatch);
+            _wordBatches.Start(0);
+        }
+        foreach (var item in earlier.Take(last + 1))
         {
             if (item.Body.Length == 0) continue;
             DockPanel line;

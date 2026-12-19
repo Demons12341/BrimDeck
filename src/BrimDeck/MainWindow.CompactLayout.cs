@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using BrimDeck.Core;
 
 namespace BrimDeck;
@@ -15,6 +16,47 @@ public partial class MainWindow
     // open and close, so it only rebuilds when something it depends on has changed.
     private CollapsedShape? _compactRendered;
     private bool _compactRendering;
+
+    // Data can change several times in one dispatch (a session, its notice and its icon). A settings
+    // or geometry build consumes the same pending work. An open panel resumes it at close. While a
+    // notice is at rest we can prepare the return row behind it without changing the island's width.
+    private bool _compactPending, _compactFull, _compactPosted, _compactDeferred, _fitOnSettle;
+    private DispatcherTimer? _compactRetry;
+
+    private void RequestCompact(bool attentionOnly = false)
+    {
+        _compactPending = true;
+        _compactFull |= !attentionOnly;
+        _compactDeferred |= _expanded || CompactInMotion;
+        if (_expanded || _compactPosted || _compactRetry?.IsEnabled == true) return;
+        _compactPosted = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, FlushCompact);
+    }
+
+    private bool CompactInMotion => _compactSnapshotFading || _compactFaded && !_islandCovered
+        || _noticeWindow?.ChangingSurface == true || Environment.TickCount64 < Math.Max(_collapseEnds, _contentResizeEnds);
+
+    private void FlushCompact()
+    {
+        _compactPosted = false;
+        _compactRetry?.Stop();
+        if (!_compactPending || _expanded || _poweringOff) return;
+        if (CompactInMotion || _flowRunning || Resizing)
+        {
+            _compactDeferred = true;
+            if (_compactRetry is null)
+            {
+                _compactRetry = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
+                _compactRetry.Tick += (_, _) => FlushCompact();
+                Closed += (_, _) => _compactRetry.Stop();
+            }
+            _compactRetry.Interval = TimeSpan.FromMilliseconds(Math.Clamp(Math.Max(_collapseEnds, _contentResizeEnds)
+                - Environment.TickCount64 + 1, 32, 500));
+            _compactRetry.Start();
+            return;
+        }
+        BuildCompact(keepParts: !_compactFull);
+    }
 
     // The row's width. The notch's shoulders and bottom corners keep their sizes at every height while its inset shrinks with
     // the height, so the row also keeps clear of both curves: at least the shoulder plus the corner radius from each end,
@@ -83,9 +125,9 @@ public partial class MainWindow
         // RenderCompact runs this hook again; by then the shape matches, so this does not repeat.
         if (!waits && !Equals(shape, _compactRendered) && !_compactRendering)
         {
-            _compactRendered = shape; _compactRendering = true;
+            _compactRendering = true;
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { RenderCompact(); } finally { _compactRendering = false; }
+            try { BuildCompact(keepParts: _contentResize); } finally { _compactRendering = false; }
             _rowBuiltAt = System.Diagnostics.Stopwatch.GetTimestamp();
             _rowWait = Math.Clamp(4 * System.Diagnostics.Stopwatch.GetElapsedTime(started, _rowBuiltAt).TotalMilliseconds, RowWaitLeast, RowWaitMost);
         }
@@ -104,7 +146,7 @@ public partial class MainWindow
     {
         double w = SnapDown(width, dpi), cw = Math.Max(0, double.IsFinite(childWidth) ? childWidth : 0), ch = Math.Max(0, double.IsFinite(childHeight) ? childHeight : 0);
         double left = anchor switch { RegionAnchor.Right => w - cw, RegionAnchor.Center => (w - cw) / 2, _ => Math.Min(leading, w) };
-        var region = new Canvas { Width = w, Height = row, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+        var region = new ClipCanvas { Width = w, Height = row, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
         child.Width = cw; child.HorizontalAlignment = HorizontalAlignment.Left; child.VerticalAlignment = VerticalAlignment.Top;
         // A text placed by its baseline is kept off the layout's rounding, which would move it and the baseline with it.
         if (top is not null) child.UseLayoutRounding = false;

@@ -157,6 +157,13 @@ internal sealed partial class Renderer(App app, string output, string language, 
         _deck.LocationChanged += (_, _) => { if (_deck.Left > -10000) _deck.Left = -20000; };
         // The one-minute read would overwrite the invented state. The timer itself still runs for the countdown ring.
         Program.SetField(Program.Field(_deck, "_refresh")!, "Tick", null);
+        if (scenes.Contains("compact-perf"))
+        {
+            // Before ApplySettings, which shows the window. This scene only arranges the detached stage.
+            try { await CompactPerf(); }
+            finally { Directory.Delete(folder, true); }
+            return;
+        }
         _deck.ApplySettings();
         await Settle();
         _stage = (FrameworkElement)_deck.Content;
@@ -240,10 +247,13 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("agent-wsl")) await AgentWslScene();
             // The mailboxes' settings page in each state and the window that adds a mailbox; for checking.
             if (scenes.Contains("mail")) await MailScene();
+            if (scenes.Contains("mail-rich")) await MailRichScene();
             // The island's light when a notice arrives, in every theme on a light and a dark desktop, and a long island's motion; for checking.
             if (scenes.Contains("notice-glow")) await NoticeGlowScene();
             // The notices page with conversations of several messages, and the notices settings page; for checking.
             if (scenes.Contains("notices-page")) await NoticesPageScene();
+            // The rain alert as a listed notice: rain, snow and sleet in the focus, a long place, the narrowest page; for checking.
+            if (scenes.Contains("rain-notice")) await RainNoticeScene();
             // The notices page's source filter and search at each width and in each state; for checking.
             if (scenes.Contains("notices-filter")) await NoticeFilterScene();
             // The tools of the notices list's head (unread, all read, the more button's menu) in each state, and "未读" measured at each
@@ -273,9 +283,11 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("chat-read")) await ChatReadScene();
             // What one frame of dragging the panel's edges costs on the notices page, beside the system monitor; for checking.
             if (scenes.Contains("notice-resize")) await NoticeResizeScene();
+            if (scenes.Contains("resize-check")) await CheckPageResize();
             if (scenes.Contains("notice-perf")) await NoticePerfScene();
             // What switching to each page of the open panel costs; for checking.
             if (scenes.Contains("page-switch-perf")) await PageSwitchPerfScene();
+            if (scenes.Contains("fluid-pages-perf")) await FluidPagesPerfScene();
             // The clipboard and file transfer page built with few and with many entries, in each way of showing them; for checking.
             if (scenes.Contains("shelf-many-perf")) await ShelfManyPerfScene();
             // The clipboard page's "表情" and "符号" in their sizes and states; for checking.
@@ -314,6 +326,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("monitor-free")) { await MonitorFree(); await SettingsPage("monitor-free-settings", 9, 1100, tips: true); }
             // The drives' boxes in the collapsed row and their lines on the expanded page, in each choice and at extremes; for checking.
             if (scenes.Contains("drives")) await DrivesScene();
+            // The even-pace line on each quota bar and its hover tooltip; for checking.
+            if (scenes.Contains("pace")) await PaceScene();
             // The backup section of the displays and profiles page, and the export and import windows in each state; for checking.
             if (scenes.Contains("config-backup")) { await ConfigBackupScene(); await SettingsPage("backup-settings", 16, 1500); }
             // The indicator that opens into the capsule or the notch on each edge: the line, that style in its place, the panel opened from it, and

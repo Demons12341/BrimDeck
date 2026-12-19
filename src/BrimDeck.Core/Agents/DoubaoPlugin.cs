@@ -23,19 +23,29 @@ public sealed record DoubaoPlugin(string Id, string Name, string Program, string
     public DoubaoPlugin Again(AgentPaths paths) => Clients(paths).FirstOrDefault(client => client.Id == Id) ?? this;
 
     public const string FileName = "brimdeck-status.zip";
-    private const string Command = "brim hook claude --id doubao --name Doubao";
+    private const string Command = "brim.exe hook claude --id doubao --name Doubao";
+    private const string HookPath = "com.doubao/hooks/hooks.json";
     private const string Manifest = """
         {
           "name": "brimdeck-status",
+          "version": "1.1.0",
           "description": "在 BrimDeck 中显示豆包工作模式的会话状态：每轮的提示词和最后一条回复交给本机 BrimDeck。Shows Doubao Work mode sessions in BrimDeck: each turn’s prompt and last reply go to BrimDeck on this PC.",
           "extensions": { "com.doubao": { "displayName": { "zh": "BrimDeck 会话状态", "en": "BrimDeck session status" } } }
         }
         """;
 
-    public static byte[] Package()
+    private static readonly JsonElement ExpectedManifest = JsonSerializer.Deserialize<JsonElement>(Manifest);
+    private static readonly JsonElement ExpectedHooks = Hooks();
+
+    private static JsonElement Hooks()
     {
         static object[] Event(bool background) => [new { hooks = new[] { new { type = "command", command = "true",
             commandWindows = Command, timeout = 10, @async = background } } }];
+        return JsonSerializer.SerializeToElement(new { hooks = new { UserPromptSubmit = Event(false), Stop = Event(true) } });
+    }
+
+    public static byte[] Package()
+    {
         using var stream = new MemoryStream();
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, true))
         {
@@ -47,7 +57,7 @@ public sealed record DoubaoPlugin(string Id, string Name, string Program, string
                 file.Write(Encoding.UTF8.GetBytes(text));
             }
             Write("plugin.json", Manifest);
-            Write("com.doubao/hooks/hooks.json", JsonSerializer.Serialize(new { hooks = new { UserPromptSubmit = Event(false), Stop = Event(true) } }));
+            Write(HookPath, ExpectedHooks.GetRawText());
         }
         return stream.ToArray();
     }
@@ -55,40 +65,55 @@ public sealed record DoubaoPlugin(string Id, string Name, string Program, string
     // Whether the account holds the plugin, as far as this PC can tell: by the copy of the client whose plugin folder changed
     // last. Each client keeps its own copy and syncs it at its own time: after the plugin was removed in Doubao (2026-12-15),
     // Doubao's folder lost it at once while Doubao Work's kept it for hours, though its own manager no longer listed it.
-    public static bool InAccount(AgentPaths paths)
+    public static HookState AccountState(AgentPaths paths)
     {
         try
         {
             return Clients(paths).Where(client => Directory.Exists(client.Plugins))
-                .OrderByDescending(client => Directory.GetLastWriteTimeUtc(client.Plugins)).FirstOrDefault()?.HasCopy() == true;
+                .OrderByDescending(client => client.PluginsChanged()).FirstOrDefault()?.State() ?? HookState.Missing;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return HookState.Unreadable; }
     }
 
     // When the client's plugin folder last changed (an upload or a removal adds or takes away a folder in it).
     public DateTime PluginsChanged() => Directory.Exists(Plugins) ? Directory.GetLastWriteTimeUtc(Plugins) : DateTime.MinValue;
 
     // A disabled plugin can still have a copy on disk. Never infer that it is enabled.
-    public bool HasCopy()
+    public HookState State()
     {
         try
         {
-            if (!Directory.Exists(Plugins)) return false;
+            if (!Directory.Exists(Plugins)) return HookState.Missing;
+            var state = HookState.Missing;
             foreach (var folder in Directory.EnumerateDirectories(Plugins))
             {
                 if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) continue;
                 var path = Path.Combine(folder, "plugin.json");
-                if (new FileInfo(path) is not { Exists: true, Length: < 65536 }) continue;
+                if (!Readable(path)) continue;
                 try
                 {
                     using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
-                    if (doc.RootElement.Get("name").Text() == "brimdeck-status" &&
-                        File.Exists(Path.Combine(folder, "com.doubao", "hooks", "hooks.json"))) return true;
+                    var manifest = doc.RootElement;
+                    if (manifest.Get("name").Text() != "brimdeck-status") continue;
+                    // Uploading a namesake replaces it account-wide. Only update our own plugin.
+                    if (manifest.Get("extensions").Get("com.doubao").Get("displayName").Get("zh").Text() != "BrimDeck 会话状态")
+                        return HookState.Unreadable;
+                    // A newer plugin can have been synced by a different PC. Never offer a downgrade.
+                    if (Version.TryParse(manifest.Get("version").Text(), out var version) &&
+                        version > Version.Parse(ExpectedManifest.Get("version").Text())) return HookState.Installed;
+                    state = HookState.Outdated;
+                    string hooks = Path.Combine(folder, HookPath);
+                    if (!Readable(hooks) || !JsonElement.DeepEquals(manifest, ExpectedManifest)) continue;
+                    using var file = JsonDocument.Parse(File.ReadAllBytes(hooks));
+                    if (JsonElement.DeepEquals(file.RootElement, ExpectedHooks)) return HookState.Installed;
                 }
                 catch (JsonException) { }
             }
+            return state;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return false;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return HookState.Unreadable; }
     }
+
+    private static bool Readable(string path) => new FileInfo(path) is { Exists: true, Length: > 0 and < 65536 } file &&
+        !file.Attributes.HasFlag(FileAttributes.ReparsePoint);
 }

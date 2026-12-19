@@ -398,16 +398,26 @@ internal static class CompactText
 
 // A line of words in the collapsed row, drawn by CompactText: each piece's middle on the element's midline (CompactLine.Middle of
 // its height), or on Middle when given. Runs of their own size, weight or color follow one another (Add).
-internal sealed class CompactWords : RasterTextElement
+internal sealed class CompactWords : RasterTextElement, IDrawnBounds
 {
     private readonly List<Run> _runs = [];
     private sealed record Run(string Text, double Size, FontWeight Weight, Brush Brush, FontFamily? Font);
+    private Rect _drawnBounds = Rect.Empty;
+    private bool _hasDrawnBounds;
+    public Rect? DrawnBounds => _hasDrawnBounds ? _drawnBounds : null;
+    internal void RecordDrawn(Rect rect)
+    {
+        if (rect.IsEmpty) return;
+        if (_drawnBounds.IsEmpty) _drawnBounds = rect;
+        else _drawnBounds.Union(rect);
+    }
 
     public CompactWords(string text, double size, string color, FontWeight? weight = null, FontFamily? font = null) => Add(text, size, color, weight, font);
 
     public CompactWords Add(string text, double size, string color, FontWeight? weight = null, FontFamily? font = null)
     {
         _runs.Add(new Run(text, size, weight ?? FontWeights.Normal, UI.Brush(color), font));
+        _hasDrawnBounds = false;
         InvalidateMeasure(); InvalidateVisual();
         return this;
     }
@@ -416,7 +426,7 @@ internal sealed class CompactWords : RasterTextElement
     public string Text
     {
         get => string.Concat(_runs.Select(run => run.Text));
-        set { if (_runs.Count == 0 || _runs[0].Text == value) return; _runs[0] = _runs[0] with { Text = value }; InvalidateMeasure(); InvalidateVisual(); }
+        set { if (_runs.Count == 0 || _runs[0].Text == value) return; _runs[0] = _runs[0] with { Text = value }; _hasDrawnBounds = false; InvalidateMeasure(); InvalidateVisual(); }
     }
 
     // Updates the first run's text inside a pre-reserved box without triggering a full-window layout pass (Measure/LayoutUpdated).
@@ -424,6 +434,7 @@ internal sealed class CompactWords : RasterTextElement
     {
         if (_runs.Count == 0 || _runs[0].Text == value) return;
         _runs[0] = _runs[0] with { Text = value };
+        _hasDrawnBounds = false;
         InvalidateVisual();
     }
     public double FontSize => _runs.Count > 0 ? _runs.Max(run => run.Size) : 0;
@@ -468,6 +479,7 @@ internal sealed class CompactWords : RasterTextElement
             if (CompactText.Width(Cut(mid), face, run.Size, dpi) <= width) low = mid; else high = mid - 1;
         }
         _runs[index] = run with { Text = low <= 0 ? "" : Cut(low) };
+        _hasDrawnBounds = false;
         InvalidateMeasure(); InvalidateVisual();
     }
 
@@ -476,7 +488,10 @@ internal sealed class CompactWords : RasterTextElement
 
     protected override void OnRender(DrawingContext drawing)
     {
+        _drawnBounds = Rect.Empty;
+        _hasDrawnBounds = false;
         double dpi = Dpi, middle = Middle ?? (ExactMiddle ? RenderSize.Height / 2 : CompactLine.Middle(RenderSize.Height, dpi)), x = 0;
         foreach (var run in _runs) x += CompactText.Draw(drawing, this, run.Text, Face(run), run.Size, run.Brush, x, middle, dpi);
+        _hasDrawnBounds = true;
     }
 }

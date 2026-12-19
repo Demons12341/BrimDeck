@@ -12,6 +12,9 @@ namespace BrimDeck;
 // one display draws them and weighs thin strokes less, this takes the text's own geometry, descenders and hooks included.
 internal sealed class WeatherInkText : FrameworkElement
 {
+    protected override Geometry? GetLayoutClip(Size layoutSlotSize) => PixelClip.Take(this, base.GetLayoutClip(layoutSlotSize));
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e) { base.OnPropertyChanged(e); PixelClip.Changed(this, e); }
+
     internal readonly record struct InkMetrics(double Top, double Bottom, double Height, double Left, double Baseline);
     private readonly record struct InkKey(string Content, string Font, double Size, int Weight, int Style, string Culture, double Dpi);
 
@@ -21,6 +24,7 @@ internal sealed class WeatherInkText : FrameworkElement
     private static readonly Dictionary<InkKey, double> BaselineCache = [];
 
     public TextBlock Text { get; }
+    private readonly bool _plain;
     private (InkKey Key, double Top, double Bottom, double Baseline)? _ink;
     private (InkKey Key, double Baseline)? _baseline;
     // Where the ink's top goes below the element's top, in place of centring it: the large temperature's unit, level with the top
@@ -32,9 +36,10 @@ internal sealed class WeatherInkText : FrameworkElement
     public WeatherInkText? BaselineWith { get; set; }
     public string? InkOf { get; set; }
 
-    public WeatherInkText(TextBlock text)
+    public WeatherInkText(TextBlock text, bool plain = false)
     {
         Text = text;
+        _plain = plain;
         // Placed where its ink or its baseline says, not moved to a whole pixel by the layout's rounding, which moves each text by
         // its own fraction and would part two baselines meant to be one.
         text.UseLayoutRounding = false;
@@ -99,7 +104,8 @@ internal sealed class WeatherInkText : FrameworkElement
 
     private (string Content, CultureInfo Culture, double Dpi, InkKey Key, bool MixedRuns) ReadKey()
     {
-        bool mixed = InkOf is null && Text.Inlines.Count > 1;
+        // Plain single-string TextBlocks skip Text.Inlines.Count so WPF never lazily allocates a TextContainer + InlineCollection.
+        bool mixed = !_plain && InkOf is null && Text.Inlines.Count > 1;
         string content = InkOf ?? (mixed ? string.Concat(Text.Inlines.OfType<Run>().Select(run => run.Text)) : Text.Text);
         CultureInfo culture;
         try { culture = Text.Language.GetSpecificCulture(); } catch (InvalidOperationException) { culture = CultureInfo.CurrentUICulture; }
@@ -172,6 +178,6 @@ internal sealed class WeatherInkText : FrameworkElement
     {
         var block = new BrowserLabel { Text = text, FontFamily = UI.PanelFont, FontSize = size, Foreground = UI.Brush(color), FontWeight = weight ?? FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis };
         Typography.SetNumeralAlignment(block, FontNumeralAlignment.Tabular);
-        return new WeatherInkText(block);
+        return new WeatherInkText(block, plain: true);
     }
 }

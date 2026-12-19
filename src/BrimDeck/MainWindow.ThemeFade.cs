@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 
 namespace BrimDeck;
@@ -57,6 +58,7 @@ public partial class MainWindow
         _materialFade = Fade(Picture(material, width, height), daylight ? DaylightFadeMs : ThemeFadeMs);
         // Under the content, above the island's own drawing.
         content.Children.Insert(0, _materialFade);
+        RefreshIslandClip();
         // The whole island, drawn through a brush so its place in the window does not offset the picture.
         _themeFade = Fade(Picture(new System.Windows.Shapes.Rectangle { Width = width, Height = height, Fill = new VisualBrush(Island) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top } },
             width, height), ThemeFadeMs);
@@ -78,6 +80,8 @@ public partial class MainWindow
         return picture;
     }
 
+    internal static DoubleAnimation ThemeFade(int milliseconds) => Soft.Fade(1, 0, milliseconds, Soft.InOut);
+
     private Image Fade(BitmapSource picture, int milliseconds)
     {
         var image = new Image
@@ -86,7 +90,7 @@ public partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
         };
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
-        var fade = Soft.Fade(1, 0, milliseconds, Soft.InOut);
+        var fade = ThemeFade(milliseconds);
         fade.Completed += (_, _) => Remove(image);
         image.BeginAnimation(OpacityProperty, fade);
         return image;
@@ -101,7 +105,7 @@ public partial class MainWindow
             if (!quickly || !Animates) { Remove(image); continue; }
             if (image.Tag is "leaving") continue;
             image.Tag = "leaving";
-            var leave = Soft.Fade(image.Opacity, 0, LeaveMs, Soft.Out);
+            var leave = Soft.FadeOpacity(image.Opacity, 0, LeaveMs, Soft.Out);
             leave.Completed += (_, _) => Remove(image);
             image.BeginAnimation(OpacityProperty, leave);
         }
@@ -122,5 +126,6 @@ public partial class MainWindow
         if (ReferenceEquals(image, _materialFade)) _materialFade = null;
         image.BeginAnimation(OpacityProperty, null);
         (image.Parent as Panel)?.Children.Remove(image);
+        RefreshIslandClip();
     }
 }

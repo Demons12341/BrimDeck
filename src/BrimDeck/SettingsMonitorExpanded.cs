@@ -113,7 +113,7 @@ public sealed partial class SettingsWindow
         var fills = Enumerable.Range(0, Math.Max(1, roles.Length)).Select(channel =>
             new Ellipse { Width = 8, Height = 8, Margin = new Thickness(channel == 0 ? 0 : 3, 0, 0, 0) }).ToArray();
         foreach (var fill in fills) dots.Children.Add(fill);
-        var content = new MarkedLine(dots, new BrowserLabel { Text = name, TextTrimming = TextTrimming.CharacterEllipsis }, 7);
+        var content = new MarkedLine(dots, new BrowserLabel { Text = name, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis }, 7);
         refresh.Add(() =>
         {
             var colors = MonitorThemeColors.For(S);

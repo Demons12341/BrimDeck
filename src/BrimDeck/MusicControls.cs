@@ -10,6 +10,14 @@ namespace BrimDeck;
 
 public sealed class MusicControlButton : Button
 {
+    // A slot change resizes the button immediately. Move its centre horizontally and keep it on the row's midline.
+    internal void Place(double x, double size, double rowHeight, bool glide)
+    {
+        Width = Height = size + 16;
+        Canvas.SetTop(this, (rowHeight - Height) / 2);
+        PageHandover.Glide(this, Canvas.LeftProperty, x - 8, glide && IsVisible);
+    }
+
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
     private bool _animationsEnabled;
@@ -111,7 +119,7 @@ public sealed class MusicSeekSlider : Slider
         base.OnMouseMove(e);
         Source(e);
         if (Seeking && IsMouseCaptured && Mouse.LeftButton == MouseButtonState.Pressed)
-            Value = Math.Clamp(e.GetPosition(this).X / Math.Max(1, ActualWidth), 0, 1);
+            Value = Math.Clamp(PixelClip.Position(e, this).X / Math.Max(1, ActualWidth), 0, 1);
         UpdateBubble();
     }
     protected override void OnValueChanged(double oldValue, double newValue) { base.OnValueChanged(oldValue, newValue); UpdateBubble(); }
@@ -119,7 +127,7 @@ public sealed class MusicSeekSlider : Slider
     private void UpdateBubble()
     {
         if (BubbleVisible != Visibility.Visible) return;
-        double x = Math.Clamp(Mouse.GetPosition(this).X, 0, Math.Max(0, ActualWidth));
+        double x = Math.Clamp(PixelClip.Position(this).X, 0, Math.Max(0, ActualWidth));
         double fraction = Seeking ? Value : x / Math.Max(1, ActualWidth);
         if (Seeking) x = ActualWidth * fraction;
         var time = TimeSpan.FromSeconds(Math.Floor(DurationSeconds * fraction));
