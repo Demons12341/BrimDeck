@@ -23,7 +23,7 @@ internal static class MusicVisuals
             "pause" => "M 5,3 H 9 Q 10,3 10,4 V 20 Q 10,21 9,21 H 5 Q 4,21 4,20 V 4 Q 4,3 5,3 Z M 15,3 H 19 Q 20,3 20,4 V 20 Q 20,21 19,21 H 15 Q 14,21 14,20 V 4 Q 14,3 15,3 Z",
             "previous" => "M 3,4 H 5 V 20 H 3 Z M 20,4 Q 21,3.4 21,5 V 19 Q 21,20.6 20,20 L 7,13 Q 5.5,12 7,11 Z",
             "next" => "M 19,4 H 21 V 20 H 19 Z M 4,4 Q 3,3.4 3,5 V 19 Q 3,20.6 4,20 L 17,13 Q 18.5,12 17,11 Z",
-            "translate" => "M 2,5 H 15 M 8.5,2 V 5 M 12.5,5 Q 11,13 3,17 M 5,8 Q 7,12.5 11,15 M 12,22 L 17,10 L 22,22 M 14,18 H 20",
+            "translate" => "M 3,6 H 14 M 8.5,3.5 V 6 M 12,6 Q 10.5,13 3.5,16 M 5.5,9 Q 7,12 10,13.5 M 12,20.5 L 16.5,10.5 L 21,20.5 M 13.6,17 H 19.4",
             "shuffle" => "M 3,6 H 6 C 10,6 14,18 18,18 H 21 M 17,14 L 21,18 L 17,22 M 3,18 H 6 C 10,18 14,6 18,6 H 21 M 17,2 L 21,6 L 17,10",
             "repeat" => "M 4,10 V 8 Q 4,5 7,5 H 20 M 16,1 L 20,5 L 16,9 M 20,14 V 16 Q 20,19 17,19 H 4 M 8,15 L 4,19 L 8,23",
             "sequential" => "M 3,5.1 H 16 V 3 L 21,6 L 16,9 V 6.9 H 3 Z M 3,17.1 H 16 V 15 L 21,18 L 16,21 V 18.9 H 3 Z",
@@ -34,9 +34,37 @@ internal static class MusicVisuals
         };
         bool filled = name is "play" or "pause" or "previous" or "next" or "sequential" or "liked";
         var path = new Path { Data = Geometry.Parse(data), Fill = filled ? brush ?? UI.Brush(Look.Primary) : null,
-            Stroke = filled ? null : brush ?? UI.Brush(Look.Secondary), StrokeThickness = 1.8, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+            Stroke = filled ? null : brush ?? UI.Brush(Look.Secondary), StrokeThickness = name == "translate" ? 2 : 1.8, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
         var canvas = new Canvas { Width = 24, Height = 24 }; canvas.Children.Add(path);
         return new Viewbox { Width = size, Height = size, Child = canvas };
+    }
+    // Both states draw exactly the same glyph. Keep the cover hue where it stands out from the idle ink.
+    internal static FrameworkElement TranslationIcon(double size, bool on, PanelLook look, Color? accent, Color? glow)
+    {
+        var ink = on ? look.Current["textPrimary"] : look.Current["textSecondary"];
+        if (on && !look.HighContrast)
+        {
+            var tint = accent is { } color ? new ThemeColor(255, color.R, color.G, color.B) : look.Current["accent"].WithAlpha(255);
+            IReadOnlyList<ThemeColor> backgrounds = look.Current.SurfaceStops;
+            // Include an estimate of the cover under the music page's scrim, as well as the plain panel.
+            if (glow is { } wash)
+            {
+                var scrim = look.Current["surface"].WithAlpha(look.Current.IsDark ? (byte)150 : (byte)170);
+                backgrounds = [.. backgrounds, scrim.Over(new ThemeColor(255, wash.R, wash.G, wash.B))];
+            }
+            ink = tint.EnsureContrast(backgrounds, PanelThemes.TextContrast);
+            var idle = look.Current["textSecondary"].Over(look.Current["surface"]);
+            if (ThemeColor.Difference(ink, idle) < .16)
+            {
+                var (hue, saturation, _) = ThemeColor.ToHsl(tint);
+                var stronger = saturation < .08 ? look.Current["textPrimary"].WithAlpha(255)
+                    : ThemeColor.FromHsl(hue, Math.Max(.7, saturation), look.Current.IsDark ? .75 : .32);
+                ink = stronger.EnsureContrast(backgrounds, PanelThemes.StrongTextContrast);
+            }
+        }
+        var icon = Icon("translate", size, UI.Brush(PanelTheme.ToColor(ink)), look);
+        icon.RenderTransform = new TranslateTransform(0, size * .04);
+        return icon;
     }
     // The four speakers, parsed once and frozen: the icon is drawn again whenever the level crosses a third or the look changes.
     private static readonly Geometry[] SpeakerShapes = [.. new[]
@@ -52,7 +80,7 @@ internal static class MusicVisuals
     {
         var path = new Path
         {
-            Data = SpeakerShapes[level <= .001 ? 0 : level < .30 ? 1 : level < .70 ? 2 : 3], Stroke = brush, StrokeThickness = 1.8,
+            Data = SpeakerShapes[level <= .001 ? 0 : level < .30 ? 1 : level < .70 ? 2 : 3], Stroke = brush, StrokeThickness = 2,
             StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round
         };
         var canvas = new Canvas { Width = 24, Height = 24 }; canvas.Children.Add(path);
@@ -608,7 +636,12 @@ internal sealed class MusicMarquee : FrameworkElement
     public bool ScrollAllowed { get; init; } = true;
     // The open page's current lyric may wrap (2–3 rows) instead of scrolling; karaoke still sweeps each character.
     public bool Wrap { get; init; }
-    public int WrapLines { get; init; } = 2;
+    private int _wrapLines = 2;
+    public int WrapLines
+    {
+        get => _wrapLines;
+        set { if (_wrapLines == value) return; _wrapLines = value; ResetText(); }
+    }
     // How much of the width each wrapped row leaves free at its right, from the first row: the row beside the equalizer at the
     // top right of the column layout keeps clear of it, and the rows under it have the whole width.
     private double[]? _rowInsets;
@@ -955,6 +988,23 @@ internal sealed class MusicMarquee : FrameworkElement
         double eased = _sweep + (sweep.Sung - _sweep) * (1 - Math.Exp(-dt / tau));
         if (Math.Abs(eased - sweep.Sung) < .002) eased = sweep.Sung;
         if (changed || eased != _sweep) { _sweep = eased; MoveSweep(); }
+    }
+    // A translation has no word times. Follow the fraction actually drawn on the original, after easing,
+    // so pauses, seeks and line changes stay in step without another clock or a second smoothing pass.
+    internal void FollowKaraoke(MusicMarquee original)
+    {
+        if (Visibility != Visibility.Visible || Text.Length == 0) return;
+        var words = original._words;
+        double sung = words is { Count: > 0 } && original.Text.Length > 0
+            ? Math.Clamp(original._sweep / original.Text.Length, 0, 1) * Text.Length : 0;
+        if (!ReferenceEquals(_words, words) || !_sweepReady)
+        {
+            _words = words;
+            _sweep = sung;
+            _sweepReady = true;
+            Painter.InvalidateVisual();
+        }
+        else if (_sweep != sung) { _sweep = sung; MoveSweep(); }
     }
     // Carries the drawn sweep to _sweep: by moving its brush while the same characters (or wrapped row) take it,
     // by drawing the line again otherwise.

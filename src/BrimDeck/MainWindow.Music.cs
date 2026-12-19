@@ -967,7 +967,10 @@ public partial class MainWindow
         }
         bool showVolume = !showSmtcHint && volumeX >= 0;
         if (showVolume) StartVolumeWatch(); else StopVolumeWatch();
-        _volumeSize = volumeSize; _volumeLook = Look;
+        // Keep the existing hit areas. The two end glyphs stay smaller than the mode icon,
+        // including when the speaker has the larger slot next to the transport.
+        double sideIconSize = c.Mode * .75;
+        _volumeSize = sideIconSize; _volumeLook = Look;
         PaintVolumeIcon(_volumeMuted ? 0 : _volumeLevel ?? 0, force: _musicVolume.Content is null);
         _musicVolume.Width = _musicVolume.Height = volumeSize + 16;
         _musicVolume.Visibility = showVolume ? Visibility.Visible : Visibility.Collapsed;
@@ -979,6 +982,8 @@ public partial class MainWindow
             if (_musicTranslation is null)
             {
                 _musicTranslation = new MusicControlButton { Style = (Style)FindResource("MusicControl") };
+                _musicTranslation.SetValue(SuppressToolTipsProperty, false);
+                ToolTipService.SetIsEnabled(_musicTranslation, true);
                 _musicTranslation.Click += (_, _) =>
                 {
                     Settings.MusicLyricsTranslation = !Settings.MusicLyricsTranslation;
@@ -992,8 +997,12 @@ public partial class MainWindow
             button.Visibility = Visibility.Visible;
             button.AnimationsEnabled = animate;
             button.Width = button.Height = volumeSize + 16;
-            button.Content = MusicVisuals.Icon("translate", volumeSize, on ? _musicAccent : UI.Brush(Look.Secondary), Look);
-            AutomationProperties.SetName(button, on ? Loc.T("隐藏歌词翻译", "Hide lyrics translation") : Loc.T("显示歌词翻译", "Show lyrics translation"));
+            button.Content = MusicVisuals.TranslationIcon(sideIconSize, on, Look, _coverAccent,
+                Settings.MusicBackdrop == MusicBackdrop.None ? null : _coverGlow);
+            AutomationProperties.SetItemStatus(button, on ? Loc.T("已开启", "On") : Loc.T("已关闭", "Off"));
+            string action = on ? Loc.T("隐藏歌词翻译", "Hide translated lyrics") : Loc.T("显示歌词翻译", "Show translated lyrics");
+            button.ToolTip = action;
+            AutomationProperties.SetName(button, action);
             PageHandover.Glide(button, Canvas.LeftProperty, translationX - 8, glide && button.IsVisible);
             PageHandover.Glide(button, Canvas.TopProperty, (c.Play - volumeSize) / 2 - 8, glide && button.IsVisible);
         }
@@ -2057,6 +2066,7 @@ public partial class MainWindow
 #endif
         if (page) _pageFrameTick = Environment.TickCount64;
         target.Karaoke(words, sweep);
+        if (page) _lyricTranslation?.FollowKaraoke(target);
         // Stop once the sweep rests at the end of a word/line (Rate == 0 and eased target reached).
         return sweep.Rate > 0 || !target.SweepSettled;
     }

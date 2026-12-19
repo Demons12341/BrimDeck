@@ -38,7 +38,8 @@ public partial class MainWindow
     private TranslateTransform? _lyricShift, _lyricCurrShift, _lyricRestShift;
     private readonly List<TextBlock> _lyricBefore = [], _lyricAfter = [];
     // The current line's translation, under it in smaller type; Height 0 and collapsed while the line has none.
-    private TextBlock? _lyricTranslation;
+    private MusicMarquee? _lyricTranslation;
+    private bool _lyricBilingual;
     private string _lyricShown = "";
     private int _lyricWrapLines = 2, _lyricBeforeCount, _lyricAfterCount;
     private double _lyricDimLine, _lyricDimFont, _lyricCurLine, _lyricCurFont, _lyricViewHeight, _lyricOffset;
@@ -101,12 +102,11 @@ public partial class MainWindow
         double top = LyricCurrentTop + textHeight;
         int rows = Math.Clamp((int)((_lyricViewHeight - top + .5) / _lyricTransLine), 0, LyricTranslationRows);
         if (rows == 0) { translation.Height = 0; return; }
-        double inset = LyricInset(top, _lyricTransLine, _lyricTransFont);
-        var margin = new Thickness(0, 0, inset, 0);
-        if (translation.Margin != margin) translation.Margin = margin;
-        translation.Height = double.NaN;
-        translation.Measure(new Size(width, double.PositiveInfinity));
-        translation.Height = Math.Clamp(Math.Ceiling(translation.DesiredSize.Height), _lyricTransLine, _lyricTransLine * rows);
+        translation.WrapLines = rows;
+        translation.RowInsets = _lyricMeetsBars is null ? null : Enumerable.Range(0, rows)
+            .Select(row => LyricInset(top + row * _lyricTransLine, _lyricTransLine, _lyricTransFont)).ToArray();
+        double measured = translation.MeasureWrapHeight(width);
+        translation.Height = Math.Clamp(Math.Ceiling(measured), _lyricTransLine, _lyricTransLine * rows);
     }
     // The lines after the current one stand under it; those that would reach past the window are hidden.
     private void FitLyricAfter()
@@ -150,12 +150,12 @@ public partial class MainWindow
         _lyricAlign = align;
         _lyricViewHeight = Math.Max(currentLine, height);
         // Keep a row for the translation even while the current line is a credit or a pause.
-        bool bilingual = Settings.MusicLyricsTranslation && _lyrics.HasTranslations && _lyricViewHeight >= currentLine + _lyricTransLine;
-        double slot = currentLine + (bilingual ? _lyricTransLine : 0);
+        _lyricBilingual = Settings.MusicLyricsTranslation && _lyrics.HasTranslations && _lyricViewHeight >= currentLine + _lyricTransLine;
+        double slot = currentLine + (_lyricBilingual ? _lyricTransLine : 0);
         int others = Math.Max(0, (int)Math.Floor((_lyricViewHeight - slot) / _lyricDimLine + 1e-9));
         _lyricBeforeCount = MusicLayout.LinesBefore(others); _lyricAfterCount = others - _lyricBeforeCount;
         _lyricOffset = Math.Floor((_lyricViewHeight - slot - others * _lyricDimLine) / 2);
-        if (bilingual) _lyricWrapLines = Math.Clamp((int)((_lyricViewHeight - LyricCurrentTop - _lyricTransLine) / currentLine), 1, _lyricWrapLines);
+        if (_lyricBilingual) _lyricWrapLines = Math.Clamp((int)((_lyricViewHeight - LyricCurrentTop - _lyricTransLine) / currentLine), 1, _lyricWrapLines);
         _lyricMeetsBars = meetsBars; _lyricBarsRoom = barsRoom;
         _lyricViewTop = (areaHeight - _lyricViewHeight) / 2;
         _lyricLeaving = null;
@@ -211,19 +211,20 @@ public partial class MainWindow
         // The line and its translation move together as one block (currentShift); the translation sits under the line's text.
         var currentHost = new ClipStack();
         currentHost.Children.Add(_lyricCurrent);
-        _lyricTranslation = new BrowserLabel
+        _lyricTranslation = !_lyricBilingual ? null : new MusicMarquee
         {
             FontSize = _lyricTransFont,
             Height = 0,
-            Foreground = UI.Brush(Look.Secondary),
-            TextAlignment = _lyricAlign,
-            TextWrapping = TextWrapping.Wrap,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            LineHeight = _lyricTransLine,
-            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            Foreground = _lyricCurrent.Foreground,
+            CenterWhenFits = _lyricAlign == TextAlignment.Center,
+            Wrap = true,
+            ScrollAllowed = false,
+            Backdrop = Look.MarqueeBackdrop,
+            InkFade = Look.InkFade,
+            PanelLayer = PanelLayerOn,
             Visibility = Visibility.Collapsed,
         };
-        currentHost.Children.Add(_lyricTranslation);
+        if (_lyricTranslation is not null) currentHost.Children.Add(_lyricTranslation);
         stack.Children.Add(new Decorator { Child = currentHost, RenderTransform = currentShift });
         restShift = new TranslateTransform();
         rest = new ClipStack();
@@ -256,6 +257,7 @@ public partial class MainWindow
             if (SetLyricTranslation(translation)) FitLyricCurrentHost();
         }
         _lyricCurrent.Karaoke(words, Animated(sweep));
+        _lyricTranslation?.FollowKaraoke(_lyricCurrent);
     }
     // The translation under the current line; true when its text or visibility changed. It is measured for its wrapped rows
     // by FitLyricCurrentHost after the text is set, so it takes room under the line only while it has text.
@@ -317,8 +319,10 @@ public partial class MainWindow
         // The lines slide and fade with no layout, which the window's layer does not follow: the old current line's sweep goes
         // back to WPF, and the new line's goes to the layer once the lines rest (EndLyricMove).
         oldCurrent.LayerPaused = true;
+        if (oldTranslation is not null) oldTranslation.LayerPaused = true;
         var stack = NewLyricStack(out var shift, out var currentShift, out var rest, out var restShift);
         _lyricCurrent!.LayerPaused = true;
+        if (_lyricTranslation is not null) _lyricTranslation.LayerPaused = true;
         view.Children.Add(stack);
         ApplyLyricTexts(current, before, after, translation);
         _lyricStack = stack; _lyricShift = shift; _lyricCurrShift = currentShift; _lyricRest = rest; _lyricRestShift = restShift; _lyricLeaving = old;
@@ -367,13 +371,13 @@ public partial class MainWindow
         foreach (var shift in new[] { _lyricShift, _lyricCurrShift, _lyricRestShift })
             if (shift is not null) SetImmediate(shift, TranslateTransform.YProperty, 0d);
         if (_lyricCurrent is not null) { SetImmediate(_lyricCurrent, UIElement.OpacityProperty, 1d); _lyricCurrent.LayerPaused = false; }
-        if (_lyricTranslation is not null) SetImmediate(_lyricTranslation, UIElement.OpacityProperty, 1d);
+        if (_lyricTranslation is not null) { SetImmediate(_lyricTranslation, UIElement.OpacityProperty, 1d); _lyricTranslation.LayerPaused = false; }
         foreach (var line in _lyricBefore) SetImmediate(line, UIElement.OpacityProperty, 1d);
         foreach (var line in _lyricAfter) SetImmediate(line, UIElement.OpacityProperty, 1d);
     }
 
     // Whole lyrics for the untimed view (no timeline): the lines in the lyric's color, each with its translation under it in
-    // a smaller, quieter type when it has one. Without translations this is the single wrapped text the panel has always shown.
+    // a smaller type when it has one. Without translations this is the single wrapped text the panel has always shown.
     private FrameworkElement UntimedLyricsText(double font, double line, TextAlignment align)
     {
         bool instrumental = _lyrics.Instrumental && _lyrics.Lines.Count == 0;
@@ -394,7 +398,7 @@ public partial class MainWindow
             text.LineHeight = line; text.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
             panel.Children.Add(text);
             if (lyric.Translation.Length == 0) continue;
-            var trans = UI.Line(lyric.Translation, transFont, Look.Tertiary);
+            var trans = UI.Line(lyric.Translation, transFont, Look.Secondary);
             trans.TextWrapping = TextWrapping.Wrap; trans.TextAlignment = align;
             trans.LineHeight = transLine; trans.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
             trans.Margin = new Thickness(0, 0, 0, 2);
