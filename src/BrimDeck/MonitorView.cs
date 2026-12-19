@@ -129,7 +129,7 @@ internal sealed partial class MonitorView : ClipGrid
     // network); smallTemperature: the gauge shown small may have a temperature, so its line is widened for one.
     public MonitorView(ExpandedPlan plan, MonitorColors colors, MonitorMain main, ProcessSort sort,
         Action<MonitorMain> mainChanged, Action<ProcessSort> sortChanged, Action<bool> hold, Action<GpuSample> gpuChanged, bool temperatures, bool smallTemperature,
-        PowerOptions power, FrameworkElement? message = null, CoreDisplay coreDisplay = CoreDisplay.Auto, bool free = false, int matrixColumns = 0)
+        PowerOptions power, FrameworkElement? message = null, CoreDisplay coreDisplay = CoreDisplay.Auto, bool free = false, int matrixColumns = 0, Action? grantNetwork = null)
     {
         var layout = plan.Steps;
         _layout = layout; _colors = colors; _temperatures = temperatures;
@@ -349,13 +349,13 @@ internal sealed partial class MonitorView : ClipGrid
         if (plan.List == ExpandedList.Full)
         {
             // The list alone: it fills the page.
-            _list = new ProcessListView(layout, sort, sortChanged, hold, Open);
+            _list = new ProcessListView(layout, sort, sortChanged, hold, Open, colors, grantNetwork);
             Children.Add(_list);
         }
         else if (layout.List == ListPlacement.None) { if (bands.Count > 0) Children.Add(readings); }
         else
         {
-            _list = new ProcessListView(layout, sort, sortChanged, hold, Open);
+            _list = new ProcessListView(layout, sort, sortChanged, hold, Open, colors, grantNetwork);
             if (layout.List == ListPlacement.Side)
             {
                 // The list keeps its share of the width within its bounds; the readings keep at least 260 DIP.
@@ -633,6 +633,7 @@ internal sealed partial class MonitorView : ClipGrid
     }
 
     public void SetSort(ProcessSort sort) => _list?.SetSort(sort, _motion);
+    public void SetNetworkGrantState(bool granting, string? error) => _list?.SetNetworkGrantState(granting, error);
 }
 
 // The monitor page giving way to a new build of itself (a resize across a layout step, a sensor found or missing, a new main
@@ -662,6 +663,7 @@ internal static class MonitorCrossfade
             if (fade.Moving(now)) return true;
             next.Opacity = 1;
             foreach (var (element, _) in leaving) host.Children.Remove(element);
+            BrowserLabel.InvalidateRasterText(next);
             return false;
         });
     }

@@ -136,6 +136,7 @@ internal sealed class FigureGauge : RasterTextElement
     private readonly DrawingCache<(string, string, string, string, string, string, string, double, double, double)> _text = new();
     private (string, string, string, string, string, string, string, double, double, double) _layoutKey;
     private PixelGrid? _layoutGrid;
+    private Color? _layoutGround;
     private (double X, double Start, double End, double Baseline, double TailWidth, double NumberW, double UnitW) _layoutCache;
     private readonly DrawingCache<(IReadOnlyList<double>, double, double)> _trend = new();
     private IReadOnlyList<double> _history = [];
@@ -208,9 +209,10 @@ internal sealed class FigureGauge : RasterTextElement
         var textKey = (_number, _unit, _detail, _detailColor, _memory, _memoryColor, tertiary, w, h, ppd);
         Drawing textDrawing;
         // The kept text is drawn again on other pixels too (DrawingCache), never left empty by the branch below.
-        if (textKey != _layoutKey || _layoutGrid != MonitorDraw.CurrentGrid)
+        if (textKey != _layoutKey || _layoutGrid != MonitorDraw.CurrentGrid || _layoutGround != MonitorDraw.CurrentGround)
         {
             _layoutGrid = MonitorDraw.CurrentGrid;
+            _layoutGround = MonitorDraw.CurrentGround;
             var number = MonitorDraw.Text(_number, _figure, Look.Primary, ppd, display: true);
             var unit = MonitorDraw.Text(_unit, _small, Look.Secondary, ppd);
             var detail = MonitorDraw.Text(_detail, _small, _detailColor, ppd);
@@ -611,6 +613,7 @@ internal sealed class BlockGauge : RasterTextElement
         {
             double ppd = MonitorDraw.PixelsPerDip(this);
             using var pixels = MonitorDraw.On(this, ppd);
+            using var gray = MonitorDraw.WithGround(null);
             var label = (_words.Get((_label, _short, w, _caption, ppd, Look.Secondary), context =>
             {
                 var text = MonitorDraw.Text(_label, _caption, Look.Secondary, ppd);
@@ -654,6 +657,7 @@ internal sealed class MemoryBlock : RasterTextElement
     private readonly DrawingCache<(string, string, double, double, string, string)> _text = new();
     private (string, string, double, double, string, string) _textKey;
     private PixelGrid? _textGrid;
+    private Color? _textGround;
     private double _textEndX;
 
     public MemoryBlock(MonitorColors colors, bool compact, double body, double caption, bool free = false, bool compactBar = false)
@@ -700,9 +704,10 @@ internal sealed class MemoryBlock : RasterTextElement
         double x = badge + Math.Round(_body * .5), baseline = Math.Round(line / 2 + _body * .38);
         var key = (_figureText, _unitText, line, ppd, Look.Primary, Look.Tertiary);
         Drawing textDrawing;
-        if (key != _textKey || _textGrid != MonitorDraw.CurrentGrid)
+        if (key != _textKey || _textGrid != MonitorDraw.CurrentGrid || _textGround != MonitorDraw.CurrentGround)
         {
             _textGrid = MonitorDraw.CurrentGrid;
+            _textGround = MonitorDraw.CurrentGround;
             var figure = MonitorDraw.Text(_figureText, _body + 1, Look.Primary, ppd, strong: true);
             double endX = x + figure.WidthIncludingTrailingWhitespace;
             FormattedText? unit = _unitText.Length > 0 ? MonitorDraw.Text(_unitText, _caption, Look.Tertiary, ppd) : null;
@@ -1016,6 +1021,7 @@ internal sealed class StorageBlock : RasterTextElement
         if (_rows.Count == 0 || opacity <= .001) return;
         double w = ActualWidth, ppd = MonitorDraw.PixelsPerDip(this);
         using var pixels = MonitorDraw.On(this, ppd);
+        using var fadeGround = opacity < .999 ? MonitorDraw.WithGround(null) : default;
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
         if (opacity < .999) drawing.PushOpacity(opacity);
         // As the network line: a dial's room (badge), the arrow in it, the figure half the type's size after it.

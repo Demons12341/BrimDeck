@@ -782,7 +782,7 @@ public partial class App : Application
     // after the page closes (MemoryPlan.LingerExtras, ReadingsLinger), so a page opened again within it has them at once instead of
     // priming them again. The saver mode lets them go when the page closes.
     private DispatcherTimer? _pageLinger;
-    private bool _pageExtras, _pagePower, _pageFrames;
+    private bool _pageExtras, _pagePower, _pageFrames, _pageProcessNetwork;
     private void LingerPageExtras()
     {
         if (_presentingMonitor.Count > 0)
@@ -790,6 +790,7 @@ public partial class App : Application
             _pageLinger?.Stop();
             _lastPageDemand = PageDemand();
             _pageExtras = true; _pagePower = _presentingPower.Count > 0; _pageFrames = _presentingMonitor.Any(deck => deck.PageShowsFrames);
+            _pageProcessNetwork = _presentingMonitor.Any(deck => deck.PanelSettings.MonitorSort == ProcessSort.Network);
             _keptReadingsAway = false;
             return;
         }
@@ -840,7 +841,9 @@ public partial class App : Application
             // whose rows show each app's GPU.
             Page(ExpandedDemand.Gpu) || (shown & CompactMonitorItems.Gpu) != 0 || Page(ExpandedDemand.Processes),
             // The drives' activity for the page's drives, which show it, and for a row that shows it.
-            Page(ExpandedDemand.Storage) || stripActivity);
+            Page(ExpandedDemand.Storage) || stripActivity,
+            // Per-process network speeds only while the process list is open and sorted by Network.
+            Page(ExpandedDemand.Processes) && (_presentingMonitor.Any(deck => deck.PanelSettings.MonitorSort == ProcessSort.Network) || _pageExtras && _pageProcessNetwork));
     }
     // The page reads the machine's power only where there may be something to read: not once the sampler knows there is neither a power
     // source nor a battery (a desktop with nothing), so such a page does not keep asking.

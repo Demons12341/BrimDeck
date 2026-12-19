@@ -91,6 +91,7 @@ internal static class TextPlacementChecks
             CheckBackdrops(window, Check);
             CheckEdges(window, Check);
             CheckGlow(window, Check);
+            CheckMonitorClearType(window, Check);
         }
         finally { window.Close(); }
         return failures == 0 ? 0 : 1;
@@ -283,6 +284,60 @@ internal static class TextPlacementChecks
         root.Children.Insert(1, new Border { Background = Brushes.Blue });
         Settle();
         check("artwork above the glow still prevents LCD compositing", TextSurface.ForLabel(label, null, out var art) == null && art == null);
+    }
+
+    private sealed class MonitorTextProbe : RasterTextElement
+    {
+        public Color? SeenGround;
+        public PixelGrid? SeenGrid;
+        public bool DefaultScopeKeepsState;
+        protected override void OnRender(DrawingContext dc)
+        {
+            double ppd = MonitorDraw.PixelsPerDip(this);
+            using var on = MonitorDraw.On(this, ppd);
+            SeenGround = MonitorDraw.CurrentGround;
+            SeenGrid = MonitorDraw.CurrentGrid;
+            using (default(MonitorDraw.GridScope)) { }
+            DefaultScopeKeepsState = MonitorDraw.CurrentGround == SeenGround && MonitorDraw.CurrentGrid == SeenGrid;
+            var text = MonitorDraw.Text("网络 CPU", 12, "#FFFFFF", ppd, strong: true);
+            MonitorDraw.BaselineKept(dc, text, 6, 16);
+        }
+    }
+
+    private static void CheckMonitorClearType(Window window, Action<string, bool> check)
+    {
+        var probe = new MonitorTextProbe { Width = 120, Height = 28, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var root = new Border { Background = Brushes.Black, Child = probe };
+        TextClarity.SetClearType(root, true);
+        window.Content = root;
+        Settle();
+        double dpi = VisualTreeHelper.GetDpi(probe).PixelsPerDip;
+        int w = (int)Math.Ceiling(120 * dpi), h = (int)Math.Ceiling(28 * dpi);
+        var image = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
+        image.Render(root);
+        var pixels = new byte[w * h * 4];
+        image.CopyPixels(pixels, w * 4, 0);
+        int subpixel = 0, lit = 0;
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            if (pixels[i] > 0 || pixels[i + 1] > 0 || pixels[i + 2] > 0) lit++;
+            if (pixels[i] != pixels[i + 1] || pixels[i + 1] != pixels[i + 2]) subpixel++;
+        }
+        check($"MonitorDraw.On captures opaque ground ({probe.SeenGround}), default GridScope preserves state ({probe.DefaultScopeKeepsState}), grid ({probe.SeenGrid}), lit ({lit}), and BaselineKept renders ClearType subpixels ({subpixel})",
+            probe.SeenGround == Colors.Black && probe.SeenGrid is not null && probe.DefaultScopeKeepsState && lit > 0 && subpixel > 0);
+
+        TextOptions.SetTextRenderingMode(root, TextRenderingMode.Grayscale);
+        probe.InvalidateVisual();
+        Settle();
+        image.Clear();
+        image.Render(root);
+        image.CopyPixels(pixels, w * 4, 0);
+        int graySubpixel = 0;
+        for (int i = 0; i < pixels.Length; i += 4)
+            if (pixels[i] != pixels[i + 1] || pixels[i + 1] != pixels[i + 2]) graySubpixel++;
+        check("MonitorDraw falls back to grayscale without ClearType subpixels on translucent surfaces",
+            probe.SeenGround == null && graySubpixel == 0);
+        TextOptions.SetTextRenderingMode(root, TextRenderingMode.Auto);
     }
 
     // Long enough for the settled layout's timer (BrowserLabel.SettledLayout: 100 ms without a layout change).

@@ -265,7 +265,7 @@ internal sealed class PowerBlock : RasterTextElement
             {
                 bool partial = second < .999;
                 if (partial) { drawing.PushOpacity(second); drawing.PushTransform(MonitorDraw.Offset(0, (1 - second) * 6)); }
-                Battery(drawing, line, ppd, places, now);
+                using (partial ? MonitorDraw.WithGround(null) : default) Battery(drawing, line, ppd, places, now);
                 if (partial) { drawing.Pop(); drawing.Pop(); }
             }
         }
@@ -273,7 +273,7 @@ internal sealed class PowerBlock : RasterTextElement
         {
             bool partial = first < .999;
             if (partial) { drawing.PushOpacity(first); drawing.PushTransform(MonitorDraw.Offset(0, (1 - first) * 6)); }
-            Power(drawing, new Rect(0, 0, end, _row), ppd, c, now);
+            using (partial ? MonitorDraw.WithGround(null) : default) Power(drawing, new Rect(0, 0, end, _row), ppd, c, now);
             if (partial) { drawing.Pop(); drawing.Pop(); }
         }
     }

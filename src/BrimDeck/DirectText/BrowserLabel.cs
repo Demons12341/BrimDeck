@@ -530,8 +530,18 @@ public sealed class BrowserLabel : TextBlock
             if (DependencyPropertyHelper.GetValueSource(surface, UIElement.OpacityProperty).IsAnimated && ++fade.Opaque < 2) continue;
             Fades.RemoveAt(i);
             RefreshAfterFade(surface);
+            InvalidateRasterText(surface);
         }
         if (Fades.Count == 0) CompositionTarget.Rendering -= WatchFades;
+    }
+
+    // DirectWrite custom-drawn elements (MonitorDraw.On) paint in grayscale while an ancestor fades; repaint them once it settles at 1.
+    internal static void InvalidateRasterText(Visual root)
+    {
+        if (root is UIElement { IsVisible: false }) return;
+        if (root is RasterTextElement raster) { raster.InvalidateVisual(); return; }
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            if (VisualTreeHelper.GetChild(root, i) is Visual child) InvalidateRasterText(child);
     }
 
     // A small control changed only its backdrop. Recheck its own labels without

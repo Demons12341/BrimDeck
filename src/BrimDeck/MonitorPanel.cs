@@ -306,7 +306,8 @@ public partial class MainWindow
         old?.CloseCard();
         _monitorView = new MonitorView(layout, MonitorThemeColors.For(Settings, Look), Settings.MonitorMain, Settings.MonitorSort,
             SwitchMonitorMain, SortProcesses, hold => { if (_app.Monitor is { } sampler) sampler.HoldProcesses = hold; }, SwitchMonitorGpu,
-            Settings.MonitorTemperatures, _monitorSensors.Small, PowerBlockFor(old is null && MonitorMotion && !Resizing), MonitorMessage(layout), Settings.CoreDisplay, Settings.MonitorShowFree, Settings.CoreMatrixColumns);
+            Settings.MonitorTemperatures, _monitorSensors.Small, PowerBlockFor(old is null && MonitorMotion && !Resizing), MonitorMessage(layout), Settings.CoreDisplay, Settings.MonitorShowFree, Settings.CoreMatrixColumns,
+            grantNetwork: () => _ = GrantNetworkAccessAsync());
         if (old is not null) _monitorView.KeepCardScrollFrom(old);
         _monitorView.Update(_app.Monitor?.Latest ?? WaitingSnapshot, motion: false);
         // The new page may show the power line where the old one did not, or the other way round: what is read follows
@@ -322,6 +323,24 @@ public partial class MainWindow
         }
     }
 
+    private bool _grantingNetwork;
+    private async Task GrantNetworkAccessAsync()
+    {
+        if (_grantingNetwork) return;
+        _grantingNetwork = true;
+        foreach (var deck in _app.Decks) deck._monitorView?.SetNetworkGrantState(true, null);
+        string? error = null;
+        try { await Native.FramePermission.GrantAsync(); }
+        catch (OperationCanceledException) { error = Loc.T("管理员确认超时", "The administrator prompt timed out"); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { error = ex.Message; }
+        finally
+        {
+            _grantingNetwork = false;
+            foreach (var deck in _app.Decks) deck._monitorView?.SetNetworkGrantState(false, error);
+            if (error is null) _app.Monitor?.RefreshProcessNetworkPermission();
+        }
+    }
+
     // The sort and the main gauge are the same for every panel and are kept with the settings. A new main gauge rebuilds the page,
     // which fades in; a new sort only reorders the list.
     private void SortProcesses(ProcessSort sort)
@@ -330,6 +349,8 @@ public partial class MainWindow
         Settings.MonitorSort = sort; _app.PanelSettingsEdited(this);
         // Every panel's page, shown or not: a page kept for later is not built again, so it must not keep the old sort.
         foreach (var deck in _app.Decks) deck._monitorView?.SetSort(sort);
+        // Switching to or from Network starts or stops the TCPIP ETW session immediately.
+        _app.UpdateMonitorExtras();
     }
     private void SwitchMonitorMain(MonitorMain main)
     {

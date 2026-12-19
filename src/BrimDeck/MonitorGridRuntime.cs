@@ -114,7 +114,7 @@ public partial class MainWindow
             SortProcesses, hold => { if (_app.Monitor is { } sampler) sampler.HoldProcesses = hold; }, SwitchMonitorGpu,
             Settings.MonitorTemperatures,
             PowerBlockFor(old is null && MonitorMotion && !Resizing), Settings.CoreDisplay, Settings.MonitorShowFree,
-            Settings.CoreMatrixColumns, message);
+            Settings.CoreMatrixColumns, message, grantNetwork: () => _ = GrantNetworkAccessAsync());
         if (old is not null)
         {
             _monitorView.KeepCardScrollFrom(old);
