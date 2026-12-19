@@ -229,8 +229,7 @@ public sealed class BrowserLabel : TextBlock
                     if (_paintIndex < _painting.Count && System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= budgetMs)
                     {
                         // Suppress WPF's native TextBlock.OnRender on every deferred label before this frame renders:
-                        // unpainted labels show nothing until their slice paints and fades them in; already-painted
-                        // labels retain their existing DirectWrite bitmap.
+                        // keep existing DirectWrite bitmaps and defer new labels unless replacing visible text during resize.
                         for (int i = _paintIndex; i < _painting.Count; i++)
                             _painting[i].SuppressNativeWhileDeferred();
                         if (!_batchPosted)
@@ -426,6 +425,14 @@ public sealed class BrowserLabel : TextBlock
         if (!IsVisible) return;
         if (!_painted)
         {
+            // Size changes replace visible rows faster than a reveal can finish. Give a new
+            // row its DirectWrite drawing now, without walking the background of every sibling.
+            // The normal slice can refine it for ClearType without first blanking the row.
+            if (Window.GetWindow(this) is MainWindow { ResizingPage: true })
+            {
+                Refresh(resizePreview: true);
+                if (_painted) return;
+            }
             _deferred = true;
             using (OpenDrawing(this)) { }
         }
@@ -558,7 +565,7 @@ public sealed class BrowserLabel : TextBlock
             if (VisualTreeHelper.GetChild(root, i) is Visual child) RefreshBackground(child);
     }
 
-    private void Refresh(Dictionary<Visual, Rect>? siblingBounds = null, bool scrolling = false, bool fadeIn = false, bool settled = false)
+    private void Refresh(Dictionary<Visual, Rect>? siblingBounds = null, bool scrolling = false, bool fadeIn = false, bool settled = false, bool resizePreview = false)
     {
         if (RenderSize.Width <= 0 || RenderSize.Height <= 0) return;
         // WPF also arranges off-viewport rows in non-virtualized lists. Convert their
@@ -568,7 +575,8 @@ public sealed class BrowserLabel : TextBlock
         if (scrolling && !_dirty && _scroller != null && TextSurface.Masked(this, _scroller) == (_ground == null)) return;
         if (_clipHost is { } host && PixelClip.GetWindow(host) is { } clip && OutsideClip(host, clip.Rect)) return;
         var grid = PixelGrid.Of(this, VisualTreeHelper.GetDpi(this).PixelsPerDip, _grid);
-        var ground = TextSurface.ForLabel(this, siblingBounds, out var glow);
+        TextGlow.Map? glow = null;
+        var ground = resizePreview ? null : TextSurface.ForLabel(this, siblingBounds, out glow);
         // A glow's share in each edge pixel depends on where the text lies in the glow, so text drawn for a glow is rasterized
         // again at every new place. Not while things move (a list scrolling under the glow, the column changing its width, a
         // page arriving): text that has its bitmap keeps it over the few pixels it moves, new or changed text is drawn in

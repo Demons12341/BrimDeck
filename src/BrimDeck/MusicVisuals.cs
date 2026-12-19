@@ -355,6 +355,16 @@ internal sealed class MusicEqualizer : FrameworkElement
     private Size _drawnSize;
     private int _next, _count;
     private double _time;
+    // A resize replaces the visual between audio samples. Keep the displayed levels and
+    // the peak history that the next sample needs, without retaining the old visual.
+    internal void ContinueFrom(MusicEqualizer previous)
+    {
+        previous._levels.CopyTo(_levels, 0);
+        previous._history.CopyTo(_history, 0);
+        (_next, _count, _time) = (previous._next, previous._count, previous._time);
+        (Peak, Playing) = (previous.Peak, previous.Playing);
+    }
+
     public void Tick(float peak, bool playing, double seconds = 1d / 30)
     {
         Peak = float.IsFinite(peak) ? Math.Clamp(peak, 0, 1) : 0; Playing = playing;

@@ -493,7 +493,7 @@ public partial class MainWindow
     // The English hint names the menu items as NetEase Cloud Music's Chinese interface shows them.
     internal static string SmtcHintHow => Loc.T("位置：网易云音乐 › 设置 › 系统 › 开启 SMTC", "Where: NetEase Cloud Music › 设置 › 系统 › 开启 SMTC");
     // The song and the form (PageHandover) the media page was last built with: a new song swaps in, a new form (the lyric lines
-    // the room holds, the title merged with the artist, the message or the entry shown) morphs in, as when a drag crosses a size step.
+    // the room holds, the title merged with the artist, the message or the entry shown) morphs in outside a resize.
     private MediaTrack? _musicSong;
     private string _musicForm = "";
     private bool _musicHadLyrics;
@@ -717,11 +717,13 @@ public partial class MainWindow
         long sinceSong = Environment.TickCount64 - _songArrived;
         bool songChanging = sinceSong < Soft.Move;
         // A slow player may bring the timeline back a little after the move: the form is not morphed for twice its length.
-        var motion = shown && form != _musicForm && sinceSong >= 2 * Soft.Move ? Handover.Morph : Handover.None;
+        // A drag can change the number of lyric rows several times within one fade. The spring
+        // already moves the page. Fading each replacement would leave the old rows over the new.
+        bool resizing = ResizingPage;
+        var motion = shown && !resizing && form != _musicForm && sinceSong >= 2 * Soft.Move ? Handover.Morph : Handover.None;
         _musicSong = track; _musicForm = form;
-        // Transport buttons that stay glide to their new places. While the panel is dragged they follow it frame by frame like
-        // the rest of the page, and glide only when its form changes.
-        bool glide = shown && animate && (!Resizing || motion != Handover.None);
+        bool glide = shown && animate && !resizing;
+        var previousBars = resizing && !newSong && track?.State == MediaState.Playing ? _musicEqualizer : null;
         // Keep the transport layer attached: replacing a hovered button restarts
         // hit testing and its fade-in on every metadata, artwork or lyric update.
         _handover.Hold(MusicContent, keep: _musicControls);
@@ -749,13 +751,18 @@ public partial class MainWindow
             MusicContent.Children.Add(empty); _handover.Release(empty, motion); return;
         }
         var body = new Grid();
+        // The surface moves on every spring frame, the lyrics are laid out less often. Keep
+        // the transport and times at the bottom between layouts, with room above for the song.
+        double bodyHeight = h - _header.Row;
+        Thickness FromBottom(double top, double height) => new(0, 0, 0, bodyHeight - top - height);
         bool synchronized = playerLyrics || _lyrics.CanSynchronize(track) || UsesKugouClock || LyricsAwaitTimeline(track);
         if (splitLyrics || bare) MusicColumns(body, layout, track, lyricColumn, hasLyrics, synchronized, playerLyrics, message, lyricsStatus, shown && songChanging, lyricsArrive);
         else
         {
             // Without the cover the titles' column can sit against the page's left edge or be centred (MusicLyricsAlign).
             bool centered = !Settings.MusicPageCover && Settings.MusicLyricsAlign == MusicLyricsAlign.Center;
-            var upper = new Grid { Height = layout.Cover, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, layout.CoverY, 0, 0) };
+            var upper = new Grid { Height = layout.Cover, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, layout.CoverY, 0, bodyHeight - layout.UpperHeight) };
             upper.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Settings.MusicPageCover ? layout.Cover : 0) });
             upper.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Settings.MusicPageCover ? c.Gap : 0) });
             upper.ColumnDefinitions.Add(new ColumnDefinition());
@@ -840,16 +847,17 @@ public partial class MainWindow
                 _musicMessage.Visibility = layout.ShowMessage ? Visibility.Visible : Visibility.Collapsed; middle.Children.Add(_musicMessage);
             }
         }
+        if (previousBars is not null) _musicEqualizer?.ContinueFrom(previousBars);
         if (timeline)
         {
-            var times = new Grid { Height = c.TimeLine, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, layout.TimesY, 0, 0), IsHitTestVisible = false };
+            var times = new Grid { Height = c.TimeLine, VerticalAlignment = VerticalAlignment.Bottom, Margin = FromBottom(layout.TimesY, c.TimeLine), IsHitTestVisible = false };
             _musicElapsed = UI.Fixed("", c.Time, c.TimeLine, Look.Secondary); times.Children.Add(_musicElapsed);
             _musicDuration = UI.Fixed("", c.Time, c.TimeLine, Look.Secondary); _musicDuration.HorizontalAlignment = HorizontalAlignment.Right; times.Children.Add(_musicDuration);
             foreach (var time in new[] { _musicElapsed, _musicDuration }) Typography.SetNumeralAlignment(time, FontNumeralAlignment.Tabular);
             body.Children.Add(times);
             _musicSeek = new MusicSeekSlider { Style = (Style)FindResource("MusicSeek"), RestHeight = c.Bar, HoverHeight = c.BarHover, BarHeight = c.Bar,
                 Accent = ((SolidColorBrush)_musicAccent).Color, DurationSeconds = track.Duration.TotalSeconds, Height = c.SeekRow, AnimationsEnabled = animate, IsEnabled = track.CanSeek && track.HasTimeline,
-                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, layout.ProgressY, 0, 0) };
+                VerticalAlignment = VerticalAlignment.Bottom, Margin = FromBottom(layout.ProgressY, c.SeekRow) };
             AutomationProperties.SetName(_musicSeek, _kugouClock.Active ? Loc.T("估算播放进度（只读）", "Estimated playback position (read only)") : Loc.T("播放进度", "Playback position"));
             // Slider handles move-to-point before instance handlers; observe that handled event too.
             _musicSeek.AddHandler(PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler((sender, _) =>
@@ -888,12 +896,12 @@ public partial class MainWindow
         }
         if (_musicControls is null)
         {
-            _musicControls = new Canvas { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+            _musicControls = new Canvas { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom };
             MusicContent.Children.Add(_musicControls);
         }
         var controls = _musicControls;
         controls.Width = layout.BodyWidth; controls.Height = c.Play;
-        controls.Margin = new Thickness(0, layout.ControlsY, 0, 0);
+        controls.Margin = FromBottom(layout.ControlsY, c.Play);
         var visibleControls = new HashSet<MediaCommand>();
         void Add(MediaCommand id, string name, string glyph, double size, double x, bool enabled, Func<Task> command, bool mode = false, bool single = false, string? color = null)
         {
@@ -1560,7 +1568,8 @@ public partial class MainWindow
         // Where the equalizer stands at the top right, and the room it and its gap take of a line that reaches it.
         double barsWidth = MusicEqualizerWidth(c), barsTop = (c.TitleLine - c.Equalizer) / 2, barsRoom = MusicTitleFit.CenteredInset(barsWidth);
         bool MeetsBars(double top, double height) => !columns.EqualizerBelow && top < barsTop + c.Equalizer + 2 && top + height > barsTop - 2;
-        var upper = new Grid { Height = columns.Height, VerticalAlignment = VerticalAlignment.Top };
+        var upper = new Grid { Height = columns.Height, VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 0, 0, ContentCanvas.Height - _header.Row - columns.Height) };
         body.Children.Add(upper);
         _musicSplitInfo = null; _musicSplitLyrics = null; _musicSplitGrip = null; _musicSplitBarsClear = 0; _musicSplitTitles = null;
         _musicSplitCover = (columns.Cover, columns.SideCover);
@@ -1863,8 +1872,10 @@ public partial class MainWindow
         // Only while the page's own frames run and the bar was brought up to date a moment ago: a panel that has just opened shows
         // the position in its first frame.
         long tick = Environment.TickCount64;
-        if (tick - _pageFrameTick > 100 || tick - _seekSetTick > 1000) { SetSeek(value); return; }
         _seekMoveTo = value;
+        // A freshly laid out slider has no fill or times yet. Paint them with the page even
+        // when the previous slider had a position update queued for after this frame.
+        if (_lastElapsedSec < 0 || tick - _pageFrameTick > 100 || tick - _seekSetTick > 1000) { SetSeek(value); return; }
         if (_seekMovePending) return;
         _seekMovePending = true;
         // Below Render: the frame the bars and the sweep have just changed is sent first.

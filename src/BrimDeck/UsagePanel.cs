@@ -257,7 +257,7 @@ public partial class MainWindow
         _handover.Hold(UsageContent);
         RenderUsagePage(fit, stagger: !shown && _expanded && !_preview && Animates && !Resizing);
         _usageBuilt = build; _usageHeaderBuilt = _header;
-        if (motion == Handover.None && form.Length > 0 && form != _usageForm) motion = Handover.Morph;
+        if (!ResizingPage && motion == Handover.None && form.Length > 0 && form != _usageForm) motion = Handover.Morph;
         if (!shown) motion = Handover.None;
         _handover.Release(UsageContent, motion);
         if (_flippedColumn is { } flipped && shown && motion == Handover.None)
