@@ -35,6 +35,16 @@ internal static class MusicVisuals
         bool filled = name is "play" or "pause" or "previous" or "next" or "sequential" or "liked";
         var path = new Path { Data = Geometry.Parse(data), Fill = filled ? brush ?? UI.Brush(Look.Primary) : null,
             Stroke = filled ? null : brush ?? UI.Brush(Look.Secondary), StrokeThickness = name == "translate" ? 2 : 1.8, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+        // The heart shapes are asymmetric. Centre the painted bounds, including the outline, in the 24-unit canvas.
+        if (name is "like" or "liked" or "heartbeat")
+        {
+            var pen = filled ? null : new Pen(path.Stroke, path.StrokeThickness)
+            {
+                StartLineCap = path.StrokeStartLineCap, EndLineCap = path.StrokeEndLineCap, LineJoin = path.StrokeLineJoin
+            };
+            var bounds = path.Data.GetRenderBounds(pen);
+            Canvas.SetTop(path, 12 - (bounds.Top + bounds.Bottom) / 2);
+        }
         var canvas = new Canvas { Width = 24, Height = 24 }; canvas.Children.Add(path);
         return new Viewbox { Width = size, Height = size, Child = canvas };
     }
@@ -62,9 +72,7 @@ internal static class MusicVisuals
                 ink = stronger.EnsureContrast(backgrounds, PanelThemes.StrongTextContrast);
             }
         }
-        var icon = Icon("translate", size, UI.Brush(PanelTheme.ToColor(ink)), look);
-        icon.RenderTransform = new TranslateTransform(0, size * .04);
-        return icon;
+        return Icon("translate", size, UI.Brush(PanelTheme.ToColor(ink)), look);
     }
     // The four speakers, parsed once and frozen: the icon is drawn again whenever the level crosses a third or the look changes.
     private static readonly Geometry[] SpeakerShapes = [.. new[]

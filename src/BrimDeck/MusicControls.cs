@@ -10,6 +10,14 @@ namespace BrimDeck;
 
 public sealed class MusicControlButton : Button
 {
+    // A slot change resizes the button immediately. Move its centre horizontally and keep it on the row's midline.
+    internal void Place(double x, double size, double rowHeight, bool glide)
+    {
+        Width = Height = size + 16;
+        Canvas.SetTop(this, (rowHeight - Height) / 2);
+        PageHandover.Glide(this, Canvas.LeftProperty, x - 8, glide && IsVisible);
+    }
+
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
     private bool _animationsEnabled;

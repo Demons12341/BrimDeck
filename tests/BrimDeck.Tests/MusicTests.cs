@@ -397,11 +397,14 @@ internal static class MusicTests
                 dual.ProgressY == page.ProgressY && dual.TimesY == page.TimesY && dual.ControlsY == page.ControlsY);
             foreach (bool rightSlot in new[] { true, false })
             {
-                var (volume, icon, translate, mode) = page.SideButtons(rightSlot, true);
+                var (volume, slot, translate, mode, icon) = page.SideButtons(rightSlot, true);
+                check($"{preset} volume and translation icons follow their slot with or without lyrics",
+                    icon == (rightSlot ? page.Metrics.Mode * .75 : Math.Round(page.Metrics.Mode * 1.25)) &&
+                    page.SideButtons(rightSlot, false).IconSize == icon);
                 check($"{preset} translation mirrors volume and clears the mode button (right slot {rightSlot})",
-                    translate + icon + volume == page.BodyWidth && Math.Min(translate, mode) >= 8 &&
-                    (translate + icon + 16 <= mode || mode + page.Metrics.Mode + 16 <= translate) &&
-                    Math.Max(translate + icon, mode + page.Metrics.Mode) + 16 <= page.TripletX);
+                    translate + slot + volume == page.BodyWidth && Math.Min(translate, mode) >= 8 &&
+                    (translate + slot + 16 <= mode || mode + page.Metrics.Mode + 16 <= translate) &&
+                    Math.Max(translate + slot, mode + page.Metrics.Mode) + 16 <= page.TripletX);
             }
         }
         const double width = 560;

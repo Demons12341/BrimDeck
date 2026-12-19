@@ -943,18 +943,15 @@ public partial class MainWindow
                 button.Content = icon;
             }
             _musicControlButtons[id] = (button, iconKey);
-            button.Width = size + 16; button.Height = size + 16;
+            button.Place(x, size, c.Play, glide);
             button.IsEnabled = enabled; button.AnimationsEnabled = animate; button.Tag = command;
-            bool moves = glide && button.IsVisible;
-            PageHandover.Glide(button, Canvas.LeftProperty, x - 8, moves);
-            PageHandover.Glide(button, Canvas.TopProperty, (c.Play - size) / 2 - 8, moves);
             AutomationProperties.SetName(button, name);
         }
         // The player's own volume ends the transport row: a speaker carrying one more wave for each level of three. The wheel
         // over it turns the player's sessions down or up, and resting on it opens a lever.
         bool translationAvailable = !showSmtcHint && hasLyrics && _lyrics.HasTranslations;
-        bool rightSlot = !showSmtcHint && (track.CanLike || track.SeparateModes);
-        var (volumeX, volumeSize, translationX, modeX) = layout.SideButtons(rightSlot, translationAvailable);
+        bool rightSlot = !showSmtcHint && (track.CanLike || (track.SeparateModes && track.CanRepeat));
+        var (volumeX, volumeSize, translationX, modeX, sideIconSize) = layout.SideButtons(rightSlot, translationAvailable);
         if (_musicVolume is null)
         {
             var created = new MusicControlButton { Style = (Style)FindResource("MusicControl") };
@@ -967,16 +964,11 @@ public partial class MainWindow
         }
         bool showVolume = !showSmtcHint && volumeX >= 0;
         if (showVolume) StartVolumeWatch(); else StopVolumeWatch();
-        // Keep the existing hit areas. The two end glyphs stay smaller than the mode icon,
-        // including when the speaker has the larger slot next to the transport.
-        double sideIconSize = c.Mode * .75;
         _volumeSize = sideIconSize; _volumeLook = Look;
         PaintVolumeIcon(_volumeMuted ? 0 : _volumeLevel ?? 0, force: _musicVolume.Content is null);
-        _musicVolume.Width = _musicVolume.Height = volumeSize + 16;
         _musicVolume.Visibility = showVolume ? Visibility.Visible : Visibility.Collapsed;
         _musicVolume.IsEnabled = _volumeLevel is not null;
-        PageHandover.Glide(_musicVolume, Canvas.LeftProperty, volumeX - 8, glide);
-        PageHandover.Glide(_musicVolume, Canvas.TopProperty, (c.Play - volumeSize) / 2 - 8, glide);
+        _musicVolume.Place(volumeX, volumeSize, c.Play, glide);
         if (showVolume && translationAvailable)
         {
             if (_musicTranslation is null)
@@ -996,15 +988,13 @@ public partial class MainWindow
             var button = _musicTranslation;
             button.Visibility = Visibility.Visible;
             button.AnimationsEnabled = animate;
-            button.Width = button.Height = volumeSize + 16;
+            button.Place(translationX, volumeSize, c.Play, glide);
             button.Content = MusicVisuals.TranslationIcon(sideIconSize, on, Look, _coverAccent,
                 Settings.MusicBackdrop == MusicBackdrop.None ? null : _coverGlow);
             AutomationProperties.SetItemStatus(button, on ? Loc.T("已开启", "On") : Loc.T("已关闭", "Off"));
             string action = on ? Loc.T("隐藏歌词翻译", "Hide translated lyrics") : Loc.T("显示歌词翻译", "Show translated lyrics");
             button.ToolTip = action;
             AutomationProperties.SetName(button, action);
-            PageHandover.Glide(button, Canvas.LeftProperty, translationX - 8, glide && button.IsVisible);
-            PageHandover.Glide(button, Canvas.TopProperty, (c.Play - volumeSize) / 2 - 8, glide && button.IsVisible);
         }
         else if (_musicTranslation is not null) _musicTranslation.Visibility = Visibility.Collapsed;
         if (track is { SeparateModes: true })
