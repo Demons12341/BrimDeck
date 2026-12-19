@@ -912,7 +912,7 @@ public partial class App : Application
             }
         }
     }
-    public void QueueSave() { _save.Stop(); _save.Start(); }
+    public void QueueSave() { _settingsWindow?.DiscardPages(); _save.Stop(); _save.Start(); }
     // The settings are turned into text here, where they live, and written on the thread pool: writing the file (and the virus
     // scan that follows a write) took 60 ms and more, which showed as a stall after every page switch. Writes run one after
     // another in the order they were asked for, so the newest settings always land last.

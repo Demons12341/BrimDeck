@@ -151,8 +151,9 @@ public sealed partial class SettingsWindow
         line.Children.Add(note); line.Children.Add(grant);
         void Update()
         {
+            if (!wanted()) { line.Visibility = Visibility.Collapsed; return; }
             var access = Native.FramePermission.Current();
-            line.Visibility = wanted() && access != Native.FrameAccess.Allowed ? Visibility.Visible : Visibility.Collapsed;
+            line.Visibility = access != Native.FrameAccess.Allowed ? Visibility.Visible : Visibility.Collapsed;
             bool missing = access == Native.FrameAccess.Missing;
             note.Text = _grantingFrames ? Loc.T("正在授权…", "Allowing…")
                 : !missing ? Loc.T("已授权，重新登录 Windows 后显示帧率", "Allowed; the frame rate shows after you sign in to Windows again")
@@ -261,13 +262,13 @@ public sealed partial class SettingsWindow
         AutomationProperties.SetName(button, Loc.T($"{name}颜色", $"{name} color"));
         AutomationProperties.SetHelpText(button, color + (own is null ? Loc.T("（默认）", " (default)") : ""));
         var popup = new Popup { PlacementTarget = button, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 4 };
-        popup.Child = ColorPicker(own ?? color, own is null, value =>
+        UIElement Picker() => ColorPicker(own ?? color, own is null, value =>
         {
             popup.IsOpen = false;
             Resize(s => SetSchemeColor(s, role, value.Length > 0 ? value : null), DeckPage.Monitor);
             refreshed();
         });
-        TogglePopup(button, popup);
+        TogglePopup(button, popup, Picker);
         return button;
     }
 
@@ -281,14 +282,14 @@ public sealed partial class SettingsWindow
         AutomationProperties.SetName(button, Loc.T($"收起时{name}颜色", $"Collapsed {name} color"));
         AutomationProperties.SetHelpText(button, color + (own is null ? Loc.T("（默认）", " (default)") : ""));
         var popup = new Popup { PlacementTarget = button, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 4 };
-        popup.Child = ColorPicker(own ?? (critical ? PanelTheme.CriticalDefault : PanelTheme.WarningDefault), own is null, value =>
+        UIElement Picker() => ColorPicker(own ?? (critical ? PanelTheme.CriticalDefault : PanelTheme.WarningDefault), own is null, value =>
         {
             popup.IsOpen = false;
             string? chosen = value.Length > 0 ? value : null;
             Change(s => { if (critical) s.CompactCriticalColor = chosen; else s.CompactWarningColor = chosen; });
             refreshed();
         });
-        TogglePopup(button, popup);
+        TogglePopup(button, popup, Picker);
         return button;
     }
 

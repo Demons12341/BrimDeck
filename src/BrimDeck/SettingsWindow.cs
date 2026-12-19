@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using BrimDeck.Core;
 
@@ -122,6 +123,9 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             finally { widening = false; }
         }));
         _app.Prices.Changed += PricesChanged;
+        // A partially edited field or an open control must never reappear on a new visit.
+        _content.PreviewGotKeyboardFocus += (_, _) => _pageTouched = true;
+        _content.PreviewMouseDown += (_, _) => _pageTouched = true;
         _app.Updates.Changed += UpdatesChanged;
         Native.SensorGuard.Changed += SensorStopsChanged;
         SizeChanged += (_, _) => { if (_priceTable is not null) _priceTable.Height = Math.Max(220, ActualHeight - PriceTableReserve); };
@@ -160,6 +164,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     internal void RebuildTheme() { using (OwnFonts()) { Fonts.Publish(Resources); RebuildThemeCore(); } }
     private void RebuildThemeCore()
     {
+        DiscardPages();
         RememberFocus(rebuildingNavigation: true);
         EndAppDrag(false, false);
         _keptOffset = _scroll?.VerticalOffset ?? 0;
@@ -347,12 +352,12 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             row.Children.Add(new MarkedLine(icon, label, 10));
             if (i == 7) { _updateBadge = UpdateBadge(); row.Children.Add(_updateBadge); }
             var button = new Button { Style = (Style)FindResource("SettingsNav"), Content = row, Margin = new Thickness(0, 0, 0, 4) };
-            button.Click += (_, _) => ShowPage(i);
+            button.Click += (_, _) => Navigate(i);
             AutomationProperties.SetName(button, pages[i]);
             _navigation.Children.Add(button);
             _navigationItems[i] = (button, icon, label);
         }
-        SetNavigationSelected(_page, true);
+        SetNavigationSelected(_selectedPage, true);
     }
 
     private void SetNavigationSelected(int page, bool selected)
@@ -365,14 +370,77 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         // A page opened from the tray or a link may be outside the visible part of the list.
         if (selected) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
         {
-            if (button.IsLoaded && _page == page) button.BringIntoView();
+            if (button.IsLoaded && _selectedPage == page) button.BringIntoView();
         });
     }
 
-    public void ShowPage(int page) { using (OwnFonts()) ShowPageCore(page); }
-    private void ShowPageCore(int page)
+    // Let the selection paint and process queued input before building the next page. Links and
+    // programmatic refreshes still use ShowPage directly (some callers immediately reveal a row).
+    private int _selectedPage, _navigationVersion;
+    private void SelectNavigation(int page)
     {
-        if (page < 0 || page >= _pages.Length) return;
+        if (_selectedPage == page) return;
+        SetNavigationSelected(_selectedPage, false);
+        _selectedPage = page;
+        SetNavigationSelected(page, true);
+    }
+
+    private async void Navigate(int page)
+    {
+        if (!IsLoaded) { ShowPage(page); return; }
+        if (page == _selectedPage) return;
+        int version = ++_navigationVersion;
+        SelectNavigation(page);
+        if (page == _page) return;
+        await Dispatcher.Yield(DispatcherPriority.Background);
+        if (!IsLoaded || version != _navigationVersion) return;
+
+        AgentRead? agents = null;
+        if (page == AgentsSettingsPage)
+        {
+            agents = await ReadAgentsAsync();
+            if (!IsLoaded || version != _navigationVersion) return;
+        }
+        using (OwnFonts()) ShowPageCore(page, agents);
+    }
+
+    // Only reuse pages that depend on settings alone, and only while those settings are unchanged.
+    // Detaching the rows keeps them out of focus traversal, layout, and UI Automation while away.
+    private readonly Dictionary<int, (UIElement[] Rows, Border? Exceptions)> _savedPages = [];
+    private bool _pageTouched;
+    private DeckSettings? _builtFor;
+    private PanelPalette? _builtWith;
+    internal void DiscardPages()
+    {
+        _savedPages.Clear();
+        _builtFor = null;
+        _builtWith = null;
+    }
+
+    private void SavePage()
+    {
+        if (!ReferenceEquals(_builtFor, S) || !ReferenceEquals(_builtWith, PanelTheme.Current))
+        {
+            DiscardPages();
+            return;
+        }
+        if (_pageTouched || _page is not (0 or 2 or 5 or MusicGesturesPage or ShelfLayoutSettingsPage)) return;
+        if (_openSizes.Count != 0 || _openSeeThrough.Count != 0 || _exceptionsOpen || _exceptionsReservedHeight > 0) return;
+        _savedPages[_page] = (_content.Children.Cast<UIElement>().ToArray(), _exceptionsHost);
+    }
+
+    public void ShowPage(int page)
+    {
+        if (page < 0 || page >= _navigationItems.Length) return;
+        ++_navigationVersion;
+        SelectNavigation(page);
+        using (OwnFonts()) ShowPageCore(page, null);
+    }
+
+    private void ShowPageCore(int page, AgentRead? agents)
+    {
+        if (page != _page) SavePage();
+        else DiscardPages();
         if (_page == AgentsSettingsPage) ClearAgentRows();
         RememberFocus();
         if (page != _page) { _expandedSource = null; _openSizes.Clear(); _openSeeThrough.Clear(); _phraseEdit = null; _agendaResult = null; }
@@ -382,6 +450,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         EndAppDrag(false, false);
         _appRowMotionVersions.Clear();
         _sourceRows.Clear();
+        _ringChoices.Clear();
         _appRows = null;
         if (page != _page && _preview) { _preview = false; _app.PreviewDeck.Preview(false); }
         // Rebuilding the same page after a change keeps the reader where they were; only switching pages starts at the top.
@@ -392,13 +461,19 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         _scroll.ScrollChanged -= ExceptionsScrollChanged;
         _refreshSensors = null;
         _categories = _favorites = null;
-        if (page != _page)
-        {
-            SetNavigationSelected(_page, false);
-            _page = page;
-            SetNavigationSelected(page, true);
-        }
+        _page = page;
+        _pageTouched = false;
         _content.Children.Clear(); _aboutUpdateView = null; _scroll.ScrollToTop();
+        _builtFor = S;
+        _builtWith = PanelTheme.Current;
+        if (_savedPages.Remove(page, out var saved))
+        {
+            foreach (var row in saved.Rows) _content.Children.Add(row);
+            _exceptionsHost = saved.Exceptions;
+            if (_exceptionsHost is not null) _scroll.ScrollChanged += ExceptionsScrollChanged;
+            RestoreFocus();
+            return;
+        }
         // The About page is titled by the wordmark itself, so the name does not appear twice.
         var head = new DockPanel { Margin = new Thickness(0,0,0,page == 7 ? 10 : 20) };
         if (page is < 4 or 5 or 6 or ThemePage or MonitorSettingsPage or HotkeysPage or DevicesSettingsPage or ClipboardSettingsPage or ShelfLayoutSettingsPage or MusicGesturesPage or NoticesSettingsPage or NoticeAppsSettingsPage or AgendaSettingsPage or AgentsSettingsPage)
@@ -407,7 +482,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             var reset=ActionButton(Loc.T("恢复默认", "Restore defaults"),()=>{ if(Confirm(Loc.T("恢复默认", "Restore defaults"),ResetConfirmText(page),Loc.T("恢复默认", "Restore defaults")))ResetPage(); }); reset.FontSize=11; DockPanel.SetDock(reset,Dock.Right); head.Children.Add(reset);
         }
         head.Children.Add(page == 7 ? Wordmark(28) : TextLine(_pages[page],24,TextPrimary,FontWeights.SemiBold)); _content.Children.Add(head);
-        switch(page) { case 0: General(); break; case 1: Compact(); break; case 2: Expanded(); break; case 3: Pages(); break; case 4: ModelPrices(); break; case 5: MusicStyle(); break; case 6: Players(); break; case 7: About(); break; case ThemePage: ThemesPage(); break; case MonitorSettingsPage: MonitorSettings(); break; case SensorsPage: SensorsSettings(); break; case HotkeysPage: HotkeysSettings(); break; case DevicesSettingsPage: DevicesSettings(); break; case ClipboardSettingsPage: ClipboardSettings(); break; case TransferSettingsPage: TransferSettings(); break; case ClipboardSyncSettingsPage: ClipboardSyncSettings(); break; case ShelfLayoutSettingsPage: ShelfLayoutSettings(); break; case MusicGesturesPage: MusicGesturesSettings(); break; case ProfilesPage: ProfilesSettings(); break; case NoticesSettingsPage: NoticesPage(); break; case NoticeAppsSettingsPage: NoticeAppsPage(); break; case AgentsSettingsPage: AgentsSettings(); break; case MailSettingsPage: MailSettings(); break; case AgendaSettingsPage: AgendaSettings(); break; case WeatherSettingsPage: WeatherSettings(); break; case LocalLyricsPage: LocalLyricsSettings(); break; }
+        switch(page) { case 0: General(); break; case 1: Compact(); break; case 2: Expanded(); break; case 3: Pages(); break; case 4: ModelPrices(); break; case 5: MusicStyle(); break; case 6: Players(); break; case 7: About(); break; case ThemePage: ThemesPage(); break; case MonitorSettingsPage: MonitorSettings(); break; case SensorsPage: SensorsSettings(); break; case HotkeysPage: HotkeysSettings(); break; case DevicesSettingsPage: DevicesSettings(); break; case ClipboardSettingsPage: ClipboardSettings(); break; case TransferSettingsPage: TransferSettings(); break; case ClipboardSyncSettingsPage: ClipboardSyncSettings(); break; case ShelfLayoutSettingsPage: ShelfLayoutSettings(); break; case MusicGesturesPage: MusicGesturesSettings(); break; case ProfilesPage: ProfilesSettings(); break; case NoticesSettingsPage: NoticesPage(); break; case NoticeAppsSettingsPage: NoticeAppsPage(); break; case AgentsSettingsPage: AgentsSettings(agents); break; case MailSettingsPage: MailSettings(); break; case AgendaSettingsPage: AgendaSettings(); break; case WeatherSettingsPage: WeatherSettings(); break; case LocalLyricsPage: LocalLyricsSettings(); break; }
         if (_content.Children[^1] is Border lastGroup) lastGroup.Margin = new Thickness(lastGroup.Margin.Left, lastGroup.Margin.Top, lastGroup.Margin.Right, 0);
         // Apply the offset before the frame is drawn, so the rebuilt page never shows its top for a frame.
         if (keep > 0) { _scroll.UpdateLayout(); _scroll.ScrollToVerticalOffset(keep); _scroll.UpdateLayout(); }
@@ -601,14 +676,14 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         foreach (var page in S.PageOrder)
             pages.Children.Add(page switch
             {
-                DeckPage.Notices => SizeRow(Loc.T("显示通知", "Show notices"), Loc.T("通知", "notices"), page, S.NoticesPage, value => { Change(s => s.NoticesPage = value); FillStarts(); }, Collect(NoticeSizeControls), pages, FillStarts),
-                DeckPage.Music => SizeRow(Loc.T("显示音乐", "Show music"), Loc.T("音乐", "music"), page, S.MusicPage, value => { Change(s => s.MusicPage = value); FillStarts(); }, Collect(MusicSizeControls), pages, FillStarts),
-                DeckPage.Monitor => SizeRow(Loc.T("显示系统监控", "Show system monitor"), Loc.T("系统监控", "system monitor"), page, S.MonitorPage, value => { Change(s => s.MonitorPage = value); FillStarts(); }, Collect(MonitorSizeControls), pages, FillStarts),
-                DeckPage.Clipboard => SizeRow(Loc.T("显示剪贴板与文件中转", "Show clipboard and file transfer"), Loc.T("剪贴板与文件中转", "clipboard and file transfer"), page, S.ClipboardPage, value => { Change(s => s.ClipboardPage = value); FillStarts(); }, Collect(ShelfSizeControls), pages, FillStarts),
-                DeckPage.Weather => SizeRow(Loc.T("显示天气", "Show weather"), Loc.T("天气", "weather"), page, S.WeatherPage, value => { Change(s => s.WeatherPage = value); FillStarts(); }, Collect(WeatherSizeControls), pages, FillStarts),
-                DeckPage.Devices => SizeRow(Loc.T("显示设备电量", "Show device batteries"), Loc.T("设备电量", "device batteries"), page, S.DevicesPage, value => { Change(s => s.DevicesPage = value); FillStarts(); }, Collect(DeviceSizeControls), pages, FillStarts),
-                DeckPage.Agenda => SizeRow(Loc.T("显示计划", "Show planner"), Loc.T("计划", "planner"), page, S.AgendaPage, value => { Change(s => s.AgendaPage = value); FillStarts(); }, Collect(AgendaSizeControls), pages, FillStarts),
-                _ => SizeRow(Loc.T("显示 AI 用量", "Show AI usage"), Loc.T("AI 用量", "AI usage"), page, S.UsagePage, value => { Change(s => s.UsagePage = value); FillStarts(); }, Collect(UsageSizes), pages, FillStarts)
+                DeckPage.Notices => SizeRow(Loc.T("显示通知", "Show notices"), Loc.T("通知", "notices"), page, S.NoticesPage, value => { Change(s => s.NoticesPage = value); FillStarts(); }, NoticeSizeControls, pages, FillStarts),
+                DeckPage.Music => SizeRow(Loc.T("显示音乐", "Show music"), Loc.T("音乐", "music"), page, S.MusicPage, value => { Change(s => s.MusicPage = value); FillStarts(); }, MusicSizeControls, pages, FillStarts),
+                DeckPage.Monitor => SizeRow(Loc.T("显示系统监控", "Show system monitor"), Loc.T("系统监控", "system monitor"), page, S.MonitorPage, value => { Change(s => s.MonitorPage = value); FillStarts(); }, MonitorSizeControls, pages, FillStarts),
+                DeckPage.Clipboard => SizeRow(Loc.T("显示剪贴板与文件中转", "Show clipboard and file transfer"), Loc.T("剪贴板与文件中转", "clipboard and file transfer"), page, S.ClipboardPage, value => { Change(s => s.ClipboardPage = value); FillStarts(); }, ShelfSizeControls, pages, FillStarts),
+                DeckPage.Weather => SizeRow(Loc.T("显示天气", "Show weather"), Loc.T("天气", "weather"), page, S.WeatherPage, value => { Change(s => s.WeatherPage = value); FillStarts(); }, WeatherSizeControls, pages, FillStarts),
+                DeckPage.Devices => SizeRow(Loc.T("显示设备电量", "Show device batteries"), Loc.T("设备电量", "device batteries"), page, S.DevicesPage, value => { Change(s => s.DevicesPage = value); FillStarts(); }, DeviceSizeControls, pages, FillStarts),
+                DeckPage.Agenda => SizeRow(Loc.T("显示计划", "Show planner"), Loc.T("计划", "planner"), page, S.AgendaPage, value => { Change(s => s.AgendaPage = value); FillStarts(); }, AgendaSizeControls, pages, FillStarts),
+                _ => SizeRow(Loc.T("显示 AI 用量", "Show AI usage"), Loc.T("AI 用量", "AI usage"), page, S.UsagePage, value => { Change(s => s.UsagePage = value); FillStarts(); }, UsageSizes, pages, FillStarts)
             });
         UpdateDividers(pages);
         Group(pages);
@@ -628,15 +703,22 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     private const double PageRowHeight = 44;
     private readonly List<(Border Row, StackPanel Sizes, Button Arrow)> _pageRows = [];
     // A page's row: the handle, then the switch with its sizes underneath. A closed row is one line high, as the drag needs.
-    private Border SizeRow(string title, string name, DeckPage page, bool shown, Action<bool> show, StackPanel sizes, StackPanel rows, Action reordered)
+    private Border SizeRow(string title, string name, DeckPage page, bool shown, Action<bool> show, Action buildSizes, StackPanel rows, Action reordered)
     {
         bool open = _openSizes.Contains(page);
+        var sizes = new StackPanel { Margin = new Thickness(20, 4, 0, 8) };
+        void EnsureSizes()
+        {
+            if (sizes.Children.Count == 0)
+                using (OwnFonts()) CollectInto(sizes, buildSizes);
+        }
+        if (open) EnsureSizes();
         Button arrow = null!;
         Border item = null!;
         void Flip()
         {
             bool now = sizes.Visibility != Visibility.Visible;
-            if (now) _openSizes.Add(page); else _openSizes.Remove(page);
+            if (now) { EnsureSizes(); _openSizes.Add(page); } else _openSizes.Remove(page);
             sizes.Visibility = now ? Visibility.Visible : Visibility.Collapsed; PointArrow(arrow, now);
             item.Height = now ? double.NaN : PageRowHeight;
         }
@@ -651,7 +733,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         var header = Row(title, controls); header.Background = Brushes.Transparent;
         // Clicking anywhere else on the row opens or closes it, as the application rows do.
         header.MouseLeftButtonDown += (_, e) => { Flip(); e.Handled = true; };
-        sizes.Visibility = open ? Visibility.Visible : Visibility.Collapsed; sizes.Margin = new Thickness(20, 4, 0, 8);
+        sizes.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         var body = new StackPanel(); body.Children.Add(header); body.Children.Add(sizes); Grid.SetColumn(body, 1);
         var handle = new GripHandle { Width = 22, Height = PageRowHeight, VerticalAlignment = VerticalAlignment.Top, Background = Brushes.Transparent, Cursor = Cursors.SizeAll,
             HorizontalAlignment = HorizontalAlignment.Left, Child = Grip(TextTertiary) };
@@ -1016,6 +1098,22 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         AutomationProperties.SetAutomationId(select, (quota ? "quota-" : "usage-") + entry.InstanceId.ToString("N"));
         // The application menu is a styled popup list: dark surface, rounded corners, no icon column.
         var menu = new Popup { PlacementTarget = select, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 4 };
+        select.Tag = menu;
+        select.Menu = menu;
+        Action? fit = null;
+        select.Click += (_, _) =>
+        {
+            if (menu.IsOpen) return;
+            using (OwnFonts()) fit ??= BuildSourceMenu(select, menu, entry, quota, selected, Label);
+            fit();
+        };
+        TogglePopup(select, menu);
+        return select;
+    }
+
+    // The lists have dozens of buttons each. Only the selector itself is needed until the list opens.
+    private Action BuildSourceMenu(Button select, Popup menu, AppEntry entry, bool quota, ProviderId selected, Func<ProviderId, string> label)
+    {
         var items = new StackPanel { Width = 208 };
         Button? current = null;
         string? group = null;
@@ -1027,7 +1125,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
                 if (items.Children.Count > 0) items.Children.Add(new Border { Height = 1, Background = UI.Brush(_palette.RowDivider), Margin = new Thickness(4, 5, 4, 3) });
                 var header = TextLine(group, 10.5, TextTertiary); header.Margin = new Thickness(10, 4, 10, 3); items.Children.Add(header);
             }
-            var item = MenuEntry(Label(id), "", true, id == selected);
+            var item = MenuEntry(label(id), "", true, id == selected);
             // Each option carries the same note as the selector shows once it is chosen.
             item.ToolTip = quota ? ProviderCatalog.QuotaTip(id) : ProviderCatalog.UsageTip(id);
             if (id == selected) current = item;
@@ -1054,7 +1152,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
                 if (!quota && id is ProviderId.Qoder or ProviderId.QoderCn && QoderUsage.UserSwitch(QoderUsage.For(id)) != true) { CollapseSourceRows(); _expandedSource = entry.InstanceId; }
                 RefreshAppRow(entry.InstanceId);
             }
-            AutomationProperties.SetName(item, Loc.T("选择 ", "Select ") + Label(id)); items.Children.Add(item);
+            AutomationProperties.SetName(item, Loc.T("选择 ", "Select ") + label(id)); items.Children.Add(item);
         }
         // The list grows as sources are added; past the room on screen it scrolls instead of running off the screen.
         var list = new ScrollViewer
@@ -1074,8 +1172,6 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             list.ScrollToTop();
             if (current is { } chosen) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => chosen.BringIntoView());
         };
-        select.Tag = menu;
-        select.Menu = menu;
         // At most MenuRows sources show at once, with the next one cut through the middle so the list reads as one that scrolls.
         // Headers and the divider above them count toward the height but not the rows. A shorter list shows whole.
         double MenuLimit()
@@ -1093,9 +1189,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             return double.PositiveInfinity;
         }
         // The list sits right against its button, as the other drop-downs of the settings do.
-        select.Click += (_, _) => { if (!menu.IsOpen) { FitMenuToScreen(select, menu, surface, MenuLimit()); menu.VerticalOffset = 0; } };
-        TogglePopup(select, menu);
-        return select;
+        return () => { FitMenuToScreen(select, menu, surface, MenuLimit()); menu.VerticalOffset = 0; };
     }
     private const int MenuRows = 10;
 
@@ -1124,7 +1218,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     // While the popup is open the button ignores the mouse, so that press only closes the popup and does not open it again.
     // WPF then passes that press on to the window: the popup is already shut (IsOpen is false) but Closed comes only after the
     // press has been routed, so the popup stays in _shownPopups until then and the app rows let the press only close it.
-    private void TogglePopup(ButtonBase button, Popup popup)
+    private void TogglePopup(ButtonBase button, Popup popup, Func<UIElement>? createChild = null)
     {
         popup.Opened += (_, _) => { button.IsHitTestVisible = false; _shownPopups.Add(popup); };
         PopupMotion.Attach(popup);
@@ -1134,7 +1228,12 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             // A reading that came while the list was open left the rows as they were (QuotasChanged); they are brought up to date now.
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, QuotasChanged);
         };
-        button.Click += (_, _) => popup.IsOpen = !popup.IsOpen;
+        button.Click += (_, _) =>
+        {
+            if (popup.Child is null && createChild is not null)
+                using (OwnFonts()) popup.Child = createChild();
+            popup.IsOpen = !popup.IsOpen;
+        };
     }
     private readonly HashSet<Popup> _shownPopups = [];
 
@@ -1162,8 +1261,8 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         // The column heading explains each color; the swatch itself carries no hover note.
         AutomationProperties.SetName(button, Loc.T($"{app} {label}颜色", $"{app} {label} color")); AutomationProperties.SetHelpText(button, color + (isDefault ? Loc.T("（默认）", " (default)") : ""));
         var popup = new Popup { PlacementTarget = button, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 4 };
-        popup.Child = ColorPicker(color, isDefault, value => { popup.IsOpen = false; PopupMotion.AfterClose(() => { apply(value); if (applied is not null) applied(); else if (owner is { } id) RefreshAppRow(id); else ShowPage(3); }); });
-        TogglePopup(button, popup);
+        UIElement Picker() => ColorPicker(color, isDefault, value => { popup.IsOpen = false; PopupMotion.AfterClose(() => { apply(value); if (applied is not null) applied(); else if (owner is { } id) RefreshAppRow(id); else ShowPage(3); }); });
+        TogglePopup(button, popup, Picker);
         return button;
     }
 
@@ -1302,9 +1401,14 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     private Panel Target => _target ?? _content;
     private StackPanel Collect(Action build)
     {
-        var panel = new StackPanel(); var previous = _target; _target = panel;
-        try { build(); } finally { _target = previous; }
+        var panel = new StackPanel();
+        CollectInto(panel, build);
         return panel;
+    }
+    private void CollectInto(Panel panel, Action build)
+    {
+        var previous = _target; _target = panel;
+        try { build(); } finally { _target = previous; }
     }
 
     // A group's title: one line of fixed height, 6 above the group's divider. The words, the info icon and the button beside the

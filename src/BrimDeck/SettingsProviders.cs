@@ -17,7 +17,7 @@ public sealed partial class SettingsWindow
 {
     private Guid? _expandedSource;
     private CancellationTokenSource? _sourceTestCancellation;
-    private readonly Dictionary<Guid, (Border Row, FrameworkElement Detail, Button Arrow)> _sourceRows = [];
+    private readonly Dictionary<Guid, (Border Row, StackPanel Detail, Button Arrow)> _sourceRows = [];
 
     // The quotas each application row's ring lines were built with (RingDetails), so a reading that brings other quotas (a row just
     // added, a source that answered late) builds the row again (QuotasChanged).
@@ -105,14 +105,11 @@ public sealed partial class SettingsWindow
         row.Children.Insert(handle + 1, arrow);
         var detail = new StackPanel { Margin = new Thickness(0, 0, 0, 12) }; Grid.SetIsSharedSizeScope(detail, true);
         Grid.SetRow(detail, 1); Grid.SetColumnSpan(detail, 9);
-        if (SourceDetails(entry) is { } source) { source.Margin = new Thickness(0); detail.Children.Add(source); }
-        if (entry.UsageSource is ProviderId.Qoder or ProviderId.QoderCn) detail.Children.Add(QoderTokenDetails(entry.UsageSource));
-        detail.Children.Add(RingDetails(entry));
-        detail.Children.Add(OffPeakDetails(entry));
         bool open = _expandedSource == entry.InstanceId;
         detail.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         row.Children.Add(detail);
-        if (open) border.Height = double.NaN;
+        _ringChoices.Remove(entry.InstanceId);
+        if (open) { FillSourceDetails(detail, entry); border.Height = double.NaN; }
         PointArrow(arrow, open);
         _sourceRows[entry.InstanceId] = (border, detail, arrow);
         row.MouseLeftButtonDown += (_, e) =>
@@ -122,12 +119,28 @@ public sealed partial class SettingsWindow
             if (ReferenceEquals(e.OriginalSource, row)) { ToggleSourceRow(entry.InstanceId); e.Handled = true; }
         };
     }
+    // Collapsed rows need neither account lookups nor editors. Read the latest quotas on first expansion.
+    private void FillSourceDetails(StackPanel detail, AppEntry entry)
+    {
+        if (SourceDetails(entry) is { } source) { source.Margin = new Thickness(0); detail.Children.Add(source); }
+        if (entry.UsageSource is ProviderId.Qoder or ProviderId.QoderCn) detail.Children.Add(QoderTokenDetails(entry.UsageSource));
+        detail.Children.Add(RingDetails(entry));
+        detail.Children.Add(OffPeakDetails(entry));
+    }
+
     internal void ToggleSourceRow(Guid id)
     {
         bool open = _expandedSource != id;
         CollapseSourceRows();
         if (open && _sourceRows.TryGetValue(id, out var view))
-        { _expandedSource = id; view.Detail.Visibility = Visibility.Visible; view.Row.Height = double.NaN; PointArrow(view.Arrow, true); }
+        {
+            if (view.Detail.Children.Count == 0 && S.Entry(id) is { } entry)
+                using (OwnFonts()) FillSourceDetails(view.Detail, entry);
+            _expandedSource = id;
+            view.Detail.Visibility = Visibility.Visible;
+            view.Row.Height = double.NaN;
+            PointArrow(view.Arrow, true);
+        }
     }
 
     // The same help mark as the column headings of the application list, for a label inside an expanded row.

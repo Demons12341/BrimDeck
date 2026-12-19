@@ -159,11 +159,66 @@ internal static class SettingsSwitchChecks
             fill.Invoke(window, [rows]);
             Check(switches.Length >= 2 && switches[0].IsChecked == false && switches.SequenceEqual(Tree(rows).OfType<CheckBox>()),
                 "Updating a device switch replaced its row or missed the new value.");
+            CheckNavigation(window);
             Console.WriteLine("PASS settings switches");
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         finally { release.Set(); window.Close(); }
+    }
+
+    private static void CheckNavigation(SettingsWindow window)
+    {
+        var nav = (Panel)typeof(SettingsWindow).GetField("_navigation", Fields)!.GetValue(window)!;
+        var content = (Panel)typeof(SettingsWindow).GetField("_content", Fields)!.GetValue(window)!;
+        var page = typeof(SettingsWindow).GetField("_page", Fields)!;
+        int Current() => (int)page.GetValue(window)!;
+        var buttons = nav.Children.OfType<Button>().ToArray();
+        var agents = buttons.Single(b => AutomationProperties.GetName(b) == Loc.T("Agent", "Agents"));
+        void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var initial = content.Children[0];
+        int reads = 0;
+        bool blocked = false;
+        using var release = new ManualResetEventSlim();
+        window.AgentHookState = _ =>
+        {
+            if (window.Dispatcher.CheckAccess()) blocked = true;
+            Interlocked.Increment(ref reads);
+            if (!blocked) release.Wait(TimeSpan.FromSeconds(5));
+            return HookState.Missing;
+        };
+        try
+        {
+            Click(agents);
+            Click(buttons[2]);
+            Until(() => Current() == 2);
+            Check(reads == 0, "A superseded click built the Agent page.");
+            var rows = (List<(Border Row, StackPanel Sizes, Button Arrow)>)typeof(SettingsWindow)
+                .GetField("_pageRows", Fields)!.GetValue(window)!;
+            Check(rows.Count > 0 && rows.All(r => r.Sizes.Children.Count == 0), "Closed rows built size editors.");
+            foreach (var row in rows)
+            {
+                Click(row.Arrow);
+                Check(row.Sizes.Children.Count > 0 && row.Sizes.IsVisible, "Opening a row did not create its sizes.");
+                Click(row.Arrow);
+            }
+            Click(buttons[0]);
+            Until(() => Current() == 0);
+            Check(content.Children[0] == initial, "An unchanged General page was rebuilt.");
+            Click(agents);
+            Until(() => Volatile.Read(ref reads) > 0);
+            Click(buttons[2]);
+            Until(() => Current() == 2);
+            release.Set();
+            Pump(150);
+            Check(!blocked && Current() == 2 && buttons.Single(b => b.Tag is "Selected") == buttons[2],
+                "Agent reads blocked navigation or selected a page after leaving.");
+            window.DiscardPages();
+            Click(buttons[0]);
+            Until(() => Current() == 0);
+            Check(content.Children[0] != initial, "The old page survived settings invalidation.");
+        }
+        finally { release.Set(); }
     }
 
     private static IEnumerable<DependencyObject> Tree(DependencyObject root)
