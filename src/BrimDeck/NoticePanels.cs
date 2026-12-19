@@ -467,15 +467,22 @@ internal static class NoticeFade
     // layer. Limit the list's fade to the rows crossing its foot. The stack is the
     // viewer's direct content and scrolls in DIPs, with only a bottom margin.
     public static void Rows(ScrollViewer viewer, Panel list, double height)
+        => Rows(viewer, list, height, list.Children);
+
+    public static void Rows(ScrollViewer viewer, FrameworkElement list, double height, System.Collections.IEnumerable rows)
     {
         void Fit()
         {
             double end = viewer.VerticalOffset + viewer.ViewportHeight;
             double start = Math.Max(viewer.VerticalOffset, end - height);
             bool more = viewer.ViewportHeight > 0 && viewer.VerticalOffset < viewer.ScrollableHeight - 1;
-            foreach (UIElement row in list.Children)
+            foreach (UIElement row in rows)
             {
-                double y = PixelClip.Offset(row).Y;
+                // Virtualized rows sit in item containers already translated by the scroll offset.
+                if (list is ItemsControl && !viewer.IsAncestorOf(row)) continue;
+                double y = list is ItemsControl
+                    ? PixelClip.ToAncestor(row, viewer).Transform(new Point()).Y + viewer.VerticalOffset
+                    : PixelClip.Offset(row).Y;
                 bool fade = more && y < end && y + row.RenderSize.Height > start;
                 if (fade)
                 {

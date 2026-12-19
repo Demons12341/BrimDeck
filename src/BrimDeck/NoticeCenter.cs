@@ -1408,6 +1408,8 @@ internal sealed partial class NoticeCenter : IDisposable
                 // The first time, notices an earlier version kept in the install folder move to the data folder.
                 if (moveLegacy) NoticeStorage.MoveLegacy(history.DirectoryPath);
                 var state = history.Load(out var notices, out var apps, out var agents);
+                if (agents.Any(s => s.Harness == AgentHookFormats.Antigravity))
+                    AntigravityHistory.Repair(agents, AntigravityUsage.Folders(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), new DesktopSources());
                 return (trust, state, notices, apps, agents);
             });
         }

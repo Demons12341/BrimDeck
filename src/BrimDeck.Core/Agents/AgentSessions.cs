@@ -53,7 +53,7 @@ public sealed record AgentSession(string Harness, string Name, string Id, AgentS
     public string? Icon { get; init; }
     // The first prompt BrimDeck saw, which names the session when its tool gives no name.
     public string FirstPrompt { get; init; } = "";
-    // Its turns as BrimDeck saw them, the oldest first, the newest last (at most AgentSessions.TurnLimit).
+    // Its turns as BrimDeck saw them, the oldest first, the newest last.
     public IReadOnlyList<AgentTurn> Turns { get; init; } = [];
 
     // Host IDE / terminal attribution and workspace root for accurate jump-to-source.
@@ -125,8 +125,6 @@ public sealed class AgentSessions
     public static readonly TimeSpan RecordAfter = TimeSpan.FromHours(24);
     // Window during which a late out-of-order Working/PostToolUse hook without a new prompt cannot regress a terminal Done/Failed/Interrupted turn.
     public static readonly TimeSpan LateHookGrace = TimeSpan.FromSeconds(4);
-    // Turns kept of each session; the oldest go first.
-    public const int TurnLimit = 20;
     private const int EventDedupLimit = 64;
 
     private sealed class EventGuard
@@ -248,6 +246,12 @@ public sealed class AgentSessions
         // A new prompt starts the words over; a later report keeps what it does not say.
         bool repeatedTask = sourceKind == AgentSourceKinds.LocalState && before is { State: AgentState.Working or AgentState.Approval or AgentState.Question }
             && before.Prompt == message.Title;
+        // Antigravity repeats lastUserInput before every model call. Compare with the open turn because
+        // ask_question temporarily replaces the session prompt. A real Stop closes it even for identical prompts.
+        if (harness == AgentHookFormats.Antigravity && sourceKind == AgentSourceKinds.Hook
+            && before?.Turns is [.., { End: AgentTurnEnd.Running } current]
+            && (string.IsNullOrWhiteSpace(message.TurnId) || message.TurnId == current.Id))
+            repeatedTask = current.Prompt == Text(message.Title, "");
         bool fresh = state == AgentState.Working && message.Title is { Length: > 0 } && !repeatedTask;
 
         // Out-of-order terminal guard: a late async Working/PostToolUse hook without a new prompt must never regress a
@@ -573,7 +577,6 @@ public sealed class AgentSessions
             Close(AgentTurnEnd.Stopped, before?.Message ?? "");
         }
         if (next is null) return turns;
-        if (next.Count > TurnLimit) next.RemoveRange(0, next.Count - TurnLimit);
         return next;
     }
 
@@ -862,7 +865,6 @@ public sealed class AgentSessions
                 List<AgentTurn> earlier = [.. turns.Where(t => t.StartedAt < first && t.End != AgentTurnEnd.Running)];
                 if (earlier.Count == 0 && live.Title is not null && (live.Icon is not null || normalized.Icon is null)) continue;
                 List<AgentTurn> merged = [.. earlier, .. live.Turns];
-                if (merged.Count > TurnLimit) merged.RemoveRange(0, merged.Count - TurnLimit);
                 _sessions[key] = live with
                 {
                     Turns = merged, StartedAt = normalized.StartedAt < live.StartedAt ? normalized.StartedAt : live.StartedAt,

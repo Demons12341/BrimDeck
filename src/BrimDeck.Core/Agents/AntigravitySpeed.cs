@@ -20,7 +20,8 @@ public sealed class AntigravitySpeed : ISpeedFeed
     private const int BatchSize = 512, MaxBatches = 16;
 
     private readonly IDesktopSources _desktop;
-    private readonly List<(string Key, TimedResponse Response)> _responses = [];
+    private readonly List<(long Idx, string Key, TimedResponse Response)> _responses = [];
+    private readonly List<(long Idx, DateTimeOffset At)> _inputs = [];
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     private long _nextIdx;
     private bool _hasStamp;
@@ -56,7 +57,7 @@ public sealed class AntigravitySpeed : ISpeedFeed
 
     // The incremental SQL over the integer primary key (idx), exposed so tests can verify the query plan uses the PK index.
     internal static string Query(long fromIdx)
-        => $"SELECT idx, status, hex(metadata) FROM steps WHERE idx >= {fromIdx.ToString(CultureInfo.InvariantCulture)} AND metadata IS NOT NULL ORDER BY idx LIMIT {BatchSize}";
+        => $"SELECT idx, status, hex(metadata), step_type FROM steps WHERE idx >= {fromIdx.ToString(CultureInfo.InvariantCulture)} AND metadata IS NOT NULL ORDER BY idx LIMIT {BatchSize}";
 
     public IEnumerable<TimedResponse> Read(DateTimeOffset now)
     {
@@ -80,14 +81,14 @@ public sealed class AntigravitySpeed : ISpeedFeed
                 else if (!blocked && idx >= advancedTo) advancedTo = idx + 1;
 
                 if (status != StatusDone || string.IsNullOrEmpty(row[2])) continue;
-                if (TryParseStep(row[2]!, idx, out var key, out var response) && _seen.Add(key))
-                    Keep(key, response);
+                Add(idx, row.Length > 3 ? row[3] : null, row[2]!);
             }
 
             bool moved = advancedTo > _nextIdx;
             _nextIdx = advancedTo;
             // Stop once the tail of the table is reached or an unfinished step holds the cursor.
             if (rows.Count < BatchSize || blocked || !moved) break;
+            if (batch == MaxBatches - 1) ok = false; // resume a long session even when its file stamp stays unchanged
         }
 
         if (ok) { _stamp = stamp; _hasStamp = true; }
@@ -99,15 +100,39 @@ public sealed class AntigravitySpeed : ISpeedFeed
         foreach (var item in _responses) yield return item.Response;
     }
 
-    private void Keep(string key, TimedResponse response)
+    // A queued message can be written while the previous response is still streaming. Its
+    // position in steps, not its wall clock time or the arrival of the next hook, separates them.
+    internal void Add(long idx, string? type, string hex)
     {
-        _responses.Add((key, response));
+        if (type == "14") // USER_INPUT
+        {
+            if ((_inputs.Count == 0 || idx > _inputs[^1].Idx) && CreatedAt(Convert.FromHexString(hex)) is { } at)
+                _inputs.Add((idx, at));
+            return;
+        }
+        if (!TryParseStep(hex, idx, out var key, out var response) || !_seen.Add(key)) return;
+        _responses.Add((idx, key, response));
         if (_responses.Count > TranscriptSpeed.Kept)
         {
             int drop = _responses.Count - TranscriptSpeed.Kept;
             for (int i = 0; i < drop; i++) _seen.Remove(_responses[i].Key);
             _responses.RemoveRange(0, drop);
         }
+    }
+
+    internal int InputAt(DateTimeOffset time) => _inputs.FindLastIndex(input => input.At <= time);
+    internal DateTimeOffset Started(int input) => _inputs[input].At;
+    internal IEnumerable<TimedResponse> Responses(int input)
+    {
+        long from = _inputs[input].Idx, until = input + 1 < _inputs.Count ? _inputs[input + 1].Idx : long.MaxValue;
+        return _responses.Where(r => r.Idx > from && r.Idx < until).Select(r => r.Response);
+    }
+
+    public AgentSpeed? Measure(AgentTurn turn, AgentTurn? previous)
+    {
+        int input = InputAt(turn.StartedAt);
+        if (input < 0 || previous is not null && Started(input) <= previous.StartedAt) return null;
+        return TranscriptSpeed.Of(Responses(input));
     }
 
     private static bool IsTerminal(int status) => status is 3 or 4 or 5 or 6 or 7 or 12;
@@ -178,6 +203,14 @@ public sealed class AntigravitySpeed : ISpeedFeed
         key = idSpan.IsEmpty ? "idx:" + idx.ToString(CultureInfo.InvariantCulture) : Encoding.UTF8.GetString(idSpan);
         response = new TimedResponse(created, finished, input, cacheWrite, cacheRead, output);
         return true;
+    }
+
+    private static DateTimeOffset? CreatedAt(ReadOnlySpan<byte> metadata)
+    {
+        int i = 0;
+        while (TryNextField(metadata, ref i, out int number, out int wire, out _, out int start, out int len))
+            if (number == 1 && wire == 2) return ReadTimestamp(metadata.Slice(start, len));
+        return null;
     }
 
     private static DateTimeOffset? ReadTimestamp(ReadOnlySpan<byte> data)

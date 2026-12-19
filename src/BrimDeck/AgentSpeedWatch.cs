@@ -48,8 +48,21 @@ internal sealed class AgentSpeedWatch(Pricing prices)
                     IEnumerable<TimedResponse> timed;
                     try { timed = feed.Read(now).ToList(); }
                     catch (Exception ex) when (ex is not OutOfMemoryException) { _feeds.Remove(session.Key); continue; }
-                    DateTimeOffset? before = session.Turns.Count > 1 ? session.Turns[^2].EndedAt : null;
-                    if (AgentTurnUsage.Measure(timed, turn, before, now, prices, session.Harness) is { } speed) found.Add((session, turnId, speed));
+                    var previous = session.Turns.Count > 1 ? session.Turns[^2] : null;
+                    if (feed is AntigravitySpeed ag)
+                    {
+                        // A queued prompt may only be reported after its first response. Recheck
+                        // the previous turn too, in case that response was counted there.
+                        if (previous is { Id: { } id } && (previous.EndedAt == turn.StartedAt || now - previous.EndedAt < Settle)
+                            && ag.Measure(previous, session.Turns.Count > 2 ? session.Turns[^3] : null) is { } prior && previous.Speed != prior)
+                            found.Add((session, id, prior));
+                        if (ag.Measure(turn, previous) is { } current)
+                        {
+                            found.Add((session, turnId, current));
+                            continue;
+                        }
+                    }
+                    if (AgentTurnUsage.Measure(timed, turn, previous?.EndedAt, now, prices, session.Harness) is { } speed) found.Add((session, turnId, speed));
                 }
             }
             return found;

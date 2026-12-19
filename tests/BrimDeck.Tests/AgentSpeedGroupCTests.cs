@@ -94,6 +94,40 @@ internal static class AgentSpeedGroupCTests
 
             check("AntigravitySpeed: Find rejects invalid session ids and wildcards",
                 AntigravitySpeed.Find("*", [dir]) is null && AntigravitySpeed.Find("../x", [dir]) is null && AntigravitySpeed.Find(convId, [dir]) == dbPath);
+
+            InsertStep(db, 0, 14, 3, StepMeta(baseSec - 1, 0, null, 0, 0, 0, 0, 0, ""));
+            InsertStep(db, 7, 14, 3, StepMeta(baseSec + 26, 0, null, 0, 0, 0, 0, 0, ""));
+            InsertStep(db, 8, 15, 3, StepMeta(baseSec + 27, 0, baseSec + 29, 0, 0, 50, 0, 0, "m3"));
+            var fragments = Enumerable.Range(0, 20).Select(i => new AgentTurn("same", now.AddSeconds(i),
+                i < 19 ? now.AddSeconds(i + 1) : null, i < 19 ? AgentTurnEnd.Done : AgentTurnEnd.Running, "") { Id = $"t{i}" }).ToList();
+            var saved = new AgentSession("antigravity", "Antigravity", convId, AgentState.Working, "", "same", "",
+                target.TurnStarted, now.AddSeconds(19)) { FirstPrompt = "first", Turns = fragments };
+            List<AgentSession> sessions = [saved, saved with { Environment = AgentEnvironments.Wsl, Distro = "Ubuntu" }];
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            check("Antigravity: repairs split history once, recovers evicted first prompt and measures each input separately",
+                sessions[0].Turns is [{ Prompt: "first", End: AgentTurnEnd.Unknown, Speed: { Output: 600, Responses: 2 } },
+                    { Id: "t19", End: AgentTurnEnd.Running, Speed: { Output: 50, Responses: 1 } }]
+                && sessions[0].Since == target.TurnStarted.AddSeconds(26) && sessions[1].Turns.Count == 20);
+            sessions = [saved with { Turns = [
+                new("same", target.TurnStarted, now.AddSeconds(-4), AgentTurnEnd.Done, ""),
+                new("same", now.AddSeconds(-4), now, AgentTurnEnd.Done, "")] }];
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            check("Antigravity: equal prompts with distinct user inputs stay separate", sessions[0].Turns.Count == 2);
+
+            // The second input was queued during m2. Its hook arrived after m3 completed.
+            Exec(db, $"UPDATE steps SET metadata=X'{Convert.ToHexString(StepMeta(baseSec + 21, 0, null, 0, 0, 0, 0, 0, ""))}' WHERE idx=7;");
+            var queued = new AgentTurn("next", now, null, AgentTurnEnd.Running, "");
+            var previous = new AgentTurn("first", target.TurnStarted, now, AgentTurnEnd.Done, "");
+            var native = new AntigravitySpeed(dbPath, places.Desktop);
+            _ = native.Read(now).ToList();
+            check("Antigravity: step order assigns an overlapping response and a delayed hook to the right inputs",
+                native.Measure(previous, null) is { Responses: 2, Output: 600 }
+                && native.Measure(queued, previous) is { Responses: 1, Output: 50 });
+            sessions = [saved with { Turns = [previous, queued] }];
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            check("Antigravity: restores queued inputs without mixing their speeds",
+                sessions[0].Turns is [{ Speed.Output: 600 }, { Speed.Output: 50 }] && sessions[0].Since == target.TurnStarted.AddSeconds(21));
         }
         finally
         {

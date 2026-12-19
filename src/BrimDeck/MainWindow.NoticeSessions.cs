@@ -320,14 +320,11 @@ public partial class MainWindow
                 && AgentKeys.Ask(n.ReplaceKey) is not null && MatchesSession(n, session))
             : null;
 
-    // The session's turns, the newest first.
-    private static List<AgentTurn> TurnsOf(AgentSession session) => [.. session.Turns.Reverse()];
-
     // ----- The focus of a session -----
 
     private FrameworkElement SessionColumn(Notice notice, AgentSession session, NoticeCenter center, DateTimeOffset now, bool allWords)
     {
-        var turns = TurnsOf(session);
+        var turns = session.Turns;
         bool past = _turnsOf == SessionNoticeKey(session) && _turnShown > 0 && _turnShown < turns.Count;
         // Waiting for the user, its approval or its question with their buttons, under the session's name.
         if (!past && AskOf(session, center) is { } ask) return FocusColumn(ask, center, now, allWords, session);
@@ -342,7 +339,7 @@ public partial class MainWindow
         var stack = new DockPanel { LastChildFill = true };
         column.Children.Add(stack);
 
-        var turn = past ? turns[_turnShown] : null;
+        var turn = past ? turns[^(1 + _turnShown)] : null;
         var (status, color) = turn is not null ? TurnWord(turn, session) : SessionWord(session);
         string aside = turn is not null ? Loc.T($"{Clock(turn.StartedAt, now)} 开始 · ", $"Started {Clock(turn.StartedAt, now)} · ") + TurnTime(turn, now) : SessionMeta(session, now);
         stack.Children.Add(StatusLine(status, color, aside, turn is not null ? turn.Speed : SessionSpeed(session), past ? null : session));
@@ -360,7 +357,7 @@ public partial class MainWindow
             var head = UI.Fixed(label, 11.5, 16, UI.Tertiary); head.Margin = new Thickness(0, gap, 0, 4); words.Children.Add(head);
             words.Children.Add(SelectableWords(text, 13, 21, UI.Primary, line: false));
         }
-        var shown = turn ?? (turns.Count > 0 ? turns[0] : null);
+        var shown = turn ?? (turns.Count > 0 ? turns[^1] : null);
         if (session.HandedBack)
             Words(Loc.T("等待原工具处理", "Waiting in tool"), Loc.T($"该审批已交回 {session.Name} 处理。", $"This request was handed back to {session.Name}."));
         if (session.ActiveTool is { Length: > 0 } toolName && turn is null && session.State is AgentState.Working or AgentState.Approval or AgentState.Question)
@@ -624,7 +621,7 @@ public partial class MainWindow
         var column = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
         // The hairline on its left can be dragged (NoticeListDivider).
         var border = new Border { Padding = new Thickness(ListLead, 0, 0, 0), Child = new Grid { Children = { column, NoticeListDivider() } } };
-        var turns = TurnsOf(session);
+        var turns = session.Turns;
         var head = new DroppingLine { Height = 22 };
         DockPanel.SetDock(head, System.Windows.Controls.Dock.Top); column.Children.Add(head);
         string backName = Loc.T("返回会话列表", "Back to the sessions");
@@ -638,20 +635,32 @@ public partial class MainWindow
         head.Children.Add(sum);
         // The total counts each turn from its start to its end; the time between turns is left out. After it, how long ago the
         // session's first turn began, which may be days; left out where the column is too narrow for it whole.
-        var first = turns.Count > 0 && turns[^1].StartedAt < session.StartedAt ? turns[^1].StartedAt : session.StartedAt;
+        var first = turns.Count > 0 && turns[0].StartedAt < session.StartedAt ? turns[0].StartedAt : session.StartedAt;
         head.Children.Add(UI.Fixed(Loc.T(" · 距第一轮开始 ", " · started ") + Minutes(now - first) + Loc.T("", " ago"), 11.5, 20, UI.Tertiary));
 
-        var list = new StackPanel { Margin = new Thickness(0, 0, 0, FadeHeight) };
-        for (int i = 0; i < turns.Count; i++) list.Children.Add(TurnRow(turns[i], session, i, now));
         if (turns.Count == 0)
         {
             var none = UI.Fixed(Loc.T("还没有记录到完整的一轮", "No turn recorded yet"), 12, 18, UI.Tertiary);
-            none.Margin = new Thickness(8, 6, 0, 0); list.Children.Add(none);
+            none.Margin = new Thickness(0, NoticeListGap + 6, 0, 0);
+            none.VerticalAlignment = VerticalAlignment.Top;
+            column.Children.Add(none);
+            return border;
         }
-        var scroll = new ScrollViewer { Content = list, Margin = new Thickness(-8, NoticeListGap, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, PanningMode = PanningMode.VerticalOnly };
-        _pageScroll = PassWheel(Glide(scroll));
-        NoticeFade.Rows(scroll, list, FadeHeight);
-        column.Children.Add(scroll);
+        // Newest first. The list realizes only the visible turns and a few on either side.
+        var visible = new HashSet<FrameworkElement>();
+        var list = new ShelfRowList(item =>
+        {
+            int index = (int)item;
+            var row = TurnRow(turns[^(1 + index)], session, index, now);
+            if (index == turns.Count - 1) row.Margin = new Thickness(0, 0, 0, FadeHeight);
+            visible.Add(row);
+            return row;
+        }, (_, row) => visible.Remove(row))
+        { ItemsSource = Enumerable.Range(0, turns.Count).ToArray(), Margin = new Thickness(-8, NoticeListGap, 0, 0) };
+        list.Viewer.PanningMode = PanningMode.VerticalOnly;
+        _pageScroll = PassWheel(Glide(list.Viewer));
+        NoticeFade.Rows(list.Viewer, list, FadeHeight, visible);
+        column.Children.Add(list);
         return border;
     }
 

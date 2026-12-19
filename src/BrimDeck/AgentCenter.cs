@@ -491,7 +491,7 @@ internal sealed class AgentCenter
         if (id.Length > 0 && AgentSessions.Parse(message.State) is not null) Seen(harness, message.Distro);
 
         bool prompted = message.Title is { Length: > 0 } && session?.State == AgentState.Working
-            && !(Busy(before) && before!.Prompt == session.Prompt);
+            && !(Busy(before) && (before!.Prompt == session.Prompt || ReferenceEquals(before.Turns, session.Turns)));
         if (session is null) _starting.Remove(key);
         else if (before is null && session.State == AgentState.Started) _starting.Add(key);
         else if (Busy(session))

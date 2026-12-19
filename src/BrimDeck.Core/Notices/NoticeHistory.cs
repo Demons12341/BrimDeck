@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -29,8 +31,9 @@ public sealed class NoticeHistory(string directory, INoticeProtector protector)
 {
     private static readonly byte[] Magic = "BDN1"u8.ToArray();
     private static readonly JsonSerializerOptions Options = new() { Converters = { new JsonStringEnumConverter() } };
-    // 500 notices take a few megabytes at most; a larger file is not BrimDeck's and is not read into memory (sec-L6).
+    // Bound both the file read (sec-L6) and the decoded size of a long agent history.
     public const long MaxFileSize = 32L * 1024 * 1024;
+    private const int MaxJsonSize = 128 * 1024 * 1024;
     private const string TemporaryPattern = ".notices.*.tmp";
     // One writer at a time: the app saves in the background and once more on exit.
     private readonly object _write = new();
@@ -86,6 +89,16 @@ public sealed class NoticeHistory(string directory, INoticeProtector protector)
             }
             if (length < Magic.Length || !data.AsSpan(0, Magic.Length).SequenceEqual(Magic)) return NoticeHistoryState.Unreadable;
             var json = protector.Unprotect(data[Magic.Length..length]);
+            if (json.AsSpan().StartsWith("BR01"u8))
+            {
+                if (json.Length < 8) return NoticeHistoryState.Unreadable;
+                int size = BinaryPrimitives.ReadInt32LittleEndian(json.AsSpan(4));
+                if (size is <= 0 or > MaxJsonSize) return NoticeHistoryState.Unreadable;
+                var decoded = new byte[size];
+                if (!BrotliDecoder.TryDecompress(json.AsSpan(8), decoded, out int count) || count != size)
+                    return NoticeHistoryState.Unreadable;
+                json = decoded;
+            }
             var contents = JsonSerializer.Deserialize<Contents>(json, Options);
             if (contents is null) return NoticeHistoryState.Unreadable;
             if (data.Length <= KeepCapacity)
@@ -176,6 +189,8 @@ public sealed class NoticeHistory(string directory, INoticeProtector protector)
         {
             if (own < _written) return false;
             var protectedData = Encode(contents);
+            // Never replace a readable save with a file this reader would reject.
+            if (protectedData.Length > MaxFileSize - Magic.Length) return false;
             if (wanted?.Invoke() == false || own < _written) return false;
             Directory.CreateDirectory(DirectoryPath);
             // The folder may have been swapped for a link since it was checked (S1).
@@ -209,6 +224,20 @@ public sealed class NoticeHistory(string directory, INoticeProtector protector)
         {
             JsonSerializer.Serialize(json, contents, Options);
             var bytes = json.GetBuffer().AsSpan(0, (int)json.Length);
+            // Keep the original encrypted JSON format for ordinary histories. Compress before
+            // protection only when the JSON plus protection overhead risks exceeding the file limit.
+            if (bytes.Length > MaxFileSize - 1024)
+            {
+                if (bytes.Length > MaxJsonSize) throw new IOException("Notice history exceeds the decoded size limit.");
+                using var packed = new MemoryStream();
+                packed.Write("BR01"u8);
+                Span<byte> size = stackalloc byte[4];
+                BinaryPrimitives.WriteInt32LittleEndian(size, bytes.Length);
+                packed.Write(size);
+                using (var encoder = new BrotliStream(packed, CompressionLevel.Fastest, leaveOpen: true))
+                    encoder.Write(bytes);
+                return protector.Protect(packed.ToArray());
+            }
             if (_encrypted is null || _encrypted.Length < bytes.Length + 1024)
                 _encrypted = new byte[CapacityFor(bytes.Length)];
             if (protector.TryProtect(bytes, _encrypted, out int written))

@@ -139,13 +139,19 @@ internal static partial class AgentHookTests
         sessions.Apply(Report("working", title: "fourth"), T0.AddMinutes(31));
         bool overlapped = sessions.All.Single().Turns is { Count: 4 } four && four[2].End == AgentTurnEnd.Done && four[3].End == AgentTurnEnd.Running;
         bool titled = sessions.Titled("claude", "s1", " Fix the layout ") && sessions.All.Single().Shown == "Fix the layout" && !sessions.Titled("claude", "s1", " ");
-        for (int i = 0; i < AgentSessions.TurnLimit + 3; i++) sessions.Apply(Report("working", title: "p" + i), T0.AddHours(1).AddMinutes(i));
+        for (int i = 0; i < 496; i++) sessions.Apply(Report("working", title: "p" + i), T0.AddHours(1).AddMinutes(i));
         var late = new AgentSessions();
         late.Apply(Report("done", body: "Ok."), T0);
-        check("Turns: records lifecycle, idle after DoneFor, Interrupted, Titled, TurnLimit, late-seen turn, and Forget",
+        check("Turns: records lifecycle, idle after DoneFor, Interrupted, Titled, long history, late-seen turn, and Forget",
             doneTurn && pageDone && stoppedTurn && overlapped && titled
-            && sessions.All.Single().Turns.Count == AgentSessions.TurnLimit
+            && sessions.All.Single().Turns is { Count: 500 } all && all[0].Prompt == "first" && all[^1].Prompt == "p495"
             && late.All.Single().Turns is [{ End: AgentTurnEnd.Done, Reply: "Ok." }] && late.Forget("claude", "s1") && late.All.Count == 0);
+        sessions.Apply(Report("done"), T0.AddHours(10));
+        var afterRestart = new AgentSessions();
+        afterRestart.Apply(Report("working", title: "live"), T0.AddHours(11));
+        afterRestart.Restore(sessions.All, T0.AddHours(11), Keep);
+        check("Turns: startup merges all 500 completed turns with a new live turn",
+            afterRestart.All.Single().Turns is { Count: 501 } historyTurns && historyTurns[0].Prompt == "first" && historyTurns[^1].Prompt == "live");
 
         var unseen = new AgentSessions();
         unseen.Apply(Report("working"), T0);
