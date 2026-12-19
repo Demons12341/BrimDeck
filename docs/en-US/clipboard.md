@@ -110,5 +110,5 @@ The optional remove-after-copy/link setting defaults off. When enabled, a moving
 Settings › Clipboard › Notify on the island when copying is on by default. After text or an image is copied, the unified [notices](notices.md) system briefly shows "Copied" with a text summary or image dimensions on the collapsed island as a level-1 (plain) notice; it is not kept in notice history.
 
 - Text longer than the island scrolls automatically; rapid copies update the active notice in place so only the latest shows. The indicator brightens once.
-- Clicking or hovering the notice opens the clipboard page.
+- Clicking the notice opens the clipboard page. Hovering opens the panel according to your usual page settings.
 - Copy notices require clipboard recording, the clipboard page, and island notices enabled, respecting excluded apps, clipboard privacy markers, and BrimDeck's own clipboard writes. File copies are excluded.

@@ -6,21 +6,23 @@ namespace ReadmeMedia;
 
 internal sealed partial class Renderer
 {
-    // Exercise the real panel off screen. A single ordinary toast must not block either way of opening it.
+    // Exercise hover and click on ordinary notifications and copy notices with the real panel off screen.
     private async Task CheckNoticeOpening()
     {
         var center = Activator.CreateInstance(Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!, Program.Any, null, [app], null)!;
         Program.SetProperty(app, "Notices", center);
         var hub = (NoticeHub)Program.GetProperty(center, "Hub")!;
-        var notice = hub.Receive(new NoticeInput
+        var ordinary = hub.Receive(new NoticeInput
         {
             Origin = NoticeOrigin.Windows, AppKey = "windows:Download", AppName = "Download",
             InstanceKey = "windows:Download:1", Title = "file.docx", Body = "195.89 MB / 4.00 GB"
         }, _now).Notice!;
         _settings.Animations = _settings.NoticeHoverStays = false;
         _settings.NotchNotices = _settings.CapsuleNotices = _settings.ClipboardPage = true;
-        _settings.DefaultPage = DefaultDeckPage.Clipboard;
+        var copy = hub.Receive(ClipboardNotice.Input(new ClipEntry { Text = "sample" }, _now), _now).Notice!;
+        _settings.DefaultPage = DefaultDeckPage.Music;
         foreach (var style in new[] { CompactStyle.Capsule, CompactStyle.Notch })
+        foreach (var notice in new[] { ordinary, copy })
         foreach (bool page in new[] { false, true })
         foreach (bool click in new[] { false, true })
         {
@@ -42,19 +44,21 @@ internal sealed partial class Renderer
             await Settle();
             var window = (Window)Activator.CreateInstance(Type.GetType("BrimDeck.IslandNotice, BrimDeck")!, Program.Any, null, [_deck, app], null)!;
             Program.SetField(_deck, "_noticeWindow", window);
-            Program.SetField(window, "_item", new AttentionItem { Lane = "main", Key = notice.Id, Kind = AttentionKind.Notice, Payload = notice, Level = NoticeLevel.Glow });
+            Program.SetField(window, "_item", new AttentionItem { Lane = "main", Key = notice.Id, Kind = AttentionKind.Notice, Payload = notice, Level = notice.Level });
             Program.Call(window, "Layout", [typeof(bool)], false);
             // A hidden window cannot receive mouse input. Check the hover timer, then invoke its opening path directly.
-            Program.Call(window, "RestHover", []);
+            Program.Call(window, "RestHover", [typeof(bool)], true);
             var timer = Program.Field(window, "_hoverOpen")!;
             bool armed = (bool)Program.GetProperty(timer, "IsEnabled")!;
             Program.Call(timer, "Stop", []);
-            string test = $"{style}, notices page={page}, click={click}";
+            string test = $"{style}, {notice.AppKey}, notices page={page}, click={click}";
             if (armed == click || armed && (TimeSpan)Program.GetProperty(timer, "Interval")! != TimeSpan.FromMilliseconds(200))
                 throw new InvalidOperationException($"Wrong hover behavior: {test}");
             if (click) Program.Call(window, "Activate", [typeof(bool)], false);
             else Program.Call(window, "OpenPage", [typeof(bool), typeof(bool)], false, false);
-            var expected = page ? DeckPage.Notices : DeckPage.Clipboard;
+            var expected = notice == copy
+                ? (click ? DeckPage.Clipboard : DeckPage.Music)
+                : (page ? DeckPage.Notices : DeckPage.Music);
             if (!_deck.IsExpanded || !expected.Equals(Program.GetProperty(_deck, "CurrentPage")) || Program.Field(window, "_item") is not null)
                 throw new InvalidOperationException($"Notice did not hand over to {expected}: {test}");
             Console.WriteLine($"PASS {test} -> {expected}");
