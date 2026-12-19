@@ -272,8 +272,9 @@ internal sealed class PanelLook
             string.Join(",", ClockColors.Swatches.Select(palette.ClockPreset)), string.Join(";", palette.ClockGradients.Select(g => g.Name + g.NameEn + string.Join(",", g.Stops))),
             string.Join(",", palette.Swatches), MotionKey(palette.Motion));
     }
-    // The hover mark: a file that changes only its motion section is a new look too.
-    private static string MotionKey(ThemeMotion m) => FormattableString.Invariant($"{m.Hover}/{m.HoverStrength}/{m.Pace}/{m.Color}/{m.Secondary}");
+    // A file that changes only its motion section is a new look too.
+    private static string MotionKey(ThemeMotion m) => FormattableString.Invariant(
+        $"{m.Hover}/{m.HoverStrength}/{m.Press}/{m.PressStrength}/{m.Focus}/{m.Pace}/{m.Color}/{m.Secondary}");
     private static string DecorKey(PanelDecor? decor) => decor is null ? "" : FormattableString.Invariant(
         $"/{decor.Horizon?.At}/{decor.Horizon?.Sea}/{decor.Horizon?.Line}/{decor.Caustics}/{decor.Palm}");
     private static Dictionary<string, string> Hexes(PanelPalette palette) => palette.Colors.ToDictionary(pair => pair.Key, pair => pair.Value.ToString());

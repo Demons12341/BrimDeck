@@ -12,6 +12,8 @@ namespace BrimDeck.Core;
 // The mark on a hovered control. reveal: a faint fill and a 1 px edge lit from the top (Fluent); lift: a soft shadow outside
 // the shape and a light top edge (a light theme's raised card); underline: a subtle fill and a 2 px bar along the bottom (Primer).
 public enum HoverFx { None, Reveal, Lift, Underline }
+public enum PressFx { None, Shade, Sink, Indicator, Select, Lock, Sparkle, Ember, Bevel, Jelly, Splash }
+public enum FocusFx { None, Ring, Glow, Brackets, Caret }
 
 // Style names in theme files.
 public static class MotionStyles
@@ -19,12 +21,40 @@ public static class MotionStyles
     public static HoverFx Hover(string? value, HoverFx fallback) => TryHover(value, out var style) ? style : fallback;
 
     // A name only: numbers ("2") are not styles, whatever the enum would make of them.
-    public static bool TryHover(string? value, out HoverFx style)
+    public static bool TryHover(string? value, out HoverFx style) => TryStyle(value, out style);
+
+    public static bool TryPress(string? value, out PressFx style)
     {
-        style = HoverFx.None;
+        value = value?.Trim().ToLowerInvariant() switch
+        {
+            "pulse" or "ripple" => "shade",
+            "ring" => "lock",
+            _ => value
+        };
+        return TryStyle(value, out style);
+    }
+
+    public static bool TryFocus(string? value, out FocusFx style)
+        => TryStyle(string.Equals(value?.Trim(), "neon", StringComparison.OrdinalIgnoreCase) ? "brackets" : value, out style);
+
+    public static string[]? Names(string key) => key switch
+    {
+        "hover" => Names<HoverFx>(),
+        "press" => Names<PressFx>(),
+        "focus" => Names<FocusFx>(),
+        _ => null
+    };
+
+    private static string[] Names<T>() where T : struct, Enum
+        => Array.ConvertAll(Enum.GetNames<T>(), name => name.ToLowerInvariant());
+
+    private static bool TryStyle<T>(string? value, out T style) where T : struct, Enum
+    {
+        style = default;
         if (string.IsNullOrWhiteSpace(value)) return false;
         value = value.Trim();
-        return char.IsLetter(value[0]) && Enum.TryParse(value, true, out style) && Enum.IsDefined(style);
+        return char.IsLetter(value[0]) && Enum.TryParse(value, true, out style)
+            && string.Equals(Enum.GetName(style), value, StringComparison.OrdinalIgnoreCase);
     }
 }
 
@@ -34,7 +64,12 @@ public sealed record ThemeMotion(HoverFx Hover, double HoverStrength, double Pac
 {
     // Without a motion section anywhere in the base chain nothing is drawn over the controls.
     public static readonly ThemeMotion Default = new(HoverFx.None, .12, 1, "accent", "accent");
-    public bool AnyInteraction => Hover != HoverFx.None && HoverStrength > 0;
+    public PressFx Press { get; init; }
+    public double PressStrength { get; init; } = .18;
+    public FocusFx Focus { get; init; }
+    public bool HasHover => Hover != HoverFx.None && HoverStrength > 0;
+    public bool HasPress => Press != PressFx.None && PressStrength > 0;
+    public bool AnyInteraction => HasHover || HasPress || Focus != FocusFx.None;
 
     // A motion color as the palette draws it: a key of the palette or a color (the palette's accent when unknown). Kept
     // readable on the surface like any color chosen outside the theme.
@@ -50,7 +85,7 @@ public sealed record ThemeMotion(HoverFx Hover, double HoverStrength, double Pac
 // The limits every theme is held to.
 public static class MotionSafety
 {
-    public const double HoverMax = .3, PaceMin = .6, PaceMax = 1.6;
+    public const double HoverMax = .3, PressMax = .35, PaceMin = .6, PaceMax = 1.6;
 
     public static double Amount(double? value, double max, double fallback) => value is { } v && double.IsFinite(v) ? Math.Clamp(v, 0, max) : fallback;
     public static double Pace(double? value, double fallback) => value is { } v && double.IsFinite(v) ? Math.Clamp(v, PaceMin, PaceMax) : fallback;
@@ -134,6 +169,9 @@ public sealed class PanelThemeMotion
     public string? Hover { get; set; }
     // 0 to 0.3
     public double? HoverStrength { get; set; }
+    public string? Press { get; set; }
+    public double? PressStrength { get; set; }
+    public string? Focus { get; set; }
     // 0.6 to 1.6: scales how long the mark takes
     public double? Pace { get; set; }
     // A theme color key or "#RRGGBB"
@@ -163,10 +201,12 @@ internal sealed class PanelThemeMotionConverter : JsonConverter<PanelThemeMotion
             {
                 case "hover": motion.Hover = Text(ref reader, "hover", motion.Problems); break;
                 case "hoverstrength": motion.HoverStrength = Number(ref reader, "hoverStrength", motion.Problems); break;
+                case "press": motion.Press = Text(ref reader, "press", motion.Problems); break;
+                case "pressstrength": motion.PressStrength = Number(ref reader, "pressStrength", motion.Problems); break;
+                case "focus": motion.Focus = Text(ref reader, "focus", motion.Problems); break;
                 case "pace": motion.Pace = Number(ref reader, "pace", motion.Problems); break;
                 case "color": motion.Color = Text(ref reader, "color", motion.Problems); break;
                 case "secondary": motion.Secondary = Text(ref reader, "secondary", motion.Problems); break;
-                // Members of later versions (press, focus) are skipped.
                 default: reader.Skip(); break;
             }
         }
@@ -203,6 +243,9 @@ internal sealed class PanelThemeMotionConverter : JsonConverter<PanelThemeMotion
         writer.WriteStartObject();
         if (value.Hover is { } hover) writer.WriteString("hover", hover);
         if (value.HoverStrength is { } strength) writer.WriteNumber("hoverStrength", strength);
+        if (value.Press is { } press) writer.WriteString("press", press);
+        if (value.PressStrength is { } pressStrength) writer.WriteNumber("pressStrength", pressStrength);
+        if (value.Focus is { } focus) writer.WriteString("focus", focus);
         if (value.Pace is { } pace) writer.WriteNumber("pace", pace);
         if (value.Color is { } color) writer.WriteString("color", color);
         if (value.Secondary is { } secondary) writer.WriteString("secondary", secondary);
@@ -222,6 +265,10 @@ public static partial class PanelThemes
             warnings.AddRange(motion.Problems.Select(problem => prefix + problem));
             if (motion.Hover is { } hover && !string.IsNullOrWhiteSpace(hover) && !MotionStyles.TryHover(hover, out _))
                 warnings.Add(prefix + Loc.T($"未知的悬停样式“{hover}”（可用：none、reveal、lift、underline），已忽略", $"Unknown hover style \"{hover}\" (use none, reveal, lift or underline); it is ignored"));
+            if (motion.Press is { } press && !string.IsNullOrWhiteSpace(press) && !MotionStyles.TryPress(press, out _))
+                warnings.Add(prefix + Loc.T($"未知的按压样式“{press}”，已忽略", $"Unknown press style \"{press}\"; it is ignored"));
+            if (motion.Focus is { } focus && !string.IsNullOrWhiteSpace(focus) && !MotionStyles.TryFocus(focus, out _))
+                warnings.Add(prefix + Loc.T($"未知的焦点样式“{focus}”，已忽略", $"Unknown focus style \"{focus}\"; it is ignored"));
         }
         Look(file, "");
         Look(file.Night, Loc.T("夜间外观：", "Night look: "));
@@ -240,6 +287,9 @@ public static partial class PanelThemes
             {
                 Hover = MotionStyles.Hover(motion.Hover, m.Hover),
                 HoverStrength = MotionSafety.Amount(motion.HoverStrength, MotionSafety.HoverMax, m.HoverStrength),
+                Press = MotionStyles.TryPress(motion.Press, out var press) ? press : m.Press,
+                PressStrength = MotionSafety.Amount(motion.PressStrength, MotionSafety.PressMax, m.PressStrength),
+                Focus = MotionStyles.TryFocus(motion.Focus, out var focus) ? focus : m.Focus,
                 Pace = MotionSafety.Pace(motion.Pace, m.Pace),
                 Color = motion.Color is { Length: > 0 } color && color.Trim() is { Length: > 0 } c ? c : m.Color,
                 Secondary = motion.Secondary is { Length: > 0 } secondary && secondary.Trim() is { Length: > 0 } s ? s : m.Secondary
