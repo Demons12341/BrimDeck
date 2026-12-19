@@ -675,8 +675,11 @@ internal sealed class AgentCenter
             bool changed = false;
             // A turn's speed so far, or once it ended, reported as a sender would report it (by the turn's id, so that a session
             // that started another turn meanwhile keeps the speed on the turn it was read for).
-            foreach (var (session, turnId, speed) in timed.Count == 0 ? [] : await _speeds.ReadAsync(timed, now))
+            foreach (var (session, turnId, speed, started) in timed.Count == 0 ? [] : await _speeds.ReadAsync(timed, now))
+            {
+                if (started is { } at) changed |= _sessions.CorrectTurnStart(session.Key, turnId, at);
                 Report(AgentSessions.SpeedReport(session, turnId, speed));
+            }
             foreach (var (session, tail) in stopped)
             {
                 if (!ReferenceEquals(_tails.GetValueOrDefault(session.Key), tail) || !_sessions.InterruptedByKey(session.Key, now)) continue;

@@ -626,6 +626,20 @@ public sealed class AgentSessions
         return true;
     }
 
+    // When BrimDeck joins a running turn, its first hook can be minutes after the user input.
+    // Only adjust the turn the reader measured, even if a new prompt came in during the read.
+    public bool CorrectTurnStart(string key, string turnId, DateTimeOffset start)
+    {
+        if (!_sessions.TryGetValue(key, out var s) || s.Turns is not [.., var last]
+            || last.Id != turnId || start >= last.StartedAt
+            || s.Turns.Count > 1 && start <= s.Turns[^2].StartedAt) return false;
+        var turns = s.Turns.ToArray();
+        turns[^1] = last with { StartedAt = start };
+        _sessions[key] = s with { Turns = turns, Since = last.End == AgentTurnEnd.Running ? start : s.Since };
+        Invalidate();
+        return true;
+    }
+
     // A turn's speed from a report (NoticeMessage.TurnSpeed): the turn its TurnId names, else the session's last. A speed from a
     // weaker source (AgentSourceAuthority.StateRank: the records BrimDeck reads itself are weaker than a hook or a script that
     // reports) does not replace one from a stronger; a speed kept from a version without SpeedSource was read from records.

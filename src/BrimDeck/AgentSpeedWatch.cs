@@ -33,10 +33,10 @@ internal sealed class AgentSpeedWatch(Pricing prices)
     // Reads what was added to the sessions' records, off the interface's thread, and gives each session's last turn (by its id,
     // which AgentCenter reports the speed of as a sender would: AgentSessions.SpeedReport) with its speed; sessions whose records
     // are not read, or whose turn has no timed response yet or no id, are left out.
-    public Task<List<(AgentSession Session, string TurnId, AgentSpeed Speed)>> ReadAsync(IReadOnlyList<AgentSession> sessions, DateTimeOffset now)
+    public Task<List<(AgentSession Session, string TurnId, AgentSpeed Speed, DateTimeOffset? StartedAt)>> ReadAsync(IReadOnlyList<AgentSession> sessions, DateTimeOffset now)
         => Task.Run(() =>
         {
-            var found = new List<(AgentSession, string, AgentSpeed)>();
+            var found = new List<(AgentSession, string, AgentSpeed, DateTimeOffset?)>();
             lock (_gate)
             {
                 // The places are found once: the tools' variables and the folders their running clients use are read then.
@@ -54,15 +54,15 @@ internal sealed class AgentSpeedWatch(Pricing prices)
                         // A queued prompt may only be reported after its first response. Recheck
                         // the previous turn too, in case that response was counted there.
                         if (previous is { Id: { } id } && (previous.EndedAt == turn.StartedAt || now - previous.EndedAt < Settle)
-                            && ag.Measure(previous, session.Turns.Count > 2 ? session.Turns[^3] : null) is { } prior && previous.Speed != prior)
-                            found.Add((session, id, prior));
+                            && ag.Measure(previous, session.Turns.Count > 2 ? session.Turns[^3] : null) is { } prior && previous.Speed != prior.Speed)
+                            found.Add((session, id, prior.Speed, null));
                         if (ag.Measure(turn, previous) is { } current)
                         {
-                            found.Add((session, turnId, current));
+                            found.Add((session, turnId, current.Speed, current.StartedAt));
                             continue;
                         }
                     }
-                    if (AgentTurnUsage.Measure(timed, turn, previous?.EndedAt, now, prices, session.Harness) is { } speed) found.Add((session, turnId, speed));
+                    if (AgentTurnUsage.Measure(timed, turn, previous?.EndedAt, now, prices, session.Harness) is { } speed) found.Add((session, turnId, speed, null));
                 }
             }
             return found;

@@ -18,7 +18,8 @@ public static class AntigravityHistory
         {
             var s = sessions[i];
             if (s.Harness != AgentHookFormats.Antigravity || !s.Identity.IsDefaultLocal || !string.IsNullOrEmpty(s.Distro)
-                || s.Turns is not { Count: > 1 } turns || !turns.Zip(turns.Skip(1), Joined).Any(joined => joined)
+                || s.Turns is not { Count: > 0 } turns
+                || !(turns.Zip(turns.Skip(1), Joined).Any(joined => joined) || turns.Any(t => t.Speed is { Responses: > 1 }))
                 || AntigravitySpeed.Find(s.Id, folders) is not { } file) continue;
             // USER_INPUT (14) provides the boundaries, PLANNER_RESPONSE (15) the generation times.
             var rows = desktop.QueryDatabase(file, "SELECT idx, step_type, hex(metadata) FROM steps WHERE step_type IN (14,15) AND status = 3 ORDER BY idx DESC LIMIT 4000");
@@ -42,7 +43,16 @@ public static class AntigravityHistory
             var turn = turns[first];
             repaired.Add(turn);
             bool queued = first > 0 && Joined(turns[first - 1], turn);
-            if (!queued && (first + 1 == turns.Count || !Joined(turn, turns[first + 1]))) continue;
+            if (!queued && (first + 1 == turns.Count || !Joined(turn, turns[first + 1])))
+            {
+                // A restart can leave the whole turn's speed paired with the time of a later hook.
+                // Only move a saved start when the matching native input accounts for that exact speed.
+                if (turn.Speed is { Responses: > 1 } saved && turn.SpeedSource == AgentSourceKinds.Transcript
+                    && feed.Measure(turn, first == 0 ? null : turns[first - 1]) is { } measured
+                    && saved == measured.Speed && measured.StartedAt < turn.StartedAt)
+                    repaired[^1] = turn with { StartedAt = measured.StartedAt };
+                continue;
+            }
             int input = feed.InputAt(turn.StartedAt);
             if (input < 0 || first > 0 && feed.InputAt(turns[first - 1].StartedAt) == input) continue;
             int last = first;

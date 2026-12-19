@@ -122,8 +122,23 @@ internal static class AgentSpeedGroupCTests
             var native = new AntigravitySpeed(dbPath, places.Desktop);
             _ = native.Read(now).ToList();
             check("Antigravity: step order assigns an overlapping response and a delayed hook to the right inputs",
-                native.Measure(previous, null) is { Responses: 2, Output: 600 }
-                && native.Measure(queued, previous) is { Responses: 1, Output: 50 });
+                native.Measure(previous, null) is { Speed: { Responses: 2, Output: 600 } }
+                && native.Measure(queued, previous) is { Speed: { Responses: 1, Output: 50 } });
+            var late = previous with { Id = "late", StartedAt = target.TurnStarted.AddSeconds(15), EndedAt = null,
+                End = AgentTurnEnd.Running, Speed = speed2, SpeedSource = AgentSourceKinds.Transcript };
+            var running = saved with { Turns = [late], Since = late.StartedAt };
+            var live = new AgentSessions();
+            live.Restore([running], now.AddMinutes(1), TimeSpan.FromHours(1));
+            var original = target.TurnStarted.AddSeconds(-1);
+            check("Antigravity: a late hook uses the native input time for both the live timer and the turn",
+                native.Measure(late, null) is { } measured && measured.StartedAt == original
+                && !live.CorrectTurnStart(saved.Key, "other", original)
+                && live.CorrectTurnStart(saved.Key, "late", measured.StartedAt)
+                && live.All.Single().Since == original && live.All.Single().Turns.Single().StartedAt == original);
+            sessions = [running];
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            check("Antigravity: a full speed sample confirms the start of a previously saved late turn",
+                sessions[0].Since == original && sessions[0].Turns.Single().StartedAt == original);
             sessions = [saved with { Turns = [previous, queued] }];
             AntigravityHistory.Repair(sessions, [dir], places.Desktop);
             check("Antigravity: restores queued inputs without mixing their speeds",

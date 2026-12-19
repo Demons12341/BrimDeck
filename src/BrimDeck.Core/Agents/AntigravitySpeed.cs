@@ -128,11 +128,11 @@ public sealed class AntigravitySpeed : ISpeedFeed
         return _responses.Where(r => r.Idx > from && r.Idx < until).Select(r => r.Response);
     }
 
-    public AgentSpeed? Measure(AgentTurn turn, AgentTurn? previous)
+    public (AgentSpeed Speed, DateTimeOffset StartedAt)? Measure(AgentTurn turn, AgentTurn? previous)
     {
         int input = InputAt(turn.StartedAt);
         if (input < 0 || previous is not null && Started(input) <= previous.StartedAt) return null;
-        return TranscriptSpeed.Of(Responses(input));
+        return TranscriptSpeed.Of(Responses(input)) is { } speed ? (speed, Started(input)) : null;
     }
 
     private static bool IsTerminal(int status) => status is 3 or 4 or 5 or 6 or 7 or 12;
