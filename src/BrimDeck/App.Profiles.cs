@@ -20,6 +20,14 @@ public partial class App
         QueueSave();
         AgentSeen?.Invoke();
     }
+
+    // As with MarkAgentSeen, this is shared connection history. No panel settings changed.
+    internal void ForgetAgentReport(string key)
+    {
+        if (!Settings.AgentHarnessesSeen.Remove(key)) return;
+        foreach (var cached in _profileSettings.Values) cached.AgentHarnessesSeen.Remove(key);
+        QueueSave();
+    }
     // The rule that holds now, if any; it is found again in the settings after every change, so an edit to it applies at once.
     internal ProfileRule? HoldingRule { get; private set; }
     // A holding rule hides every display; the main panel stays on its display but shows nothing (MainWindow.HiddenByUser).

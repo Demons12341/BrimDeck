@@ -49,7 +49,7 @@ public sealed partial class SettingsWindow
                     [.. AgendaReminders.SnoozeChoices.Select(minutes => Loc.T($"{minutes} 分钟后", Loc.Count(minutes, "minute", "minutes")))],
                     Math.Max(0, AgendaReminders.SnoozeChoices.ToList().IndexOf(S.AgendaSnoozeMinutes)), index => Change(s => s.AgendaSnoozeMinutes = AgendaReminders.SnoozeChoices[index]), 150),
                 help: () => Loc.T("岛上“稍后提醒”按钮使用的时长。", "How long the island's \"Remind later\" button puts a reminder off.")),
-            Toggle(Loc.T("提醒其他日历的日程", "Remind of other calendars' events"), S.AgendaRemindOthers, value => Change(s => s.AgendaRemindOthers = value),
+            Toggle(Loc.T("提醒其他日历的日程", "Remind of other calendars' events"), S.AgendaRemindOthers, value => Change(s => s.AgendaRemindOthers = value, DeckRefresh.None),
                 help: Loc.T("同步工具放进计划文件夹的其他日历中的日程也发出提醒。关闭时只提醒在 BrimDeck 中添加的日程。",
                     "Events of the other calendars a sync tool keeps in the planner's folder remind too. Off, only events added in BrimDeck remind.")));
 
@@ -63,7 +63,7 @@ public sealed partial class SettingsWindow
                 value => Change(s => s.AgendaDoneTodos = value), width: 324));
 
         SectionTitle(Loc.T("通知", "Notices"));
-        Group(Toggle(Loc.T("从通知中识别日程时间", "Find event times in notices"), S.AgendaFromNotices, value => Change(s => s.AgendaFromNotices = value),
+        Group(Toggle(Loc.T("从通知中识别日程时间", "Find event times in notices"), S.AgendaFromNotices, value => Change(s => s.AgendaFromNotices = value, DeckRefresh.Notices),
             help: Loc.T("认出时间的通知上会出现“加入日程”按钮，点击后才加入，不会自动加入。关闭后不再识别，仍可以手动填写后加入。",
                 "A notice whose time is recognized offers an \"Add to events\" button; nothing is added until it is clicked. Off, no times are looked for, and an event can still be filled in by hand and added.")));
 

@@ -240,4 +240,36 @@ public static class WeatherSummary
         string whatEn = rain.Sleet ? "Sleet" : rain.Snow ? "Snow" : "Rain";
         return Loc.T($"{rain.StartsIn} 分钟后有{what}", $"{whatEn} in {rain.StartsIn} min");
     }
+
+    // The rain alert's details for the notices list, by the clock (now is the place's), so that they still read right when the
+    // notice is looked at later: when it starts, when it stops if the minutes see that, and for rain the heaviest grade until then
+    // (RainLevels; snow and sleet have none).
+    public static string RainAlertBody(RainOutlook rain, DateTimeOffset now, bool china)
+    {
+        string what = rain.Sleet ? "雨夹雪" : rain.Snow ? "雪" : "雨";
+        string whatEn = rain.Sleet ? "Sleet" : rain.Snow ? "Snow" : "Rain";
+        // To the nearest five minutes: the bars start at now, the source's minutes at whole fives, so "22:18" would be false precision.
+        string Clock(int minutes)
+        {
+            var at = now.AddMinutes(minutes);
+            at = at.AddMinutes(Math.Round(at.TimeOfDay.TotalMinutes / 5) * 5 - at.TimeOfDay.TotalMinutes);
+            return at.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        }
+        int start = rain.StartsIn ?? 0;
+        var zh = new List<string> { $"预计 {Clock(start)} 开始下{what}" };
+        var en = new List<string> { $"{whatEn} expected from about {Clock(start)}" };
+        if (rain.StopsIn is { } stop) { zh.Add($"{Clock(stop)} 前后停"); en.Add($"stopping around {Clock(stop)}"); }
+        if (!rain.Snow && !rain.Sleet)
+        {
+            int from = start / rain.BarMinutes, to = rain.StopsIn is { } end ? end / rain.BarMinutes : rain.Bars.Length;
+            var wet = rain.Bars.Skip(from).Take(Math.Max(0, to - from)).Where(bar => bar > 0).ToArray();
+            if (wet.Length > 0)
+            {
+                var levels = RainLevels.For(china, rain.BarMinutes);
+                var heaviest = levels[RainLevels.Of(levels, wet.Max())];
+                zh.Add($"最大为{heaviest.Name}"); en.Add($"up to {heaviest.Name.ToLowerInvariant()}");
+            }
+        }
+        return Loc.T(string.Join("，", zh), string.Join(", ", en) + ".");
+    }
 }

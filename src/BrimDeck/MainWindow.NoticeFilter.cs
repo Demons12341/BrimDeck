@@ -16,8 +16,12 @@ namespace BrimDeck;
 public partial class MainWindow
 {
     private NoticeFamily _noticeFamily = NoticeFamily.All;
-    // The family the filter was last drawn for: drawn for another, its fill glides from it.
-    private NoticeFamily? _familyDrawn;
+    // The header responds immediately. Until the fill lands, the list and its actions still
+    // belong to the previous family. A second click redirects the fill without building either list.
+    private NoticeFamily? _pendingFamily;
+    private NoticeFamily SelectedFamily => _pendingFamily ?? _noticeFamily;
+    private NoticeFamily _familyDrawn;
+    private int _familyMotion;
     private bool _noticeSearching, _noticeListQueued;
     // The box is shrinking back into the magnifier's place after the search closed (ShrinkNoticeSearch); each opening and closing
     // takes the next number, so that a shrink that was overtaken does not finish.
@@ -30,7 +34,8 @@ public partial class MainWindow
     private Grid? _noticeSearchHost;
     private TextBlock? _noticeSearchHint;
     private Border? _noticeSearchClear;
-    private Border? _noticeFilter;
+    private sealed record FamilyBar(Border Track, Action<NoticeFamily, Action> Move);
+    private FamilyBar? _noticeFilter;
     private string _noticeFilterKey = "";
     private IReadOnlyList<NoticeFamily> _toolbarFamilies = [];
 
@@ -97,7 +102,7 @@ public partial class MainWindow
         text.Measure(new Size(240, 40));
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () =>
         {
-            if (Idle()) FamilyFilter([NoticeFamily.All], NoticeFilterForm.Text).Measure(new Size(240, 40));
+            if (Idle()) FamilyFilter([NoticeFamily.All], NoticeFilterForm.Text).Track.Measure(new Size(240, 40));
         });
     }
 
@@ -115,6 +120,7 @@ public partial class MainWindow
         }
         NoticeToolbar.Visibility = Visibility.Visible;
         var families = _toolbarFamilies = ShownFamilies(center!);
+        if (_pendingFamily is { } pending && !families.Contains(pending)) _pendingFamily = null;
         _noticeFamily = NoticeFamilies.Settle(_noticeFamily, families);
         double width = ContentCanvas.Width;
         double clock = ClockTextWidth();
@@ -129,23 +135,23 @@ public partial class MainWindow
         if (_noticeSearchClosing && _noticeSearchHost?.Visibility != Visibility.Visible) _noticeSearchClosing = false;
         // The filter is drawn under an open box too: the box covers it as it grows and uncovers it as it shrinks (ClipNoticeFilter),
         // so nothing appears or goes at once.
-        string key = string.Join('|', plan.Form, string.Join(',', families), _noticeFamily, _header.ButtonHeight, PanelTheme.Generation, Loc.Language);
+        string key = string.Join('|', plan.Form, string.Join(',', families), _header.ButtonHeight, PanelTheme.Generation, Loc.Language);
         if (plan.Form == NoticeFilterForm.None)
         {
-            if (_noticeFilter is not null) _noticeFilter.Visibility = Visibility.Collapsed;
+            if (_noticeFilter is not null) _noticeFilter.Track.Visibility = Visibility.Collapsed;
         }
         else
         {
-            if (_noticeFilter is null || key != _noticeFilterKey)
+            if (_noticeFilter is null || key != _noticeFilterKey || _familyDrawn != SelectedFamily)
             {
-                if (_noticeFilter is not null) NoticeToolbar.Children.Remove(_noticeFilter);
+                if (_noticeFilter is not null) NoticeToolbar.Children.Remove(_noticeFilter.Track);
                 _noticeFilter = FamilyFilter(families, plan.Form);
-                _familyDrawn = _noticeFamily;
-                _noticeFilter.SizeChanged += (_, _) => ClipNoticeFilter();
-                NoticeToolbar.Children.Add(_noticeFilter);
+                _familyDrawn = SelectedFamily;
+                _noticeFilter.Track.SizeChanged += (_, _) => ClipNoticeFilter();
+                NoticeToolbar.Children.Add(_noticeFilter.Track);
             }
-            _noticeFilter.Visibility = Visibility.Visible;
-            _noticeFilter.Margin = new Thickness(0, 0, right + NoticeToolbarFit.SearchButton + NoticeToolbarFit.FilterGap, 0);
+            _noticeFilter.Track.Visibility = Visibility.Visible;
+            _noticeFilter.Track.Margin = new Thickness(0, 0, right + NoticeToolbarFit.SearchButton + NoticeToolbarFit.FilterGap, 0);
         }
         _noticeFilterKey = key;
 
@@ -186,11 +192,11 @@ public partial class MainWindow
     // the box's width as it grows and shrinks (the box's SizeChanged).
     private void ClipNoticeFilter()
     {
-        if (_noticeFilter is not { } filter) return;
-        if (!_noticeSearching && !_noticeSearchClosing || _noticeSearchHost is not { Visibility: Visibility.Visible } host) { filter.Clip = null; return; }
+        if (_noticeFilter?.Track is not { } filter) return;
+        if (!_noticeSearching && !_noticeSearchClosing || _noticeSearchHost is not { Visibility: Visibility.Visible } host) { PixelClip.SetWindow(filter, null); return; }
         double covered = host.ActualWidth - NoticeToolbarFit.SearchButton - NoticeToolbarFit.FilterGap + BoxFilterGap;
         double shown = Math.Clamp(filter.ActualWidth - Math.Max(0, covered), 0, filter.ActualWidth);
-        filter.Clip = new RectangleGeometry(new Rect(0, 0, shown, Math.Max(1, filter.ActualHeight)));
+        PixelClip.SetWindow(filter, new RectangleGeometry(new Rect(0, 0, shown, Math.Max(1, filter.ActualHeight))));
     }
 
     private const double FamilyFont = 11.5;
@@ -206,48 +212,81 @@ public partial class MainWindow
 
     // The source filter: the panel's segmented switch (AgendaDraw.Segments) on a track as tall as the page switch, each choice as
     // wide as its words; in the icon form "全部" stays a word and the others are icons with their names as tool tips.
-    private Border FamilyFilter(IReadOnlyList<NoticeFamily> families, NoticeFilterForm form)
+    private FamilyBar FamilyFilter(IReadOnlyList<NoticeFamily> families, NoticeFilterForm form)
     {
         double height = _header.ButtonHeight;
         var segments = new List<Button>();
+        var paints = new List<Action<bool>>();
+        var chosen = NoticeFamilies.Settle(SelectedFamily, families);
         foreach (var family in families)
         {
-            bool on = family == _noticeFamily;
+            bool On() => family == chosen;
             string name = NoticeFamilies.Label(family);
             Button button;
+            Action<bool> paint;
             if (form == NoticeFilterForm.Text || family == NoticeFamily.All)
             {
-                var words = AgendaDraw.Label(name, FamilyFont, on ? Look.Primary : Look.Secondary);
+                var words = AgendaDraw.Label(name, FamilyFont, On() ? Look.Primary : Look.Secondary);
                 double pad = (form == NoticeFilterForm.Text ? NoticeToolbarFit.WordPadding : NoticeToolbarFit.AllPadding) / 2;
-                button = AgendaDraw.Segment(Look, words, name, on, () => ChooseFamily(family), bright => words.Text.Foreground = UI.Brush(bright ? Look.Primary : Look.Secondary),
+                paint = bright => words.Text.Foreground = UI.Brush(bright ? Look.Primary : Look.Secondary);
+                button = AgendaDraw.Segment(Look, words, name, On, () => ChooseFamily(family), paint,
                     height, new Thickness(pad, 0, pad, 0));
                 AgendaDraw.Fit(button, words, height, name);
             }
             else
             {
                 // Drawn about the middle of its 24 unit box, not by its own bounds, and not moved to a whole pixel.
-                var icon = AgendaDraw.Icon(FamilyIcon(family), 15, on ? Look.Primary : Look.Secondary, stroke: 2);
+                var icon = AgendaDraw.Icon(FamilyIcon(family), 15, On() ? Look.Primary : Look.Secondary, stroke: 2);
                 icon.HorizontalAlignment = HorizontalAlignment.Center; icon.VerticalAlignment = VerticalAlignment.Center; icon.UseLayoutRounding = false;
                 var box = new Grid { Width = NoticeToolbarFit.IconWidth, Children = { icon } };
-                button = AgendaDraw.Segment(Look, box, name, on, () => ChooseFamily(family), bright => ((Path)((Canvas)icon.Child).Children[0]).Stroke = UI.Brush(bright ? Look.Primary : Look.Secondary),
+                paint = bright => ((Path)((Canvas)icon.Child).Children[0]).Stroke = UI.Brush(bright ? Look.Primary : Look.Secondary);
+                button = AgendaDraw.Segment(Look, box, name, On, () => ChooseFamily(family), paint,
                     height, new Thickness(0));
                 button.ToolTip = name;
             }
-            if (on) AutomationProperties.SetItemStatus(button, Loc.T("已选中", "Selected"));
+            if (On()) AgendaDraw.MarkSegment(button, true);
             segments.Add(button);
+            paints.Add(paint);
         }
-        int chosen = families.ToList().IndexOf(_noticeFamily);
-        int? from = _familyDrawn is { } drawn && drawn != _noticeFamily && families.Contains(drawn) ? families.ToList().IndexOf(drawn) : null;
-        var group = AgendaDraw.Segments(Look, segments, chosen, from, Animates && !_preview, fit: true, gap: form == NoticeFilterForm.Icons ? NoticeToolbarFit.IconGap : 0);
+        var items = families.ToList();
+        var group = AgendaDraw.Segments(Look, segments, items.IndexOf(chosen), null, false, fit: true, gap: form == NoticeFilterForm.Icons ? NoticeToolbarFit.IconGap : 0, live: true);
         group.HorizontalAlignment = HorizontalAlignment.Right;
         AutomationProperties.SetName(group, Loc.T("通知来源", "Notice source"));
-        return group;
+        return new FamilyBar(group, (family, landed) =>
+        {
+            int from = items.IndexOf(chosen), to = items.IndexOf(family);
+            chosen = family;
+            AgendaDraw.MarkSegment(segments[from], false);
+            AgendaDraw.MarkSegment(segments[to], true);
+            paints[from](segments[from].IsMouseOver);
+            paints[to](true);
+            ((AgendaDraw.SegmentSlide)group.Child).Move(segments[from], segments[to], landed);
+        });
     }
 
     private void ChooseFamily(NoticeFamily family)
     {
-        if (_noticeFamily == family) return;
-        ChangeNoticeList(() => _noticeFamily = family);
+        if (SelectedFamily == family) return;
+        int motion = ++_familyMotion;
+        _pendingFamily = family;
+        if (!Animates || _preview || !_expanded || _noticeSearching || _noticeFilter is not { Track.IsVisible: true } bar || !_toolbarFamilies.Contains(family))
+        {
+            ApplyFamily();
+            return;
+        }
+        _familyDrawn = family;
+        bar.Move(family, () => Dispatcher.InvokeAsync(() =>
+        {
+            if (_familyMotion == motion && _pendingFamily != null) ApplyFamily();
+        }, System.Windows.Threading.DispatcherPriority.Background));
+    }
+
+    private void ApplyFamily()
+    {
+        if (_pendingFamily is not { } family) return;
+        _pendingFamily = null;
+        if (_app.Notices is { } center) family = NoticeFamilies.Settle(family, ShownFamilies(center));
+        if (_noticeFamily != family) ChangeNoticeList(() => _noticeFamily = family);
         RenderNoticeToolbar();
     }
 
@@ -339,6 +378,7 @@ public partial class MainWindow
     private void OpenNoticeSearch()
     {
         if (_noticeSearching) return;
+        ApplyFamily();
         _noticeSearchMotion++;
         _noticeSearching = true; _noticeSearchClosing = false; _noticeQuery = "";
         RenderNoticeToolbar(opening: true);
@@ -392,10 +432,17 @@ public partial class MainWindow
         return true;
     }
 
+    private void RememberFamily()
+    {
+        if (_pendingFamily is { } family) { _noticeFamily = family; _pendingFamily = null; }
+    }
+
     // The panel closes or the page is left: the search ends, without building anything (the page is built again for the next
     // opening; a query that changed the list changes what that build lists).
     private void ResetNoticeSearch()
     {
+        // Closing or leaving remembers the last selection without building an invisible list.
+        RememberFamily();
         if (!_noticeSearching && !_noticeSearchClosing && _noticeQuery.Length == 0) return;
         bool typing = _noticeSearchBox?.IsKeyboardFocusWithin == true;
         // Nothing is animated: the panel is closing, or another page shows.

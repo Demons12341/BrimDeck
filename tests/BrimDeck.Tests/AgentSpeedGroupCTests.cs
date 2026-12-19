@@ -40,6 +40,7 @@ internal static class AgentSpeedGroupCTests
         {
             if (sqlite3_open_v2(dbPath, out db, 6, IntPtr.Zero) != 0) { check("AntigravitySpeed: test db opens", false); return; }
             Exec(db, """
+                CREATE TABLE gen_metadata (idx integer PRIMARY KEY, data blob);
                 CREATE TABLE steps (
                     idx integer,
                     step_type integer NOT NULL DEFAULT 0,
@@ -94,6 +95,76 @@ internal static class AgentSpeedGroupCTests
 
             check("AntigravitySpeed: Find rejects invalid session ids and wildcards",
                 AntigravitySpeed.Find("*", [dir]) is null && AntigravitySpeed.Find("../x", [dir]) is null && AntigravitySpeed.Find(convId, [dir]) == dbPath);
+
+            InsertStep(db, 0, 14, 3, StepMeta(baseSec - 1, 0, null, 0, 0, 0, 0, 0, ""));
+            InsertStep(db, 7, 14, 3, StepMeta(baseSec + 26, 0, null, 0, 0, 0, 0, 0, ""));
+            InsertStep(db, 8, 15, 3, StepMeta(baseSec + 27, 0, baseSec + 29, 0, 0, 50, 0, 0, "m3"));
+            var fragments = Enumerable.Range(0, 20).Select(i => new AgentTurn("same", now.AddSeconds(i),
+                i < 19 ? now.AddSeconds(i + 1) : null, i < 19 ? AgentTurnEnd.Done : AgentTurnEnd.Running, "") { Id = $"t{i}" }).ToList();
+            var saved = new AgentSession("antigravity", "Antigravity", convId, AgentState.Working, "", "same", "",
+                target.TurnStarted, now.AddSeconds(19)) { FirstPrompt = "first", Turns = fragments };
+            List<AgentSession> sessions = [saved, saved with { Environment = AgentEnvironments.Wsl, Distro = "Ubuntu" }];
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            check("Antigravity: repairs split history once, recovers evicted first prompt and measures each input separately",
+                sessions[0].Turns is [{ Prompt: "first", End: AgentTurnEnd.Unknown, Speed: { Output: 600, Responses: 2 } },
+                    { Id: "t19", End: AgentTurnEnd.Running, Speed: { Output: 50, Responses: 1 } }]
+                && sessions[0].Since == target.TurnStarted.AddSeconds(26) && sessions[1].Turns.Count == 20);
+            sessions = [saved with { Turns = [
+                new("same", target.TurnStarted, now.AddSeconds(-4), AgentTurnEnd.Done, ""),
+                new("same", now.AddSeconds(-4), now, AgentTurnEnd.Done, "")] }];
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            check("Antigravity: equal prompts with distinct user inputs stay separate", sessions[0].Turns.Count == 2);
+
+            // The second input was queued during m2. Its hook arrived after m3 completed.
+            Exec(db, $"UPDATE steps SET metadata=X'{Convert.ToHexString(StepMeta(baseSec + 21, 0, null, 0, 0, 0, 0, 0, ""))}' WHERE idx=7;");
+            var queued = new AgentTurn("next", now, null, AgentTurnEnd.Running, "");
+            var previous = new AgentTurn("first", target.TurnStarted, now, AgentTurnEnd.Done, "");
+            var native = new AntigravitySpeed(dbPath, places.Desktop);
+            _ = native.Read(now).ToList();
+            check("Antigravity: step order assigns an overlapping response and a delayed hook to the right inputs",
+                native.Measure(previous, null) is { Speed: { Responses: 2, Output: 600 } }
+                && native.Measure(queued, previous) is { Speed: { Responses: 1, Output: 50 } });
+            var late = previous with { Id = "late", StartedAt = target.TurnStarted.AddSeconds(15), EndedAt = null,
+                End = AgentTurnEnd.Running, Speed = speed2, SpeedSource = AgentSourceKinds.Transcript };
+            var running = saved with { Turns = [late], Since = late.StartedAt };
+            var live = new AgentSessions();
+            live.Restore([running], now.AddMinutes(1), TimeSpan.FromHours(1));
+            var original = target.TurnStarted.AddSeconds(-1);
+            check("Antigravity: a late hook uses the native input time for both the live timer and the turn",
+                native.Measure(late, null) is { } measured && measured.StartedAt == original
+                && !live.CorrectTurnStart(saved.Key, "other", original)
+                && live.CorrectTurnStart(saved.Key, "late", measured.StartedAt)
+                && live.All.Single().Since == original && live.All.Single().Turns.Single().StartedAt == original);
+            sessions = [running];
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            check("Antigravity: a full speed sample confirms the start of a previously saved late turn",
+                sessions[0].Since == original && sessions[0].Turns.Single().StartedAt == original);
+            sessions = [saved with { Turns = [previous, queued] }];
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            check("Antigravity: restores queued inputs without mixing their speeds",
+                sessions[0].Turns is [{ Speed.Output: 600 }, { Speed.Output: 50 }] && sessions[0].Since == target.TurnStarted.AddSeconds(21));
+
+            // A late generation row, with a streamed duration under 500 ms and no seconds field.
+            var usage = new MemoryStream();
+            WriteBytes(usage, 7, Encoding.UTF8.GetBytes("m3"));
+            var chat = new MemoryStream();
+            WriteBytes(chat, 4, usage.ToArray());
+            WriteBytes(chat, 11, Timestamp(1, 750_000_000));
+            var stream = new MemoryStream();
+            WriteVarintField(stream, 2, 250_000_000);
+            WriteBytes(chat, 12, stream.ToArray());
+            var gen = new MemoryStream();
+            WriteBytes(gen, 1, chat.ToArray());
+            Exec(db, $"INSERT INTO gen_metadata VALUES(0,X'{Convert.ToHexString(gen.ToArray())}');");
+            File.SetLastWriteTimeUtc(dbPath, DateTime.UtcNow.AddSeconds(5));
+            _ = native.Read(now).ToList();
+            check("Antigravity: late generation metadata joins by message id without changing request boundaries",
+                native.Measure(queued, previous) is { Speed: { PerSecond: 200, AverageFirstTokenMs: 1750, Millis: 2000 } }
+                && native.Measure(previous, null) is { Speed.Timing: null });
+            AntigravityHistory.Repair(sessions, [dir], places.Desktop);
+            check("Antigravity: saved speed gains timing from the exact same responses",
+                sessions[0].Turns[^1].Speed is { PerSecond: 200, AverageFirstTokenMs: 1750 });
         }
         finally
         {
@@ -148,7 +219,7 @@ internal static class AgentSpeedGroupCTests
         var finalSpeed = TranscriptSpeed.Between(after, start - TimeSpan.FromSeconds(5), start.AddMinutes(1));
         check("KimiSpeed: refines duration from ttft+stream, excludes tool time, subagents, compaction and interrupted steps",
             after.Count == 2 && finalSpeed is { Input: 300, CacheWrite: 50, CacheRead: 10200, Output: 500, Millis: 5000, Responses: 2 }
-            && Math.Abs(finalSpeed.PerSecond - 100) < 0.001);
+            && finalSpeed.AverageFirstTokenMs == 750 && Math.Abs(finalSpeed.PerSecond - 500d / 3.5) < 0.001);
     }
 
     // ----- DeepSeek Harness -----
@@ -166,7 +237,7 @@ internal static class AgentSpeedGroupCTests
         string frame1 =
             $$$$"""{"type":"session","version":4,"id":"{{{{sid}}}}","createdAt":{{{{t0}}}}}""" + "\n" +
             $$$$"""{"type":"step/start","time":{{{{t0 + 100}}}},"data":{"turn":1,"step":1}}""" + "\n" +
-            $$$$"""{"type":"assistant/message","time":{{{{t0 + 2100}}}},"data":{"turn":1,"step":1,"message":{"id":"msg1"},"usage":{"inputTokens":400,"outputTokens":200,"cacheReadTokens":9000,"cacheWriteTokens":100}}}""" + "\n";
+            $$$$"""{"type":"assistant/message","time":{{{{t0 + 2100}}}},"data":{"turn":1,"step":1,"message":{"id":"msg1"},"stream":[{"type":"chunk","time":{{{{t0 + 300}}}}},{"type":"reasoning-chunks","time0":{{{{t0 + 1100}}}}}],"usage":{"inputTokens":400,"outputTokens":200,"cacheReadTokens":9000,"cacheWriteTokens":100}}}""" + "\n";
         File.WriteAllBytes(v4, CompressFrame(frame1));
 
         var places = MakePlaces(root, dshHome: dshHome);
@@ -176,7 +247,8 @@ internal static class AgentSpeedGroupCTests
         var first = feed?.Read(start.AddSeconds(5)).ToList() ?? [];
         var sp1 = TranscriptSpeed.Between(first, start - TimeSpan.FromSeconds(5), start.AddMinutes(1));
         check("DshSpeed: picks highest version zstd session under custom DSH_HOME and reads first frame",
-            feed is not null && feed.Source == v4 && sp1 is { Input: 400, CacheWrite: 100, CacheRead: 9000, Output: 200, Millis: 2000, Responses: 1 });
+            feed is not null && feed.Source == v4 && sp1 is { Input: 400, CacheWrite: 100, CacheRead: 9000, Output: 200, Millis: 2000, Responses: 1 }
+            && sp1.AverageFirstTokenMs == 1000 && sp1.PerSecond == 200);
 
         // Append second zstd frame (after 10s tool execution) plus duplicate message id.
         string frame2 =
@@ -285,6 +357,12 @@ internal static class AgentSpeedGroupCTests
         public string? ReadCursorToken(string database) => null;
         public Task<IReadOnlyList<LocalEndpoint>> FindAntigravityAsync(CancellationToken cancellation) => Task.FromResult<IReadOnlyList<LocalEndpoint>>([]);
         public IReadOnlyList<string?[]>? QueryDatabase(string database, string sql) => query?.Invoke(database, sql);
+        public bool ReadBlobs(string database, string sql, Action<ReadOnlySpan<byte>> visit)
+        {
+            if (query?.Invoke(database, sql.Replace("SELECT data FROM", "SELECT hex(data) FROM")) is not { } rows) return false;
+            foreach (var row in rows) visit(Convert.FromHexString(row[0]!));
+            return true;
+        }
     }
 
     private static byte[] CompressFrame(string text)

@@ -96,7 +96,12 @@ public sealed class CommandCodeLineSpeed : ILineSpeed
             long input = totalIn - cacheRead - cacheWrite;
             long output = Tokens(usage, "outputTokens");
 
-            _responses.Add((key, new TimedResponse(start.Value, end.Value, input, cacheWrite, cacheRead, output)));
+            _responses.Add((key, new TimedResponse(start.Value, end.Value, input, cacheWrite, cacheRead, output)
+            {
+                Model = Word(root, "model"), CacheWriteHour = Math.Min(cacheWrite, Tokens(usage, "cacheWriteTokens1h")),
+                ReportedCostUsd = usage.TryGetProperty("costUsd", out var cost) && cost.ValueKind == JsonValueKind.Number
+                    && cost.TryGetDecimal(out decimal value) && value >= 0 ? value : null
+            }));
             if (_responses.Count > TranscriptSpeed.Kept)
             {
                 int drop = _responses.Count - TranscriptSpeed.Kept;

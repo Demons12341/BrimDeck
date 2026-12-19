@@ -497,7 +497,7 @@ public sealed partial class AntigravityUsage
         }
     }
 
-    private static ReadOnlySpan<byte> ReadLengthDelimited(ReadOnlySpan<byte> data, int target)
+    internal static ReadOnlySpan<byte> ReadLengthDelimited(ReadOnlySpan<byte> data, int target)
     {
         int i = 0;
         while (TryNextField(data, ref i, out int number, out int wire, out _, out int start, out int len))

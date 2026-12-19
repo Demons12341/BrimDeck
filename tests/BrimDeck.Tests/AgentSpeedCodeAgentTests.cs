@@ -32,16 +32,17 @@ internal static class AgentSpeedCodeAgentTests
         const string metric = """{"type":"query-metrics","timestamp":"2026-12-17T11:51:37.857+08:00","agent_id":"main","duration_ms":2105,"ttft_ms":2006,"stop_reason":"end_turn","message_id":"msg_1797479497776","usage":{"input_tokens":17658,"output_tokens":5,"cache_read_input_tokens":1024,"cache_creation_input_tokens":0}}""";
         File.WriteAllText(Metrics(file), metric + "\n" + metric + "\n");
         var end = new DateTimeOffset(2026, 12, 17, 3, 51, 37, 857, TimeSpan.Zero);
-        check("CodeAgent: one response includes TTFT and counts duplicate metrics once",
-            feed!.Read(now).Single() == new TimedResponse(end.AddMilliseconds(-2105), end, 17658, 0, 1024, 5));
+        var expected = new TimedResponse(end.AddMilliseconds(-2105), end, 17658, 0, 1024, 5) { Timing = new(2006, 99) };
+        check("CodeAgent: one response records TTFT and counts duplicate metrics once",
+            feed!.Read(now).Single() == expected);
         // A partial or invalid update must not replace the last good measurement. Simulate a nonzero cache write.
         File.AppendAllText(Metrics(file), metric.Replace("\"output_tokens\":5", "\"output_tokens\":null") + "\n"
             + metric.Replace("\"duration_ms\":2105", "\"duration_ms\":900001") + "\n");
         check("CodeAgent: missing output and excessive durations do not overwrite a valid request",
-            feed.Read(now).Single() == new TimedResponse(end.AddMilliseconds(-2105), end, 17658, 0, 1024, 5));
+            feed.Read(now).Single() == expected);
         File.AppendAllText(Metrics(file), metric.Replace("\"cache_creation_input_tokens\":0", "\"cache_creation_input_tokens\":71") + "\n");
         check("CodeAgent: a corrected metric keeps cache writes separate from input and reads",
-            feed.Read(now).Single() == new TimedResponse(end.AddMilliseconds(-2105), end, 17658, 71, 1024, 5));
+            feed.Read(now).Single() == expected with { CacheWrite = 71 });
         var unnamed = target with { Transcript = null };
         check("CodeAgent: follows CODEAGENT3_CONFIG_DIR, defaults to .cac and rejects traversal",
             AgentSpeedFeeds.Open(unnamed, places, now)?.Source == other

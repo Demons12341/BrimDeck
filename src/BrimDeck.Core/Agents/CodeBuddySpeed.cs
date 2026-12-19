@@ -67,6 +67,8 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
         public DateTimeOffset End;
         public long Input, CacheWrite, CacheRead, Output;
         public bool ExactDuration;
+        public AgentTiming? Timing;
+        public string? Model;
     }
 
     private readonly List<Response> _responses = [];
@@ -125,6 +127,7 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
 
             DateTimeOffset? start = null;
             bool exact = false;
+            AgentTiming? timing = null;
             if (hasRaw && raw.TryGetProperty("model_calls", out var calls) && calls.ValueKind == JsonValueKind.Array && calls.GetArrayLength() > 0)
             {
                 long? durationMs = null;
@@ -135,7 +138,10 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
                     if (result is not (null or "success")) continue;
                     if (call.TryGetProperty("duration_ms", out var dur) && dur.ValueKind == JsonValueKind.Number && dur.TryGetDouble(out double ms)
                         && double.IsFinite(ms) && ms > 0 && ms <= TranscriptSpeed.Longest.TotalMilliseconds)
+                    {
                         durationMs = (long)Math.Round(ms);
+                        timing = AgentTiming.From(call.Get("time_to_first_token_ms").Number(), ms);
+                    }
                 }
                 // model_calls recorded only failed/aborted attempts: do not time it.
                 if (durationMs is null) { _pending = null; return; }
@@ -161,6 +167,8 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
                 if (exact && !response.ExactDuration) { response.Start = start; response.End = time; response.ExactDuration = true; }
                 else if (response.Start is null && start is not null) response.Start = start;
             }
+            response.Model = Word(data, "model") ?? response.Model;
+            response.Timing ??= timing;
             response.Input = Math.Max(response.Input, input);
             response.CacheWrite = Math.Max(response.CacheWrite, write);
             response.CacheRead = Math.Max(response.CacheRead, read);
@@ -173,7 +181,7 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
     {
         foreach (var r in _responses)
             if (r.Start is { } start && r.End >= start && r.End - start <= TranscriptSpeed.Longest)
-                yield return new TimedResponse(start, r.End, r.Input, r.CacheWrite, r.CacheRead, r.Output);
+                yield return new TimedResponse(start, r.End, r.Input, r.CacheWrite, r.CacheRead, r.Output) { Model = r.Model, Timing = r.Timing };
     }
 
     private Response Keep(Response response)

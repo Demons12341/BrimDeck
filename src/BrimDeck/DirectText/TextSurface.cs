@@ -10,21 +10,32 @@ namespace BrimDeck;
 internal sealed class TextGlow : Canvas
 {
     private readonly Border _face;
-    private readonly Profile _profile;
+    private Profile _profile;
 
     internal TextGlow(Rect bounds, Color tint, IReadOnlyList<(double Offset, double Share)> stops)
     {
         IsHitTestVisible = false;
-        var colors = stops.Select(stop => new GradientStop(Color.FromArgb(
-            (byte)Math.Round(tint.A * stop.Share), tint.R, tint.G, tint.B), stop.Offset)).ToArray();
-        var brush = new RadialGradientBrush(new GradientStopCollection(colors));
-        brush.Freeze();
-        _profile = new Profile(tint, colors.Select(s => (s.Offset, s.Color.A)).ToArray());
-        _face = new Border { Width = bounds.Width, Height = bounds.Height, Background = brush, IsHitTestVisible = false };
+        _face = new Border { Width = bounds.Width, Height = bounds.Height, IsHitTestVisible = false };
+        _profile = Paint(tint, stops);
         SetLeft(_face, bounds.Left);
         SetTop(_face, bounds.Top);
         Children.Add(_face);
     }
+
+    // Another tint (the notice page's glow takes its color from a picture that can arrive late). Text already drawn over the
+    // glow keeps the old one in its edges until it is drawn again (BrowserLabel.Resettle).
+    internal Profile Paint(Color tint, IReadOnlyList<(double Offset, double Share)> stops)
+    {
+        var colors = stops.Select(stop => new GradientStop(Color.FromArgb(
+            (byte)Math.Round(tint.A * stop.Share), tint.R, tint.G, tint.B), stop.Offset)).ToArray();
+        var brush = new RadialGradientBrush(new GradientStopCollection(colors));
+        brush.Freeze();
+        _face.Background = brush;
+        return _profile = new Profile(tint, colors.Select(s => (s.Offset, s.Color.A)).ToArray());
+    }
+
+    // How wide the glow is; its left edge, top and height stay.
+    internal double Breadth { get => _face.Width; set => _face.Width = Math.Max(0, value); }
 
     internal sealed record Profile(Color Tint, (double Offset, byte Alpha)[] Stops);
 
@@ -64,6 +75,11 @@ internal sealed class TextGlow : Canvas
     }
 }
 
+internal interface IDrawnBounds
+{
+    Rect? DrawnBounds { get; }
+}
+
 internal static class TextSurface
 {
     // Lets a detached overlay host (such as the rebound notice's content slot over its self-drawn backdrop) declare the plain
@@ -75,16 +91,81 @@ internal static class TextSurface
     private static void AppendPlacement(ref Matrix matrix, Visual child)
     {
         if (VisualTreeHelper.GetTransform(child) is { } transform) matrix.Append(transform.Value);
-        var offset = VisualTreeHelper.GetOffset(child);
+        var offset = PixelClip.Offset(child);
         matrix.Translate(offset.X, offset.Y);
+    }
+
+    private readonly record struct PathBoundsKey(Geometry Data, bool HasFill, bool HasStroke, double StrokeThickness,
+        Stretch Stretch, PenLineJoin Join, PenLineCap StartCap, PenLineCap EndCap, double Width, double Height);
+    [ThreadStatic] private static Dictionary<PathBoundsKey, Rect>? _pathBounds;
+
+    private static Rect ContentBounds(Visual visual)
+    {
+        if (visual is Border { Background: null, BorderBrush: null }) return Rect.Empty;
+        if (visual is Panel { Background: null } panel)
+        {
+            var type = panel.GetType();
+            if (type == typeof(StackPanel) || type == typeof(Canvas) || type == typeof(DockPanel) || type == typeof(WrapPanel) ||
+                type == typeof(Grid) && !((Grid)panel).ShowGridLines)
+                return Rect.Empty;
+        }
+        if (visual is IDrawnBounds { DrawnBounds: { } drawn }) return drawn;
+        if (visual is System.Windows.Shapes.Path path)
+        {
+            if (path.Data is null || path.Fill is null && path.Stroke is null) return Rect.Empty;
+            if (path.Data.IsFrozen && (path.StrokeDashArray is null || path.StrokeDashArray.Count == 0))
+            {
+                var size = path.RenderSize;
+                var key = new PathBoundsKey(path.Data, path.Fill is not null, path.Stroke is not null,
+                    path.Stroke is not null ? path.StrokeThickness : 0, path.Stretch,
+                    path.StrokeLineJoin, path.StrokeStartLineCap, path.StrokeEndLineCap, size.Width, size.Height);
+                var map = _pathBounds ??= [];
+                if (map.TryGetValue(key, out var cached)) return cached;
+                var rect = VisualTreeHelper.GetContentBounds(path);
+                if (map.Count >= 2048) map.Clear();
+                map[key] = rect;
+                return rect;
+            }
+        }
+        return VisualTreeHelper.GetContentBounds(visual);
     }
 
     private static Rect Bounds(Visual child, Dictionary<Visual, Rect>? cache)
     {
         if (cache != null && cache.TryGetValue(child, out var bounds)) return bounds;
-        bounds = child is BrowserLabel { TextBounds: { } text } ? text : VisualTreeHelper.GetDescendantBounds(child);
+        bounds = ComputeBounds(child, cache);
         if (cache != null) cache[child] = bounds;
         return bounds;
+    }
+
+    // Memoized descendant bounds walk: keeps every intermediate subtree in `cache` and reuses frozen Path geometry bounds,
+    // avoiding repeated PathGeometry.GetPathBoundsAsRB walks while preserving exact overlap results for ClearType checks.
+    private static Rect ComputeBounds(Visual visual, Dictionary<Visual, Rect>? cache)
+    {
+        if (visual is BrowserLabel { TextBounds: { } text }) return text;
+        if (visual is UIElement { Visibility: not Visibility.Visible } or UIElement { Opacity: 0 }) return Rect.Empty;
+        if (visual is UIElement { Effect: not null })
+            return VisualTreeHelper.GetDescendantBounds(visual);
+        var result = ContentBounds(visual);
+        int count = VisualTreeHelper.GetChildrenCount(visual);
+        for (int i = 0; i < count; i++)
+        {
+            if (VisualTreeHelper.GetChild(visual, i) is not Visual sub) continue;
+            if (sub is UIElement { Visibility: not Visibility.Visible } or UIElement { Opacity: 0 }) continue;
+            if (sub is UIElement { Effect: not null }) return VisualTreeHelper.GetDescendantBounds(visual);
+            var subBounds = Bounds(sub, cache);
+            if (subBounds.IsEmpty) continue;
+            var matrix = Matrix.Identity;
+            AppendPlacement(ref matrix, sub);
+            subBounds.Transform(matrix);
+            result.Union(subBounds);
+        }
+        if (!result.IsEmpty)
+        {
+            if (PixelClip.Bounds(visual) is { } clip) result.Intersect(clip);
+            if (visual is FrameworkElement { ClipToBounds: true } fe) result.Intersect(new Rect(fe.RenderSize));
+        }
+        return result;
     }
 
     // Rect.IntersectsWith includes two rows that merely share an edge.
@@ -97,24 +178,28 @@ internal static class TextSurface
     // actual overlap, effect or painted container.
     private static bool GridClear(Visual visual, Rect area, int depth, Dictionary<Visual, Rect>? cache)
     {
-        if (depth == 0 || visual is not Grid { Background: null, Effect: null, ShowGridLines: false } ||
-            visual.GetType() != typeof(Grid) || !VisualTreeHelper.GetContentBounds(visual).IsEmpty) return false;
+        bool isGrid = visual is Grid { Background: null, Effect: null, ShowGridLines: false } && (visual.GetType() == typeof(Grid) || visual.GetType() == typeof(ClipGrid));
+        bool isStage = visual is PageStage { Background: null, Effect: null };
+        if (depth == 0 || !isGrid && !isStage || !VisualTreeHelper.GetContentBounds(visual).IsEmpty) return false;
         var placement = Matrix.Identity;
         AppendPlacement(ref placement, visual);
         if (!placement.HasInverse) return false;
         placement.Invert();
         area.Transform(placement);
+        var stage = visual as PageStage;
+        int nextDepth = isStage ? depth : depth - 1;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(visual); i++)
         {
             var child = (Visual)VisualTreeHelper.GetChild(visual, i);
             if (child is UIElement { Visibility: not Visibility.Visible } or UIElement { Opacity: 0 }) continue;
+            if (stage is not null && child is UIElement el && stage.IsLeaving(el)) continue;
             if (child is UIElement { Effect: not null }) return false;
             var bounds = Bounds(child, cache);
             if (bounds.IsEmpty) continue;
             var matrix = Matrix.Identity;
             AppendPlacement(ref matrix, child);
             bounds.Transform(matrix);
-            if (Overlaps(area, bounds) && !GridClear(child, area, depth - 1, cache)) return false;
+            if (Overlaps(area, bounds) && !GridClear(child, area, nextDepth, cache)) return false;
         }
         return true;
     }
@@ -187,18 +272,33 @@ internal static class TextSurface
         return ground;
     }
 
+    // No ground while surface is see-through. When that is a fade under way (a pop-up's root as WPF fades a tooltip or a menu in,
+    // a drop-down's list as Soft.Enter brings it in), the text under it is drawn again once it is opaque (BrowserLabel.AwaitOpaque).
+    // WPF lays a fading pop-up out with its root at 0 before it starts the fade, so a root at 0 counts as about to fade in.
+    private static Color? Fading(UIElement surface)
+    {
+        if (surface.Opacity < 1 && (DependencyPropertyHelper.GetValueSource(surface, UIElement.OpacityProperty).IsAnimated
+            || surface.Opacity == 0 && VisualTreeHelper.GetParent(surface) is null))
+            BrowserLabel.AwaitOpaque(surface);
+        return null;
+    }
+
     private static Color? Resolve(Visual owner, Dictionary<Visual, Rect>? siblingBounds, bool allowGlow, out TextGlow.Map? glow)
     {
         glow = null;
         if (TextOptions.GetTextRenderingMode(owner) == TextRenderingMode.Grayscale) return null;
-        if (Window.GetWindow(owner) is { } windowOwner &&
-            (windowOwner.Opacity < 1 || windowOwner.OpacityMask != null || windowOwner.Effect != null)) return null;
         Color? ground = null;
         Visual? baseLayer = null;
         List<Color>? layers = null;
+        bool seenWindow = false;
         for (Visual? node = owner; node != null; node = VisualTreeHelper.GetParent(node) as Visual)
         {
-            if (node is UIElement surface && (surface.Opacity < 1 || surface.Effect != null || Masked(owner, surface))) return null;
+            if (node is Window w)
+            {
+                seenWindow = true;
+                if (w.Opacity < 1 || w.OpacityMask != null || w.Effect != null) return Fading(w);
+            }
+            if (node is UIElement surface && (surface.Opacity < 1 || surface.Effect != null || Masked(owner, surface))) return Fading(surface);
             if (node is IslandBorder island && (island.SurfaceOpacity < 1 || island.MaterialOpacity > 0 &&
                 (island.Gradient != null || island.Decor != null || island.Pattern != null))) return null;
             if (ground.HasValue) continue;
@@ -217,6 +317,8 @@ internal static class TextSurface
             if (color.A < 255) (layers ??= []).Add(color);
             else { ground = color; baseLayer = node; }
         }
+        if (!seenWindow && Window.GetWindow(owner) is { } windowOwner &&
+            (windowOwner.Opacity < 1 || windowOwner.OpacityMask != null || windowOwner.Effect != null)) return Fading(windowOwner);
         if (ground is not { } result) return null;
         siblingBounds ??= Pass(owner);
         // Only inspect sibling artwork when there is an opaque base to composite on.
@@ -234,20 +336,33 @@ internal static class TextSurface
                     var other = (Visual)VisualTreeHelper.GetChild(node, i);
                     if (other == child) break;
                     if (other is UIElement { Visibility: not Visibility.Visible } or UIElement { Opacity: 0 }) continue;
+                    // A leaving page in PageStage renders at a higher ZIndex above the arriving page (just like LeavingContent
+                    // stood after the pages in ContentCanvas), so it is never behind the arriving page's labels.
+                    if (node is PageStage leavingStage && other is UIElement otherEl && leavingStage.IsLeaving(otherEl)) continue;
                     if (area.IsEmpty) return null;
-                    // A sibling clipped to its RenderSize with no effect cannot paint outside that box: if our area
-                    // does not touch it, skip the expensive GetDescendantBounds walk over its visual subtree.
-                    if (other is FrameworkElement { ClipToBounds: true, Effect: null } clipped)
+                    // A sibling clipped by Clip or ClipToBounds with no effect cannot paint outside that box: if our area
+                    // does not touch it, skip the descendant bounds walk over its visual subtree.
+                    if (other is UIElement { Effect: null })
                     {
-                        var siblingMatrix = Matrix.Identity;
-                        AppendPlacement(ref siblingMatrix, other);
-                        var clipBox = Rect.Transform(VisualTreeHelper.GetClip(other)?.Bounds ?? new Rect(clipped.RenderSize), siblingMatrix);
-                        if (!Overlaps(area, clipBox)) continue;
+                        Rect? clipRect = PixelClip.Bounds(other);
+                        if (other is FrameworkElement { ClipToBounds: true } clipped)
+                        {
+                            var renderBox = new Rect(clipped.RenderSize);
+                            if (clipRect is { } existing) { existing.Intersect(renderBox); clipRect = existing; }
+                            else clipRect = renderBox;
+                        }
+                        if (clipRect is { } box)
+                        {
+                            if (box.IsEmpty) continue;
+                            var siblingMatrix = Matrix.Identity;
+                            AppendPlacement(ref siblingMatrix, other);
+                            if (!Overlaps(area, Rect.Transform(box, siblingMatrix))) continue;
+                        }
                     }
                     var bounds = Bounds(other, siblingBounds);
                     if (bounds.IsEmpty) continue;
                     if (other is UIElement { Effect: not null })
-                        bounds = other.TransformToAncestor(node).TransformBounds(bounds);
+                        bounds = PixelClip.ToAncestor(other, node).TransformBounds(bounds);
                     else
                     {
                         var sibling = Matrix.Identity;
@@ -255,6 +370,9 @@ internal static class TextSurface
                         bounds = Rect.Transform(bounds, sibling);
                     }
                     if (!Overlaps(area, bounds)) continue;
+                    // Words beside or above these: their ink can reach a fraction of a pixel into this box (a letter that leans
+                    // past its own box, a width rounded to whole pixels). That is not something drawn behind the text.
+                    if (other is BrowserLabel && bounds.Width > 1 && bounds.Height > 1 && !Overlaps(area, Rect.Inflate(bounds, -.5, -.5))) continue;
                     // Only a single known glow directly over a solid surface.
                     // More layers, translucent windows and unrelated artwork stay grayscale.
                     if (allowGlow && layers == null && glow == null && other is TextGlow light &&

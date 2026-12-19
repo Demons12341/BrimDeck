@@ -258,6 +258,7 @@ public partial class MainWindow
     // the extension kept (Shelf.TileName). The second line gives way: to the buttons under the pointer, to "已粘贴" after a paste,
     // and for good to "已不存在" when the file is gone; the name then stands on the first line alone. `width` is the cell's width,
     // which says how many buttons it has room for; in the one row it is also the tile's own width.
+    private readonly Dictionary<(string Name, double Width, int Lines, double Size, int Font, double Dpi, string Culture), Shelf.TileLines> _tileNames = [];
     private Border FileTile(TransferFile file, ShelfLayout layout, double width, bool across)
     {
         bool exists = ShelfFiles.Exists(file.Path), picked = _picked.Contains(file.Id);
@@ -277,6 +278,7 @@ public partial class MainWindow
 
         TextBlock Line() => new BrowserLabel()
         {
+            Silent = true,
             FontFamily = UI.PanelFont, FontSize = size, Foreground = UI.Brush(Look.Primary), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.NoWrap,
             Height = line, LineHeight = line, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Opacity = exists ? 1 : .45
         };
@@ -297,20 +299,43 @@ public partial class MainWindow
         var text = new Grid { Height = 2 * line, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(2, layout.TileTop - 1 + layout.TileIcon + layout.TileGap, 2, 0) };
         text.Children.Add(names); text.Children.Add(slot);
 
-        // The name is laid out for the width the tile has, and again when that changes or the second line is taken.
-        int lines = exists ? 2 : 1; double laid = -1;
+        // Pre-layout the name off the visual tree at the cell's expected width (cell minus frame/text margins) using plain
+        // Text when not searching, avoiding Inlines.Clear() TextContainer/AutomationPeer churn and a second layout pass on SizeChanged.
+        int lines = exists ? 2 : 1; double laid = Math.Max(0, room);
         bool cut = false;
+        bool usedInlines = false;
+        (string First, string Second, bool Two)? lastSplit = null;
         WholeNameTip(names, () => cut ? file.Name : null);
+        void SetLine(TextBlock target, string value)
+        {
+            if (!Searching && !usedInlines) { target.Text = value; return; }
+            usedInlines = true;
+            target.Inlines.Clear();
+            if (value.Length > 0) AddHighlighted(target.Inlines, value, Look.Primary);
+        }
         void Lay()
         {
             if (laid <= 0) return;
-            var split = Shelf.TileName(file.Name, laid - 1, lines, value => TextWidth(value, size, FontWeights.Normal));
-            first.Inlines.Clear(); second.Inlines.Clear();
-            AddHighlighted(first.Inlines, split.Two ? split.First : split.First + split.Extension, Look.Primary);
-            if (split.Two) AddHighlighted(second.Inlines, split.Second + split.Extension, Look.Primary);
-            second.Visibility = split.Two ? Visibility.Visible : Visibility.Collapsed;
+            var key = (file.Name, laid, lines, size, Fonts.Version, VisualTreeHelper.GetDpi(this).PixelsPerDip,
+                System.Globalization.CultureInfo.CurrentUICulture.Name);
+            if (!_tileNames.TryGetValue(key, out var split))
+            {
+                split = Shelf.TileName(file.Name, laid - 1, lines, value => TextWidth(value, size, FontWeights.Normal));
+                if (_tileNames.Count >= 256) _tileNames.Clear();
+                _tileNames[key] = split;
+            }
+            string line1 = split.Two ? split.First : split.First + split.Extension;
+            string line2 = split.Two ? split.Second + split.Extension : "";
             cut = split.Cut;
+            if (lastSplit is { } prev && prev.First == line1 && prev.Second == line2 && prev.Two == split.Two) return;
+            lastSplit = (line1, line2, split.Two);
+            SetLine(first, line1);
+            if (split.Two) SetLine(second, line2);
+            else if (usedInlines) second.Inlines.Clear();
+            else second.Text = "";
+            second.Visibility = split.Two ? Visibility.Visible : Visibility.Collapsed;
         }
+        Lay();
         text.SizeChanged += (_, e) => { if (Math.Abs(e.NewSize.Width - laid) > .5) { laid = e.NewSize.Width; Lay(); } };
         end.Narrow = narrow => { int now = narrow || !exists ? 1 : 2; if (now != lines) { lines = now; Lay(); } };
         end.RefreshIcon = () => { var source = LargeSource(file, layout, exists); if (!ReferenceEquals(picture.Source, source)) picture.Source = source; };
@@ -342,8 +367,40 @@ public partial class MainWindow
     {
         var row = new UniformGrid { Rows = 1, Columns = layout.FileColumns, Margin = new Thickness(8, 0, 0, 0) };
         double width = layout.FileColumn / Math.Max(1, layout.FileColumns);
-        foreach (var file in files) row.Children.Add(FileTile(file, layout, width, across: false));
+        if (!_expanded || _preview || !Animates || Resizing)
+        {
+            foreach (var file in files) row.Children.Add(FileTile(file, layout, width, across: false));
+            return row;
+        }
+        // Reserve the final extent during virtualizing measure. All realized rows share
+        // one budget, including those created by the scroll viewer's lookahead.
+        row.Height = layout.TileHeight;
+        foreach (var file in files) _pendingTiles.Enqueue((row, file, layout, width));
+        if (!_tilesQueued) { _tilesQueued = true; PageFrame.Next(BuildTiles); }
         return row;
+    }
+
+    private readonly Queue<(UniformGrid Row, TransferFile File, ShelfLayout Layout, double Width)> _pendingTiles = new();
+    private bool _tilesQueued;
+    private void BuildTiles()
+    {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (_pendingTiles.TryDequeue(out var pending))
+        {
+            if (!pending.Row.IsDescendantOf(ShelfContent)) continue;
+            if (!_expanded || !IsShelfPage)
+            {
+                _shelfStale = true;
+                _pendingTiles.Clear();
+                break;
+            }
+            var tile = FileTile(pending.File, pending.Layout, pending.Width, across: false);
+            if (Animates) PageFrame.Reveal(tile);
+            pending.Row.Children.Add(tile);
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 2) break;
+        }
+        _tilesQueued = _pendingTiles.Count > 0;
+        if (_tilesQueued) PageFrame.Next(BuildTiles);
     }
     // The file's picture at the tile's size: a picture file's own, read in the background (ShelfFiles.Large, which says when it
     // has arrived: FolderFiguresChanged), else the Explorer's icon.
@@ -437,7 +494,7 @@ public partial class MainWindow
             ext.Inlines.Clear(); AddHighlighted(ext.Inlines, extension, Look.Primary);
         }
         // Keep the filename bitmap's transparent guard pixels out of the facts line below.
-        var name = new DockPanel { ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Opacity = exists ? 1 : .45 };
+        var name = new ClipDockPanel { ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Opacity = exists ? 1 : .45 };
         DockPanel.SetDock(ext, System.Windows.Controls.Dock.Right);
         name.Children.Add(ext); name.Children.Add(stem);
         // The row's end keeps room for one button (AuxSlot), as the one-line row's does.
@@ -577,7 +634,7 @@ public partial class MainWindow
     {
         double shape = clip.PixelHeight > 0 ? (double)clip.PixelWidth / clip.PixelHeight : 1.6;
         double width = Math.Round(Math.Clamp(height * shape, height * .75, Math.Max(height * .75, Math.Min(room, height * 3.2))));
-        var thumb = new Border { Width = width, Height = height, CornerRadius = new CornerRadius(Look.Corner(4)), Background = UI.Brush(Look.Fill), ClipToBounds = true,
+        var thumb = new ClipBorder { Width = width, Height = height, CornerRadius = new CornerRadius(Look.Corner(4)), Background = UI.Brush(Look.Fill), ClipToBounds = true,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
         ShowThumb(thumb, clip, width, height);
         return thumb;

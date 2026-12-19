@@ -40,14 +40,14 @@ internal sealed class CapDot : FrameworkElement
     protected override Size ArrangeOverride(Size size)
     {
         _text.Arrange(new Rect(_indent, 0, Math.Max(0, size.Width - _indent), size.Height));
-        var top = VisualTreeHelper.GetOffset(_text).Y;
+        var top = PixelClip.Offset(_text).Y;
         if (_textTop != top) { _textTop = top; InvalidateVisual(); }
         return size;
     }
 
     protected override void OnRender(DrawingContext drawing)
     {
-        var center = VisualTreeHelper.GetOffset(_text).Y + CapCenter(_text, UI.PixelsPerDip(this));
+        var center = PixelClip.Offset(_text).Y + CapCenter(_text, UI.PixelsPerDip(this));
         drawing.DrawEllipse(_fill, null, new Point(_diameter / 2, center), _diameter / 2, _diameter / 2);
     }
 

@@ -390,7 +390,7 @@ internal sealed partial class PlannerPage
                 AutomationProperties.SetName(chip, words);
                 chips.Children.Add(chip);
             }
-            grid.Children.Add(new Border { Height = 20, ClipToBounds = true, Child = chips, Margin = new Thickness(0, 0, 0, 6) });
+            grid.Children.Add(new ClipBorder { Height = 20, ClipToBounds = true, Child = chips, Margin = new Thickness(0, 0, 0, 6) });
         }
         var scroll = _blockScroll ??= BlockScroll();
         // Until the view has been laid out it has no height, and the hour is the highest; the view's first size fits it (BlockScroll).
@@ -464,7 +464,7 @@ internal sealed partial class PlannerPage
         one.Inlines.Add(new Run(" " + times) { FontSize = 11, FontWeight = FontWeights.Normal, Foreground = UI.Brush(Look.Secondary) });
         one.VerticalAlignment = VerticalAlignment.Center;
         var content = new PlannerBlockWords(two, one);
-        var block = new Border
+        var block = new ClipBorder
         {
             CornerRadius = new CornerRadius(Look.Corner(5)), Background = UI.Brush(rest), BorderBrush = UI.Brush(past ? AgendaDraw.Tint(Look.Accent, .5) : Look.Accent),
             BorderThickness = new Thickness(2, 0, 0, 0), Padding = new Thickness(6, 0, 6, 0), Child = content, ClipToBounds = true, Cursor = Cursors.Hand
@@ -757,7 +757,7 @@ internal sealed partial class PlannerPage
             if (!cut || child is not FrameworkElement element) { child.ClearValue(UIElement.ClipProperty); continue; }
             if (Grid.GetColumnSpan(editor!) == 1 && Grid.GetColumn(element) != Grid.GetColumn(editor!)) { element.ClearValue(UIElement.ClipProperty); continue; }
             // The part of the editor that shows: the rectangle of its sweep (animated, so the cut moves with it), else all of it.
-            Geometry shown = editor!.Clip as RectangleGeometry ?? new RectangleGeometry(new Rect(0, 0, editor.ActualWidth, editor.ActualHeight));
+            Geometry shown = editor!.SweepClip ?? new RectangleGeometry(new Rect(0, 0, editor.ActualWidth, editor.ActualHeight));
             var at = editor.TranslatePoint(new Point(), element);
             var under = new GeometryGroup { Children = { shown }, Transform = new TranslateTransform(at.X, at.Y) };
             var whole = new RectangleGeometry(new Rect(-4096, -4096, 8192 + element.ActualWidth, 8192 + element.ActualHeight));
@@ -1175,6 +1175,9 @@ internal sealed class PlannerOverlay : Decorator
 // the line's end only when it is wider than the line itself).
 internal sealed class PlannerLeadTail : Panel
 {
+    protected override Geometry? GetLayoutClip(Size layoutSlotSize) => PixelClip.Take(this, base.GetLayoutClip(layoutSlotSize));
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e) { base.OnPropertyChanged(e); PixelClip.Changed(this, e); }
+
     protected override Size MeasureOverride(Size available)
     {
         if (Children.Count != 2) return new Size();

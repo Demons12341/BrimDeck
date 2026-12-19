@@ -182,15 +182,19 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
         return (words, track.State == MediaState.Playing ? sweep : sweep with { Rate = 0 });
     }
     private readonly Dictionary<int, IReadOnlyList<LyricWord>> _simulatedWords = new();
-    // The simulated sweep crosses a line at the song's singing pace, not over all the time until the next line: a line before an
-    // interlude is sung through and the sweep then rests on its last character until the next line starts.
+    // Follow consecutive line timestamps, allowing for slower phrases and held notes. Before a long
+    // break or at the end of the song, estimate the singing time so the sweep rests during the music.
     private (IReadOnlyList<LyricWord>? Words, LyricSweep Sweep) SimulatedKaraoke(double seconds, double duration, LyricHold? hold)
     {
         int index = FindIndex(seconds, hold);
         if (index < 0 || Instrumental || string.IsNullOrWhiteSpace(Lines[index].Text)) return (null, default);
         var line = Lines[index];
-        double end = index + 1 < Lines.Count ? Lines[index + 1].Seconds : duration > line.Seconds ? duration : line.Seconds + 4.8;
-        double span = Math.Clamp(TrimmedLength(line.Text) * CharacterSeconds(), .75, Math.Max(.75, end - line.Seconds));
+        bool hasNext = index + 1 < Lines.Count;
+        double end = hasNext ? Lines[index + 1].Seconds : duration > line.Seconds ? duration : line.Seconds + 4.8;
+        double available = end - line.Seconds;
+        double estimate = Math.Max(.75, TrimmedLength(line.Text) * CharacterSeconds(index));
+        double span = hasNext && available > 0 && available <= Math.Max(estimate + 1, estimate * 1.5)
+            ? available : Math.Min(estimate, Math.Max(.75, available));
         double progress = Math.Clamp((seconds - line.Seconds) / span, 0, 1);
         // Words made for a line are kept, so the lyric area sees the same line from one frame to the next; a copy of these
         // lyrics with other lines (with) makes them again.
@@ -201,22 +205,37 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
     // The seconds one character takes to sing in this lyric: the median of each line's time until the next line shared among its
     // characters. Most lines run on into the next one, so the median is the song's pace; lines before an interlude are the few
     // that give much more. Kept for these lines.
-    private (IReadOnlyList<LyricLine> Lines, double Seconds)? _characterSeconds;
-    internal double CharacterSeconds()
+    private (IReadOnlyList<LyricLine> Lines, double Seconds, double[] Local)? _characterSeconds;
+    internal double CharacterSeconds(int index = -1)
     {
-        if (_characterSeconds is { } known && ReferenceEquals(known.Lines, Lines)) return known.Seconds;
+        if (_characterSeconds is { } known && ReferenceEquals(known.Lines, Lines))
+            return index < 0 ? known.Seconds : known.Local[index];
+        var local = new double[Lines.Count];
         var paces = new List<double>();
         for (int i = 0; i + 1 < Lines.Count; i++)
         {
             int length = TrimmedLength(Lines[i].Text);
             double gap = Lines[i + 1].Seconds - Lines[i].Seconds;
-            if (length > 0 && gap > 0) paces.Add(gap / length);
+            // Rapidly timed production credits can otherwise set the pace for an entire song.
+            if (length > 0 && gap > 0 && !CreditRegex().IsMatch(Lines[i].Text)) paces.Add(local[i] = gap / length);
         }
         paces.Sort();
         // The lower middle of an even count, so two lines with one interlude between them still give the singing pace.
         double seconds = paces.Count > 0 ? paces[(paces.Count - 1) / 2] : .35;
-        _characterSeconds = (Lines, seconds);
-        return seconds;
+        // Several slow lines in succession are a change of pace. A single long gap should
+        // not stretch the highlight over an instrumental break.
+        var estimates = new double[Lines.Count];
+        Span<double> nearby = stackalloc double[5];
+        for (int i = 0; i < Lines.Count; i++)
+        {
+            int count = 0;
+            for (int j = Math.Max(0, i - 2); j <= Math.Min(i + 2, Lines.Count - 1); j++)
+                if (local[j] > 0) nearby[count++] = local[j];
+            nearby[..count].Sort();
+            estimates[i] = count < 3 ? seconds : Math.Clamp(nearby[(count - 1) / 2], seconds, 2 * seconds);
+        }
+        _characterSeconds = (Lines, seconds, estimates);
+        return index < 0 ? seconds : estimates[index];
     }
     // A look at another time (the bar under the pointer) asks for the same sweep as playing does: a line without word times is
     // simulated at the song's pace when simulate is set, over the song's own duration.

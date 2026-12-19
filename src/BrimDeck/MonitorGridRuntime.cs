@@ -114,7 +114,7 @@ public partial class MainWindow
             SortProcesses, hold => { if (_app.Monitor is { } sampler) sampler.HoldProcesses = hold; }, SwitchMonitorGpu,
             Settings.MonitorTemperatures,
             PowerBlockFor(old is null && MonitorMotion && !Resizing), Settings.CoreDisplay, Settings.MonitorShowFree,
-            Settings.CoreMatrixColumns, message);
+            Settings.CoreMatrixColumns, message, grantNetwork: () => _ = GrantNetworkAccessAsync());
         if (old is not null)
         {
             _monitorView.KeepCardScrollFrom(old);
@@ -126,7 +126,7 @@ public partial class MainWindow
         else
         {
             MonitorContent.Children.Clear(); MonitorContent.Children.Add(_monitorView);
-            if (fade && MonitorMotion) _monitorView.BeginAnimation(OpacityProperty, Soft.Fade(.15, 1, Soft.Short));
+            if (fade && MonitorMotion) _monitorView.BeginAnimation(OpacityProperty, Soft.FadeOpacity(.15, 1, Soft.Short));
         }
     }
 

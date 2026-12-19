@@ -18,7 +18,7 @@ namespace BrimDeck;
 // event form are kept and put back in the new rows, and the lists keep their scroll positions. It is drawn again only when what it
 // shows changed (ShownKey): the data, the day, the minute where times are shown, the size step, the theme, the language, or the
 // settings it follows (the week's first day, where ticked to-dos go; AgendaCenter.Habits).
-internal sealed partial class PlannerPage : Grid
+internal sealed partial class PlannerPage : ClipGrid
 {
     private readonly MainWindow _deck;
     private PanelLook Look => _deck.Look;
@@ -155,7 +155,7 @@ internal sealed partial class PlannerPage : Grid
         _weekdays = null;
         _week = new Grid { Height = AgendaCalendar.WeekHeight, Margin = new Thickness(0, 6, 0, 0) };
         _status = new Border { Visibility = Visibility.Collapsed };
-        _body = new Border { ClipToBounds = true };
+        _body = new ClipBorder { ClipToBounds = true };
         _footer = new Border { Margin = new Thickness(0, 6, 0, 0) };
         // The lists are made anew for the new frame; what is being typed is kept (the boxes move into it).
         _eventScroll = null; _todoScroll = null; _blockScroll = null;

@@ -44,7 +44,7 @@ internal sealed partial class WeatherView
             double each = (width - (columns.Count - 1) * (2 * ColumnGap + 1)) / columns.Count;
             if (count == 1 || columns.All(column => column.Max(Need) <= each)) break;
         }
-        var grid = new Grid { ClipToBounds = false };
+        var grid = new ClipGrid { ClipToBounds = false };
         for (int i = 0; i < columns.Count; i++)
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition());
@@ -152,7 +152,7 @@ internal sealed partial class WeatherView
     private FrameworkElement AirScale(int aqi)
     {
         var grid = new Grid { Height = 4, Margin = new Thickness(0, 4, 0, 8) };
-        var bands = new Grid { ClipToBounds = true };
+        var bands = new ClipGrid { ClipToBounds = true };
         var clip = new Border { CornerRadius = new CornerRadius(2), Child = bands };
         for (int i = 0; i < 6; i++)
         {

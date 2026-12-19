@@ -23,7 +23,7 @@ namespace BrimDeck;
 // and each kind keeps what was typed in it when switching. The event's main button is available only while the values make an
 // event (AgendaBook.Shape); the to-do's while it has words. Enter in the title, the times or the to-do's words presses it; the
 // body takes Enter as a new line.
-internal sealed class AgendaEditor : Grid
+internal sealed class AgendaEditor : ClipGrid
 {
     public enum Kind { Event, Todo }
 
@@ -363,13 +363,25 @@ internal sealed class AgendaEditor : Grid
     // Shrinks back to the rectangle given (the row saved), then done.
     public void Shrink(Func<Rect> to, bool animate, Action done) => Sweep(to, false, animate, done);
 
-    // Raised when the part of the editor that shows changes: a sweep begins (Clip is the moving rectangle) or ends.
+    // The page cuts the same moving shape out of the content beneath the editor.
+    internal RectangleGeometry? SweepClip
+    {
+        get => Clip as RectangleGeometry ?? PixelClip.GetWindow(this);
+        private set
+        {
+            bool plain = value is { RadiusX: 0, RadiusY: 0 };
+            Clip = plain ? null : value;
+            PixelClip.SetWindow(this, plain ? value : null);
+        }
+    }
+
+    // Raised when the sweep begins or ends.
     public event Action? Swept;
 
     // The rectangle is asked for once the editor is laid out, in its own coordinates; an empty one moves nothing.
     private void Sweep(Func<Rect> place, bool open, bool animate, Action? done)
     {
-        if (!animate) { Clip = null; Swept?.Invoke(); done?.Invoke(); return; }
+        if (!animate) { SweepClip = null; Swept?.Invoke(); done?.Invoke(); return; }
         if (ActualWidth > 0 && ActualHeight > 0) { Start(); return; }
         void Sized(object sender, SizeChangedEventArgs e) { SizeChanged -= Sized; Start(); }
         SizeChanged += Sized;
@@ -377,11 +389,11 @@ internal sealed class AgendaEditor : Grid
         void Start()
         {
             var rect = place();
-            if (rect.IsEmpty || rect.Width <= 0) { Clip = null; Swept?.Invoke(); done?.Invoke(); return; }
+            if (rect.IsEmpty || rect.Width <= 0) { SweepClip = null; Swept?.Invoke(); done?.Invoke(); return; }
             var whole = new Rect(0, 0, ActualWidth, ActualHeight);
             double radius = _look.Corner(8);
             var clip = new RectangleGeometry(open ? rect : whole, radius, radius);
-            Clip = clip;
+            SweepClip = clip;
             IsHitTestVisible = open;
             Swept?.Invoke();
             var motion = new RectAnimation(open ? rect : whole, open ? whole : rect, TimeSpan.FromMilliseconds(Motion))
@@ -390,7 +402,7 @@ internal sealed class AgendaEditor : Grid
             };
             motion.Completed += (_, _) =>
             {
-                if (open) { Clip = null; IsHitTestVisible = true; Swept?.Invoke(); }
+                if (open) { SweepClip = null; IsHitTestVisible = true; Swept?.Invoke(); }
                 done?.Invoke();
             };
             clip.BeginAnimation(RectangleGeometry.RectProperty, motion);

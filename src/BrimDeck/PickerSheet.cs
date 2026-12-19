@@ -338,12 +338,12 @@ internal sealed class PickerSheet : Panel
     }
     private void EndFlash(object? sender, EventArgs e) { _flashTimer?.Stop(); _flash = null; InvalidateVisual(); }
 
-    protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); Hover(At(e.GetPosition(this))); }
+    protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); Hover(At(PixelClip.Position(e, this))); }
     protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); Hover(null); }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
-        if (At(e.GetPosition(this)) is not { } cell) return;
+        if (At(PixelClip.Position(e, this)) is not { } cell) return;
         e.Handled = true;
         Flash(cell);
         Picked?.Invoke(cell);
@@ -352,7 +352,7 @@ internal sealed class PickerSheet : Panel
     {
         base.OnMouseRightButtonUp(e);
         e.Handled = true;
-        if (At(e.GetPosition(this)) is not { } cell) return;
+        if (At(PixelClip.Position(e, this)) is not { } cell) return;
         Hover(null);
         Menu?.Invoke(cell);
     }

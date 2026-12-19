@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using BrimDeck.Core;
+using BrimDeck.Core.Agents;
 using BrimDeck.Core.Notices;
 using BrimDeck.Protocol;
 
@@ -16,6 +17,7 @@ internal static class NoticeHistoryTests
             Pending(check);
             LoadingAndRemovals(check);
             HistoryFile(root, check);
+            LongAgentHistory(root, check);
             HistoryLinks(root, check);
             Folder(root, check);
             Plan(check);
@@ -116,6 +118,23 @@ internal static class NoticeHistoryTests
             && cleared.Notices.SequenceEqual([after])
             && done.Notices is [{ Id: var keptId }] && keptId == timer.Id
             && read.Notices.Count == 2);
+    }
+
+    private static void LongAgentHistory(string root, Action<string, bool> check)
+    {
+        var history = new NoticeHistory(Path.Combine(root, "long-history"), new NoticeHistory.PlainProtector());
+        var turns = Enumerable.Range(0, 500).Select(i => new AgentTurn($"prompt {i}", T0.AddMinutes(i),
+            T0.AddMinutes(i).AddSeconds(30), AgentTurnEnd.Done, "done") { Id = $"turn-{i}" }).ToArray();
+        var session = new AgentSession("antigravity", "Antigravity", "long-test", AgentState.Done, "", "", "", T0, T0.AddHours(9)) { Turns = turns };
+        check("HistoryFile: 500 turns survive save and reload in order",
+            history.Save([], [], agents: [session]) && history.Load(out _, out _, out var back) == NoticeHistoryState.Loaded
+            && back.Single().Turns.SequenceEqual(turns));
+        string longReply = new('答', 12000);
+        var large = session with { Turns = turns.Select(t => t with { Reply = longReply }).ToArray() };
+        check("HistoryFile: compresses oversized agent history and restores every turn",
+            history.Save([], [], agents: [large]) && new FileInfo(history.FilePath).Length < NoticeHistory.MaxFileSize
+            && history.Load(out _, out _, out back) == NoticeHistoryState.Loaded && back.Single().Turns.SequenceEqual(large.Turns));
+        history.Delete();
     }
 
     private static void HistoryFile(string root, Action<string, bool> check)

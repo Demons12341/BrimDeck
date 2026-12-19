@@ -41,16 +41,13 @@ public partial class MainWindow
         var clock = Settings.ShowsClock(EffectiveStyle) ? new ClockFace(Settings.ClockStyle, Settings.Clock24Hour, Settings.ClockSeconds, ClockFace.Palette(Settings, CoverColor, Look), DateTime.Now, scale, Look, ClockDate.Of(Settings)) { Dpi = dpi } : null;
         var transfer = TransferBadge(scale);
         var devices = CompactDevices(scale);
-        var weather = CompactWeather(scale);
-        // The notices give up what is wider than the column, a step at a time (CompactAttention). A column has no room for a line of
-        // words: the newest notice's words are left out from the start.
-        var notices = CompactAttention(scale, 1);
-        for (int level = 2; level < AttentionLevels && (notices?.Width ?? 0) > column + .5; level++) notices = CompactAttention(scale, level);
-        // The planner's part stands its kinds one below the other (AgendaStripView.Column).
-        var agenda = CompactAgendaColumn(scale, column);
-        var layout = CompactMusicLayout.Calculate(10000, scale, media, apps.Count, text.Length > 0, FixedFace(scale, clock?.ReservedWidth ?? 0, transfer?.Width ?? 0, devices?.PreferredWidth ?? 0, weather?.Width ?? 0, notices?.Width ?? 0, agenda?.Width ?? 0), 0, equalizer, Settings.EqualizerBars, ring: QuotaRing.Diameter(Settings.QuotaRingStyle));
-        // One strip per reading, each alone on its line and centred in it. Each drive letter has a line of its own, its box and its
-        // figures, stacked or side by side as chosen in the settings, so any number of drives stand one below the other.
+        // The weather stands its pieces one below the other (CompactWeatherBadge.Column).
+        var weather = CompactWeatherColumn(scale, column);
+        // The layout's sizes follow the scale alone at this width; the notices and the planner are built below, for the width the
+        // other parts ask for.
+        var layout = CompactMusicLayout.Calculate(10000, scale, media, apps.Count, text.Length > 0, FixedFace(scale, clock?.ReservedWidth ?? 0, transfer?.Width ?? 0, devices?.PreferredWidth ?? 0, weather?[0].Width ?? 0, 0, 0), 0, equalizer, Settings.EqualizerBars, ring: QuotaRing.Diameter(Settings.QuotaRingStyle));
+        // One strip per reading, each alone on its line and centred in it. Each physical drive has a line of its own, its letters'
+        // boxes and its figures, stacked or side by side as chosen in the settings, so any number of drives stand one below the other.
         var strips = new List<MonitorStrip>();
         if (Settings.ShowsMonitor(EffectiveStyle))
         {
@@ -65,9 +62,12 @@ public partial class MainWindow
             foreach (var reading in CompactColumn.Readings(Settings.CompactReadings))
             {
                 if (reading.Item != CompactMonitorItems.Storage) { Line(reading); continue; }
-                foreach (var letter in CompactSources.Of(reading))
+                // The letters of one physical drive share a line, as on the row: their boxes side by side, the drive's rates once.
+                // A letter whose drive is not known yet stands alone.
+                var latest = _app.Monitor?.Latest;
+                foreach (var letters in CompactSources.Of(reading).GroupBy(letter => CompactSources.DriveOf(letter, latest) is { } number ? "#" + number : letter))
                 {
-                    var drive = reading.Copy(); drive.Sources = [letter];
+                    var drive = reading.Copy(); drive.Sources = [.. letters];
                     Line(drive);
                 }
             }
@@ -80,6 +80,25 @@ public partial class MainWindow
         double edge = Math.Min(Snap(layout.TextEdge, dpi), CompactMusicLayout.Whole(CollapsedLimits.ColumnPad * scale));
 
         double ringsColumnWidth = apps.Count > 0 ? layout.RingSize : 0;
+        // The quota details' lines, measured first: their width is one of the other parts' the notices and the planner follow.
+        IReadOnlyList<QuotaStripItem>? quotaItems = null;
+        QuotaStrip? quotaStrip = null;
+        if (apps.Count > 0 && Settings.ShowsQuotaDetails && Settings.CompactOrder(EffectiveStyle).Contains(CompactPart.Rings))
+        {
+            quotaItems = QuotaDetailItems(apps);
+            quotaStrip = new QuotaStrip(quotaItems, layout, ringGap, dpi, Look);
+            double maxItemWidth = quotaStrip.ItemWidths.Count == 0 ? layout.RingSize : quotaStrip.ItemWidths.Max();
+            ringsColumnWidth = Math.Min(maxItemWidth, CompactColumn.ReadingCap * scale);
+        }
+        // The width the parts other than the notices and the planner ask for (CompactColumn.Width). The notices' icons stand as many
+        // side by side as it allows, one to a line without other parts; their words and the planner's wrap in it, never wider than
+        // the column (ColumnAttention, AgendaStripView.Column).
+        double others = CompactColumn.Width(scale, [layout.CoverSize * (cover ? 1 : 0), equalizer ? layout.EqualizerSize : 0, clock?.ReservedWidth ?? 0, transfer?.Width ?? 0, devices?.PreferredWidth ?? 0, weather?[0].Width ?? 0, ringsColumnWidth],
+            strips.Select(strip => strip.PreferredWidth).Concat(weather?.Skip(1).Select(line => line.Width) ?? []));
+        List<FrameworkElement>? notices = ColumnAttention(scale, column, others, out double noticeIcons, out var noticeWords);
+        if (notices.Count == 0) notices = null;
+        // The planner's part stands its kinds one below the other (AgendaStripView.Column).
+        var agenda = CompactAgendaColumn(scale, column, Math.Max(others, CompactMusicLayout.Whole(ColumnSummaryLeast * scale)));
         var lines = new List<(FrameworkElement Element, double Height)>();
         // A line carries what its part opens the panel on, as the row's parts do (HoverPartAt, MainWindow.Hover.cs). The whole line
         // is the part, so the column is shared out by lines.
@@ -102,12 +121,8 @@ public partial class MainWindow
             switch (part)
             {
                 case CompactPart.Rings when apps.Count > 0:
-                    if (Settings.ShowsQuotaDetails)
+                    if (quotaItems is { } items && quotaStrip is not null)
                     {
-                        var items = QuotaDetailItems(apps);
-                        var quotaStrip = new QuotaStrip(items, layout, ringGap, dpi, Look);
-                        double maxItemWidth = quotaStrip.ItemWidths.Count == 0 ? layout.RingSize : quotaStrip.ItemWidths.Max();
-                        ringsColumnWidth = Math.Min(maxItemWidth, CompactColumn.ReadingCap * scale);
                         for (int i = 0; i < items.Count; i++)
                         {
                             if (quotaStrip.ItemWidths[i] > column + .5)
@@ -147,13 +162,18 @@ public partial class MainWindow
                     _compactEqualizer = new MusicEqualizer { Bars = Settings.EqualizerBars, Width = layout.EqualizerSize, Height = layout.EqualizerHeight, BarWidth = layout.EqualizerBar, Color = EqualizerColor, OnRowLine = true };
                     Add(_compactEqualizer, layout.EqualizerHeight, CompactPart.Equalizer); break;
                 case CompactPart.Weather when weather is not null:
-                    Add(weather, weather.Height, CompactPart.Weather); break;
+                {
+                    var stacked = ColumnGroup(weather, scale, dpi, column);
+                    Add(stacked, stacked.Height, CompactPart.Weather); break;
+                }
                 case CompactPart.Clock when clock is not null:
                     clock.Width = clock.ReservedWidth; Add(clock, clock.Height, CompactPart.Clock); _compactClock = clock; break;
                 case CompactPart.Transfer when transfer is not null:
                     Add(transfer, transfer.Height, CompactPart.Transfer); break;
+                // The agents' group and the notices' group a line each.
                 case CompactPart.Notices when notices is not null:
-                    Add(notices, notices.Height, CompactPart.Notices); break;
+                    foreach (var group in notices) Add(group, group.Height, CompactPart.Notices);
+                    break;
                 case CompactPart.Agenda when agenda is not null:
                     Add(agenda, agenda.Height, CompactPart.Agenda); break;
                 // The devices a line each; should a device's line be wider than the column, they scroll as the readings do.
@@ -175,12 +195,12 @@ public partial class MainWindow
         // The column's width and length for the shape (CollapsedGeometry.Resolve): the widest fixed part, the readings up to the cap,
         // and every line with the gaps; the surface never shortens below its tallest line.
         var stack = CompactColumn.Stack([.. lines.Select(line => line.Height)], gap);
-        double wantedColumn = CompactColumn.Width(scale, [layout.CoverSize * (cover ? 1 : 0), equalizer ? layout.EqualizerSize : 0, clock?.ReservedWidth ?? 0, transfer?.Width ?? 0, devices?.PreferredWidth ?? 0, weather?.Width ?? 0, notices?.Width ?? 0, ringsColumnWidth],
-            strips.Select(strip => strip.PreferredWidth));
+        double wantedColumn = CompactColumn.Width(scale, [layout.CoverSize * (cover ? 1 : 0), equalizer ? layout.EqualizerSize : 0, clock?.ReservedWidth ?? 0, transfer?.Width ?? 0, devices?.PreferredWidth ?? 0, weather?[0].Width ?? 0, notices is null ? 0 : noticeIcons, ringsColumnWidth],
+            strips.Select(strip => strip.PreferredWidth).Concat(weather?.Skip(1).Select(line => line.Width) ?? []).Concat(notices is null ? [] : noticeWords));
         double wanted = DevicePixels.Up(stack.Length, dpi);
         double required = lines.Count == 0 ? 0 : Math.Ceiling(lines.Max(line => line.Height));
         if (double.IsNaN(_compactWanted) || Math.Abs(wanted - _compactWanted) > .5 || Math.Abs(required - _compactRequired) > .5 || double.IsNaN(_compactColumn) || Math.Abs(wantedColumn - _compactColumn) > .5)
-        { _compactWanted = wanted; _compactRequired = required; _compactColumn = wantedColumn; Dispatcher.BeginInvoke(DispatcherPriority.Background, FitCompactToContent); }
+        { _compactWanted = wanted; _compactRequired = required; _compactColumn = wantedColumn; QueueCompactFit(); }
 
         var panel = new StackPanel { Width = column };
         for (int i = 0; i < lines.Count; i++)

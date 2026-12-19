@@ -34,13 +34,15 @@ static class OpenCodeUsageTests
             && OpenCodeUsage.UsageAddress("http://opencode.ai/console") is null);
 
         // Allowance parsing.
-        using var okDoc = JsonDocument.Parse("""{"usage":{"rolling":{"status":"ok","percent":4,"resetsAt":"2026-10-26T19:30:00.000Z"},"weekly":{"status":"ok","percent":1},"monthly":{"status":"ok","percent":0}}}""");
+        using var okDoc = JsonDocument.Parse("""{"usage":{"rolling":{"status":"ok","percent":4,"resetsAt":"2026-10-26T19:30:00.000Z"},"weekly":{"status":"ok","percent":1},"monthly":{"status":"ok","percent":0,"resetsAt":"2026-11-26T00:00:00.000Z"}}}""");
         var quotas = OpenCodeUsage.Allowance(okDoc.RootElement, out bool limited);
         using var fullDoc = JsonDocument.Parse("""{"usage":{"rolling":{"status":"rate-limited","percent":104},"weekly":{"status":"ok"},"monthly":{"percent":-3}}}""");
         var clamped = OpenCodeUsage.Allowance(fullDoc.RootElement, out bool isLimited);
         check("OpenCode Allowance parses 5h/weekly/monthly windows, rate-limit flag, clamps [0,100], and ignores empty payloads",
-            !limited && quotas.Select(q => q.Minutes).SequenceEqual(new int?[] { 300, 10080, null }) && quotas[0].ResetAt == DateTimeOffset.Parse("2026-10-26T19:30:00Z")
-            && isLimited && clamped.Count == 2 && clamped[0].UsedPercent == 100 && clamped[1].UsedPercent == 0
+            !limited && quotas.Select(q => q.Minutes).SequenceEqual(new int?[] { 300, 10080, null })
+            && quotas[0].ResetAt == DateTimeOffset.Parse("2026-10-26T19:30:00Z") && quotas[0].Start is null
+            && quotas[2].Start == DateTimeOffset.Parse("2026-10-26T00:00:00Z") && UsageMetric.FromQuota(quotas[2]).Start == quotas[2].Start
+            && isLimited && clamped.Count == 2 && clamped[0].UsedPercent == 100 && clamped[1].UsedPercent == 0 && clamped[1].Start is null
             && OpenCodeUsage.Allowance(default, out _).Count == 0);
 
         // 2.x + 1.x SQLite token records.
@@ -60,6 +62,10 @@ static class OpenCodeUsageTests
         recDb.Current = [["m1", "s1", At(1), "glm-5.3", null, "100", "0", "0", "10", "0", "0.001"], ["m2", "s1", At(2), "free", null, null, null, null, null, null, null]];
         recDb.Legacy = [["v1", "old", At(5), null, "kimi-k2", "50", "0", "0", "5", "0", "0.0004"]];
         var bothSnap = new ProviderSnapshot(ProviderId.OpenCode); OpenCodeUsage.Read(bothSnap, recDb, database, start, start.AddDays(2));
+        recDb.Legacy = [.. recDb.Legacy, ["m1", "legacy-copy", At(1), null, "legacy-model", "200", "0", "0", "20", "0", "0.002"]];
+        var overlap = new ProviderSnapshot(ProviderId.OpenCode); OpenCodeUsage.Read(overlap, recDb, database, start, start.AddDays(2));
+        check("OpenCode counts overlapping message IDs once, preferring 2.x and keeping 1.x-only requests",
+            overlap.UsageComplete && overlap.Entries.SequenceEqual(bothSnap.Entries) && overlap.UsageNote == bothSnap.UsageNote);
         recDb.Legacy = null;
         var partialSnap = new ProviderSnapshot(ProviderId.OpenCode); OpenCodeUsage.Read(partialSnap, recDb, database, start, start.AddDays(2));
         recDb.Tables = null;

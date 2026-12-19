@@ -340,7 +340,7 @@ internal sealed partial class NoticeCenter : IDisposable
         var show = Show(notice, now);
         if (show.Level == NoticeLevel.Silent) return;
         if (Attention.Suppressed) { if (!notice.Unlisted) Attention.Submit(Item("", notice, show, now), now); return; }
-        var lanes = Lanes();
+        var lanes = Lanes(show.Level);
         // The next copy is the user's own new event: it shows for its whole time (AttentionItem.Restart).
         bool restart = refresh && ClipboardNotices.Owns(notice);
         foreach (var lane in lanes) Apply(Attention.Submit(Item(lane, notice, show, now, refresh, restart), now));
@@ -350,11 +350,9 @@ internal sealed partial class NoticeCenter : IDisposable
     }
 
     // The panels that show an arriving notice: each one whose profile shows notices (NoticesOn) and that can show one now. A
-    // panel hidden at the moment (by a full-screen rule, or by the user) does not show it later; the notice stays in the list. A
-    // hidden panel whose profile asks notices to break through (NoticeWhileHidden) shows it all the same, as its collapsed island.
-    // A panel shown as the indicator keeps showing it, as it always has.
-    private IReadOnlyList<string> Lanes() =>
-        _app.Decks.Where(deck => deck.ShowsNewNotices && deck.CanShowNotices).Select(deck => deck.NoticeLane).Distinct(StringComparer.Ordinal).ToList();
+    // hidden panel participates only if its profile allows popups while hidden.
+    private IReadOnlyList<string> Lanes(NoticeLevel level) =>
+        _app.Decks.Where(deck => deck.ShowsNewNotices && deck.CanPresentNotice(level)).Select(deck => deck.NoticeLane).Distinct(StringComparer.Ordinal).ToList();
 
     private async Task<NoticePipeServer.Answer> HandlePipeAsync(NoticeMessage message)
     {
@@ -851,7 +849,7 @@ internal sealed partial class NoticeCenter : IDisposable
         if (!item.IsNotice) return true;
         if (!_enabled) return false;
         if (item.Payload is Notice notice && Hub.Find(notice.Id) is null) return false;
-        return _app.Decks.FirstOrDefault(d => d.NoticeLane == item.Lane) is { CanShowNotices: true, ShowsNewNotices: true };
+        return _app.Decks.FirstOrDefault(d => d.NoticeLane == item.Lane) is { ShowsNewNotices: true } deck && deck.CanPresentNotice(item.Level);
     }
 
     // What the recent notices lost no longer shows or waits. Neither does a notice that stayed on the island until handled
@@ -1274,7 +1272,7 @@ internal sealed partial class NoticeCenter : IDisposable
         var now = DateTimeOffset.UtcNow;
         Apply(Attention.SetSuppressed(false, now, out int arrived));
         if (arrived <= 0) return;
-        foreach (var lane in Lanes())
+        foreach (var lane in Lanes(NoticeLevel.Glow))
             Apply(Attention.Submit(new AttentionItem
             {
                 Lane = lane, Kind = AttentionKind.Summary, Key = "summary:" + now.Ticks, Payload = arrived, Level = NoticeLevel.Glow,
@@ -1412,6 +1410,8 @@ internal sealed partial class NoticeCenter : IDisposable
                 // The first time, notices an earlier version kept in the install folder move to the data folder.
                 if (moveLegacy) NoticeStorage.MoveLegacy(history.DirectoryPath);
                 var state = history.Load(out var notices, out var apps, out var agents);
+                if (agents.Any(s => s.Harness == AgentHookFormats.Antigravity))
+                    AntigravityHistory.Repair(agents, AntigravityUsage.Folders(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), new DesktopSources());
                 return (trust, state, notices, apps, agents);
             });
         }

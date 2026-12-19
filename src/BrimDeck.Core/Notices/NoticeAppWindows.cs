@@ -79,7 +79,7 @@ public static partial class NoticeAppWindows
 
     // An ordinary main window: shown, not hidden by the system (another desktop, a suspended app), no owner, a title, not a
     // tool window (unless it asks to be listed on the taskbar) and not the desktop or taskbar.
-    private static bool Usable(AppWindowInfo? info, int selfPid)
+    internal static bool Usable(AppWindowInfo? info, int selfPid)
         => info is { Visible: true, Cloaked: false, HasOwner: false, HasTitle: true, IsShell: false } && info.Pid != selfPid
            && (!info.ToolWindow || info.AppWindowStyle);
 

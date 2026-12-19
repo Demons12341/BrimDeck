@@ -59,7 +59,7 @@ public static class Profiles
     // profile's unless it is listed here.
     public static readonly IReadOnlySet<string> GlobalKeys = new HashSet<string>(StringComparer.Ordinal)
     {
-        nameof(DeckSettings.AppVersion), nameof(DeckSettings.LaunchAtStartup), nameof(DeckSettings.StartupMode), nameof(DeckSettings.ShowTrayIcon), nameof(DeckSettings.Theme),
+        nameof(DeckSettings.AppVersion), nameof(DeckSettings.LaunchAtStartup), nameof(DeckSettings.StartupMode), nameof(DeckSettings.FullSpeed), nameof(DeckSettings.ShowTrayIcon), nameof(DeckSettings.Theme),
         nameof(DeckSettings.ThemeChoices), nameof(DeckSettings.Language), nameof(DeckSettings.UiFont), nameof(DeckSettings.SettingsFollowsFont),
         nameof(DeckSettings.HideHotkey), nameof(DeckSettings.ExpandHotkey), nameof(DeckSettings.ResizeHotkey), nameof(DeckSettings.MoveHotkey),
         nameof(DeckSettings.ClickThroughHotkey), nameof(DeckSettings.SettingsHotkey), nameof(DeckSettings.Page1Hotkey), nameof(DeckSettings.Page2Hotkey),
@@ -77,11 +77,11 @@ public static class Profiles
         nameof(DeckSettings.MonitorTrafficPeriod), nameof(DeckSettings.MonitorGpu), nameof(DeckSettings.MonitorGpuName), nameof(DeckSettings.MonitorGpuUsage),
         nameof(DeckSettings.DeviceChoices), nameof(DeckSettings.MemoryMode), nameof(DeckSettings.TrimMemoryWhenIdle), nameof(DeckSettings.UsageAutoSync),
         nameof(DeckSettings.SettingsWindowWidth), nameof(DeckSettings.SettingsWindowHeight), nameof(DeckSettings.SettingsWindowMaximized),
-        nameof(DeckSettings.IncludeWsl), nameof(DeckSettings.Apps),
+        nameof(DeckSettings.IncludeWsl), nameof(DeckSettings.Apps), nameof(DeckSettings.CopilotAccountId),
         nameof(DeckSettings.Profiles), nameof(DeckSettings.CurrentProfile), nameof(DeckSettings.ReturnProfile), nameof(DeckSettings.ProfileRules),
         nameof(DeckSettings.FullscreenExceptions), nameof(DeckSettings.MouseWheelPages),
         nameof(DeckSettings.NoticeWslDistros), nameof(DeckSettings.NoticeCommandAccess), nameof(DeckSettings.NoticeStyles), nameof(DeckSettings.NoticeStaySeconds), nameof(DeckSettings.NoticeSoundVolume), nameof(DeckSettings.NoticeStripIcons), nameof(DeckSettings.NoticeStripSummary), nameof(DeckSettings.NoticeLineDot), nameof(DeckSettings.NoticeStripAgents), nameof(DeckSettings.NoticeAgentsMerged), nameof(DeckSettings.NoticeHoverStays),
-        nameof(DeckSettings.NoticeCodeCopy), nameof(DeckSettings.NoticeCodes), nameof(DeckSettings.NoticeRespectFocus), nameof(DeckSettings.NoticesPausedUntil),
+        nameof(DeckSettings.NoticeCodeCopy), nameof(DeckSettings.NoticeCodes), nameof(DeckSettings.MailPreferRichText), nameof(DeckSettings.MailLoadImages), nameof(DeckSettings.NoticeRespectFocus), nameof(DeckSettings.NoticesPausedUntil),
         nameof(DeckSettings.NoticeHistory), nameof(DeckSettings.NoticeHistoryHours), nameof(DeckSettings.NoticeHotkey),
         nameof(DeckSettings.NoticeApps), nameof(DeckSettings.NoticeAppsListed), nameof(DeckSettings.NoticeClockUnlisted), nameof(DeckSettings.AgentDesktopOn), nameof(DeckSettings.AgentHarnessesFound), nameof(DeckSettings.AgentWslFound), nameof(DeckSettings.AgentApprovalsHeld), nameof(DeckSettings.AgentQuestionsHeld), nameof(DeckSettings.AgentHarnessesSeen), nameof(DeckSettings.AgentStyles), nameof(DeckSettings.AgentStyleOf), nameof(DeckSettings.MailAccounts),
         nameof(DeckSettings.AgendaStripMode), nameof(DeckSettings.AgendaStripEvents), nameof(DeckSettings.AgendaStripTodos), nameof(DeckSettings.AgendaStripNote), nameof(DeckSettings.AgendaStripEventForm), nameof(DeckSettings.AgendaStripTodoForm),

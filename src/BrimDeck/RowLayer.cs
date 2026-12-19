@@ -82,7 +82,7 @@ internal sealed unsafe class RowLayer
     private static double _heldUntil;
     // How long a piece in place goes without being looked up again, in seconds.
     private const double Relocate = .1;
-    // Frames of WPF a piece that was given up stays for when WPF cannot be asked whether its frame is shown (Shown).
+    // Fallback when WPF does not expose interlocked presentation.
     private const int LeaveFrames = 3;
     // How long an empty layer keeps its surface, in seconds, and the size it keeps after.
     private const double EmptyKeep = 5;
@@ -98,6 +98,7 @@ internal sealed unsafe class RowLayer
     // What changed since the last commit, in the layer's own pixels; empty while _dirtyRight <= _dirtyLeft.
     private int _dirtyLeft, _dirtyTop, _dirtyRight, _dirtyBottom;
     private bool _shown, _posted, _watching, _leavingHooked, _afterPosted, _closed;
+    private object? _context;
     // Since when (Eased.Now) the layer holds nothing; 0 while it holds something.
     private double _emptySince;
 
@@ -260,6 +261,13 @@ internal sealed unsafe class RowLayer
             long clipStart = System.Diagnostics.Stopwatch.GetTimestamp();
             try {
 #endif
+            if (PixelClip.Local(visual) is { } rect && !rect.Contains(box))
+            {
+                if (cut is not null) return No(host, "second clip of", visual);
+                cut = new RectangleGeometry(rect);
+                cut.Freeze();
+                cutAt = box;
+            }
             if (VisualTreeHelper.GetClip(visual) is { } clip && !Inside(piece, clip, box))
             {
                 // One clip may cut the piece, of a shape that never changes or a plain rectangle (a layout clip, which WPF makes
@@ -286,7 +294,7 @@ internal sealed unsafe class RowLayer
                 if (Math.Abs(m.M11 - 1) > 1e-6 || Math.Abs(m.M22 - 1) > 1e-6 || Math.Abs(m.M12) > 1e-6 || Math.Abs(m.M21) > 1e-6) return No(host, "transform of", visual);
                 box.Offset(m.OffsetX, m.OffsetY);
             }
-            var offset = VisualTreeHelper.GetOffset(visual);
+            var offset = PixelClip.Offset(visual);
             box.Offset(offset.X, offset.Y);
             top = visual;
             var parent = VisualTreeHelper.GetParent(visual) as Visual;
@@ -347,7 +355,7 @@ internal sealed unsafe class RowLayer
                 if (m.M11 != 1 || m.M22 != 1 || m.M12 != 0 || m.M21 != 0) return null;
                 box.Offset(m.OffsetX, m.OffsetY);
             }
-            var offset = VisualTreeHelper.GetOffset(visual);
+            var offset = PixelClip.Offset(visual);
             box.Offset(offset.X, offset.Y);
             if (Under(parent, visual, box)) return null;
             var brush = parent switch { System.Windows.Controls.Panel panel => panel.Background, System.Windows.Controls.Border border => border.Background, System.Windows.Controls.Control control => control.Background, _ => null };
@@ -403,7 +411,7 @@ internal sealed unsafe class RowLayer
         if (visual is UIElement { IsVisible: false }) return;
         if (VisualTreeHelper.GetOpacity(visual) <= 0 && visual is not UIElement { HasAnimatedProperties: true }) return;
         var transform = VisualTreeHelper.GetTransform(visual);
-        var offset = VisualTreeHelper.GetOffset(visual) + origin;
+        var offset = PixelClip.Offset(visual) + origin;
         // A move alone (the lyric lines' slide) is taken as it stands: the children are where it puts them.
         if (transform is not null && transform.Value is { M11: 1, M22: 1, M12: 0, M21: 0 } moved)
         {
@@ -425,9 +433,10 @@ internal sealed unsafe class RowLayer
             return;
         }
         if (visual is IRowLayerOver over) { var all = VisualTreeHelper.GetDescendantBounds(visual); if (!all.IsEmpty) Add(all, over, visual); return; }
-        if (VisualTreeHelper.GetClip(visual) is { } clip)
+        if (PixelClip.Bounds(visual) is { } bound)
         {
-            var bound = clip.Bounds; bound.Offset(offset.X, offset.Y);
+            if (bound.IsEmpty) return;
+            bound.Offset(offset.X, offset.Y);
             limit = limit.IsEmpty ? bound : Rect.Intersect(limit, bound);
             if (limit.IsEmpty) return;
         }
@@ -732,7 +741,12 @@ internal sealed unsafe class RowLayer
         if (rect.Width > 0 && _bits != null)
         {
             _leaving.Add((rect, LeaveFrames));
-            if (!_leavingHooked) { _leavingHooked = true; CompositionTarget.Rendering += LeavingFrame; }
+            if (!_leavingHooked)
+            {
+                _leavingHooked = true;
+                _context = Batches.Subscribe(_window.Dispatcher, Committing);
+                CompositionTarget.Rendering += LeavingFrame;
+            }
         }
         else Post();
         if (tell) piece.Lost();
@@ -756,45 +770,57 @@ internal sealed unsafe class RowLayer
         if (_pieces.Count == 0 && _watching) { _watching = false; _window.LayoutUpdated -= LayoutMoved; }
     }
 
-    // WPF starts a frame, and that frame holds the part's own drawing of every piece given up before it. Once WPF has drawn
-    // it (AfterFrame, the next thing the window's thread does) and it is on the screen (Shown.Wait), the layer's copies are
-    // cleared in the same step. WPF is asked only there, straight after it has drawn a whole frame: asked at any other
-    // moment it would show what it has been told so far, and a row whose parts were taken out to be put back in the same
-    // step showed empty for a frame (2026-12-10). Where WPF cannot be asked, frames are counted instead (LeaveFrames).
+    // A Rendering callback alone does not mean a frame has reached the compositor: WPF can batch
+    // several renders into one commit. Mark only pieces already given back when this frame starts.
+    // With interlocked presentation, WPF cannot commit the *next* batch until the previous one has
+    // been presented. Keep the native pixels through that acknowledgement, without forcing layout
+    // or blocking input on MediaContext.CompleteRender. Otherwise use the three-frame fallback.
     private void LeavingFrame(object? sender, EventArgs e)
     {
-        bool due = false;
+        if (_context is { } context && !Batches.Interlocked(context))
+        {
+            Batches.Unsubscribe(context, Committing);
+            _context = null;
+        }
+        if (_context is null) { AdvanceLeaving(); return; }
+        for (int i = 0; i < _leaving.Count; i++)
+            if (_leaving[i].Frames == LeaveFrames) _leaving[i] = (_leaving[i].Rect, 2);
+    }
+
+    private void Committing(object? sender, EventArgs e)
+    {
+        if (_context is null || !Batches.Interlocked(_context)) return;
+        AdvanceLeaving();
+    }
+
+    private void AdvanceLeaving()
+    {
         for (int i = 0; i < _leaving.Count; i++)
         {
             var (rect, frames) = _leaving[i];
-            frames = Shown.Known ? 0 : frames - 1;
-            _leaving[i] = (rect, frames);
-            if (frames <= 0) due = true;
+            if (frames <= 0 || _context is not null && frames == LeaveFrames) continue;
+            _leaving[i] = (rect, frames - 1);
+            if (frames != 1 || _afterPosted) continue;
+            _afterPosted = true;
+            _window.Dispatcher.BeginInvoke(DispatcherPriority.Send, () =>
+            {
+                _afterPosted = false;
+                if (!_closed) ClearLeft();
+            });
         }
-        if (!due) return;
-        if (!Shown.Known) { ClearLeft(); return; }
-        if (_afterPosted) return;
-        _afterPosted = true;
-        _window.Dispatcher.BeginInvoke(DispatcherPriority.Send, AfterFrame);
     }
 
-    private void AfterFrame()
+    private void StopLeaving()
     {
-        _afterPosted = false;
-        if (_closed) return;
-        // What has changed in the window since its last frame is laid out first: the wait below hands Windows the window as
-        // it stands, and a row built again a moment ago (a lyric line of another width) has nothing drawn in it yet. Handed
-        // over like that, the island showed without its content until WPF's next frame (seen 2026-12-10).
-        bool late = false;
-        EventHandler seen = (_, _) => late = true;
-        _window.LayoutUpdated += seen;
-        try { _window.UpdateLayout(); } finally { _window.LayoutUpdated -= seen; }
-        if (late) LateLayouts++;
-        Shown.Wait(_window.Dispatcher);
-        ClearLeft();
+        if (!_leavingHooked) return;
+        _leavingHooked = false;
+        CompositionTarget.Rendering -= LeavingFrame;
+        if (_context is { } context) Batches.Unsubscribe(context, Committing);
+        _context = null;
     }
-    // How often the window had to be laid out before the wait: for the bench.
-    internal static long LateLayouts { get; private set; }
+
+    // Kept for the bench: no layout is forced during the hand-off.
+    internal static long LateLayouts => 0;
     // Paint requests Windows sent the island's windows: for the bench.
     internal static long Paints;
 
@@ -815,36 +841,42 @@ internal sealed unsafe class RowLayer
 #endif
         foreach (var rect in cleared) Repaint(rect);
         if (cleared.Count > 0) { _posted = false; Commit(); }
-        if (_leaving.Count == 0 && _leavingHooked) { _leavingHooked = false; CompositionTarget.Rendering -= LeavingFrame; }
+        if (_leaving.Count == 0) StopLeaving();
     }
 
-    // Waits until what WPF has drawn is on the screen. WPF composes on its own thread and says nothing of when a frame is
-    // shown, and counting frames is not enough: with two frames counted, the layer's copy of a piece was cleared before the
-    // frame holding WPF's own had been shown about once in three hand-overs, and the lyric's sung part was gone for a frame
-    // (2026-12-10). WPF's own way of waiting for that (MediaContext.CompleteRender, which it uses itself whenever a window
-    // is resized) is not public, so it is called by name; where the name is gone, frames are counted.
-    private static class Shown
+    // MediaContext exposes its commit notification only internally. If a runtime changes it,
+    // fall back to frame counting without touching the channel or the composition thread.
+    private static class Batches
     {
-        private static readonly System.Reflection.MethodInfo? From, Complete;
-        public static bool Known { get; private set; }
-        static Shown()
+        private const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance |
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+        private static readonly Type? Context = typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext");
+        private static readonly System.Reflection.EventInfo? Batch = Context?.GetEvent("CommittingBatch", Any);
+        private static readonly System.Reflection.PropertyInfo? Enabled = Context?.GetProperty("InterlockIsEnabled", Any);
+
+        public static object? Subscribe(Dispatcher dispatcher, EventHandler handler)
         {
             try
             {
-                var context = typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext");
-                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
-                From = context?.GetMethod("From", any, null, [typeof(Dispatcher)], null);
-                Complete = context?.GetMethod("CompleteRender", any, null, Type.EmptyTypes, null);
-                Known = From is not null && Complete is not null && From.IsStatic && !Complete.IsStatic;
+                if (Batch?.GetAddMethod(true) is not { } add || Batch.GetRemoveMethod(true) is null) return null;
+                var context = Context?.GetMethod("From", Any, null, [typeof(Dispatcher)], null)?.Invoke(null, [dispatcher]);
+                if (context is null || !Interlocked(context)) return null;
+                add.Invoke(context, [handler]);
+                return context;
             }
-            catch { Known = false; }
+            catch { return null; }
         }
-        // Returns once every frame WPF has drawn is on the screen; at once where that cannot be asked.
-        public static void Wait(Dispatcher dispatcher)
+
+        public static bool Interlocked(object context)
         {
-            if (!Known) return;
-            try { Complete!.Invoke(From!.Invoke(null, [dispatcher]), null); }
-            catch { Known = false; }
+            try { return Enabled?.GetValue(context) is true; }
+            catch { return false; }
+        }
+
+        public static void Unsubscribe(object context, EventHandler handler)
+        {
+            try { Batch?.GetRemoveMethod(true)?.Invoke(context, [handler]); }
+            catch { }
         }
     }
 
@@ -889,7 +921,7 @@ internal sealed unsafe class RowLayer
         foreach (var piece in _pieces.ToArray()) { Drop(piece); piece.Lost(); }
         _closed = true;
         _leaving.Clear();
-        if (_leavingHooked) { _leavingHooked = false; CompositionTarget.Rendering -= LeavingFrame; }
+        StopLeaving();
         if (_hwnd != IntPtr.Zero) { Win.DestroyWindow(_hwnd); _hwnd = IntPtr.Zero; }
         FreeSurface();
         Layers.Remove(this);

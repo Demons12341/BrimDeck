@@ -224,21 +224,35 @@ public static class GpuEngines
 }
 
 // A process folded into an app's entry. CpuPercent is percent of one core, like ProcessSample's; GpuPercent is that process's
-// busiest graphics engine, as Task Manager's GPU column, null when it is not read.
-public sealed record ProcessMember(string Name, double CpuPercent, ulong MemoryBytes, double? GpuPercent = null);
+// busiest graphics engine, as Task Manager's GPU column, null when it is not read. NetDownBytesPerSecond and NetUpBytesPerSecond
+// are its recent non-loopback download and upload rates, null while per-process network speeds are not being read.
+public sealed record ProcessMember(string Name, double CpuPercent, ulong MemoryBytes, double? GpuPercent = null)
+{
+    public double? NetDownBytesPerSecond { get; init; }
+    public double? NetUpBytesPerSecond { get; init; }
+}
 
-public enum ProcessSort { Cpu, Memory, Gpu }
+// Saved as numbers in settings, so new members go at the end.
+public enum ProcessSort { Cpu, Memory, Gpu, Network }
+
+// State of per-process network speed collection (Microsoft-Windows-TCPIP ETW session).
+public enum ProcessNetworkState { Inactive, Waiting, Active, AccessDenied, SignInAgain, Unavailable }
 
 // A row of the process list: one process, or an app with its other processes folded in.
 // CpuPercent is percent of one core as it is measured (250 is two and a half cores); the page shows it as a share of the
 // whole machine (MonitorFormat.ProcessShare), so an app never passes 100 %. MemoryBytes is the private working set, the
 // figure Task Manager shows. GpuPercent is the busiest graphics engine for the process (0..100), as Task Manager's GPU
 // column, and for an app the busiest engine with all its processes' shares of it summed (GpuProcessUsage); null while the
-// engines are not read, which the page shows as "—" (MonitorFormat.ProcessGpu). AppKey identifies the executable an entry folds
-// by; null keeps the process on its own.
+// engines are not read, which the page shows as "—" (MonitorFormat.ProcessGpu). NetDownBytesPerSecond and NetUpBytesPerSecond
+// are the app's non-loopback download and upload rates in bytes per second, null when not currently measured. AppKey identifies
+// the executable an entry folds by; null keeps the process on its own.
 public sealed record ProcessSample(int Pid, string Name, double CpuPercent, ulong MemoryBytes, string? AppKey = null, string? Path = null)
 {
     public double? GpuPercent { get; init; }
+    public double? NetDownBytesPerSecond { get; init; }
+    public double? NetUpBytesPerSecond { get; init; }
+    public double? NetTotalBytesPerSecond => NetDownBytesPerSecond is null && NetUpBytesPerSecond is null ? null
+        : (NetDownBytesPerSecond ?? 0) + (NetUpBytesPerSecond ?? 0);
     public IReadOnlyList<ProcessMember> Members { get; init; } = [];
     // Stable while the entry stays in the list: the app, or the process.
     public string Id => AppKey ?? "pid " + Pid;
@@ -248,14 +262,17 @@ public sealed record ProcessSample(int Pid, string Name, double CpuPercent, ulon
     public static IReadOnlyList<ProcessSample> Folded(IEnumerable<ProcessSample> list, ProcessSort sort, GpuProcessUsage? gpu = null)
         => Rank(Groups(list, gpu), sort);
 
-    public static ProcessList FoldedRanks(IEnumerable<ProcessSample> list, GpuProcessUsage? gpu)
+    public static ProcessList FoldedRanks(IEnumerable<ProcessSample> list, GpuProcessUsage? gpu, bool includeNetwork = false)
     {
         var groups = Groups(list, gpu);
-        return new(Rank(groups, ProcessSort.Cpu), Rank(groups, ProcessSort.Memory), Rank(groups, ProcessSort.Gpu));
+        return new(Rank(groups, ProcessSort.Cpu), Rank(groups, ProcessSort.Memory), Rank(groups, ProcessSort.Gpu))
+        {
+            ByNetwork = includeNetwork ? Rank(groups, ProcessSort.Network) : []
+        };
     }
 
-    // The app's totals are shared by all three rankings. Its representative and its member order depend on the sort.
-    private readonly record struct Group(ProcessSample First, ProcessSample[]? Processes, double Cpu, ulong Memory, double? Gpu);
+    // The app's totals are shared by all rankings. Its representative and its member order depend on the sort.
+    private readonly record struct Group(ProcessSample First, ProcessSample[]? Processes, double Cpu, ulong Memory, double? Gpu, double? NetDown, double? NetUp);
 
     private static List<Group> Groups(IEnumerable<ProcessSample> list, GpuProcessUsage? gpu)
     {
@@ -263,9 +280,20 @@ public sealed record ProcessSample(int Pid, string Name, double CpuPercent, ulon
         foreach (var app in list.GroupBy(sample => sample.Id, StringComparer.OrdinalIgnoreCase))
         {
             var first = app.First();
-            if (app.Count() == 1) groups.Add(new(first, null, 0, 0, null));
-            else groups.Add(new(first, app.ToArray(), app.Sum(p => p.CpuPercent), (ulong)app.Sum(p => (decimal)p.MemoryBytes),
-                gpu?.Of(app.Select(p => p.Pid))));
+            if (app.Count() == 1) groups.Add(new(first, null, 0, 0, null, null, null));
+            else
+            {
+                var processes = app.ToArray();
+                bool hasNet = false;
+                double netDown = 0, netUp = 0;
+                for (int i = 0; i < processes.Length; i++)
+                {
+                    if (processes[i].NetDownBytesPerSecond is { } d) { hasNet = true; netDown += d; }
+                    if (processes[i].NetUpBytesPerSecond is { } u) { hasNet = true; netUp += u; }
+                }
+                groups.Add(new(first, processes, processes.Sum(p => p.CpuPercent), (ulong)processes.Sum(p => (decimal)p.MemoryBytes),
+                    gpu?.Of(processes.Select(p => p.Pid)), hasNet ? netDown : null, hasNet ? netUp : null));
+            }
         }
         return groups;
     }
@@ -276,8 +304,12 @@ public sealed record ProcessSample(int Pid, string Name, double CpuPercent, ulon
         {
             ProcessSort.Cpu when first.CpuPercent != second.CpuPercent => second.CpuPercent.CompareTo(first.CpuPercent),
             ProcessSort.Gpu when (first.GpuPercent ?? 0) != (second.GpuPercent ?? 0) => (second.GpuPercent ?? 0).CompareTo(first.GpuPercent ?? 0),
+            ProcessSort.Network when (first.NetTotalBytesPerSecond ?? 0) != (second.NetTotalBytesPerSecond ?? 0)
+                => (second.NetTotalBytesPerSecond ?? 0).CompareTo(first.NetTotalBytesPerSecond ?? 0),
             ProcessSort.Memory when first.MemoryBytes != second.MemoryBytes => second.MemoryBytes.CompareTo(first.MemoryBytes),
             ProcessSort.Cpu => second.MemoryBytes.CompareTo(first.MemoryBytes),
+            ProcessSort.Network when first.CpuPercent != second.CpuPercent => second.CpuPercent.CompareTo(first.CpuPercent),
+            ProcessSort.Network => second.MemoryBytes.CompareTo(first.MemoryBytes),
             ProcessSort.Gpu => second.CpuPercent.CompareTo(first.CpuPercent),
             _ => second.CpuPercent.CompareTo(first.CpuPercent)
         };
@@ -293,7 +325,12 @@ public sealed record ProcessSample(int Pid, string Name, double CpuPercent, ulon
             entries.Add(head.AppKey is null ? head : head with
             {
                 CpuPercent = group.Cpu, MemoryBytes = group.Memory, GpuPercent = group.Gpu,
-                Members = Array.ConvertAll(ranked, sample => new ProcessMember(sample.Name, sample.CpuPercent, sample.MemoryBytes, sample.GpuPercent))
+                NetDownBytesPerSecond = group.NetDown, NetUpBytesPerSecond = group.NetUp,
+                Members = Array.ConvertAll(ranked, sample => new ProcessMember(sample.Name, sample.CpuPercent, sample.MemoryBytes, sample.GpuPercent)
+                {
+                    NetDownBytesPerSecond = sample.NetDownBytesPerSecond,
+                    NetUpBytesPerSecond = sample.NetUpBytesPerSecond
+                })
             });
         }
         entries.Sort(compare);
@@ -301,12 +338,15 @@ public sealed record ProcessSample(int Pid, string Name, double CpuPercent, ulon
     }
 }
 
-// Top is ranked by processor use, ByMemory by memory, ByGpu by graphics use, each folded. GpuReadable is false once it is known
-// that this machine gives no process's GPU (no performance counters, or no engine counter): the page then leaves the GPU sort
-// and figures out and ranks a GPU sort chosen before by processor use (Shown).
+// Top is ranked by processor use, ByMemory by memory, ByGpu by graphics use, ByNetwork by upload + download speed, each folded.
+// GpuReadable is false once it is known that this machine gives no process's GPU (no performance counters, or no engine counter):
+// the page then leaves the GPU sort and figures out and ranks a GPU sort chosen before by processor use (Shown).
 public sealed record ProcessList(IReadOnlyList<ProcessSample> Top, IReadOnlyList<ProcessSample> ByMemory, IReadOnlyList<ProcessSample> ByGpu)
 {
+    public IReadOnlyList<ProcessSample> ByNetwork { get; init; } = [];
     public bool GpuReadable { get; init; } = true;
+    public ProcessNetworkState NetworkState { get; init; } = ProcessNetworkState.Inactive;
+    public string? NetworkReason { get; init; }
 
     // The sort the page shows: the chosen one, or processor use for a GPU sort that cannot be read.
     public ProcessSort Shown(ProcessSort sort) => sort == ProcessSort.Gpu && !GpuReadable ? ProcessSort.Cpu : sort;
@@ -315,6 +355,7 @@ public sealed record ProcessList(IReadOnlyList<ProcessSample> Top, IReadOnlyList
     {
         ProcessSort.Memory => ByMemory,
         ProcessSort.Gpu => ByGpu,
+        ProcessSort.Network => ByNetwork,
         _ => Top
     };
 
@@ -324,7 +365,8 @@ public sealed record ProcessList(IReadOnlyList<ProcessSample> Top, IReadOnlyList
         if (Ranked(sort).FirstOrDefault(sample => sample.Id == id) is { } ranked) return ranked;
         return (sort == ProcessSort.Cpu ? null : Top.FirstOrDefault(sample => sample.Id == id))
             ?? (sort == ProcessSort.Memory ? null : ByMemory.FirstOrDefault(sample => sample.Id == id))
-            ?? (sort == ProcessSort.Gpu ? null : ByGpu.FirstOrDefault(sample => sample.Id == id));
+            ?? (sort == ProcessSort.Gpu ? null : ByGpu.FirstOrDefault(sample => sample.Id == id))
+            ?? (sort == ProcessSort.Network ? null : ByNetwork.FirstOrDefault(sample => sample.Id == id));
     }
 }
 

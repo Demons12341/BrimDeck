@@ -2,6 +2,7 @@ namespace BrimDeck.Core;
 
 public sealed record DataLocations(string ClaudeHome, string CodexHome, string CursorDatabase, string Roaming, string Local)
 {
+    public string CopilotHome { get; init; } = "";
     // ZCode resolves its data directory as ZCODE_HOME, otherwise %USERPROFILE%\.zcode.
     public string ZCodeHome { get; init; } = "";
     // DeepSeek Harness resolves its data directory as DSH_HOME, otherwise %USERPROFILE%\.dsh; the desktop app and the local web app share it.
@@ -67,6 +68,7 @@ public sealed record DataLocations(string ClaudeHome, string CodexHome, string C
         var buddy = WorkBuddyUsage.ConfigOverride(home, variable, out var edition);
         return WithOpenCode(home, xdg, variable("OPENCODE_DB"), variable("MIMOCODE_HOME"), variable("MIMOCODE_DB")) with
         {
+            CopilotHome = ConfigDirectory(variable("COPILOT_HOME"), Path.Combine(home, ".copilot")),
             CodeBuddyHome = WorkBuddyUsage.CodeBuddyConfig(home, variable),
             WorkBuddyHome = buddy is not null && edition == ".workbuddy" ? buddy : WorkBuddyHome,
             WorkBuddyAiHome = buddy is not null && edition == ".workbuddy-ai" ? buddy : WorkBuddyAiHome,
@@ -91,7 +93,7 @@ public sealed record DataLocations(string ClaudeHome, string CodexHome, string C
         ConfigDirectory(claudeOverride, Path.Combine(home, ".claude")),
         ConfigDirectory(codexOverride, Path.Combine(home, ".codex")),
         Path.Combine(roaming, "Cursor", "User", "globalStorage", "state.vscdb"), roaming, local)
-    { ZCodeHome = ConfigDirectory(zcodeOverride, Path.Combine(home, ".zcode")), DshHome = ConfigDirectory(dshOverride, Path.Combine(home, ".dsh")), KimiHome = ConfigDirectory(kimiOverride, Path.Combine(home, ".kimi-code")), AntigravityConversations = AntigravityUsage.Folders(home),
+    { CopilotHome = Path.Combine(home, ".copilot"), ZCodeHome = ConfigDirectory(zcodeOverride, Path.Combine(home, ".zcode")), DshHome = ConfigDirectory(dshOverride, Path.Combine(home, ".dsh")), KimiHome = ConfigDirectory(kimiOverride, Path.Combine(home, ".kimi-code")), AntigravityConversations = AntigravityUsage.Folders(home),
       PiSessions = PiSessionDirectory(home, piOverride, piSessionOverride), CodeAgentHome = ConfigDirectory(codeAgentOverride, Path.Combine(home, ".cac")), CommandCodeHome = Path.Combine(home, ".commandcode"), WorkBuddyHome = Path.Combine(home, ".workbuddy"), WorkBuddyAiHome = Path.Combine(home, ".workbuddy-ai"), CodeBuddyHome = Path.Combine(home, ".codebuddy"), QoderHome = Path.Combine(home, ".qoder"), QoderCnHome = Path.Combine(home, ".qoder-cn"), QwenWorkCnHome = Path.Combine(home, ".qwenworkcn"), QwenWorkHome = Path.Combine(home, ".qwenwork"), OpenCodeData = OpenCodeUsage.DataFolder(home, null), OpenCodeDatabase = OpenCodeUsage.Database(OpenCodeUsage.DataFolder(home, null), null), MiMoDatabase = MiMoUsage.Database(home, null), HermesRoot = HermesUsage.Root(local, null) };
 
     internal static string? AbsolutePath(string? value)

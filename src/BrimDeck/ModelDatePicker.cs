@@ -38,7 +38,7 @@ internal sealed class ModelDatePicker : Border
     private readonly Button _previous, _next, _apply;
     private readonly TextBlock _monthText, _monthLeaving;
     private readonly TranslateTransform _monthShift = new(), _monthLeavingShift = new();
-    private readonly Grid _calendar = new() { Height = DatePickerMotion.Rows * CellHeight, ClipToBounds = true };
+    private readonly ClipGrid _calendar = new() { Height = DatePickerMotion.Rows * CellHeight, ClipToBounds = true };
     private readonly Grid _page = new();
     private readonly TranslateTransform _pageShift = new();
     private readonly Image _leaving = new() { Stretch = Stretch.None, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -48,7 +48,7 @@ internal sealed class ModelDatePicker : Border
     private readonly Ellipse[] _todayDots = new Ellipse[DatePickerMotion.Cells];
     private readonly Rectangle[] _band = new Rectangle[DatePickerMotion.Cells * 2];
     private readonly Marker[] _markers = new Marker[2];
-    private readonly Border _messageSlot = new() { ClipToBounds = true, Height = 0 };
+    private readonly ClipBorder _messageSlot = new() { ClipToBounds = true, Height = 0 };
     private readonly TextBlock _message;
     private readonly TranslateTransform _messageShift = new();
 
@@ -129,7 +129,7 @@ internal sealed class ModelDatePicker : Border
         var navigation = new Grid { Height = 26, Margin = new Thickness(0, 2, 0, 3) };
         navigation.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) }); navigation.ColumnDefinitions.Add(new ColumnDefinition()); navigation.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
         _previous = MonthButton(false); navigation.Children.Add(_previous);
-        var header = new Grid { ClipToBounds = true, IsHitTestVisible = false };
+        var header = new ClipGrid { ClipToBounds = true, IsHitTestVisible = false };
         _monthText = UI.Centered("", 12, Hex("textSecondary")); _monthText.HorizontalAlignment = HorizontalAlignment.Center; _monthText.RenderTransform = _monthShift;
         _monthLeaving = UI.Centered("", 12, Hex("textSecondary")); _monthLeaving.HorizontalAlignment = HorizontalAlignment.Center; _monthLeaving.RenderTransform = _monthLeavingShift; _monthLeaving.Opacity = 0;
         header.Children.Add(_monthLeaving); header.Children.Add(_monthText);

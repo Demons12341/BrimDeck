@@ -22,7 +22,7 @@ public sealed partial class SettingsWindow
         {
             Change(s => { if (notch) s.NotchClock = on; else s.CapsuleClock = on; });
             if (_styleCards.TryGetValue(style, out var card)) card.Content = CompactStylePreview.Create(style, _palette.Dark, on);
-        }, ClockOptions(style), new Thickness(16, 14, 16, 0));
+        }, () => ClockOptions(style), new Thickness(16, 14, 16, 0));
     }
 
     private FrameworkElement ClockOptions(CompactStyle compact)

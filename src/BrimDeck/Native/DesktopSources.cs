@@ -14,9 +14,9 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
 {
     private readonly DesktopDataDirectories _directories = new();
     public string? UserDataDirectory(string application) => _directories.Find(application);
-    public string? ReadMiMoSession() => mimo?.Read();
-    public void SaveMiMoSession(string session) => mimo?.Save(session);
-    public string? ReadDoubaoQuotaSession(ProviderId id) => doubaoQuota?.Read(id);
+    public string? ReadMiMoSession(Guid login) => mimo?.Read(login);
+    public void SaveMiMoSession(Guid login, string session) => mimo?.Renew(login, session);
+    public string? ReadDoubaoQuotaSession(ProviderId id, Guid login) => doubaoQuota?.Read(id, login);
     public ClaudeDesktopState ReadClaudeDesktop(DataLocations locations) => ClaudeDesktopReader.Read(locations);
     public GrokBotSignIn ReadGrokBotDesktop(DataLocations locations) => GrokBotDesktopReader.Read(locations);
     public string? ReadQoderDesktopSignIn(string folder) => QoderDesktopReader.ReadSignIn(folder);

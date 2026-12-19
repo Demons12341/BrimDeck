@@ -148,6 +148,26 @@ static class SystemMonitorTests
             && ReferenceEquals(crowdedList.For("app.exe", ProcessSort.Gpu), gpuCrowd[0])
             && onlyGpu.For("rare.exe", ProcessSort.Cpu) is { GpuPercent: 50 }
             && onlyGpu.For("missing", ProcessSort.Gpu) is null);
+
+        ProcessSample[] netSamples =
+        [
+            new(10, "Browser", 5, 100, "browser.exe") { NetDownBytesPerSecond = 2000, NetUpBytesPerSecond = 500 },
+            new(11, "Browser", 2, 100, "BROWSER.EXE") { NetDownBytesPerSecond = 500, NetUpBytesPerSecond = 3000 },
+            new(12, "Sync", 1, 50, "sync.exe") { NetDownBytesPerSecond = 1000, NetUpBytesPerSecond = 4000 },
+            new(13, "Idle", 10, 200, "idle.exe") { NetDownBytesPerSecond = 0, NetUpBytesPerSecond = 0 }
+        ];
+        var netList = ProcessSample.FoldedRanks(netSamples, gpu: null, includeNetwork: true) with { NetworkState = ProcessNetworkState.Active };
+        check("Monitor folding sums upload and download speeds, ranks ByNetwork by total speed, and orders members by total speed",
+            netList.ByNetwork.Select(p => p.Id).SequenceEqual(["BROWSER.EXE", "sync.exe", "idle.exe"])
+            && netList.ByNetwork[0] is { NetDownBytesPerSecond: 2500, NetUpBytesPerSecond: 3500, NetTotalBytesPerSecond: 6000, Members.Count: 2 }
+            && netList.ByNetwork[0].Members[0] is { NetDownBytesPerSecond: 500, NetUpBytesPerSecond: 3000 }
+            && ReferenceEquals(netList.Ranked(ProcessSort.Network), netList.ByNetwork)
+            && netList.Shown(ProcessSort.Network) == ProcessSort.Network
+            && (netList with { NetworkState = ProcessNetworkState.AccessDenied }).Shown(ProcessSort.Network) == ProcessSort.Network
+            && ReferenceEquals(netList.For("BROWSER.EXE", ProcessSort.Network), netList.ByNetwork[0]));
+        var noNet = ProcessSample.FoldedRanks([new(20, "App", 1, 10, "app.exe"), new(21, "App", 2, 20, "app.exe")], gpu: null, includeNetwork: true);
+        check("Monitor folding keeps network speeds null when unmeasured",
+            noNet.ByNetwork[0] is { NetDownBytesPerSecond: null, NetUpBytesPerSecond: null, NetTotalBytesPerSecond: null });
     }
 
     private static void Ranking(Action<string, bool> check)
@@ -320,8 +340,11 @@ static class SystemMonitorTests
 
         var saved = new DeckSettings { MonitorWidth = 5000, MonitorHeight = double.NaN, MonitorPalette = (MonitorPalette)42, MonitorSort = (ProcessSort)7, LastPage = (DeckPage)9 };
         saved.Normalize();
+        var keepNetwork = new DeckSettings { MonitorSort = ProcessSort.Network };
+        keepNetwork.Normalize();
         check("Pages: monitor settings normalize out-of-range and invalid values",
             saved is { MonitorWidth: 1200, MonitorPalette: MonitorPalette.Theme, MonitorSort: ProcessSort.Cpu, LastPage: DeckPage.Usage }
+            && keepNetwork.MonitorSort == ProcessSort.Network
             && saved.MonitorHeight == MonitorSizes.Default.Height);
     }
 

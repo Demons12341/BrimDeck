@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using BrimDeck.Core;
@@ -74,6 +74,13 @@ internal static class Soft
     public static DoubleAnimation Fade(double from, double to, int milliseconds, IEasingFunction? easing = null) =>
         new(from, to, TimeSpan.FromMilliseconds(milliseconds)) { EasingFunction = easing ?? Out };
 
+    // The same for an element's opacity (OpacityFade): it is exactly 1 or 0 from the moment the difference can no longer be seen.
+    public static DoubleAnimation FadeOpacity(double from, double to, int milliseconds, IEasingFunction? easing = null) =>
+        new OpacityFade { From = from, To = to, Duration = TimeSpan.FromMilliseconds(milliseconds), EasingFunction = easing ?? Out };
+    // An animation of a double property to a value; of an element's opacity, one that ends early as OpacityFade does.
+    public static DoubleAnimation To(DependencyProperty property, double value, IEasingFunction easing) =>
+        property == UIElement.OpacityProperty ? new OpacityFade { To = value, EasingFunction = easing } : new DoubleAnimation { To = value, EasingFunction = easing };
+
     // What opens below its anchor (a menu, a drop-down list, a pop-up) fades in while it drops the last few DIPs into place.
     // The element's own transform is replaced only when it has none.
     public static void Enter(UIElement? element, double drop = 6)
@@ -81,7 +88,7 @@ internal static class Soft
         // By the panel it opens from: a panel showing another profile than the one in use follows its own (ModelDetails holds a
         // pop-up's content out of sight on that panel's word and leaves the entrance to this).
         if (element is null || !At(element)) return;
-        var start = Fade(0, 1, Short); start.FillBehavior = FillBehavior.Stop;
+        var start = FadeOpacity(0, 1, Short); start.FillBehavior = FillBehavior.Stop;
         element.BeginAnimation(UIElement.OpacityProperty, start);
         if (element.RenderTransform is not (null or MatrixTransform { Matrix.IsIdentity: true } or TranslateTransform { IsFrozen: false })) return;
         if (element.RenderTransform is not TranslateTransform shift) element.RenderTransform = shift = new TranslateTransform();
@@ -96,7 +103,7 @@ internal static class Soft
     {
         if (element is null || !At(element)) return;
         int time = Math.Max(Quick / 2, (int)(Short * Math.Clamp(1 - fromOpacity, 0, 1)));
-        var start = Fade(fromOpacity, 1, time); start.FillBehavior = FillBehavior.Stop;
+        var start = FadeOpacity(fromOpacity, 1, time); start.FillBehavior = FillBehavior.Stop;
         element.BeginAnimation(UIElement.OpacityProperty, start);
         if (element.RenderTransform is not (null or MatrixTransform { Matrix.IsIdentity: true } or TranslateTransform { IsFrozen: false })) return;
         if (element.RenderTransform is not TranslateTransform shift) element.RenderTransform = shift = new TranslateTransform();
@@ -108,7 +115,7 @@ internal static class Soft
     // it has gone. It leaves at full speed and slows, as what arrives does (motion-review F13).
     public static void Leave(UIElement element, Action done, double rise = 4)
     {
-        var fade = Fade(element.Opacity, 0, Quick);
+        var fade = FadeOpacity(element.Opacity, 0, Quick);
         fade.Completed += (_, _) => done();
         element.BeginAnimation(UIElement.OpacityProperty, fade);
         if (element.RenderTransform is not (null or MatrixTransform { Matrix.IsIdentity: true } or TranslateTransform { IsFrozen: false })) return;
@@ -133,7 +140,9 @@ internal static class Soft
         target.BeginAnimation(property, null);
         target.SetValue(property, to);
         if (!animate || !double.IsFinite(from) || Math.Abs(from - to) <= tolerance) return;
-        target.BeginAnimation(property, new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(milliseconds)) { EasingFunction = Follow, FillBehavior = FillBehavior.Stop });
+        var glide = property == UIElement.OpacityProperty ? new OpacityFade() : new DoubleAnimation();
+        glide.From = from; glide.To = to; glide.Duration = TimeSpan.FromMilliseconds(milliseconds); glide.EasingFunction = Follow; glide.FillBehavior = FillBehavior.Stop;
+        target.BeginAnimation(property, glide);
     }
 
     // The same for a brush's color.
@@ -157,6 +166,55 @@ public sealed class BezierEase : EasingFunctionBase
     public BezierEase(double x1, double y1, double x2, double y2) { _x1 = x1; _y1 = y1; _x2 = x2; _y2 = y2; EasingMode = EasingMode.EaseIn; }
     protected override Freezable CreateInstanceCore() => new BezierEase(_x1, _y1, _x2, _y2);
     protected override double EaseInCore(double normalizedTime) => Curves.Bezier(_x1, _y1, _x2, _y2, normalizedTime);
+}
+
+// A page keeps its rectangular clips during a short handover. WPF clones the timeline for the
+// animation clock, so the device scale must travel with the other dependency properties.
+internal sealed class PixelMove : DoubleAnimation
+{
+    private static readonly DependencyProperty ScaleProperty =
+        DependencyProperty.Register("Scale", typeof(double), typeof(PixelMove), new PropertyMetadata(1d));
+
+    private PixelMove() { }
+    public PixelMove(Visual element, double from, double to, Duration duration, IEasingFunction easing, bool vertical = false)
+    {
+        var dpi = VisualTreeHelper.GetDpi(element);
+        SetValue(ScaleProperty, vertical ? dpi.DpiScaleY : dpi.DpiScaleX);
+        From = from;
+        To = to;
+        Duration = duration;
+        EasingFunction = easing;
+    }
+
+    protected override Freezable CreateInstanceCore() => new PixelMove();
+
+    protected override double GetCurrentValueCore(double defaultOriginValue, double defaultDestinationValue, AnimationClock animationClock)
+    {
+        double scale = (double)GetValue(ScaleProperty);
+        double value = base.GetCurrentValueCore(defaultOriginValue, defaultDestinationValue, animationClock);
+        return Math.Round(value * scale) / scale;
+    }
+}
+
+// A short fade to 1 or 0 arrives as soon as it is within a fiftieth of it. In the panel's transparent
+// window an element at any opacity between 0 and 1 is drawn into a surface of its own on every frame and copied from there
+// (PixelClip); an eased fade spends the last third of its time within that fiftieth, where nothing can be seen to change, and
+// the surface was made on each of those frames all the same. At exactly 1 the element is drawn straight onto the window, and at
+// exactly 0 not at all.
+public sealed class OpacityFade : DoubleAnimation
+{
+    public const double Near = .02;
+    public OpacityFade() { }
+    public OpacityFade(double to, Duration duration) : base(to, duration) { }
+    public OpacityFade(double from, double to, Duration duration) : base(from, to, duration) { }
+    protected override Freezable CreateInstanceCore() => new OpacityFade();
+    protected override double GetCurrentValueCore(double defaultOriginValue, double defaultDestinationValue, AnimationClock animationClock)
+    {
+        double value = base.GetCurrentValueCore(defaultOriginValue, defaultDestinationValue, animationClock), to = To ?? defaultDestinationValue;
+        // Slow fades can cover the entire panel. A two percent step there is visible even near the end.
+        if (Duration.HasTimeSpan && Duration.TimeSpan.TotalMilliseconds >= 500) return value;
+        return to >= 1 && value >= 1 - Near ? 1 : to <= 0 && value <= Near ? 0 : value;
+    }
 }
 
 // Curves.Follow as a WPF easing; see BezierEase for the mode.

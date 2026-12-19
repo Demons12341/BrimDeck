@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
 namespace BrimDeck;
@@ -20,6 +21,10 @@ public sealed class BrowserLabel : TextBlock
     private bool _painted;
     private bool _dirty = true;
     private bool _subscribed;
+    private bool _queued;
+    private bool _deferred;
+    private bool _suppressed;
+    private DrawingGroup? _lastDrawing;
     private SettledLayout? _layout;
     private PixelGrid _grid;
     private Color? _ground;
@@ -27,6 +32,12 @@ public sealed class BrowserLabel : TextBlock
     // The DirectWrite bitmap includes transparent padding. Keep the original
     // drawing bounds for sibling checks, including any inline decorations.
     private Rect _textBounds;
+    // Drawn for a known opaque ground (ClearType) rather than in grayscale (PopupFadeChecks).
+    internal bool OnGround => _painted && _ground != null;
+    // The glow these words were drawn for, where it lay then (TextPlacementChecks).
+    internal TextGlow.Map? OverGlow => _painted ? _glow : null;
+    internal bool IsPainted => _painted;
+    internal bool IsRevealing => _lastDrawing is { HasAnimatedProperties: true };
     internal Rect? TextBounds => _painted && !_dirty && VisualTreeHelper.GetChildrenCount(this) == 0 ? _textBounds : null;
 
     private ScrollContentPresenter? _viewport;
@@ -83,13 +94,98 @@ public sealed class BrowserLabel : TextBlock
         private readonly UIElement _listener = new();
         private readonly DispatcherTimer _timer = new(DispatcherPriority.Background);
         private long _changed;
+        private long _layoutStamp;
+        private long _boundsStamp;
         private int _refreshing;
+        private bool _batchPosted;
+        private bool _inPaint;
         internal readonly HashSet<BrowserLabel> Labels = [];
-        private HashSet<BrowserLabel> _pending = [], _painting = [];
+        // Preserves WPF Arrange document order so earlier siblings paint before later siblings ask for their bounds,
+        // preventing repeated sibling-bounds cache evictions.
+        private List<BrowserLabel> _pending = [], _painting = [];
+        private int _paintIndex;
         private readonly Dictionary<Visual, Rect> _bounds = [];
+        private const double FirstSliceMs = 3.0;
+        private const double FollowSliceMs = 3.0;
 
-        internal void Queue(BrowserLabel label) => _pending.Add(label);
-        internal void Forget(BrowserLabel label) => _pending.Remove(label);
+        internal void Queue(BrowserLabel label)
+        {
+            if (label._queued) return;
+            label._queued = true;
+            _pending.Add(label);
+        }
+        internal void Forget(BrowserLabel label) { }
+
+        internal void ScheduleSlice()
+        {
+            if (_batchPosted || (_pending.Count == 0 && _paintIndex >= _painting.Count)) return;
+            _batchPosted = true;
+            _listener.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                _batchPosted = false;
+                if (_pending.Count > 0) MergePending();
+                PaintSlice(budgetMs: FollowSliceMs);
+            });
+        }
+
+        private void MergePending()
+        {
+            if (_paintIndex >= _painting.Count)
+            {
+                _painting.Clear();
+                (_pending, _painting) = (_painting, _pending);
+                _paintIndex = 0;
+            }
+            else if (_pending.Count > 0)
+            {
+                _painting.AddRange(_pending);
+                _pending.Clear();
+            }
+            PrioritizeRemaining();
+        }
+
+        // Paint visible, in-viewport labels first in top-to-bottom order (breaking ties by Arrange order so earlier siblings
+        // still populate the bounds cache first). Off-viewport labels are skipped cheaply without consuming slice budget and
+        // have any pending native TextBlock drawing cleared so WPF glyphs never appear.
+        private void PrioritizeRemaining()
+        {
+            int count = _painting.Count - _paintIndex;
+            if (count <= 1) return;
+            var entries = new List<(BrowserLabel Label, double Y, int Order)>(count);
+            for (int i = _paintIndex; i < _painting.Count; i++)
+            {
+                var label = _painting[i];
+                if (label._layout != this || !label._subscribed || !label.IsVisible ||
+                    label.RenderSize.Width <= 0 || label.RenderSize.Height <= 0)
+                {
+                    label._queued = false;
+                    label._subscribed = false;
+                    continue;
+                }
+                if (label.ViewportOrder(out bool outside, out double y))
+                {
+                    if (outside)
+                    {
+                        label.SuppressNativeOffViewport();
+                        label._queued = false;
+                        label._subscribed = false;
+                        continue;
+                    }
+                    entries.Add((label, y, i));
+                }
+                else
+                {
+                    entries.Add((label, y, i));
+                }
+            }
+            entries.Sort(static (a, b) =>
+            {
+                int cmp = a.Y.CompareTo(b.Y);
+                return cmp != 0 ? cmp : a.Order.CompareTo(b.Order);
+            });
+            _painting.RemoveRange(_paintIndex, count);
+            for (int i = 0; i < entries.Count; i++) _painting.Add(entries[i].Label);
+        }
 
         internal SettledLayout()
         {
@@ -97,27 +193,74 @@ public sealed class BrowserLabel : TextBlock
             _listener.LayoutUpdated += (_, _) =>
             {
                 _changed = Environment.TickCount64;
+                _layoutStamp++;
+                _bounds.Clear();
                 if (Labels.Count != 0 && !_timer.IsEnabled) _timer.Start();
-                if (_pending.Count == 0 || _painting.Count != 0) return;
-                (_pending, _painting) = (_painting, _pending);
-                try
-                {
-                    foreach (var label in _painting)
-                    {
-                        if (label._layout != this || !label._subscribed) continue;
-                        label._subscribed = false;
-                        if (label.IsVisible) label.Refresh(_bounds);
-                    }
-                }
-                finally { _painting.Clear(); _bounds.Clear(); }
+                if (_inPaint || (_pending.Count == 0 && _paintIndex >= _painting.Count)) return;
+                MergePending();
+                PaintSlice(budgetMs: FirstSliceMs);
             };
             _timer.Tick += (_, _) =>
             {
-                if (_refreshing != 0 || Environment.TickCount64 - _changed < 100) return;
+                if (_refreshing != 0 || _paintIndex < _painting.Count || Environment.TickCount64 - _changed < 100) return;
                 _timer.Stop();
                 _refreshing++;
+                _bounds.Clear();
+                _boundsStamp = _layoutStamp;
                 RefreshSettled(Labels.ToArray(), 0);
             };
+        }
+
+        private void PaintSlice(double budgetMs)
+        {
+            if (_inPaint) return;
+            _inPaint = true;
+            try
+            {
+                if (_boundsStamp != _layoutStamp) { _bounds.Clear(); _boundsStamp = _layoutStamp; }
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                while (_paintIndex < _painting.Count)
+                {
+                    var label = _painting[_paintIndex++];
+                    label._queued = false;
+                    if (label._layout != this || !label._subscribed) continue;
+                    label._subscribed = false;
+                    if (label.IsVisible) label.Refresh(_bounds, fadeIn: label._deferred);
+                    if (_paintIndex < _painting.Count && System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= budgetMs)
+                    {
+                        // Suppress WPF's native TextBlock.OnRender on every deferred label before this frame renders:
+                        // keep existing DirectWrite bitmaps and defer new labels unless replacing visible text during resize.
+                        for (int i = _paintIndex; i < _painting.Count; i++)
+                            _painting[i].SuppressNativeWhileDeferred();
+                        if (!_batchPosted)
+                        {
+                            _batchPosted = true;
+                            _listener.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                            {
+                                _batchPosted = false;
+                                if (_pending.Count > 0) MergePending();
+                                PaintSlice(budgetMs: FollowSliceMs);
+                            });
+                        }
+                        return;
+                    }
+                }
+                _painting.Clear();
+                _paintIndex = 0;
+                if (_refreshing == 0) _bounds.Clear();
+            }
+            finally { _inPaint = false; }
+        }
+
+        // Every painted label under root is looked at again as at rest (a glow behind them changed its color).
+        internal void Resettle(Visual root)
+        {
+            var pending = Labels.Where(label => label._painted && label.IsVisible && root.IsAncestorOf(label)).ToArray();
+            if (pending.Length == 0) return;
+            _refreshing++;
+            _bounds.Clear();
+            _boundsStamp = _layoutStamp;
+            RefreshSettled(pending, 0);
         }
 
         internal void AfterFade(Visual root)
@@ -126,6 +269,8 @@ public sealed class BrowserLabel : TextBlock
                 root.IsAncestorOf(label)).ToArray();
             if (pending.Length == 0) return;
             _refreshing++;
+            _bounds.Clear();
+            _boundsStamp = _layoutStamp;
             RefreshSettled(pending, 0);
         }
 
@@ -133,26 +278,29 @@ public sealed class BrowserLabel : TextBlock
         // Give pointer and render messages a turn between batches of settled labels.
         private void RefreshSettled(BrowserLabel[] labels, int index)
         {
+            if (_boundsStamp != _layoutStamp) { _bounds.Clear(); _boundsStamp = _layoutStamp; }
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            try
+            while (index < labels.Length)
             {
-                while (index < labels.Length)
+                var label = labels[index++];
+                if (label.IsLoaded && label.IsVisible) label.Refresh(_bounds, settled: true);
+                if (index < labels.Length && System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= 2)
                 {
-                    var label = labels[index++];
-                    if (label.IsLoaded && label.IsVisible) label.Refresh(_bounds);
-                    if (index < labels.Length && System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= 2)
-                    {
-                        _listener.Dispatcher.BeginInvoke(DispatcherPriority.Background, () => RefreshSettled(labels, index));
-                        return;
-                    }
+                    _listener.Dispatcher.BeginInvoke(DispatcherPriority.Background, () => RefreshSettled(labels, index));
+                    return;
                 }
-                _refreshing--;
             }
-            finally { _bounds.Clear(); }
+            if (--_refreshing <= 0) { _refreshing = 0; _bounds.Clear(); }
         }
     }
 
     private static readonly ConditionalWeakTable<Dispatcher, SettledLayout> Layouts = new();
+
+    // TextBlock seals OnPropertyChanged. Revisit the clip when the layout transform changes.
+    static BrowserLabel()
+    {
+        LayoutTransformProperty.OverrideMetadata(typeof(BrowserLabel), new FrameworkPropertyMetadata(PixelClip.Changed));
+    }
 
     public BrowserLabel()
     {
@@ -162,7 +310,12 @@ public sealed class BrowserLabel : TextBlock
         {
             if (IsVisible)
             {
-                if (!_painted || _dirty) InvalidateVisual();
+                if (!_painted || _dirty)
+                {
+                    if (!_painted) using (OpenDrawing(this)) { }
+                    WatchArrange();
+                    if (IsArrangeValid) _layout?.ScheduleSlice();
+                }
             }
             else if (!KeepDrawingsWhenHidden) ReleaseDrawing();
         };
@@ -195,7 +348,7 @@ public sealed class BrowserLabel : TextBlock
             if (!label.IsVisible) label.ReleaseDrawing();
     }
 
-    // Hosts whose rectangular Clip shows a window over a long moving strip (the weather timelines). Labels under one are painted
+    // Hosts whose rectangular clip shows a window over a long moving strip (the weather timelines). Labels under one are painted
     // only once inside or near the window; whatever moves the strip calls RefreshClipped. Other clips (a filter bar narrowed to
     // fit, an animated reveal) are not hosts: their labels are painted whatever the clip, as nothing repaints them when it widens.
     private static readonly ConditionalWeakTable<UIElement, object> ClipHosts = new();
@@ -256,11 +409,50 @@ public sealed class BrowserLabel : TextBlock
 
     private void ReleaseDrawing()
     {
-        if (!_painted) return;
+        if (!_painted && _lastDrawing is null) return;
+        _lastDrawing?.BeginAnimation(DrawingGroup.OpacityProperty, null);
+        _lastDrawing = null;
         using (OpenDrawing(this)) { }
         _painted = false;
+        _deferred = false;
+        _suppressed = false;
         _grid = default;
         _dirty = true;
+    }
+
+    private void SuppressNativeWhileDeferred()
+    {
+        if (!IsVisible) return;
+        if (!_painted)
+        {
+            // Size changes replace visible rows faster than a reveal can finish. Give a new
+            // row its DirectWrite drawing now, without walking the background of every sibling.
+            // The normal slice can refine it for ClearType without first blanking the row.
+            if (Window.GetWindow(this) is MainWindow { ResizingPage: true })
+            {
+                Refresh(resizePreview: true);
+                if (_painted) return;
+            }
+            _deferred = true;
+            using (OpenDrawing(this)) { }
+        }
+        else if (_lastDrawing is not null)
+        {
+            _suppressed = true;
+            using var dc = OpenDrawing(this);
+            dc.DrawDrawing(_lastDrawing);
+        }
+    }
+
+    private void SuppressNativeOffViewport()
+    {
+        if (!_painted) using (OpenDrawing(this)) { }
+        else if (_lastDrawing is not null)
+        {
+            _suppressed = true;
+            using var dc = OpenDrawing(this);
+            dc.DrawDrawing(_lastDrawing);
+        }
     }
 
     protected override Geometry? GetLayoutClip(Size slot)
@@ -268,7 +460,7 @@ public sealed class BrowserLabel : TextBlock
         // WPF rebuilds a TextBlock's native drawing during arrange, including after an
         // inline brush or its text changes without changing the element's size.
         WatchArrange();
-        return base.GetLayoutClip(slot);
+        return PixelClip.Take(this, base.GetLayoutClip(slot));
     }
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -284,22 +476,15 @@ public sealed class BrowserLabel : TextBlock
         _dirty = true;
         if (_subscribed) return;
         _subscribed = true;
-        if (_layout != null) _layout.Queue(this);
-        else LayoutUpdated += LayoutChanged;
+        _layout ??= Layouts.GetValue(Dispatcher, static _ => new SettledLayout());
+        _layout.Queue(this);
     }
 
     private void StopWatching()
     {
         if (!_subscribed) return;
         if (_layout != null) _layout.Forget(this);
-        else LayoutUpdated -= LayoutChanged;
         _subscribed = false;
-    }
-
-    private void LayoutChanged(object? sender, EventArgs e)
-    {
-        StopWatching();
-        if (!IsLoaded || IsVisible) Refresh();
     }
 
     private static bool HasGlyphs(Drawing drawing) => drawing is GlyphRunDrawing ||
@@ -310,9 +495,60 @@ public sealed class BrowserLabel : TextBlock
 
     // Batch a whole page's arrival like a settled layout, so a long list
     // does not hold up the next interaction on the last frame of a fade.
+    internal static void Resettle(Visual root)
+    {
+        if (Layouts.TryGetValue(root.Dispatcher, out var layout)) layout.Resettle(root);
+    }
+
     internal static void RefreshAfterFade(Visual root)
     {
         if (Layouts.TryGetValue(root.Dispatcher, out var layout)) layout.AfterFade(root);
+    }
+
+    // Text painted while something above it fades in has no known ground and is drawn in grayscale (TextSurface.Fading). Nothing
+    // else drew it again once the fade was over, so tooltips, menus and drop-down lists kept grayscale text over their opaque
+    // surface and looked blurred (2026-12-18). Each such surface is looked at on every frame until it is opaque and stays so, then
+    // its text is drawn again. One still see-through after a second (a pulse, a fade that stops half way, one fading out) is let go,
+    // so no frame is asked for longer than a fade takes.
+    private sealed class Fade(UIElement surface)
+    {
+        public readonly WeakReference<UIElement> Surface = new(surface);
+        public readonly long Since = Environment.TickCount64;
+        public int Opaque;
+    }
+    private static readonly List<Fade> Fades = [];
+
+    internal static void AwaitOpaque(UIElement surface)
+    {
+        foreach (var fade in Fades) if (fade.Surface.TryGetTarget(out var watched) && watched == surface) return;
+        Fades.Add(new Fade(surface));
+        if (Fades.Count == 1) CompositionTarget.Rendering += WatchFades;
+    }
+
+    private static void WatchFades(object? sender, EventArgs e)
+    {
+        for (int i = Fades.Count - 1; i >= 0; i--)
+        {
+            var fade = Fades[i];
+            if (!fade.Surface.TryGetTarget(out var surface) || !surface.IsVisible || Environment.TickCount64 - fade.Since > 1000) { Fades.RemoveAt(i); continue; }
+            if (surface.Opacity < 1) { fade.Opaque = 0; continue; }
+            // Opaque at its end: an animation that holds its last value (WPF's pop-up fade) is still running there, so it counts as
+            // over once a second frame finds it opaque.
+            if (DependencyPropertyHelper.GetValueSource(surface, UIElement.OpacityProperty).IsAnimated && ++fade.Opaque < 2) continue;
+            Fades.RemoveAt(i);
+            RefreshAfterFade(surface);
+            InvalidateRasterText(surface);
+        }
+        if (Fades.Count == 0) CompositionTarget.Rendering -= WatchFades;
+    }
+
+    // DirectWrite custom-drawn elements (MonitorDraw.On) paint in grayscale while an ancestor fades; repaint them once it settles at 1.
+    internal static void InvalidateRasterText(Visual root)
+    {
+        if (root is UIElement { IsVisible: false }) return;
+        if (root is RasterTextElement raster) { raster.InvalidateVisual(); return; }
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            if (VisualTreeHelper.GetChild(root, i) is Visual child) InvalidateRasterText(child);
     }
 
     // A small control changed only its backdrop. Recheck its own labels without
@@ -329,7 +565,7 @@ public sealed class BrowserLabel : TextBlock
             if (VisualTreeHelper.GetChild(root, i) is Visual child) RefreshBackground(child);
     }
 
-    private void Refresh(Dictionary<Visual, Rect>? siblingBounds = null, bool scrolling = false)
+    private void Refresh(Dictionary<Visual, Rect>? siblingBounds = null, bool scrolling = false, bool fadeIn = false, bool settled = false, bool resizePreview = false)
     {
         if (RenderSize.Width <= 0 || RenderSize.Height <= 0) return;
         // WPF also arranges off-viewport rows in non-virtualized lists. Convert their
@@ -337,23 +573,37 @@ public sealed class BrowserLabel : TextBlock
         if (!_checkedViewport) TrackViewport(listen: false);
         if (_viewport is { } viewport && OutsideViewport(viewport)) return;
         if (scrolling && !_dirty && _scroller != null && TextSurface.Masked(this, _scroller) == (_ground == null)) return;
-        if (_clipHost is { Clip: RectangleGeometry clip } host && OutsideClip(host, clip.Rect)) return;
+        if (_clipHost is { } host && PixelClip.GetWindow(host) is { } clip && OutsideClip(host, clip.Rect)) return;
         var grid = PixelGrid.Of(this, VisualTreeHelper.GetDpi(this).PixelsPerDip, _grid);
-        var ground = TextSurface.ForLabel(this, siblingBounds, out var glow);
+        TextGlow.Map? glow = null;
+        var ground = resizePreview ? null : TextSurface.ForLabel(this, siblingBounds, out glow);
+        // A glow's share in each edge pixel depends on where the text lies in the glow, so text drawn for a glow is rasterized
+        // again at every new place. Not while things move (a list scrolling under the glow, the column changing its width, a
+        // page arriving): text that has its bitmap keeps it over the few pixels it moves, new or changed text is drawn in
+        // grayscale, which serves at any place, and all of it is drawn for the glow once the layout has rested (SettledLayout).
+        if (glow is not null && !settled && !(_painted && _glow == glow))
+        {
+            if (_painted && !_dirty && _glow is not null && _grid == grid && _ground == ground) return;
+            ground = null; glow = null;
+        }
         bool same = _grid == grid && _ground == ground && _glow == glow;
         if (!_dirty && same) return;
         var native = VisualTreeHelper.GetDrawing(this);
         if (native == null || !HasGlyphs(native))
         {
-            if (_painted && native != null && HasBitmap(native) && same)
-            { _dirty = false; return; }
+            if (_painted && !_suppressed && native != null && HasBitmap(native) && same)
+            { _dirty = false; _deferred = false; return; }
             // WPF already retains the text layout. Recreate its glyph drawing only
             // when repainting a bitmap at another phase or against a new background.
             native = new DrawingGroup();
             using var layout = native.Open();
             base.OnRender(layout);
         }
+        bool shouldFade = fadeIn && !_painted && Soft.At(this);
+        double carryOpacity = !shouldFade && _lastDrawing is { HasAnimatedProperties: true, Opacity: < .99 } prev ? prev.Opacity : 1;
         _dirty = false;
+        _deferred = false;
+        _suppressed = false;
         _painted = true;
         _grid = grid;
         _ground = ground;
@@ -362,8 +612,23 @@ public sealed class BrowserLabel : TextBlock
 #if MEM_BENCH
         long benchT0 = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
+        // Premultiplied LCD bitmaps (BrowserRaster.Lcd) blend linearly with the known opaque ground as DrawingGroup.Opacity
+        // moves from 0 to 1, reaching the exact ClearType pixels at 1 with no post-fade repaint and without touching UIElement.Opacity.
+        var group = new DrawingGroup();
+        using (var gdc = group.Open())
+            GlyphPaint.Copy(gdc, native, grid, new Point(), ground, false, glow: glow);
+        _lastDrawing?.BeginAnimation(DrawingGroup.OpacityProperty, null);
+        _lastDrawing = group;
         using (var dc = OpenDrawing(this))
-            GlyphPaint.Copy(dc, native, grid, new Point(), ground, false, glow: glow);
+            dc.DrawDrawing(group);
+        if (shouldFade || carryOpacity < .99)
+        {
+            double from = shouldFade ? 0 : carryOpacity;
+            int ms = shouldFade ? Soft.Quick : Math.Max(40, (int)Math.Round(Soft.Quick * (1 - carryOpacity)));
+            var anim = Soft.FadeOpacity(from, 1, ms, Soft.Follow);
+            anim.FillBehavior = FillBehavior.Stop;
+            group.BeginAnimation(DrawingGroup.OpacityProperty, anim);
+        }
 #if MEM_BENCH
         MemBench.RecordLabel(System.Diagnostics.Stopwatch.GetElapsedTime(benchT0).TotalMilliseconds);
 #endif
@@ -372,6 +637,47 @@ public sealed class BrowserLabel : TextBlock
         if (siblingBounds is { Count: > 0 })
             for (Visual? node = this; node != null; node = VisualTreeHelper.GetParent(node) as Visual)
                 siblingBounds.Remove(node);
+    }
+
+    private bool ViewportOrder(out bool outside, out double y)
+    {
+        if (!_checkedViewport) TrackViewport(listen: false);
+        if (_clipHost is { } host && PixelClip.GetWindow(host) is { } clip && OutsideClip(host, clip.Rect))
+        {
+            outside = true;
+            y = double.PositiveInfinity;
+            return true;
+        }
+        double x = 0, ty = 0;
+        for (Visual? node = this; node != null; node = VisualTreeHelper.GetParent(node) as Visual)
+        {
+            if (node == _viewport)
+            {
+                outside = x + RenderSize.Width < 0 || ty + RenderSize.Height < 0 ||
+                    x > _viewport.RenderSize.Width || ty > _viewport.RenderSize.Height;
+                y = ty;
+                return true;
+            }
+            if (VisualTreeHelper.GetTransform(node) is { Value.IsIdentity: false } || VisualTreeHelper.GetEffect(node) != null)
+            {
+                if (_viewport is { } vp && vp.IsAncestorOf(this))
+                {
+                    var box = PixelClip.ToAncestor(this, vp).TransformBounds(new Rect(RenderSize));
+                    outside = !box.IntersectsWith(new Rect(vp.RenderSize));
+                    y = box.Top;
+                    return true;
+                }
+                outside = false;
+                y = ty;
+                return false;
+            }
+            var offset = PixelClip.Offset(node);
+            x += offset.X;
+            ty += offset.Y;
+        }
+        outside = false;
+        y = ty;
+        return false;
     }
 
     private bool OutsideViewport(ScrollContentPresenter viewport)
@@ -386,8 +692,8 @@ public sealed class BrowserLabel : TextBlock
                     x > viewport.RenderSize.Width || y > viewport.RenderSize.Height;
             if (VisualTreeHelper.GetTransform(node) is { Value.IsIdentity: false } || VisualTreeHelper.GetEffect(node) != null)
                 return viewport.IsAncestorOf(this) &&
-                    !TransformToAncestor(viewport).TransformBounds(new Rect(RenderSize)).IntersectsWith(new Rect(viewport.RenderSize));
-            var offset = VisualTreeHelper.GetOffset(node);
+                    !PixelClip.ToAncestor(this, viewport).TransformBounds(new Rect(RenderSize)).IntersectsWith(new Rect(viewport.RenderSize));
+            var offset = PixelClip.Offset(node);
             x += offset.X;
             y += offset.Y;
         }
@@ -400,6 +706,6 @@ public sealed class BrowserLabel : TextBlock
         var rect = clipRect;
         if (_travel != 0) rect.Union(new Rect(rect.X - _travel, rect.Y, rect.Width, rect.Height));
         rect.Inflate(80, 40);
-        return !TransformToAncestor(host).TransformBounds(new Rect(RenderSize)).IntersectsWith(rect);
+        return !PixelClip.ToAncestor(this, host).TransformBounds(new Rect(RenderSize)).IntersectsWith(rect);
     }
 }

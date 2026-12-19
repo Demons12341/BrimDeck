@@ -28,6 +28,8 @@ public static class BrimCommandLine
         brim hook FORMAT [--event EVT] [--name N] [--id ID] [--icon PATH]
                                                   What a coding agent's hook runs (claude, codex, cursor, copilot, ...); reads its input
                                                   on standard input, and prints an approval or an answer chosen in BrimDeck
+        brim hook acp [--name N] [--id ID]        Observe a copy of one ACP connection (both directions, one JSON-RPC
+                                                  message per line on stdin). Answer requests in the original tool.
         brim agent report --tool NAME --session ID --state STATE [--project P] [--title T] [--message M] [--icon PATH]
                           [--workspace DIR] [--host-app APP] [--env ENV] [--remote-host HOST] [--tool-name TOOL]
                           [--parent-session ID] [--model MODEL] [--read-only] [--turn ID]

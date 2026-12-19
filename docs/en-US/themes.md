@@ -108,7 +108,9 @@ The twelve colors under the color picker in settings. Without this list the pick
 
 ### Interaction effects (motion)
 
-Off unless a theme turns it on: no built-in theme has a `motion` section, and the panel's controls keep their own hover looks. A theme that writes one draws a mark on the control the pointer is over, only on controls that show no hover of their own; the panel's buttons and the music controls already do, so they never get one. Each value is inherited on its own; a value that cannot be used is shown as a warning in settings and the rest of the theme still loads. Nothing is drawn while BrimDeck's or Windows' animations are off, or in high contrast.
+Interaction effects are off by default. No built-in theme has a `motion` section. Hover marks appear only on controls without their own hover feedback. Panel buttons and music controls keep their own hover styles and can still use the theme's press and keyboard focus effects.
+
+Each value is inherited separately. Settings shows a warning for invalid values, and the rest of the theme still loads. Turning off animations in BrimDeck or enabling high contrast disables interaction effects. The Windows “Animation effects” setting has no effect on them.
 
 | Key | Effect | Range |
 | --- | --- | --- |

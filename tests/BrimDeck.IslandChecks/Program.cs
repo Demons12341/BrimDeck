@@ -5,6 +5,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using BrimDeck;
 using BrimDeck.Core;
+using BrimDeck.Core.Notices;
 using BrimDeck.Native;
 
 // The notice window's warm-up on the real IslandNotice (IslandNotice.Prepare shows the window once, far off screen and transparent,
@@ -17,6 +18,7 @@ internal static class Checks
     [STAThread]
     private static int Main(string[] args)
     {
+        PixelClip.Register();
         // "line [folder]": the collapsed row's midline and baseline, measured on its parts drawn offscreen (CompactLineChecks).
         if (args is ["line", ..]) return CompactLineChecks.Run(args.Length > 1 ? args[1] : null);
         if (args is ["toasts"]) { WindowsToastChecks.Run(); return 0; }
@@ -29,10 +31,19 @@ internal static class Checks
         if (args is ["theme-interaction-editor"]) return ThemeInteractionChecks.Editor();
         // "placement": a DirectWrite text is drawn again when a parent moves it to a new device-pixel phase (TextPlacementChecks).
         if (args is ["placement"]) return TextPlacementChecks.Run();
-        if (args is ["settings-lines"]) return SettingsLineChecks.Run();
+        // "clips": compare layout and pixel clips off screen, including scroll viewports.
+        if (args is ["clips"]) return PixelClipChecks.Run();
+        // "handover": frame-by-frame live page handover, staged BrowserLabel painting, glow continuity and compact shadow/clock checks.
+        if (args is ["handover"]) return HandoverAndTextChecks.Run();
+        // "outline": off-screen pixel comparison of IslandBorder with AlwaysOutlineClip = true vs false.
+        if (args is ["outline"]) return IslandOutlineChecks.Run();
+        if (args is ["settings-lines", ..]) return SettingsLineChecks.Run(args.Length > 1 ? args[1] : null);
+        if (args is ["settings-switches"]) return SettingsSwitchChecks.Run();
         // "agent-icons": the copies of the icons coding agents' reports name (AgentIconChecks).
         if (args is ["agent-icons"]) return AgentIconChecks.Run();
         if (args is ["music-launchers"]) return MusicLauncherChecks.Run();
+        // "wheel": a list that glides with the wheel and follows a touchpad (WheelGlideChecks).
+        if (args is ["wheel"]) return WheelGlideChecks.Run();
         try
         {
             CheckMoveContext();
@@ -83,6 +94,23 @@ internal static class Checks
             if (window.IsVisible) return Fail("warm-up left the notice window shown");
             if (window.Covering) return Fail("warm-up left the notice window covering the island");
             Console.WriteLine("PASS: the notice window warms up without throwing and ends hidden");
+            // Present stores the item before the initial fade finishes. An icon or a replacement message
+            // can arrive during that fade, while Begin has not yet supplied the island's shape.
+            var pendingItem = typeof(IslandNotice).GetField("_item", instance)!;
+            AttentionItem Pending(string title) => new()
+            {
+                Lane = "test", Kind = AttentionKind.Notice, Key = "pending",
+                Payload = new Notice { Title = title, IconRef = "test-icon", Picture = "test-picture" }
+            };
+            pendingItem.SetValue(window, Pending("first"));
+            var iconLoaded = typeof(IslandNotice).GetMethod("IconLoaded", instance)!;
+            iconLoaded.Invoke(window, ["test-icon"]);
+            iconLoaded.Invoke(window, ["test-picture"]);
+            var updated = Pending("updated");
+            window.Update(updated);
+            if (!ReferenceEquals(window.Item, updated) || window.IsVisible) return Fail("an early update must wait for the first notice layout");
+            pendingItem.SetValue(window, null);
+            Console.WriteLine("PASS: icons, pictures and updates before the first notice layout");
             // Prepare skips effects until the first layout has supplied a shape.
             var monitor = new DipRect(0, 0, 1920, 1080);
             var shape = CollapsedGeometry.Resolve(app.Settings, CompactStyle.Capsule, monitor, monitor);
@@ -115,12 +143,12 @@ internal static class Checks
             row.Opacity = 0;
             var clip = typeof(IslandNotice).GetMethod("UpdateReboundClips", instance)!;
             clip.Invoke(window, [rest.Width / 2]);
-            if (row.Clip is not RectangleGeometry cut || cut.Rect.Width > rest.Width / 2 || cut.Rect.Width <= 0
+            if (PixelClip.GetWindow(row) is not RectangleGeometry cut || cut.Rect.Width > rest.Width / 2 || cut.Rect.Width <= 0
                 || Math.Abs(cut.Rect.Left + cut.Rect.Right - rest.Width) > .001 || row.Width != rest.Width)
                 return Fail("the first visible return frame must clip the centred row without scaling it");
             row.Opacity = 1;
             clip.Invoke(window, [rest.Width]);
-            if (row.Clip is not null || row.Width != rest.Width) return Fail("the settled row must be fully visible");
+            if (PixelClip.GetWindow(row) is not null || row.Width != rest.Width) return Fail("the settled row must be fully visible");
             Console.WriteLine("PASS: the returning row keeps its width and is clipped from the first fade frame until it fits");
             CheckNoticeGap(window, deck, shape);
             NoticeRenderingChecks.CheckBackdrop(window, deck, shape);

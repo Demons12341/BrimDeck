@@ -38,7 +38,7 @@ internal sealed partial class Renderer
                     Program.SetField(window, "AgentHookChange", (Func<AgentHarness, bool, string?>)((_, _) => null));
                     Program.SetField(window, "_agentsLooked", looked);
                     Program.SetField(window, "_agentFlyout", flyout);
-                    Program.SetField(window, "DoubaoPluginPresent", (Func<bool>)(() => plugin));
+                    Program.SetField(window, "DoubaoPluginState", (Func<HookState>)(() => plugin ? HookState.Installed : HookState.Missing));
                     Program.SetField(window, "BrimFindable", (Func<bool>)(() => findable));
                     if (problem is { } p) ((Dictionary<string, (bool, string)>)Program.Field(window, "_agentProblems")!)[p.Id] = (true, p.Reason);
                 });

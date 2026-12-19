@@ -58,8 +58,10 @@ public partial class MainWindow
         if (Settings.Behavior(_context, _host.App.Name, _host.App.Path, _host.BackgroundKind) == WindowBehavior.Hide && !fromNotice) return;
         // The notice's own open on a panel a rule or the user hides: kept until the panel closes, so the hide hotkey closes it even
         // after the peek it came with has ended (EndNoticePeekForHide, _noticeOpenedHidden).
-        if (HiddenByRules && (fromNotice || _noticePeek)) _noticeOpenedHidden = true;
-        if (_app.UserHidden && !_hotkeyOpened) { _hotkeyOpened = true; ApplySettings(); }
+        if (HiddenByRules && (fromNotice || NoticePeeking)) _noticeOpenedHidden = true;
+        // The popup already keeps the panel visible. Switching to the ordinary hotkey path
+        // would replace the hidden popup style before the panel has opened.
+        if (_app.UserHidden && !_hotkeyOpened && !NoticePeeking) { _hotkeyOpened = true; ApplySettings(); }
         _hover.Stop(); _leave.Stop();
         _hotkeyPinned = true;
         // A notice needs the same hand-off until the pointer enters the panel. Only a key
@@ -124,7 +126,7 @@ public partial class MainWindow
         {
             _hover.Stop(); _leave.Stop(); _pointerInside = false; _cursorInCompact = false;
             // The user hides the panels: a notice that was keeping a hidden one on screen ends with them.
-            _noticePeek = false;
+            _noticePopup = null;
         }
         // Hiding and showing again are immediate (MainWindow.ApplySettings).
         ApplySettings(true);

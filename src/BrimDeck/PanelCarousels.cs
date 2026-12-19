@@ -10,12 +10,13 @@ namespace BrimDeck;
 
 // A region whose content is wider than it scrolls like the lyric marquee: rest at the start, glide until the end is in
 // view, rest there, then fade back to the start and begin again. The quota rings and the system readings use it.
-internal abstract class GlideCarousel : Grid
+internal abstract class GlideCarousel : ClipGrid
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
     internal const double StartHold = GlideCycle.StartHold, EndHold = GlideCycle.EndHold, Speed = GlideCycle.Speed, Fade = GlideCycle.Fade, FadeEdge = 3;
     private FrameworkElement? _strip;
+    private TranslateTransform? _shift;
     // The cycle (GlideCycle), null while there is no travel. The rests are waited out on a timer (_turn), and the strip moves only
     // while it glides or fades back to the start, on the shared row clock (RowFrames, MemoryPlan.GlideFrames). WPF animation clocks for
     // those moves made the layered windows compose at the display's refresh rate: a notch too narrow for its readings glides them
@@ -24,20 +25,20 @@ internal abstract class GlideCarousel : Grid
     private GlideCycle? _cycle;
     private PromptTimer? _turn;
     private Brush? _edgeMask;
-    private Geometry? _restClip;
+    private RectangleGeometry? _restClip;
     private bool _alwaysMask;
     private bool _discrete, _enabled, _paused, _gliding;
 
     // Keeps the edge-fade OpacityMask off while resting (using a cheap frozen rectangular Clip to the window bounds),
     // avoiding a software offscreen OpacityMask layer on every MonitorStrip / Quota tick.
-    protected void SetEdgeMask(Brush? mask, bool always = false, Geometry? restClip = null)
+    protected void SetEdgeMask(Brush? mask, bool always = false, RectangleGeometry? restClip = null)
     {
         _edgeMask = mask;
         _restClip = restClip;
         _alwaysMask = always;
         bool masked = always || _gliding;
         OpacityMask = masked ? mask : null;
-        Clip = masked ? null : restClip;
+        PixelClip.SetWindow(this, masked ? null : restClip);
     }
     private double _since = double.NaN, _discreteStep;
     private TimeSpan _elapsed;
@@ -50,10 +51,11 @@ internal abstract class GlideCarousel : Grid
     private DependencyProperty _axis = TranslateTransform.XProperty;
 
     // Starts the cycle that moves the strip (with a TranslateTransform) left by travel and back; up when vertical.
-    protected void Glide(FrameworkElement strip, double travel, TimeSpan elapsed, bool animate, bool vertical = false, double discreteStep = 0)
+    protected void Glide(FrameworkElement strip, double travel, TimeSpan elapsed, bool animate, bool vertical = false, double discreteStep = 0, TranslateTransform? shift = null)
     {
         // The memory mode may leave out the glide (MemoryPlan.CarouselGlides): the strip then jumps as it does without animations.
         // A change of the mode reaches it as any change of the settings does, by the row being built again.
+        _shift = shift ?? (TranslateTransform)strip.RenderTransform;
         _strip = strip; _discrete = !animate || !RowFrames.Plan.CarouselGlides; _discreteStep = Math.Max(0, discreteStep); _elapsed = elapsed;
         _axis = vertical ? TranslateTransform.YProperty : TranslateTransform.XProperty;
         Loaded += (_, _) => Update();
@@ -76,7 +78,7 @@ internal abstract class GlideCarousel : Grid
         if (Travel <= 0)
         {
             _cycle = null; _turn?.Stop(); StopFrames(); _since = double.NaN;
-            if (_strip?.RenderTransform is TranslateTransform shift) shift.SetValue(_axis, 0d);
+            if (_shift is { } shift) shift.SetValue(_axis, 0d);
             if (_strip is not null) _strip.Opacity = 1;
             return;
         }
@@ -111,7 +113,7 @@ internal abstract class GlideCarousel : Grid
     // animations every stretch is a rest, and the strip only jumps.
     private void Turn()
     {
-        if (_cycle is not { } cycle || _strip?.RenderTransform is not TranslateTransform shift) { _turn?.Stop(); StopFrames(); return; }
+        if (_cycle is not { } cycle || _shift is not { } shift) { _turn?.Stop(); StopFrames(); return; }
         double now = Eased.Now, at = At(now);
         bool running = !double.IsNaN(_since);
         _elapsed = TimeSpan.FromSeconds(at); if (running) _since = now;
@@ -139,7 +141,7 @@ internal abstract class GlideCarousel : Grid
         if (_strip is MonitorStrip readings) readings.CacheScrollingFaces(true);
         if (_edgeMask is not null)
         {
-            if (Clip is not null) Clip = null;
+            if (PixelClip.GetWindow(this) is not null) PixelClip.SetWindow(this, null);
             if (!ReferenceEquals(OpacityMask, _edgeMask)) OpacityMask = _edgeMask;
         }
         RowFrames.Start(this, Frame, static plan => plan.GlideFrames);
@@ -152,7 +154,7 @@ internal abstract class GlideCarousel : Grid
         if (!_alwaysMask)
         {
             if (OpacityMask is not null) OpacityMask = null;
-            if (!ReferenceEquals(Clip, _restClip)) Clip = _restClip;
+            if (!ReferenceEquals(PixelClip.GetWindow(this), _restClip)) PixelClip.SetWindow(this, _restClip);
         }
         RowFrames.Stop(this);
     }
@@ -160,7 +162,7 @@ internal abstract class GlideCarousel : Grid
     // turn and is already past the end shows the next rest's values, which are the same.
     private bool Frame(double now)
     {
-        if (!_gliding || double.IsNaN(_since) || _cycle is not { } cycle || _strip?.RenderTransform is not TranslateTransform shift) { _gliding = false; return false; }
+        if (!_gliding || double.IsNaN(_since) || _cycle is not { } cycle || _shift is not { } shift) { _gliding = false; return false; }
         Place(cycle, shift, At(now));
         return true;
     }
@@ -284,10 +286,11 @@ internal sealed class ReadingsCarousel : GlideCarousel
         edge = Rotates || cut > 0 ? Math.Max(0, edge) : 0;
         Width = edge + window + edge; Height = content.Height; ClipToBounds = true;
         content.Width = width; content.HorizontalAlignment = HorizontalAlignment.Left; content.VerticalAlignment = VerticalAlignment.Top; content.Margin = new Thickness(0);
-        content.RenderTransform = new TranslateTransform();
+        var shift = new TranslateTransform();
         Canvas.SetLeft(content, edge);
         // A Canvas measures the strip at its full width, as for the rings.
-        var host = new Canvas(); host.Children.Add(content); Children.Add(host);
+        // Move the canvas so a strip's own clip travels with it, while the carousel clips the stationary window.
+        var host = new Canvas { RenderTransform = shift }; host.Children.Add(content); Children.Add(host);
         if (Rotates || cut > 0)
         {
             Margin = new Thickness(-edge, 0, -edge, 0);
@@ -298,7 +301,7 @@ internal sealed class ReadingsCarousel : GlideCarousel
             SetEdgeMask(mask, always: cut > 0, restClip: restClip);
             Background = Brushes.Transparent;
         }
-        Glide(content, travel, elapsed, animate, discreteStep: window);
+        Glide(content, travel, elapsed, animate, discreteStep: window, shift: shift);
     }
 }
 

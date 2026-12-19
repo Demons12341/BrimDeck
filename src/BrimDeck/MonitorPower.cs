@@ -179,7 +179,7 @@ internal sealed class PowerBlock : RasterTextElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        bool over = OverBattery(e.GetPosition(this));
+        bool over = OverBattery(PixelClip.Position(e, this));
         Cursor = over ? null : Cursors.Hand;
         if (over == _overBattery) return;
         _overBattery = over;
@@ -189,7 +189,7 @@ internal sealed class PowerBlock : RasterTextElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
-        if (OverBattery(e.GetPosition(this))) return;
+        if (OverBattery(PixelClip.Position(e, this))) return;
         e.Handled = true;
         var views = Views.ToList();
         _view = views[(views.IndexOf(_view) + 1) % views.Count];
@@ -265,7 +265,7 @@ internal sealed class PowerBlock : RasterTextElement
             {
                 bool partial = second < .999;
                 if (partial) { drawing.PushOpacity(second); drawing.PushTransform(MonitorDraw.Offset(0, (1 - second) * 6)); }
-                Battery(drawing, line, ppd, places, now);
+                using (partial ? MonitorDraw.WithGround(null) : default) Battery(drawing, line, ppd, places, now);
                 if (partial) { drawing.Pop(); drawing.Pop(); }
             }
         }
@@ -273,7 +273,7 @@ internal sealed class PowerBlock : RasterTextElement
         {
             bool partial = first < .999;
             if (partial) { drawing.PushOpacity(first); drawing.PushTransform(MonitorDraw.Offset(0, (1 - first) * 6)); }
-            Power(drawing, new Rect(0, 0, end, _row), ppd, c, now);
+            using (partial ? MonitorDraw.WithGround(null) : default) Power(drawing, new Rect(0, 0, end, _row), ppd, c, now);
             if (partial) { drawing.Pop(); drawing.Pop(); }
         }
     }

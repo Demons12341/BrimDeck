@@ -154,14 +154,15 @@ public static class CommandCodeUsage
         var period = subscription.Get("data");
         bool active = period.Get("status").Text() is "active" or "trialing" or "past_due";
         var periodEnd = active ? period.Get("currentPeriodEnd").Date() : null;
+        DateTimeOffset? periodStart = periodEnd is { } end ? period.Get("currentPeriodStart").Date() ?? end.AddMonths(-1) : null;
         if (summary.Get("totalMonthlyCredits").Number() is { } spent && Math.Max(0, spent) + left > 0)
         {
             spent = Math.Max(0, spent);
             metrics.Add(new(MetricKind.Percent, "每月额度")
-            { Id = "monthly", Percent = Math.Clamp(spent / (spent + left) * 100, 0, 100), ResetAt = periodEnd, Note = Dollars(spent) + " / " + Dollars(spent + left) });
+            { Id = "monthly", Percent = Math.Clamp(spent / (spent + left) * 100, 0, 100), Start = periodStart, ResetAt = periodEnd, Note = Dollars(spent) + " / " + Dollars(spent + left) });
         }
         else if (left > 0)
-            metrics.Add(new(MetricKind.Balance, "每月额度") { Id = "monthly", Amount = (decimal)left, Currency = "USD", ResetAt = periodEnd });
+            metrics.Add(new(MetricKind.Balance, "每月额度") { Id = "monthly", Amount = (decimal)left, Currency = "USD", Start = periodStart, ResetAt = periodEnd });
         if (extra > 0 || metrics.Count == 0)
             metrics.Add(new(MetricKind.Balance, "额外积分") { Id = "extra", Amount = (decimal)extra, Currency = "USD" });
         return new(metrics, active ? PlanName(period.Get("planId").Text()) : "", warnings);

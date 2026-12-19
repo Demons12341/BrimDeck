@@ -61,19 +61,7 @@ internal sealed partial class IslandNotice
             _ringTime = null;
             _ringClock?.Stop();
         }
-        if (_item is not { Kind: AttentionKind.Notice } || Notice is not { } notice || _part is not null) return 0;
-        var look = PanelLook.Of(_deck);
-        string text, color, widest;
-        if (notice.Call && notice.SourcePresent)
-        {
-            var time = DateTimeOffset.UtcNow - notice.CreatedAt;
-            text = AgentStacks.Elapsed(time); widest = AgentStacks.ElapsedPattern(time); color = look.Hex("success");
-        }
-        else if (AgentAsk(notice) is var (_, _, state))
-        {
-            text = widest = state == AgentState.Question ? Loc.T("待回答", "Question") : Loc.T("待批准", "Approval"); color = look.Hex("caution");
-        }
-        else return 0;
+        if (_part is not null || TrailingWords() is not var (notice, text, color, widest)) return 0;
         var words = new BrowserLabel { Text = text, FontFamily = UI.PanelFont, FontSize = 12 * scale, FontWeight = FontWeights.SemiBold, Foreground = UI.Brush(color), TextAlignment = TextAlignment.Right };
         Typography.SetNumeralAlignment(words, FontNumeralAlignment.Tabular);
         var measure = new BrowserLabel { Text = widest, FontFamily = words.FontFamily, FontSize = words.FontSize, FontWeight = words.FontWeight };
@@ -94,6 +82,24 @@ internal sealed partial class IslandNotice
             _ringClock.Start();
         }
         return width + gap;
+    }
+
+    // The trailing words of the notice shown, with their widest form; null when it has none.
+    private (Notice Notice, string Text, string Color, string Widest)? TrailingWords()
+    {
+        if (_item is not { Kind: AttentionKind.Notice } || Notice is not { } notice) return null;
+        var look = PanelLook.Of(_deck);
+        if (notice.Call && notice.SourcePresent)
+        {
+            var time = DateTimeOffset.UtcNow - notice.CreatedAt;
+            return (notice, AgentStacks.Elapsed(time), look.Hex("success"), AgentStacks.ElapsedPattern(time));
+        }
+        if (AgentAsk(notice) is var (_, _, state))
+        {
+            string text = state == AgentState.Question ? Loc.T("待回答", "Question") : Loc.T("待批准", "Approval");
+            return (notice, text, look.Hex("caution"), text);
+        }
+        return null;
     }
 
     private DispatcherTimer RingClock()

@@ -107,14 +107,7 @@ internal sealed class TextPlacement
             var transform = VisualTreeHelper.GetTransform(root);
             if (transform is { IsFrozen: false })
             {
-                if (index == _transforms.Count || _transforms[index] != transform)
-                {
-                    DropAfter(index);
-                    _transforms.Add(transform);
-                    transform.Changed += TransformChanged;
-                }
-                index++;
-                animated |= transform.HasAnimatedProperties;
+                WatchTransform(transform, ref index, ref animated);
             }
             if (VisualTreeHelper.GetParent(root) is not Visual parent) break;
             if (translated && !animated && _last.HasValue) translated = PixelGrid.AddOffset(root, transform, ref location);
@@ -140,6 +133,25 @@ internal sealed class TextPlacement
         _element.InvalidateVisual();
     }
 
+    private void WatchTransform(Transform transform, ref int index, ref bool animated)
+    {
+        if (transform.IsFrozen) return;
+        if (index == _transforms.Count || _transforms[index] != transform)
+        {
+            DropAfter(index);
+            _transforms.Add(transform);
+            transform.Changed += TransformChanged;
+        }
+        index++;
+        animated |= transform.HasAnimatedProperties;
+        if (transform is TransformGroup group)
+        {
+            var children = group.Children;
+            for (int i = 0; i < children.Count; i++)
+                WatchTransform(children[i], ref index, ref animated);
+        }
+    }
+
     private void DropAfter(int index)
     {
         for (int i = _transforms.Count - 1; i >= index; i--)
@@ -151,13 +163,13 @@ internal sealed class TextPlacement
 
     private void TransformChanged(object? sender, EventArgs e)
     {
-        if (sender is Transform { HasAnimatedProperties: false } && _element.IsVisible) Check();
+        if (sender is Transform transform && !PixelGrid.IsAnimated(transform) && _element.IsVisible) Check();
     }
 
     private void Check()
     {
         if (_last is not { } last) return;
-        foreach (var transform in _transforms) if (transform.HasAnimatedProperties) return;
+        foreach (var transform in _transforms) if (PixelGrid.IsAnimated(transform)) return;
         // The scale the last draw used: the grid takes the root's own DPI and needs this one only for a root not on screen.
         var now = PixelGrid.Of(_element, last.X);
         if (last == now || _asked == now) return;

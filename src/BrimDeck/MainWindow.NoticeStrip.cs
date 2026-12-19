@@ -64,15 +64,7 @@ public partial class MainWindow
     // the words are too long the sender keeps at least 45 % of the room and both end in an ellipsis. Null when there is nothing to say.
     private CompactWords? NoticeSummary(Notice notice, double s, double most)
     {
-        var (title, body) = NoticeText.Presented(notice, Settings.CodesHidden ? CodeMask.Dots : CodeMask.Off);
-        string bodyColor = Look.Secondary;
-        if (notice.Call)
-        {
-            body = notice.SourcePresent ? Loc.T("来电", "Calling") : Loc.T("未接来电", "Missed call");
-            bodyColor = Look.Hex(notice.SourcePresent ? "success" : "danger");
-        }
-        if (body.Length > 0 && string.Equals(title.Trim(), notice.AppName.Trim(), StringComparison.OrdinalIgnoreCase)) title = "";
-        if (title.Length == 0 && body.Length == 0) return null;
+        if (NoticeSummaryParts(notice) is not var (title, body, bodyColor)) return null;
         double size = CompactMusicLayout.Half(11.5 * s);
         var words = new CompactWords(title, size, Look.Primary, FontWeights.SemiBold);
         words.Add(title.Length > 0 && body.Length > 0 ? "  " : "", size, Look.Primary);
@@ -85,6 +77,21 @@ public partial class MainWindow
             if (words.RunWidth(2) == 0) words.TrimRun(1, 0);
         }
         return words;
+    }
+
+    // The newest notice's sender and words as the row says them, and the words' color; null when there is nothing to say.
+    private (string Title, string Body, string BodyColor)? NoticeSummaryParts(Notice notice)
+    {
+        var (title, body) = NoticeText.Presented(notice, Settings.CodesHidden ? CodeMask.Dots : CodeMask.Off);
+        string bodyColor = Look.Secondary;
+        if (notice.Call)
+        {
+            body = notice.SourcePresent ? Loc.T("来电", "Calling") : Loc.T("未接来电", "Missed call");
+            bodyColor = Look.Hex(notice.SourcePresent ? "success" : "danger");
+        }
+        if (body.Length > 0 && string.Equals(title.Trim(), notice.AppName.Trim(), StringComparison.OrdinalIgnoreCase)) title = "";
+        if (title.Length == 0 && body.Length == 0) return null;
+        return (title, body, bodyColor);
     }
 
     // The number after the icons, or after the newest notice's words (summary, which it joins) when there is more than one.
@@ -109,17 +116,17 @@ public partial class MainWindow
     private void NoticeStripChanged(int? knownCount = null)
     {
         UpdateLineDot();
-        if (_expanded || _islandCovered || !Settings.ShowsNotices(EffectiveStyle)) return;
+        if (_expanded || !Settings.ShowsNotices(EffectiveStyle)) return;
         var (count, apps) = NoticeStripContent(knownCount);
-        if (NoticeStripKey(count, apps) != _noticeStripShown) RenderCompact();
+        if (NoticeStripKey(count, apps) != _noticeStripShown) RequestCompact(attentionOnly: true);
     }
 
     // An icon arrived; the row shows it in place of the application's letter.
     private void NoticeStripIconLoaded(string iconRef)
     {
-        if (!_expanded && (_compactNotices is not null && _noticeStripIcons.Contains(iconRef)
-            || _compactAgents is not null && _agentStripIcons.Contains(iconRef)))
-            RenderCompact();
+        if (_compactNotices is not null && _noticeStripIcons.Contains(iconRef)
+            || (_compactAgents is not null || Settings.NoticeAgentsMerged) && _agentStripIcons.Contains(iconRef))
+            RequestCompact(attentionOnly: true);
     }
 
     // single: only the newest application's icon (CompactAttention's last step for a short surface). summary: how wide the newest

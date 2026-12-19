@@ -51,8 +51,8 @@ public partial class MainWindow
     // is built; closing it builds the row (RefreshCompactCounts).
     private void AgentStripChanged()
     {
-        if (_expanded || _islandCovered) return;
-        if (AgentStripKey(AgentStripContent()) != _agentStripShown) RenderCompact();
+        if (_expanded) return;
+        if (AgentStripKey(AgentStripContent()) != _agentStripShown) RequestCompact(attentionOnly: true);
     }
 
     internal static string AgentStateName(AgentState state) => state switch
@@ -124,7 +124,7 @@ public partial class MainWindow
             {
                 if (_agentElapsed is not { } shown || _expanded) { StopAgentClock(); return; }
                 var time = DateTimeOffset.UtcNow - _agentSince;
-                if (AgentStacks.ElapsedPattern(time) != _agentElapsedPattern) { RenderCompact(); return; }
+                if (AgentStacks.ElapsedPattern(time) != _agentElapsedPattern) { RequestCompact(attentionOnly: true); return; }
                 shown.SetTextInPlace(AgentStacks.Elapsed(time));
             };
         }
@@ -139,7 +139,7 @@ public partial class MainWindow
     {
         if (_agentElapsed is not { } shown || _expanded || !SurfaceOnScreen) { StopAgentClock(); return; }
         var time = DateTimeOffset.UtcNow - _agentSince;
-        if (AgentStacks.ElapsedPattern(time) != _agentElapsedPattern) { RenderCompact(); return; }
+        if (AgentStacks.ElapsedPattern(time) != _agentElapsedPattern) { RequestCompact(attentionOnly: true); return; }
         shown.Text = AgentStacks.Elapsed(time);
         StartAgentClock();
     }
@@ -164,6 +164,7 @@ public partial class MainWindow
             "claude" => ProviderId.Claude, "codex" => ProviderId.Codex, "cursor" => ProviderId.Cursor, "antigravity" => ProviderId.Antigravity, "codeagent" => ProviderId.CodeAgent,
             "qoder" => ProviderId.Qoder, "qoder-cn" => ProviderId.QoderCn, "codebuddy" => ProviderId.CodeBuddy, "workbuddy" => ProviderId.WorkBuddy, "workbuddy-ai" => ProviderId.WorkBuddyAi, "zcode" => ProviderId.ZCode,
             "opencode" => ProviderId.OpenCode, "kimi" => ProviderId.Kimi, "commandcode" => ProviderId.CommandCode, "mimo" => ProviderId.MiMo, "trae" => ProviderId.Trae, "trae-cn" => ProviderId.TraeCn,
+            "copilot" => ProviderId.Copilot,
             "dsh" => ProviderId.Dsh,
             _ => (ProviderId?)null
         };

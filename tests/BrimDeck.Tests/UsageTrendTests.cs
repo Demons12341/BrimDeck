@@ -70,6 +70,10 @@ internal static class UsageTrendTests
             && result.Entries.Count == 3 && result.Entries.Sum(t => t.Input) == 800 && result.Entries.Sum(t => t.Total) == 1010
             && result.Entries.Sum(t => t.CacheWrite + t.CacheWriteHour) == 30 && result.Entries.Sum(t => t.ReportedCostUsd) == 12m
             && onlyCursor.Rows.Count == 1 && onlyCursor.Entries.Sum(t => t.Total) == 570);
+        var fastMix = new ProviderSnapshot(ProviderId.Codex) { UsageAvailable = true, Entries = [UsageRow(localToday, 100) with { Key = "a" }, UsageRow(localToday, 50) with { Key = "b", Fast = true }, UsageRow(localToday, 10) with { Key = "c", Fast = true }] };
+        var split = ModelUsage.Filter([fastMix], new HashSet<ProviderId> { ProviderId.Codex }, dayRange);
+        check("ModelUsage gives fast requests a row of their own, named \"<model> · Fast\", right after the model's standard row",
+            split.Rows.Select(r => (r.Name, r.Entries.Count)).SequenceEqual([("same-model", 1), ("same-model · Fast", 2)]) && split.Entries.Count == 3);
 
         bool invalid = false;
         try { _ = new UsageDateRange(localToday, localToday.AddDays(-1)); } catch (ArgumentException) { invalid = true; }

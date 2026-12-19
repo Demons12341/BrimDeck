@@ -9,7 +9,10 @@ namespace BrimDeck.Core;
 public sealed partial class UsageService
 {
     private readonly object _workBuddyLock = new();
-    private readonly Dictionary<(ProviderId, string), ProviderSnapshot> _workBuddyLast = [];
+    private readonly Dictionary<((ProviderId, Guid), string), ProviderSnapshot> _workBuddyLast = [];
+
+    private static Edition WorkBuddyEdition(ProviderId id, Guid login)
+        => login == Guid.Empty ? For(id) : For(id) with { SessionKey = login };
 
     private List<Session> WorkBuddySessions(Edition edition)
     {
@@ -20,14 +23,14 @@ public sealed partial class UsageService
     private void SaveWorkBuddy(Edition edition, List<Session> sessions)
         => secrets!.Write(edition.SessionKey, sessions.Count == 1 ? sessions[0].Serialize() : JsonSerializer.Serialize(sessions));
 
-    public bool WorkBuddyConnected(ProviderId id) => WorkBuddySessions(For(id)).Count > 0;
+    public bool WorkBuddyConnected(ProviderId id, Guid login = default) => WorkBuddySessions(WorkBuddyEdition(id, login)).Count > 0;
 
     private static (string Uid, string Enterprise) Identity(Account account) => (account.Uid, account.EnterpriseId);
 
-    public async Task<bool> ConnectWorkBuddyAsync(ProviderId id, Func<string, bool> open, CancellationToken ct)
+    public async Task<bool> ConnectWorkBuddyAsync(ProviderId id, Func<string, bool> open, CancellationToken ct, Guid login = default)
     {
         if (secrets is null) throw new InvalidOperationException("No secrets store");
-        var edition = For(id);
+        var edition = WorkBuddyEdition(id, login);
         var (state, url) = await StartLoginAsync(_http, edition, ct);
         if (!open(url)) throw new InvalidDataException(Loc.T("无法打开默认浏览器", "The default browser could not be opened"));
         var session = await WaitForLoginAsync(_http, edition, state, ct);
@@ -37,19 +40,19 @@ public sealed partial class UsageService
             ct.ThrowIfCancellationRequested();
             // The new sign-in replaces the previous one, whichever account that was.
             SaveWorkBuddy(edition, [session]);
-            ForgetReading(id);
-            foreach (var key in _workBuddyLast.Keys.Where(k => k.Item1 == id).ToArray()) _workBuddyLast.Remove(key);
+            ForgetReading((id, login));
+            foreach (var key in _workBuddyLast.Keys.Where(k => k.Item1 == (id, login)).ToArray()) _workBuddyLast.Remove(key);
         }
         return true;
     }
 
-    public void DisconnectWorkBuddy(ProviderId id)
+    public void DisconnectWorkBuddy(ProviderId id, Guid login = default)
     {
         lock (_workBuddyLock)
         {
-            secrets?.Delete(For(id).SessionKey);
-            ForgetReading(id);
-            foreach (var key in _workBuddyLast.Keys.Where(k => k.Item1 == id).ToArray()) _workBuddyLast.Remove(key);
+            secrets?.Delete(WorkBuddyEdition(id, login).SessionKey);
+            ForgetReading((id, login));
+            foreach (var key in _workBuddyLast.Keys.Where(k => k.Item1 == (id, login)).ToArray()) _workBuddyLast.Remove(key);
         }
     }
 
@@ -62,7 +65,7 @@ public sealed partial class UsageService
         var sessions = WorkBuddySessions(edition).ToArray();
         if (sessions.Length == 0)
         {
-            ForgetReading(id);
+            ForgetReading(snapshot.ReadingKey);
             snapshot.StatusLabel = Loc.T("未连接", "Not connected");
             snapshot.Status = Loc.T($"请在设置中登录 {name}", $"Sign in to {name} in settings");
             return;
@@ -101,8 +104,8 @@ public sealed partial class UsageService
         var targets = sessions.SelectMany((grant, index) => grant.Identities().Select((account, pos) => (account, index, pos)))
             .OrderBy(t => t.pos).DistinctBy(t => Identity(t.account)).OrderBy(t => t.account.Enterprise).ToList();
         bool singlePersonal = targets.Count == 1 && !targets[0].account.Enterprise;
-        if (singlePersonal) ReadingFor(id, targets[0].account.Uid);
-        else ForgetReading(id);
+        if (singlePersonal) ReadingFor(snapshot.ReadingKey, targets[0].account.Uid);
+        else ForgetReading(snapshot.ReadingKey);
 
         // Refresh the current identity first. If the server rotates its token, the other
         // requests on this grant must use the replacement and must not race a second renewal.
@@ -182,7 +185,7 @@ public sealed partial class UsageService
         snapshot.Metrics = [];
         foreach (var column in results)
         {
-            var key = (id, column.AccountKey);
+            var key = (snapshot.ReadingKey, column.AccountKey);
             if (column.LiveQuota) _workBuddyLast[key] = column.Copy();
             else if (_workBuddyLast.TryGetValue(key, out var prev) && prev.QuotaTime is { } time && Recent(time, now))
             {

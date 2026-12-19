@@ -17,13 +17,15 @@ static class DevicePollingTests
         ["GamingBatteries"] = (Reads.DeviceOnTimer, "Windows.Gaming.Input and XInput battery reports (Ask)"),
         ["PhoneLinkBatteries"] = (Reads.NoDevice, "Phone Link's card, a file on this computer"),
         ["AppleBatteries"] = (Reads.NoDevice, "a passive Bluetooth scan of the AirPods' advertisements; nothing is sent"),
+        ["BudsAdvertBatteries"] = (Reads.NoDevice, "a passive Bluetooth scan of the Xiaomi, OPPO and OnePlus earbuds' advertisements; nothing is sent"),
+        ["BudsLinkBatteries"] = (Reads.DeviceOnTimer, "the earbuds' control channels (Link), opened now and then"),
         ["EncoDeckBatteries"] = (Reads.NoDevice, "asks the EncoDeck program over its pipe, which reads the device on its own terms"),
     };
 
     // The sources whose timed reads reach mice, keyboards, game controllers or headsets: each also asks DeviceUse whether the
     // device itself has been used since it was last asked (DeviceUse.Due), so typing on one keyboard does not keep an unused mouse
     // awake (#470). CorsairReader is HidBatteries' helper on a thread of its own.
-    private static readonly string[] TellsDevicesApart = ["HidBatteries", "BluetoothBatteries", "GamingBatteries"];
+    private static readonly string[] TellsDevicesApart = ["HidBatteries", "BluetoothBatteries", "GamingBatteries", "BudsLinkBatteries"];
     private static readonly string[] TellsDevicesApartFiles = ["CorsairReader.cs"];
 
     // The places a DeviceAsk's bare interval may be used, by file: none of them times a read of a device.

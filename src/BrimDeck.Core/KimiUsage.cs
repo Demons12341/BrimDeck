@@ -242,7 +242,8 @@ public static class KimiUsage
             {
                 var window = usages.Get(key);
                 if (window.Get("used_ratio").Number() is not { } ratio) continue;
-                metrics.Add(Percent(label, minutes, ratio * 100, window.Get("reset_time").Date()));
+                var reset = window.Get("reset_time").Date();
+                metrics.Add(Percent(label, minutes, ratio * 100, reset, key == "limit_month_total" ? reset?.AddMonths(-1) : null));
             }
         }
         else
@@ -265,8 +266,8 @@ public static class KimiUsage
         return metrics;
     }
 
-    private static UsageMetric Percent(string label, int minutes, double used, DateTimeOffset? reset) =>
-        new(MetricKind.Percent, label) { Id = label, Percent = Math.Clamp(used, 0, 100), ResetAt = reset, Window = minutes };
+    private static UsageMetric Percent(string label, int minutes, double used, DateTimeOffset? reset, DateTimeOffset? start = null) =>
+        new(MetricKind.Percent, label) { Id = label, Percent = Math.Clamp(used, 0, 100), Start = start, ResetAt = reset, Window = minutes };
 
     private static int? Minutes(JsonElement window)
     {

@@ -2,12 +2,25 @@
 
 With a mailbox connected, BrimDeck sends a notice when new mail arrives:
 
-- The island and the notice list show the sender, subject and a preview. BrimDeck reads the full body when the mail arrives, so viewing it in the notices page shows it at once. HTML mail is displayed as text.
+- The island and the notice list show the sender, subject and a preview. When you open a message, BrimDeck shows the saved text first and loads rich text automatically by default.
 - It carries the mail service's icon; mail from an "Other mailbox" shows an envelope, under the domain of its address (company.com, for example).
 - A verification code in the mail can be copied with the "Copy code" button (Settings › Notices › Mailboxes › Recognize verification codes, on by default).
 - "Open mailbox" opens the mailbox's website in the browser.
 
 If you already use a mail app such as Outlook, Foxmail or Thunderbird, or have turned on notifications for webmail in the browser, you do not need to connect a mailbox: those Windows notifications already show on the notices page (see [Notices](notices.md)). Connecting a mailbox is for when you would rather not keep a mail app running.
+
+## Reading mail
+
+Right-click the message to copy its text or a selection. Web addresses in plain text emails also appear in blue. Click an address to open it. Right-click a link or a linked image and choose “Copy link” to copy the destination.
+
+Choose a preferred format under Settings › Notices › Mailboxes. The setting applies to new and older messages.
+
+- **Rich text** (default) loads the HTML body automatically, including headings, lists, quotes and links. You can read and copy the saved text while “Loading rich text…” appears in the upper right. If loading fails, click the message there to retry.
+- **Plain text** skips automatic rich text and image loading. Right-click the body and choose “Show as rich text” to load it. Choose “Show as plain text” to switch back. Switching formats for one message leaves your preference unchanged.
+
+The saved text remains available if a message has no HTML body or has left the inbox.
+
+“Load email images” under Settings › Notices › Mailboxes is off by default. A placeholder marked “[Image]” includes the image description when available. Turn the setting on to load inline and remote images when you open HTML mail. Images that fail to load keep their placeholders. BrimDeck skips images marked as one or two pixels wide or high.
 
 ## Adding a mailbox
 
@@ -89,7 +102,8 @@ Where the server pushes (IMAP IDLE), new mail is usually announced within second
 ## Privacy
 
 - BrimDeck connects straight to the mailbox's own server; nothing goes through a relay.
-- When new mail arrives, BrimDeck reads the sender, subject, time and full body, and keeps the full body with the notice in notice history. A body longer than 20,000 characters is kept up to that length, and a body part larger than 1 MB only as its start; for these two, viewing the message details reads the full body from the inbox. Attachments are not downloaded, and the message keeps its read status in the mailbox.
+- When new mail arrives, BrimDeck reads the sender, subject, time and body. Notice history stores up to 20,000 characters of plain text. For a body part larger than 1 MB, it stores only a preview. If the saved text is incomplete, opening the message fetches the body from the inbox. Rich text is limited to 20,000 characters. HTML parts larger than 1 MB appear as plain text.
+- When you view HTML mail, BrimDeck reads the HTML body from the inbox and caches rich text only in memory. With “Load email images” on, it also reads inline images from the inbox and requests remote images directly from their hosts. These requests can tell senders that you opened the message. BrimDeck does not download attachments.
 - The inbox is opened read-only: nothing is marked read, sent, moved or deleted.
 - The code is stored with Windows' encryption for the current user (DPAPI) in `%LOCALAPPDATA%\BrimDeck\secrets.dat`; `settings.json` holds only the address and the service's name. An exported configuration does not contain the code, so it has to be entered again after importing on another PC.
 - Mail notices go into the notice history like every other notice, encrypted on this PC; see [Notices](notices.md#privacy) for how long they are kept.

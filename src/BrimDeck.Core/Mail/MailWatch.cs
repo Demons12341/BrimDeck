@@ -18,7 +18,16 @@ public sealed class MailSecretException(string message) : Exception(message);
 
 // A message new to the inbox, as much of it as a notice shows. Text is its whole text, read with the message ("" when it has no
 // text); null when it was not read (larger than MaxDownload, or the server would not hand it out), and then Preview is all there is.
-public sealed record MailMessage(uint UidValidity, uint Uid, string FromName, string FromAddress, string Subject, string Preview, DateTimeOffset Date, string? Text = null);
+public sealed record MailMessage(uint UidValidity, uint Uid, string FromName, string FromAddress, string Subject, string Preview, DateTimeOffset Date, string? Text = null, bool HasHtml = false);
+
+public sealed record MailDetails(string? Text, MailRichBody? Rich = null, bool HasHtml = false);
+
+// A message's HTML as BrimDeck shows it, with the inline pictures it refers to (by Content-Id). The HTML itself is not kept.
+public sealed record MailRichBody(MailRichText Document, IReadOnlyDictionary<string, byte[]> Images)
+{
+    public long Size { get; } = Document.Text.Length * 2L + Images.Values.Sum(bytes => (long)bytes.Length)
+        + Document.Blocks.Sum(b => (b.Source?.Length ?? 0) * 2L);
+}
 
 // Connecting: signing in. Watching: signed in, new mail is noticed. Retrying: the server could not be reached or dropped the
 // connection, and another attempt follows by itself. Refused: the server turned the sign-in down; nothing is tried again until
@@ -61,6 +70,14 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
     private readonly SemaphoreSlim _signIn = new(1, 1);
     private readonly object _gate = new();
     private CancellationTokenSource? _round;
+    // Only the watch loop issues commands on its connection. A detail reader can wake IDLE
+    // or the polling delay, but never cancel an IMAP command in flight on that connection.
+    private sealed record DetailRequest(MailNotices.MessageKey Key, bool Rich, bool Images, CancellationToken Reader)
+    {
+        public TaskCompletionSource<MailDetails?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+    private Queue<DetailRequest>? _reads;
+    private CancellationTokenSource? _wake;
     private Task? _run;
     // The inbox's UIDVALIDITY and the first UID not seen yet; 0 until the first connection has read them.
     private uint _validity, _next;
@@ -168,23 +185,124 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
         finally { _signIn.Release(); }
     }
 
-    // Use a separate read-only connection so a long body download does not interrupt IDLE on the watch.
+    // Standalone reads and fallback when a watch is not connected.
     // A UID is meaningful only in the inbox generation that assigned it.
-    public async Task<string?> ReadBodyAsync(uint validity, uint uid, CancellationToken cancel)
+    public Task<string?> ReadBodyAsync(uint validity, uint uid, CancellationToken cancel)
+        => ReadAsync<string>(validity, uid, cancel, (inbox, message, stop) =>
+            (message.TextBody ?? message.HtmlBody) is { } part ? PartTextAsync(inbox, message.UniqueId, part, stop) : Task.FromResult<string?>(""));
+
+    // A saved plain body, even a complete one, predates the HTML flag on older notifications.
+    // Inspect the server's structure and use the same connection for any missing plain text.
+    public async Task<MailDetails?> ReadDetailsAsync(MailNotices.MessageKey key, bool loadImages, CancellationToken cancel, bool richText = true)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (!richText && key.Whole) return new(null, HasHtml: key.Rich);
+        DetailRequest? request = null;
+        lock (_gate)
+        {
+            if (_reads != null)
+            {
+                _reads.Enqueue(request = new(key, richText, loadImages, cancel));
+                _wake?.Cancel();
+            }
+        }
+        if (request != null)
+        {
+            using var registration = cancel.Register(() => request.Result.TrySetCanceled(cancel));
+            try { return await request.Result.Task.ConfigureAwait(false); }
+            // The server may have dropped an idle connection. Retry once independently.
+            catch (Exception ex) when (Transient(ex) && !cancel.IsCancellationRequested && !_stop.IsCancellationRequested) { }
+        }
+        return await ReadAsync<MailDetails>(key.Validity, key.Uid, cancel,
+            (folder, message, stop) => DetailsAsync(folder, message, key, richText, loadImages, cancel, stop)).ConfigureAwait(false);
+    }
+
+    private static async Task<MailDetails?> DetailsAsync(IMailFolder folder, IMessageSummary message,
+        MailNotices.MessageKey key, bool richText, bool images, CancellationToken reader, CancellationToken stop)
+    {
+        reader.ThrowIfCancellationRequested();
+        bool hasHtml = message.HtmlBody is { IsAttachment: false };
+        var rich = richText ? await RichAsync(folder, message, images, stop, reader).ConfigureAwait(false) : null;
+        reader.ThrowIfCancellationRequested();
+        if (rich != null || key.Whole) return new(null, rich, hasHtml);
+        // A plain-only request can complete a truncated text part, but never fetch HTML or images.
+        var text = (message.TextBody ?? (richText ? message.HtmlBody : null)) is { } part
+            ? await PartTextAsync(folder, message.UniqueId, part, stop).ConfigureAwait(false) : "";
+        return new(text, HasHtml: hasHtml);
+    }
+
+    public Task<MailRichBody?> ReadRichAsync(uint validity, uint uid, CancellationToken cancel, bool loadImages = false)
+        => ReadAsync<MailRichBody>(validity, uid, cancel, (folder, message, stop) => RichAsync(folder, message, loadImages, stop));
+
+    private async Task<T?> ReadAsync<T>(uint validity, uint uid, CancellationToken cancel,
+        Func<IMailFolder, IMessageSummary, CancellationToken, Task<T?>> read) where T : class
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancel, _stop.Token);
         var stop = request.Token;
         using var client = new ImapClient();
         var inbox = await OpenAsync(client, endpoint, await SignInSecretAsync(stop).ConfigureAwait(false), _pace, stop).ConfigureAwait(false);
+        return await FetchAsync(inbox, validity, uid, stop, read).ConfigureAwait(false);
+    }
+
+    private static async Task<T?> FetchAsync<T>(IMailFolder inbox, uint validity, uint uid, CancellationToken stop,
+        Func<IMailFolder, IMessageSummary, CancellationToken, Task<T?>> read) where T : class
+    {
         if (inbox.UidValidity != validity) return null;
         var id = new UniqueId(uid);
         var items = await inbox.FetchAsync([id], new FetchRequest(MessageSummaryItems.UniqueId | MessageSummaryItems.BodyStructure), stop).ConfigureAwait(false);
         var message = items.FirstOrDefault(item => item.UniqueId == id);
         if (message is null) return null;
-        var part = message.TextBody ?? message.HtmlBody;
-        if (part is null) return "";
-        try { return await PartTextAsync(inbox, id, part, stop).ConfigureAwait(false); }
+        try { return await read(inbox, message, stop).ConfigureAwait(false); }
         catch (MessageNotFoundException) { return null; }
+    }
+
+    private static async Task<MailRichBody?> RichAsync(IMailFolder inbox, IMessageSummary message, bool loadImages, CancellationToken stop,
+        CancellationToken reader = default)
+    {
+        if (message.HtmlBody is not { IsAttachment: false, Octets: <= MaxDownload } html) return null;
+        using var entity = await inbox.GetBodyPartAsync(message.UniqueId, html, stop).ConfigureAwait(false);
+        reader.ThrowIfCancellationRequested();
+        if (entity is not MimeKit.TextPart { IsHtml: true, IsAttachment: false } text) return null;
+        string source = text.Text;
+        var document = MailRichText.Parse(source);
+        if (document.Blocks.Count == 0) return null;
+        if (!loadImages) return new(document, new Dictionary<string, byte[]>());
+        var needed = document.Blocks.Where(b => b.Source?.StartsWith("cid:", StringComparison.OrdinalIgnoreCase) == true)
+            .Select(b => Uri.UnescapeDataString(b.Source![4..]).Trim('<', '>')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var images = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        int remaining = 8 << 20;
+        foreach (var part in Related(message.Body, html))
+        {
+            reader.ThrowIfCancellationRequested();
+            if (part.IsAttachment || !part.ContentType.MediaType.Equals("image", StringComparison.OrdinalIgnoreCase)
+                || part.ContentId?.Trim('<', '>') is not { Length: > 0 } key || !needed.Contains(key)
+                || part.Octets is 0 or > (2 << 20) || part.Octets > remaining) continue;
+            remaining -= (int)part.Octets;
+            try
+            {
+                using var image = await inbox.GetBodyPartAsync(message.UniqueId, part, stop).ConfigureAwait(false);
+                if (image is not MimeKit.MimePart { IsAttachment: false, Content: { } content }) continue;
+                using var bytes = new MemoryStream();
+                await content.DecodeToAsync(bytes, stop).ConfigureAwait(false);
+                if (bytes.Length > part.Octets) continue;
+                images[key] = bytes.ToArray();
+                needed.Remove(key);
+            }
+            catch (Exception ex) when (ex is ImapCommandException or MessageNotFoundException or FormatException) { }
+        }
+        return new(document, images);
+    }
+
+    // Only related containers on the path to the chosen HTML body own its inline resources.
+    private static IEnumerable<BodyPartBasic> Related(BodyPart? body, BodyPartText html)
+    {
+        while (body is BodyPartMultipart multi && multi.ContentDisposition?.IsAttachment != true)
+        {
+            if (multi.ContentType.IsMimeType("multipart", "related"))
+                foreach (var part in multi.BodyParts.OfType<BodyPartBasic>()) yield return part;
+            body = multi.BodyParts.FirstOrDefault(p => p is BodyPartMultipart
+                && html.PartSpecifier.StartsWith(p.PartSpecifier + ".", StringComparison.Ordinal));
+        }
     }
 
     // A text part as the notice shows it: plain text as written, HTML as text, without trailing spaces and runs of blank lines.
@@ -250,8 +368,12 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
                 _next = inbox.UidNext is { } next ? next.Id : await HighestAsync(inbox, stop).ConfigureAwait(false) + 1;
             }
             else await ReportNewAsync(inbox, stop).ConfigureAwait(false);
+            var reads = new Queue<DetailRequest>();
+            lock (_gate) _reads = reads;
             watching(); status(new(MailState.Watching));
-
+            bool canIdle = client.Capabilities.Contains(ImapCapability.Idle);
+            long interval = (long)(canIdle ? _pace.Idle : _pace.Poll).TotalMilliseconds;
+            long nextPoll = Environment.TickCount64 + interval;
             bool changed = false;
             CancellationTokenSource? idle = null;
             // Raised on this session's own thread while it idles or reads a reply.
@@ -259,26 +381,64 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
             while (true)
             {
                 stop.ThrowIfCancellationRequested();
-                if (changed) { changed = false; await ReportNewAsync(inbox, stop).ConfigureAwait(false); continue; }
-                if (client.Capabilities.Contains(ImapCapability.Idle))
+                long remaining = nextPoll - Environment.TickCount64;
+                // Waking for a detail must neither force an extra search nor postpone the periodic one.
+                if (changed || remaining <= 0)
                 {
-                    using var done = new CancellationTokenSource(_pace.Idle);
-                    idle = done;
-                    try { await client.IdleAsync(done.Token, stop).ConfigureAwait(false); }
-                    finally { idle = null; }
-                }
-                else await Task.Delay(_pace.Poll, stop).ConfigureAwait(false);
-                if (!changed)
-                {
-                    await client.NoOpAsync(stop).ConfigureAwait(false);
-                    // Not every server pushes new mail while idle (QQ's read-only session does not): search every round anyway,
-                    // so one more UID search is all it costs to find it within one interval.
+                    if (!changed) await client.NoOpAsync(stop).ConfigureAwait(false);
+                    changed = false;
                     await ReportNewAsync(inbox, stop).ConfigureAwait(false);
+                    nextPoll = Environment.TickCount64 + interval;
+                    continue;
+                }
+                using var done = new CancellationTokenSource(TimeSpan.FromMilliseconds(remaining));
+                DetailRequest? request;
+                lock (_gate)
+                {
+                    if (!reads.TryDequeue(out request)) _wake = done;
+                }
+                if (request != null)
+                {
+                    if (request.Reader.IsCancellationRequested) continue;
+                    try
+                    {
+                        var result = await FetchAsync<MailDetails>(inbox, request.Key.Validity, request.Key.Uid, stop,
+                            (folder, message, token) => DetailsAsync(folder, message, request.Key, request.Rich, request.Images, request.Reader, token)).ConfigureAwait(false);
+                        request.Result.TrySetResult(result);
+                    }
+                    catch (Exception ex)
+                    {
+                        request.Result.TrySetException(ex);
+                        if (stop.IsCancellationRequested || !client.IsConnected) throw;
+                    }
+                    continue;
+                }
+                idle = done;
+                try
+                {
+                    if (canIdle) await client.IdleAsync(done.Token, stop).ConfigureAwait(false);
+                    else
+                    {
+                        using var registration = stop.Register(done.Cancel);
+                        try { await Task.Delay(Timeout.Infinite, done.Token).ConfigureAwait(false); }
+                        catch (OperationCanceledException) when (done.IsCancellationRequested) { }
+                    }
+                }
+                finally
+                {
+                    idle = null;
+                    lock (_gate) _wake = null;
                 }
             }
         }
         finally
         {
+            lock (_gate)
+            {
+                if (_reads != null)
+                    while (_reads.TryDequeue(out var pending)) pending.Result.TrySetException(new IOException("IMAP connection closed."));
+                _reads = null;
+            }
             // A goodbye when the connection still stands; a broken one is simply dropped.
             if (client.IsConnected && !stop.IsCancellationRequested)
                 try { using var bye = new CancellationTokenSource(TimeSpan.FromSeconds(5)); await client.DisconnectAsync(true, bye.Token).ConfigureAwait(false); }
@@ -318,7 +478,7 @@ public sealed class MailWatch(MailEndpoint endpoint, Func<CancellationToken, Tas
             string preview = text is not null ? Preview(text) : await PreviewAsync(inbox, summary.UniqueId, stop).ConfigureAwait(false);
             var from = summary.Envelope?.From?.Mailboxes.FirstOrDefault();
             arrived(new MailMessage(_validity, summary.UniqueId.Id, from?.Name?.Trim() ?? "", from?.Address?.Trim() ?? "", summary.Envelope?.Subject?.Trim() ?? "",
-                preview, summary.InternalDate ?? summary.Envelope?.Date ?? DateTimeOffset.UtcNow, text));
+                preview, summary.InternalDate ?? summary.Envelope?.Date ?? DateTimeOffset.UtcNow, text, summary.HtmlBody is not null));
             // A connection lost halfway does not report this message again.
             _next = Math.Max(_next, summary.UniqueId.Id + 1);
         }

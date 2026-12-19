@@ -18,7 +18,8 @@ internal sealed partial class FxSurface
 
     private void AttachActionInput()
     {
-        _input.AddHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler(ButtonDown), true);
+        // MenuDismissal can consume the press. A consumed release must still end an earlier press.
+        _input.PreviewMouseDown += ButtonDown;
         _input.AddHandler(Mouse.PreviewMouseUpEvent, new MouseButtonEventHandler(ButtonUp), true);
         _input.LostMouseCapture += CaptureLost;
         _input.PreviewKeyDown += ActionKeyDown;
@@ -29,7 +30,7 @@ internal sealed partial class FxSurface
 
     private void DetachActionInput()
     {
-        _input.RemoveHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler(ButtonDown));
+        _input.PreviewMouseDown -= ButtonDown;
         _input.RemoveHandler(Mouse.PreviewMouseUpEvent, new MouseButtonEventHandler(ButtonUp));
         _input.LostMouseCapture -= CaptureLost;
         _input.PreviewKeyDown -= ActionKeyDown;
@@ -50,7 +51,7 @@ internal sealed partial class FxSurface
     {
         if (e.ChangedButton == MouseButton.Left && !_keyPress && _pressed is { } mark)
         {
-            _pressInside = new Rect(mark.Control.RenderSize).Contains(e.GetPosition(mark.Control));
+            _pressInside = !e.Handled && new Rect(mark.Control.RenderSize).Contains(e.GetPosition(mark.Control));
             EndPress(Eased.Now);
         }
     }
@@ -104,6 +105,7 @@ internal sealed partial class FxSurface
         _pressInside = true;
         _pressStart = now;
         _pressEnd = double.PositiveInfinity;
+        NotifyMarks();
         Wake();
     }
 
@@ -142,6 +144,7 @@ internal sealed partial class FxSurface
         if (!Active || _motion.Focus == FocusFx.None || MakeActionMark(target) is not { } mark) return;
         _focused = mark;
         _focusStart = now;
+        NotifyMarks();
         Wake();
     }
 

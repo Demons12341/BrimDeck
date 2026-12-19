@@ -275,7 +275,7 @@ public partial class MainWindow
         {
             strip.Children.Add(new Border { Width = 1, Height = 14, Margin = new Thickness(6, 0, 6, 0),
                 VerticalAlignment = VerticalAlignment.Center, Background = UI.Brush(Look.Hairline) });
-            strip.Children.Add(new Border { Child = groups, ClipToBounds = true });
+            strip.Children.Add(new ClipBorder { Child = groups, ClipToBounds = true });
         }
         return body;
     }
@@ -287,7 +287,7 @@ public partial class MainWindow
     {
         // Move one intact strip behind the clip. Replacing its children on every wheel step
         // would lose both the outgoing icons and the current position during a quick reversal.
-        var host = new Canvas { Height = sizes.Nav, ClipToBounds = true, Background = Brushes.Transparent };
+        var host = new ClipCanvas { Height = sizes.Nav, ClipToBounds = true, Background = Brushes.Transparent };
         var pan = new TranslateTransform();
         var slide = new TranslateTransform();
         var band = new Grid { Height = sizes.Nav, UseLayoutRounding = false, RenderTransform = pan };

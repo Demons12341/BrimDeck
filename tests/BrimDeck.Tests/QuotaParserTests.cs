@@ -23,17 +23,20 @@ internal static class QuotaParserTests
             QuotaParser.Claude(Json("""{"five_hour":{"utilization":25,"resets_at":"2026-09-06T12:33:44.123456Z"}}""")).Single().ResetAt is not null
             && PlanParser.ClaudeProfile(Json("""{"oauthAccount":{"organizationRateLimitTier":"unknown"}}""")) == "");
 
-        var cursor = QuotaParser.Cursor(Json("""{"individualUsage":{"plan":{"autoPercentUsed":"12.5","apiPercentUsed":20}},"billingCycleEnd":"1789000000000"}"""));
+        var cursor = QuotaParser.Cursor(Json("""{"individualUsage":{"plan":{"autoPercentUsed":"12.5","apiPercentUsed":20}},"billingCycleStart":"1786320000000","billingCycleEnd":"1789000000000"}"""));
+        var cursorTotal = QuotaParser.Cursor(Json("""{"planUsage":{"totalPercentUsed":35},"billingCycleStart":"1786320000000","billingCycleEnd":"1789000000000"}"""));
         var unifiedCursor = Json("""{"billingCycleStart":"1793589134270","billingCycleEnd":"1794193934270","planUsage":{"autoPercentUsed":0.2,"apiPercentUsed":0,"totalPercentUsed":0.2}}""");
-        check("Cursor parses legacy fractional percents, unified weekly plans, and plan membership",
+        check("Cursor parses legacy fractional percents, billingCycleStart, unified weekly plans, and plan membership",
             cursor.Count == 2 && cursor[0].UsedPercent == 12.5 && cursor[0].ResetAt is not null
-            && QuotaParser.Cursor(unifiedCursor, unified: true).Single() is { UsedPercent: 0.2, Minutes: 10080 }
+            && cursor.All(q => q.Start == DateTimeOffset.FromUnixTimeMilliseconds(1786320000000))
+            && cursorTotal.Single() is { Label: "账期额度", UsedPercent: 35 } && cursorTotal[0].Start == DateTimeOffset.FromUnixTimeMilliseconds(1786320000000)
+            && QuotaParser.Cursor(unifiedCursor, unified: true).Single() is { UsedPercent: 0.2, Minutes: 10080 } u && u.Start == DateTimeOffset.FromUnixTimeMilliseconds(1793589134270)
             && QuotaParser.Cursor(Json("""{"planUsage":{"autoPercentUsed":0.2}}"""), unified: true).Count == 0
             && PlanParser.Cursor(Json("""{"membershipType":"free"}""")) == "free"
             && PlanParser.Cursor(Json("""{"planUsage":{"totalPercentUsed":0}}""")) == "");
 
-        check("Grok Bot SandUsage parses percent and reset and skips missing percent",
-            QuotaParser.SandUsage(Json("""{"usagePercent":0.856,"nextResetTimestampUtc":"2026-10-18T07:21:38.721Z"}""")) is { UsedPercent: 0.856, ResetAt: not null }
+        check("Grok Bot SandUsage parses percent, reset and the week before it, and skips missing percent",
+            QuotaParser.SandUsage(Json("""{"usagePercent":0.856,"nextResetTimestampUtc":"2026-10-18T07:21:38.721Z"}""")) is { UsedPercent: 0.856, Minutes: null, ResetAt: { } sandReset, Start: { } sandStart } && sandReset - sandStart == TimeSpan.FromDays(7)
             && QuotaParser.SandUsage(Json("""{"nextResetTimestampUtc":"2026-10-18T07:21:38.721Z"}""")) is null);
 
         var antigravityQuotas = QuotaParser.Antigravity(Json("""
