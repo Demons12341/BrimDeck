@@ -198,18 +198,29 @@ public static class DeviceLists
             .Select(entry => Find(choices, entry.device.Key)?.Label is { Length: > 0 } label ? entry.device with { Name = label } : entry.device)];
     }
 
-    // The devices the page shows.
-    public static List<DeviceBattery> Expanded(IReadOnlyList<DeviceBattery> all, IReadOnlyList<DeviceChoice> choices)
+    // The devices the page shows. stopped: whether reading a device's hardware was stopped for misbehaving (DeviceReadBook).
+    public static List<DeviceBattery> Expanded(IReadOnlyList<DeviceBattery> all, IReadOnlyList<DeviceChoice> choices, Func<string, bool>? stopped = null)
     {
         choices = Adopt(all, choices) ?? choices;
-        return [.. OrderedAdopted(all, choices).Where(device => Find(choices, device.Key)?.Expanded ?? true)];
+        var off = ReadOff(choices).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. OrderedAdopted(all, choices).Where(device => (Find(choices, device.Key)?.Expanded ?? true) && !Unread(device, off, stopped))];
     }
 
     // The devices the collapsed row shows, in the list's order.
-    public static List<DeviceBattery> Collapsed(IReadOnlyList<DeviceBattery> all, IReadOnlyList<DeviceChoice> choices)
+    public static List<DeviceBattery> Collapsed(IReadOnlyList<DeviceBattery> all, IReadOnlyList<DeviceChoice> choices, Func<string, bool>? stopped = null)
     {
         choices = Adopt(all, choices) ?? choices;
-        return [.. OrderedAdopted(all, choices).Where(device => Find(choices, device.Key)?.Collapsed ?? true)];
+        var off = ReadOff(choices).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. OrderedAdopted(all, choices).Where(device => (Find(choices, device.Key)?.Collapsed ?? true) && !Unread(device, off, stopped))];
+    }
+
+    // A device that is not read (its reading turned off, or stopped for misbehaving) and has no level from another source: the
+    // settings still list it, but neither the page nor the collapsed row shows it or keeps a place for it, whatever its switches.
+    private static bool Unread(DeviceBattery device, HashSet<string> off, Func<string, bool>? stopped)
+    {
+        if (device.Percent is not null || device.Parts.Any(part => part.Percent is not null)) return false;
+        string? key = ReadSwitchable(device.Source) ? device.Hardware : BudsLinks.Readable(device) ? BudsLinks.SwitchKey(device) : null;
+        return key is not null && (off.Contains(key) || stopped?.Invoke(key) == true);
     }
 
     // The list as the user changed it: every device read now and every one remembered, in this order, with the names and kinds

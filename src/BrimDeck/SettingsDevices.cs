@@ -172,7 +172,7 @@ public partial class SettingsWindow
     {
         if (_devicePreview is null) return;
         var all = _app.Devices?.All ?? [];
-        var devices = DeviceLists.Collapsed(all, S.DeviceChoices);
+        var devices = DeviceLists.Collapsed(all, S.DeviceChoices, DeviceReadStore.Book.Stopped);
         if (devices.Count == 0)
         {
             var words = TextLine(_app.Devices?.Settled == true ? Loc.T("没有要显示的设备", "No devices to show") : Loc.T("正在查找设备…", "Looking for devices…"), 12, TextSecondary);

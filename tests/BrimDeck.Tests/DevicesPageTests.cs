@@ -91,6 +91,30 @@ static class DevicesPageTests
             && remembered.Select(c => c.Key).SequenceEqual(["d", "a", "c", "b", "gone"])
             && remembered[3] is { Name: "B", Label: "Mine", Collapsed: false } && remembered[4] is { Name: "Gone", Expanded: false }
             && remembered[2].Kind == DeviceKind.Pen && !ReferenceEquals(remembered[3], choices[1]));
+
+        // A device whose reading is off (or stopped) and that has no level takes no place on the page or the collapsed row, with
+        // its switches on or off; one with a level from elsewhere still shows, and the settings keep listing it.
+        IReadOnlyList<DeviceBattery> unread =
+        [
+            new("hid:373B:1234", "ATK Mouse 8K Dongle", DeviceKind.Mouse, DeviceSource.Hid, null) { Hardware = "373B:1234" },
+            new("hid:1111:2222", "Stopped", DeviceKind.Keyboard, DeviceSource.Hid, null) { Hardware = "1111:2222" },
+            new("hid:3333:4444", "Read off, level", DeviceKind.Mouse, DeviceSource.Hid, 40) { Hardware = "3333:4444" },
+            Device("t7", "T7", 100, DeviceKind.Headphones)
+        ];
+        foreach (bool on in new[] { true, false })
+        {
+            List<DeviceChoice> offChoices =
+            [
+                new() { Key = "hid:373B:1234", Hardware = "373B:1234", Read = false, Expanded = on, Collapsed = on },
+                new() { Key = "hid:1111:2222", Hardware = "1111:2222", Expanded = on, Collapsed = on },
+                new() { Key = "hid:3333:4444", Hardware = "3333:4444", Read = false }
+            ];
+            Func<string, bool> stopped = hardware => hardware == "1111:2222";
+            check($"Device lists: an unread device without a level takes no place (switches {(on ? "on" : "off")})",
+                DeviceLists.Expanded(unread, offChoices, stopped).Select(d => d.Key).SequenceEqual(["hid:3333:4444", "t7"])
+                && DeviceLists.Collapsed(unread, offChoices, stopped).Select(d => d.Key).SequenceEqual(["hid:3333:4444", "t7"])
+                && DeviceLists.Remember(unread, offChoices).Count == 4);
+        }
     }
 
     private static void Adoption(Action<string, bool> check)
