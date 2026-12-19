@@ -14,7 +14,24 @@ internal static class AgentLocalUxV2Tests
         {
             var now = DateTimeOffset.UtcNow;
             var paths = new AgentPaths(temp, temp, temp, _ => null);
-            var reader = new LocalAgentStateReader();
+            using var prices = new Pricing(temp);
+            var reader = new LocalAgentStateReader(prices);
+            check("Price for the test model", prices.TrySetManual("test-turn", new TokenPrices(1, 2, 0.5m, 1, 2), false, out _));
+            var turn = new AgentTurn("test", now, now.AddSeconds(8), AgentTurnEnd.Done, "text");
+            var request = new TimedResponse(now, now.AddSeconds(2), 100, 0, 0, 50) { Model = "test-turn" };
+            var reported = request with { Start = now.AddSeconds(3), End = now.AddSeconds(5), ReportedCostUsd = 0.123m };
+            var previous = request with { Start = now.AddSeconds(-7), End = now.AddSeconds(-4), Model = "old" };
+            var one = AgentTurnUsage.Measure([previous, request, reported], turn, now.AddSeconds(-3), now, prices, "claude");
+            check("Hover: only this turn, reported price takes precedence, and the wire preserves both fields",
+                one is { Responses: 2, Model: "test-turn" } && one.CostUsd == prices.Estimate(new TokenEntry("", now, "test-turn", 100, 0, 0, 0, 50)) + .123m
+                && one.CostUsd > .123m && AgentSpeed.FromWire(one.ToWire()) == one);
+            check("Hover: an unknown price does not show an incomplete subtotal",
+                AgentTurnUsage.Measure([request, reported with { Model = null, ReportedCostUsd = null }], turn, null, now, prices, "claude") is { CostUsd: null });
+            var t = new TranscriptSpeed(TranscriptSpeed.Form.Codex);
+            t.Add("""{"type":"turn_context","timestamp":"2026-12-17T00:00:00Z","payload":{"model":"test-turn"}}""");
+            t.Add("""{"type":"event_msg","timestamp":"2026-12-17T00:00:01Z","payload":{"type":"task_started"}}""");
+            t.Add("""{"type":"token_usage_record","timestamp":"2026-12-17T00:00:02Z","payload":{"usage":{"output_tokens":10}}}""");
+            check("Codex reads the model from the turn context", t.Timed().Single().Model == "test-turn");
             foreach (var ext in LocalAgentStateReader.ClineFamily)
             {
                 var tool = DesktopAgents.Find(ext.Harness)!;
@@ -36,7 +53,25 @@ internal static class AgentLocalUxV2Tests
                     DesktopAgents.Detected(tool, paths) && report.AppId == tool.Id && report.ReadOnly == true
                     && report.SourceKind == AgentSourceKinds.LocalState && report.TokenOutput == 5 && report.CostUsd == .012
                     && report.Model == "example" && obs.Alert(false) is { Level: "persistent" });
+                var sessions = new AgentSessions();
+                sessions.Apply(report, now);
+                check(ext.Name + " keeps the title even if the first state is waiting",
+                    sessions.Find(tool.Id, obs.SessionId) is { Shown: "Check build", IsReadOnly: true });
+                File.WriteAllText(file, """
+                    [{"type":"say","say":"api_req_started","text":"{\"tokensIn\":100,\"tokensOut\":50,\"modelId\":\"test-turn\"}"}]
+                    """);
+                var usage = reader.Scan(temp, temp, now, tool.Id).Single();
+                check(ext.Name + " estimates known model requests without inventing a speed",
+                    usage.CostUsd > 0 && usage.ToNoticeMessage().TurnSpeed is null);
             }
+            string shared = Path.Combine(temp, ".cline", "data", "tasks", "job");
+            Directory.CreateDirectory(shared);
+            File.WriteAllText(Path.Combine(shared, "ui_messages.json"), """
+                [{"type":"say","say":"api_req_started","modelInfo":{"modelId":"test-turn"},
+                  "text":"{\"tokensIn\":13,\"tokensOut\":6,\"cacheReads\":5,\"cost\":0}"}]
+                """);
+            check("Cline shared tasks take the model from modelInfo, keep zero charges and avoid duplicate editor copies",
+                reader.Scan(temp, temp, now, "cline").Single() is { HostApp: "", Model: "test-turn", TokenOutput: 6, CostUsd: 0 });
             string cont = Path.Combine(temp, ".continue", "sessions");
             Directory.CreateDirectory(cont);
             File.WriteAllText(Path.Combine(cont, "sessions.json"), """[{"sessionId":"c1","title":"Review"}]""");

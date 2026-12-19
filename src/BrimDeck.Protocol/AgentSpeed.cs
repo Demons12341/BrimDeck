@@ -11,6 +11,8 @@ namespace BrimDeck.Protocol;
 // leave out the input and the count of responses: they are null then, and shown nowhere.
 public sealed record AgentSpeed(long? Input, long? CacheWrite, long? CacheRead, long Output, long Millis, int? Responses)
 {
+    public string? Model { get; init; }
+    public decimal? CostUsd { get; init; }
     public double PerSecond => Millis > 0 ? Output * 1000.0 / Millis : 0;
 
     // "6.4 tok/s" under 10, "95 tok/s", "1,240 tok/s".
@@ -20,19 +22,26 @@ public sealed record AgentSpeed(long? Input, long? CacheWrite, long? CacheRead, 
         => (perSecond < 9.95 ? perSecond.ToString("0.0", CultureInfo.InvariantCulture) : Math.Round(perSecond).ToString("#,0", CultureInfo.InvariantCulture)) + " tok/s";
 
     // As a report carries it (NoticeMessage.TurnSpeed).
-    public NoticeTurnSpeed ToWire() => new() { Output = Output, Ms = Millis, Responses = Responses, Input = Input, CacheWrite = CacheWrite, CacheRead = CacheRead };
+    public NoticeTurnSpeed ToWire() => new() { Output = Output, Ms = Millis, Responses = Responses, Input = Input, CacheWrite = CacheWrite, CacheRead = CacheRead, Model = Model, CostUsd = CostUsd };
 
     // A reported speed (checked by NoticeProtocol.Validate). Its time is at least TranscriptSpeed.Shortest for each response, as a
     // speed read from a transcript is, so that a few tokens said to be written at once give no absurd speed.
     public static AgentSpeed FromWire(NoticeTurnSpeed wire)
     {
         long floor = (long)TranscriptSpeed.Shortest.TotalMilliseconds * (wire.Responses ?? 1);
-        return new(wire.Input, wire.CacheWrite, wire.CacheRead, wire.Output, Math.Max(wire.Ms, floor), wire.Responses);
+        return new(wire.Input, wire.CacheWrite, wire.CacheRead, wire.Output, Math.Max(wire.Ms, floor), wire.Responses)
+            { Model = wire.Model, CostUsd = wire.CostUsd };
     }
 }
 
 // One model response a transcript timed: when it was requested, when it ended, and what it wrote.
-public readonly record struct TimedResponse(DateTimeOffset Start, DateTimeOffset End, long Input, long CacheWrite, long CacheRead, long Output);
+public readonly record struct TimedResponse(DateTimeOffset Start, DateTimeOffset End, long Input, long CacheWrite, long CacheRead, long Output)
+{
+    public string? Model { get; init; }
+    public decimal? ReportedCostUsd { get; init; }
+    public long CacheWriteHour { get; init; }
+    public bool Fast { get; init; }
+}
 
 // The model responses of one transcript, as its lines are read in order. The forms are the tools' own and promised by nobody:
 // a line that cannot be read times nothing, and a response with no known request time counts in no speed.
@@ -62,6 +71,9 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
         public DateTimeOffset End;
         public long Input, CacheWrite, CacheRead, Output;
         public bool Final;
+        public string? Model;
+        public long CacheWriteHour;
+        public bool Fast;
     }
 
     private readonly List<Response> _responses = [];
@@ -72,9 +84,11 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
     // Codex: output of the current response has been written; a usage record without a token_usage_record before (older versions).
     private bool _streaming, _modern;
     private string _lastTotal = "";
+    private string? _codexModel;
+    private bool _fast;
 
     private static readonly string[] ClaudeMarks = ["\"type\":\"assistant\"", "\"type\":\"api-request\"", "\"type\":\"user\""];
-    private static readonly string[] CodexMarks = ["\"type\":\"token_usage_record\"", "\"type\":\"event_msg\"", "\"type\":\"response_item\""];
+    private static readonly string[] CodexMarks = ["\"type\":\"token_usage_record\"", "\"type\":\"event_msg\"", "\"type\":\"response_item\"", "\"type\":\"turn_context\""];
 
     public int Count => _responses.Count;
 
@@ -118,8 +132,12 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
                     _pending = null; _precise = false;
                 }
                 if (time > response.End) response.End = time;
+                response.Model = Word(message, "model") ?? response.Model;
                 if (message.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                 {
+                    response.Fast |= Word(usage, "speed") == "fast";
+                    if (usage.TryGetProperty("cache_creation", out var cache) && cache.ValueKind == JsonValueKind.Object)
+                        response.CacheWriteHour = Math.Max(response.CacheWriteHour, Tokens(cache, "ephemeral_1h_input_tokens"));
                     response.Input = Math.Max(response.Input, Tokens(usage, "input_tokens"));
                     response.CacheWrite = Math.Max(response.CacheWrite, Tokens(usage, "cache_creation_input_tokens"));
                     response.CacheRead = Math.Max(response.CacheRead, Tokens(usage, "cache_read_input_tokens"));
@@ -145,13 +163,16 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
         string? type = Word(root, "type");
         var payload = root.TryGetProperty("payload", out var p) && p.ValueKind == JsonValueKind.Object ? p : default;
         string kind = payload.ValueKind == JsonValueKind.Object ? Word(payload, "type") ?? "" : "";
+        if (type == "turn_context") { _codexModel = Word(payload, "model"); return; }
+        if (kind == "thread_settings_applied" && payload.TryGetProperty("thread_settings", out var settings))
+            _fast = Word(settings, "service_tier") is "priority" or "fast";
         if (type == "token_usage_record")
         {
             _modern = true;
             if (payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
             {
                 string key = Word(payload, "response_id") ?? "codex:" + time.UtcTicks.ToString(CultureInfo.InvariantCulture);
-                Ended(key, time, usage);
+                Ended(key, time, usage, Word(payload, "model"));
             }
             return;
         }
@@ -181,11 +202,11 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
     }
 
     // Codex's input_tokens holds the cached part (cached_input_tokens); the cache writes are counted apart.
-    private void Ended(string key, DateTimeOffset time, JsonElement usage)
+    private void Ended(string key, DateTimeOffset time, JsonElement usage, string? model = null)
     {
         long input = Tokens(usage, "input_tokens"), cached = Math.Min(input, Tokens(usage, "cached_input_tokens"));
         if (!_byKey.ContainsKey(key))
-            Keep(new Response { Key = key, Start = _pending, End = time, Input = input - cached, CacheWrite = Tokens(usage, "cache_write_input_tokens"), CacheRead = cached, Output = Tokens(usage, "output_tokens"), Final = true });
+            Keep(new Response { Key = key, Start = _pending, End = time, Input = input - cached, CacheWrite = Tokens(usage, "cache_write_input_tokens"), CacheRead = cached, Output = Tokens(usage, "output_tokens"), Final = true, Model = model ?? _codexModel, Fast = _fast });
         _pending = time; _streaming = false;
     }
 
@@ -206,7 +227,8 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
     {
         foreach (var r in _responses)
             if (r.Final && r.Start is { } start && r.End >= start && r.End - start <= Longest)
-                yield return new TimedResponse(start, r.End, r.Input, r.CacheWrite, r.CacheRead, r.Output);
+                yield return new TimedResponse(start, r.End, r.Input, r.CacheWrite, r.CacheRead, r.Output)
+                    { Model = r.Model, CacheWriteHour = Math.Min(r.CacheWrite, r.CacheWriteHour), Fast = r.Fast };
     }
 
     // How long before a turn's start its responses may have been requested (its prompt's hook is heard just after the tool may
@@ -218,14 +240,20 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
     // `before`: its responses requested from TurnLead before it started, ended after `before` and by TurnSettle after it ended.
     // BrimDeck (AgentSpeedWatch) and the WSL agent (WslSpeedWatcher) both time a turn so.
     public static AgentSpeed? ForTurn(IEnumerable<TimedResponse> timed, DateTimeOffset started, DateTimeOffset? ended, DateTimeOffset? before, DateTimeOffset now)
-        => Between(timed, started - TurnLead, ended is { } end ? end + TurnSettle : now + TimeSpan.FromMinutes(1), before);
+        => Of(InTurn(timed, started, ended, before, now));
+
+    public static IEnumerable<TimedResponse> InTurn(IEnumerable<TimedResponse> timed, DateTimeOffset started, DateTimeOffset? ended, DateTimeOffset? before, DateTimeOffset now)
+        => InRange(timed, started - TurnLead, ended is { } end ? end + TurnSettle : now + TimeSpan.FromMinutes(1), before);
 
     // The speed of the responses requested from `from` on and ended by `to`, and after `after` (the end of the turn before): null
     // when there is none.
     public AgentSpeed? Between(DateTimeOffset from, DateTimeOffset to, DateTimeOffset? after = null) => Between(Timed(), from, to, after);
 
     public static AgentSpeed? Between(IEnumerable<TimedResponse> timed, DateTimeOffset from, DateTimeOffset to, DateTimeOffset? after = null)
-        => Of(timed.Where(r => r.Start >= from && r.End <= to && r.End >= r.Start && r.End - r.Start <= Longest && (after is null || r.End > after)));
+        => Of(InRange(timed, from, to, after));
+
+    private static IEnumerable<TimedResponse> InRange(IEnumerable<TimedResponse> timed, DateTimeOffset from, DateTimeOffset to, DateTimeOffset? after)
+        => timed.Where(r => r.Start >= from && r.End <= to && r.End >= r.Start && r.End - r.Start <= Longest && (after is null || r.End > after));
 
     public static AgentSpeed? Of(IEnumerable<TimedResponse> responses)
     {

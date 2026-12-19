@@ -67,6 +67,7 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
         public DateTimeOffset End;
         public long Input, CacheWrite, CacheRead, Output;
         public bool ExactDuration;
+        public string? Model;
     }
 
     private readonly List<Response> _responses = [];
@@ -161,6 +162,7 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
                 if (exact && !response.ExactDuration) { response.Start = start; response.End = time; response.ExactDuration = true; }
                 else if (response.Start is null && start is not null) response.Start = start;
             }
+            response.Model = Word(data, "model") ?? response.Model;
             response.Input = Math.Max(response.Input, input);
             response.CacheWrite = Math.Max(response.CacheWrite, write);
             response.CacheRead = Math.Max(response.CacheRead, read);
@@ -173,7 +175,7 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
     {
         foreach (var r in _responses)
             if (r.Start is { } start && r.End >= start && r.End - start <= TranscriptSpeed.Longest)
-                yield return new TimedResponse(start, r.End, r.Input, r.CacheWrite, r.CacheRead, r.Output);
+                yield return new TimedResponse(start, r.End, r.Input, r.CacheWrite, r.CacheRead, r.Output) { Model = r.Model };
     }
 
     private Response Keep(Response response)

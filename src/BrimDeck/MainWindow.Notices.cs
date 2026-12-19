@@ -1404,7 +1404,7 @@ public partial class MainWindow
             string aside = asSession is not null ? SessionMeta(asSession, now)
                 : !ShownPresent(notice) ? Loc.T("来源已关闭", "Closed at the source") + (merged.Length > 0 ? " · " + merged : "")
                 : merged.Length > 0 ? merged : NoticeText.OriginName(notice.Origin, notice.Distro);
-            meta.Children.Add(StatusAside(aside, asSession is not null ? SessionSpeed(asSession) : null));
+            meta.Children.Add(StatusAside(aside, asSession is not null ? SessionSpeed(asSession) : null, asSession));
         }
         UpdateMeta();
         bool latest = center.Hub.Notices.FirstOrDefault() == notice;
@@ -1848,6 +1848,7 @@ public partial class MainWindow
         {
             flow.Add(SessionDeleteButton(asSession, center));
             flow.Add(TurnsButton(asSession));
+            AddSessionWindowButton(row, asSession);
         }
         else
         {

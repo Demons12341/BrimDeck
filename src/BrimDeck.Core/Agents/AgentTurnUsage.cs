@@ -1,0 +1,34 @@
+using BrimDeck.Protocol;
+
+namespace BrimDeck.Core.Agents;
+
+public static class AgentTurnUsage
+{
+    // Price the same requests as the speed counter, separately for tiers, model changes and off-peak prices.
+    // Never present a partial sum as the price of the whole turn.
+    public static AgentSpeed? Measure(IEnumerable<TimedResponse> timed, AgentTurn turn, DateTimeOffset? before,
+        DateTimeOffset now, Pricing prices, string harness)
+    {
+        var rows = TranscriptSpeed.InTurn(timed, turn.StartedAt, turn.EndedAt, before, now).ToList();
+        if (TranscriptSpeed.Of(rows) is not { } speed) return null;
+        var models = new List<string>();
+        decimal? total = 0;
+        foreach (var r in rows)
+        {
+            string model = r.Model?.Trim() ?? "";
+            if (model.Length is > 0 and <= 128 && !model.Any(char.IsControl) && !models.Contains(model)) models.Add(model);
+            if (total is null) continue;
+            try
+            {
+                // Codex includes cache writes in input. The existing speed counter reports them separately as well.
+                long input = harness == "codex" ? Math.Max(0, r.Input - r.CacheWrite) : r.Input;
+                var entry = new TokenEntry("", r.End, model, input, r.CacheRead, r.CacheWrite - r.CacheWriteHour,
+                    r.CacheWriteHour, r.Output, r.ReportedCostUsd) { Fast = r.Fast };
+                total += r.ReportedCostUsd is >= 0 ? r.ReportedCostUsd : model.Length == 0 ? null : prices.Estimate(entry);
+            }
+            catch (OverflowException) { total = null; }
+        }
+        string names = string.Join(" / ", models);
+        return speed with { Model = names.Length is > 0 and <= 256 ? names : null, CostUsd = total };
+    }
+}

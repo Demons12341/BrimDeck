@@ -202,7 +202,7 @@ public partial class App : Application
         Usage = new UsageService(new DesktopSources(MiMo, DoubaoQuota), secrets: Secrets, quotaCache: Path.Combine(folder, ClaudeQuotaCache.FileName),
             kimiQuotaCache: Path.Combine(folder, KimiQuotaCache.FileName), cursorPriceCache: Path.Combine(folder, CursorPrices.FileName));
         Notices = new NoticeCenter(this);
-        Agents = new AgentCenter(Notices);
+        Agents = new AgentCenter(Notices, Prices);
         Mail = new MailCenter(this);
         Agenda = new AgendaCenter(DataHome.Folder(DataPart.Agenda), Dispatcher, DataHome.KeptApart(DataPart.Agenda));
         // A source read in the background (Qoder) that ended after its round asks for another round to show it; the first reading

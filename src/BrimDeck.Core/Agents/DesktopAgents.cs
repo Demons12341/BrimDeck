@@ -28,6 +28,11 @@ public static class DesktopAgents
 
     public static readonly IReadOnlyList<DesktopAgent> All =
     [
+        Extension("cline", "Cline"),
+        Extension("roo-code", "Roo Code"),
+        Extension("kilo-code", "Kilo Code"),
+        new("continue", () => "Continue", () => Loc.T("编辑器扩展 · 近期会话", "Editor extension · Recent sessions"),
+            DesktopAgentKind.LocalRecords, AgentAnswer.None, AgentAnswer.None),
         // One plugin in the account serves both clients (their plugin folders hold the same copy); its hook tells them apart by the
         // chat's folder (AgentHook), and Doubao Work's sessions report as "doubaowork".
         new(Doubao, () => Loc.T("豆包", "Doubao"), () => Loc.T("豆包、豆包工作 · 工作模式", "Doubao, Doubao Work · Work mode"),
@@ -40,6 +45,10 @@ public static class DesktopAgents
             DesktopAgentKind.LocalRecords, AgentAnswer.Notice, AgentAnswer.Notice),
     ];
 
+    private static DesktopAgent Extension(string id, string name) => new(id, () => name,
+        () => Loc.T("编辑器扩展", "Editor extension"), DesktopAgentKind.LocalRecords, AgentAnswer.Notice, AgentAnswer.Notice);
+
+    public static bool IsExtension(string id) => id is "cline" or "roo-code" or "kilo-code" or "continue";
     public static DesktopAgent? Find(string? id) => All.FirstOrDefault(tool => tool.Id == id);
 
     // The listed tool a session's harness belongs to (Doubao Work's sessions are Doubao's), or null for any other.
@@ -52,6 +61,7 @@ public static class DesktopAgents
     {
         try
         {
+            if (IsExtension(tool.Id)) return LocalState.LocalAgentStateReader.Detected(tool.Id, paths);
             if (tool.Id == Doubao) return DoubaoPlugin.Clients(paths).Any();
             if (tool.Id == "mimo-desktop")
                 return Directory.Exists(MiMoFolder(paths)) &&

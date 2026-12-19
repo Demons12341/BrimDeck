@@ -20,6 +20,7 @@ public sealed class ZCodeSpeed : ISpeedFeed
 
     private readonly string _database, _session;
     private readonly IDesktopSources _desktop;
+    private bool _hasModel;
     private long _sinceMs;
     private readonly List<(string Id, TimedResponse Response)> _responses = [];
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
@@ -43,14 +44,15 @@ public sealed class ZCodeSpeed : ISpeedFeed
         var hasTable = places.Desktop.QueryDatabase(database,
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'model_usage' LIMIT 1");
         if (hasTable is not { Count: > 0 }) return null;
-        return new ZCodeSpeed(database, target.Session, places.Desktop, target.TurnStarted - Lead);
+        var model = places.Desktop.QueryDatabase(database, "SELECT 1 FROM pragma_table_info('model_usage') WHERE name = 'model_id' LIMIT 1");
+        return new ZCodeSpeed(database, target.Session, places.Desktop, target.TurnStarted - Lead) { _hasModel = model is { Count: > 0 } };
     }
 
-    internal static string Query(string session, long sinceMs)
+    internal static string Query(string session, long sinceMs, bool hasModel = false)
     {
         var culture = CultureInfo.InvariantCulture;
         return "SELECT id, status, started_at, completed_at, "
-            + "input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens "
+            + "input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens " + (hasModel ? ", model_id " : "")
             + "FROM model_usage "
             + $"WHERE started_at >= {sinceMs.ToString(culture)} AND +session_id = '{session}' AND +query_source = 'main_turn' "
             + "ORDER BY started_at LIMIT " + PageSize.ToString(culture);
@@ -60,7 +62,7 @@ public sealed class ZCodeSpeed : ISpeedFeed
     {
         for (int page = 0; page < MaxPages; page++)
         {
-            var rows = _desktop.QueryDatabase(_database, Query(_session, _sinceMs));
+            var rows = _desktop.QueryDatabase(_database, Query(_session, _sinceMs, _hasModel));
             if (rows is not { Count: > 0 }) break;
             long nextSince = _sinceMs;
             bool blocked = false;
@@ -91,7 +93,7 @@ public sealed class ZCodeSpeed : ISpeedFeed
                 long cacheRead = Math.Min(totalInput, Tokens(row[6]));
                 long cacheWrite = Math.Min(totalInput - cacheRead, Tokens(row[5]));
                 long input = totalInput - cacheRead - cacheWrite;
-                Keep(row[0]!, new TimedResponse(start, end, input, cacheWrite, cacheRead, Tokens(row[7])));
+                Keep(row[0]!, new TimedResponse(start, end, input, cacheWrite, cacheRead, Tokens(row[7])) { Model = row.ElementAtOrDefault(8) });
             }
             bool advanced = nextSince > _sinceMs;
             if (advanced) _sinceMs = nextSince;

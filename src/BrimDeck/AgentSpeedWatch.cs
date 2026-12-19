@@ -11,7 +11,7 @@ namespace BrimDeck;
 // tool may write the last of its last response just after the hook that told the turn finished.
 //
 // A turn's responses are those TranscriptSpeed.ForTurn takes, as the WSL agent's are (WslSpeedWatcher).
-internal sealed class AgentSpeedWatch
+internal sealed class AgentSpeedWatch(Pricing prices)
 {
     public static readonly TimeSpan Settle = TranscriptSpeed.TurnSettle;
     // How long a session whose records were not found waits before they are looked for again: a transcript its hooks named is
@@ -49,7 +49,7 @@ internal sealed class AgentSpeedWatch
                     try { timed = feed.Read(now).ToList(); }
                     catch (Exception ex) when (ex is not OutOfMemoryException) { _feeds.Remove(session.Key); continue; }
                     DateTimeOffset? before = session.Turns.Count > 1 ? session.Turns[^2].EndedAt : null;
-                    if (TranscriptSpeed.ForTurn(timed, turn.StartedAt, turn.EndedAt, before, now) is { } speed) found.Add((session, turnId, speed));
+                    if (AgentTurnUsage.Measure(timed, turn, before, now, prices, session.Harness) is { } speed) found.Add((session, turnId, speed));
                 }
             }
             return found;

@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace BrimDeck.Protocol;
 
 // Lightweight parent-process ancestry walk for host IDE / terminal attribution and main window HWND discovery.
-// Runs in <2 ms using Win32 Toolhelp32 snapshot (zero WMI, zero managed Process.GetProcesses() allocations, AOT-safe).
+// Uses a Toolhelp32 snapshot and one window enumeration, including for multi-process editors.
 // Weak signal: enriches HostApp/HostPid/HostHwnd for jump-to-window ONLY; never creates sessions or grants approval rights.
 public readonly record struct HostAttribution(string HostApp, int HostPid, long? HostHwnd);
 
@@ -21,6 +21,7 @@ public static class ProcessAncestry
         ["Cursor"] = "cursor",
         ["Windsurf"] = "windsurf",
         ["Antigravity"] = "antigravity",
+        ["Antigravity IDE"] = "antigravity-ide",
         ["Trae"] = "trae",
         ["Trae CN"] = "trae-cn",
         ["Positron"] = "positron",
@@ -47,6 +48,36 @@ public static class ProcessAncestry
         ["wezterm-gui"] = "wezterm",
         ["alacritty"] = "alacritty",
         ["warp"] = "warp",
+        ["T3 Code"] = "t3code",
+        ["T3 Code (Beta)"] = "t3code",
+        ["CodeBuddy"] = "codebuddy",
+        ["CodeBuddy CN"] = "codebuddy-cn",
+        ["WorkBuddy"] = "workbuddy",
+        ["WorkBuddy-app"] = "workbuddy",
+        ["WorkBuddyAI"] = "workbuddy-ai",
+        ["WorkBuddyAI-app"] = "workbuddy-ai",
+        ["Kimi Code"] = "kimi-desktop",
+        ["Command Code"] = "commandcode-desktop",
+        ["DeepSeek Harness"] = "dsh-desktop",
+        ["Qoder"] = "qoder",
+        ["Qoder CN"] = "qoder-cn",
+        ["Qoder IDE"] = "qoder-ide",
+        ["Qoder CN IDE"] = "qoder-cn-ide",
+        ["GitHub"] = "github-copilot",
+        ["Gemini"] = "gemini-desktop",
+        ["mintty"] = "mintty",
+        ["Xshell"] = "xshell",
+        ["QwenWork"] = "qwenwork",
+        ["OpenCode"] = "opencode-desktop",
+        ["opencode-desktop"] = "opencode-desktop",
+        ["QwenWorkCN"] = "qwenworkcn",
+        ["ZCode"] = "zcode",
+        ["Doubao"] = "doubao",
+        ["DoubaoWork"] = "doubaowork",
+        ["Cici"] = "dola",
+        ["Grok Bot"] = "grokbot",
+        ["Xiaomi MiMo"] = "mimo-desktop",
+        ["ChatGPT"] = "codex-desktop",
         ["Claude"] = "claude-desktop",
         ["Codex"] = "codex-desktop"
     };
@@ -59,6 +90,8 @@ public static class ProcessAncestry
         return KnownHosts.TryGetValue(name, out var host) ? host : null;
     }
 
+    public static bool IsKnownHost(string hostApp) => KnownHosts.ContainsValue(hostApp);
+
     public static string DisplayName(string? hostApp) => (hostApp ?? "").Trim().ToLowerInvariant() switch
     {
         "vscode" => "VS Code",
@@ -67,6 +100,7 @@ public static class ProcessAncestry
         "cursor" => "Cursor",
         "windsurf" => "Windsurf",
         "antigravity" => "Antigravity",
+        "antigravity-ide" => "Antigravity IDE",
         "trae" => "TRAE",
         "trae-cn" => "TRAE CN",
         "positron" => "Positron",
@@ -85,6 +119,31 @@ public static class ProcessAncestry
         "wezterm" => "WezTerm",
         "alacritty" => "Alacritty",
         "warp" => "Warp",
+        "t3code" => "T3 Code",
+        "codebuddy" => "CodeBuddy",
+        "codebuddy-cn" => "CodeBuddy CN",
+        "workbuddy" => "WorkBuddy",
+        "workbuddy-ai" => "WorkBuddy AI",
+        "kimi-desktop" => "Kimi Code",
+        "commandcode-desktop" => "Command Code",
+        "dsh-desktop" => "DeepSeek Harness",
+        "qoder" => "Qoder",
+        "qoder-cn" => "Qoder CN",
+        "qoder-ide" => "Qoder IDE",
+        "qoder-cn-ide" => "Qoder CN IDE",
+        "github-copilot" => "GitHub Copilot",
+        "gemini-desktop" => "Gemini",
+        "mintty" => "mintty",
+        "xshell" => "Xshell",
+        "qwenwork" => "Qwen Work",
+        "opencode-desktop" => "OpenCode",
+        "qwenworkcn" => "千问办公",
+        "zcode" => "ZCode",
+        "doubao" => "豆包",
+        "doubaowork" => "豆包工作",
+        "dola" => "Dola",
+        "grokbot" => "Grok Bot",
+        "mimo-desktop" => "Xiaomi MiMo",
         "claude-desktop" => "Claude",
         "codex-desktop" => "Codex",
         _ => hostApp ?? ""
@@ -97,27 +156,7 @@ public static class ProcessAncestry
         {
             var table = SnapshotProcesses();
             if (table.Count == 0) return null;
-            int current = Environment.ProcessId;
-            var visited = new HashSet<int> { current };
-            HostAttribution? terminalFallback = null;
-            int cursor = current;
-            for (int depth = 0; depth < MaxWalkDepth; depth++)
-            {
-                if (!table.TryGetValue(cursor, out var info)) break;
-                int parent = info.ParentPid;
-                if (parent <= 0 || !visited.Add(parent) || !table.TryGetValue(parent, out var pinfo)) break;
-                if (ClassifyExecutable(pinfo.Name) is { } host)
-                {
-                    // Prefer IDE over terminal emulator if an IDE spawned an integrated terminal.
-                    bool isTerminal = host is "windows-terminal" or "wezterm" or "alacritty" or "warp";
-                    long? hwnd = FindMainWindow(parent);
-                    var found = new HostAttribution(host, parent, hwnd);
-                    if (!isTerminal) return found;
-                    terminalFallback ??= found;
-                }
-                cursor = parent;
-            }
-            return terminalFallback;
+            return FindHost(Environment.ProcessId, table, VisibleWindows);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException)
         {
@@ -143,19 +182,42 @@ public static class ProcessAncestry
         return map;
     }
 
-    private static long? FindMainWindow(int pid)
+    // A CLI binary and a desktop app can both be called claude.exe or codex.exe. Electron
+    // worker processes also share the main process's name. Only a window owner can win.
+    internal static HostAttribution? FindHost(int current, IReadOnlyDictionary<int, (int ParentPid, string Name)> table,
+        Func<HashSet<int>, Dictionary<int, long?>> windows)
     {
-        nint best = 0;
+        var visited = new HashSet<int> { current };
+        var candidates = new List<(int Pid, string Host)>();
+        bool copilot = false;
+        for (int depth = 0; depth < MaxWalkDepth && table.TryGetValue(current, out var child); depth++)
+        {
+            current = child.ParentPid;
+            if (current <= 0 || !visited.Add(current) || !table.TryGetValue(current, out var parent)) break;
+            if (parent.Name.Equals("copilot.exe", StringComparison.OrdinalIgnoreCase)) copilot = true;
+            // github.exe is also used by unrelated GitHub clients.
+            if (ClassifyExecutable(parent.Name) is { } host && (host != "github-copilot" || copilot)) candidates.Add((current, host));
+        }
+        if (candidates.Count == 0) return null;
+        var visible = windows(candidates.Select(c => c.Pid).ToHashSet());
+        foreach (var (pid, host) in candidates)
+            if (visible.TryGetValue(pid, out var hwnd)) return new(host, pid, hwnd);
+        return null;
+    }
+
+    // A null handle means multiple windows. Do not bind the session to the first in z-order.
+    private static Dictionary<int, long?> VisibleWindows(HashSet<int> candidates)
+    {
+        var found = new Dictionary<int, long?>();
         EnumWindows((hwnd, lParam) =>
         {
-            if (!IsWindowVisible(hwnd)) return true;
             _ = GetWindowThreadProcessId(hwnd, out uint wpid);
-            if ((int)wpid != pid) return true;
-            if (GetWindow(hwnd, 4 /* GW_OWNER */) != 0) return true;
-            best = hwnd;
-            return false;
+            int pid = (int)wpid;
+            if (!candidates.Contains(pid) || !IsWindowVisible(hwnd) || GetWindow(hwnd, 4 /* GW_OWNER */) != 0) return true;
+            if (!found.TryAdd(pid, hwnd.ToInt64())) found[pid] = null;
+            return true;
         }, 0);
-        return best != 0 ? best.ToInt64() : null;
+        return found;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

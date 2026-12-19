@@ -80,7 +80,8 @@ public sealed class KimiLineSpeed : ILineSpeed
                 if (_stepBegin is { } begin && root.TryGetProperty("usage", out var usage) && ReadUsage(usage, out long input, out long cw, out long cr, out long output))
                 {
                     if (time >= begin.Time && time - begin.Time <= TranscriptSpeed.Longest)
-                        Upsert(begin.StepKey, new TimedResponse(begin.Time, time, input, cw, cr, output));
+                        Upsert(begin.StepKey, new TimedResponse(begin.Time, time, input, cw, cr, output)
+                            { Model = Word(root, "model") is { } model ? KimiUsage.ModelName(model) : null });
                 }
                 return;
             }
@@ -145,7 +146,7 @@ public sealed class KimiLineSpeed : ILineSpeed
     {
         if (_indexByKey.TryGetValue(key, out int idx))
         {
-            _responses[idx] = (key, response);
+            _responses[idx] = (key, response with { Model = response.Model ?? _responses[idx].Response.Model });
             return;
         }
         _indexByKey[key] = _responses.Count;

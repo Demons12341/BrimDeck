@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows.Threading;
 using BrimDeck.Core.Agents;
+using BrimDeck.Core.Agents.LocalState;
 using BrimDeck.Core.Notices;
 using BrimDeck.Protocol;
 
@@ -19,7 +20,8 @@ internal sealed class AgentCenter
     // Where each session's transcript was read up to, by the session's canonical key.
     private readonly Dictionary<string, TranscriptTail> _tails = new(StringComparer.Ordinal);
     // How fast the model writes in each session's turns, read from the same transcripts (AgentTurn.Speed).
-    private readonly AgentSpeedWatch _speeds = new();
+    private readonly AgentSpeedWatch _speeds;
+    private readonly BrimDeck.Core.Pricing _prices;
     // Sessions whose transcript file had not appeared on disk yet when the turn started (retried on poll ticks).
     private readonly Dictionary<string, string> _pendingTails = new(StringComparer.Ordinal);
     private bool _reading;
@@ -30,8 +32,10 @@ internal sealed class AgentCenter
 
     public AgentAskRegistry Asks => _asks;
 
-    public AgentCenter(NoticeCenter notices)
+    public AgentCenter(NoticeCenter notices, BrimDeck.Core.Pricing prices)
     {
+        _prices = prices;
+        _speeds = new AgentSpeedWatch(prices);
         _notices = notices;
         // Known before the first report arrives: a Doubao report is heard only while its switch is on.
         _desktopOn = notices.Settings.AgentDesktopOn.ToHashSet(StringComparer.Ordinal);
@@ -85,7 +89,8 @@ internal sealed class AgentCenter
         var on = _notices.Settings.AgentDesktopOn.ToHashSet(StringComparer.Ordinal);
         foreach (string id in _desktopOn.Except(on))
             foreach (var session in _sessions.All.Where(s => DesktopAgents.Owner(s.Harness) == id && s.Identity.IsDefaultLocal && Busy(s)).ToList())
-                Report(new NoticeMessage { Type = NoticeTypes.Agent, AppId = session.Harness, Session = session.Id, State = AgentSessionStates.Idle });
+                Report(new NoticeMessage { Type = NoticeTypes.Agent, AppId = session.Harness, Session = session.Id, State = AgentSessionStates.Idle,
+                    SourceKind = session.SourceKind, ReadOnly = session.IsReadOnly });
         _desktopOn = on;
         ApplyDoubaoLogs();
         var reading = on.Where(DesktopAgents.ReadsRecords).ToHashSet(StringComparer.Ordinal);
@@ -94,6 +99,12 @@ internal sealed class AgentCenter
         {
             _logs[id].Cancel();
             _logs.Remove(id);
+        }
+        foreach (var id in reading.Where(DesktopAgents.IsExtension))
+        {
+            if (_logs.ContainsKey(id)) continue;
+            var source = _logs[id] = new CancellationTokenSource();
+            FireAndForget(ReadExtensionAsync(id, source.Token));
         }
         foreach (var tool in DesktopAgentLog.Sources(Native.DesktopDataDirectories.Paths()))
         {
@@ -112,6 +123,37 @@ internal sealed class AgentCenter
                 ? MiMoDesktopTurns.RunAsync(tool, new Native.DesktopSources().QueryDatabase, Receive, stop)
                 : DesktopAgentWatch.RunAsync(tool, Receive, stop));
         }
+    }
+
+    private async Task ReadExtensionAsync(string id, CancellationToken stop)
+    {
+        var reader = new LocalAgentStateReader(_prices);
+        var paths = Native.DesktopDataDirectories.Paths();
+        var last = new Dictionary<string, LocalAgentObservation>();
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var observations = await Task.Run(() => reader.Scan(paths.Roaming, paths.Home, DateTimeOffset.UtcNow, id), stop);
+                if (stop.IsCancellationRequested) return;
+                foreach (var obs in observations.OrderBy(o => o.UpdatedAt))
+                {
+                    last.TryGetValue(obs.SessionId, out var prior);
+                    if (prior == obs) continue;
+                    last[obs.SessionId] = obs;
+                    var report = obs.ToNoticeMessage();
+                    // Stopping the watcher put the session at rest. A new watcher must be able
+                    // to report the same state again even if the file has not changed yet.
+                    if (prior is null) report.EventId = null;
+                    Report(report, fromLog: true);
+                    if (obs.State != prior?.State && obs.Alert(prior is not null) is { } alert)
+                        _notices.PostAgentLogNotice(alert);
+                }
+                foreach (var key in last.Keys.Where(k => !observations.Any(o => o.SessionId == k)).ToArray()) last.Remove(key);
+                await Task.Delay(TimeSpan.FromSeconds(15), stop);
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
     public void StopLogs()
@@ -417,6 +459,8 @@ internal sealed class AgentCenter
         string harness = identity.Harness, id = identity.NativeSessionId, key = identity.CanonicalKey;
         var before = _sessions.Find(key);
         var now = DateTimeOffset.UtcNow;
+        bool localRecord = fromLog && message.SourceKind == AgentSourceKinds.LocalState;
+        if (localRecord && message.CreatedAt is { } recorded && recorded < now) now = recorded;
 
         // A report of a turn's speed alone changes nothing else (AgentSessions.Speed); one that names no session or turn BrimDeck
         // knows is refused, so that the sender hears it went nowhere.
@@ -453,7 +497,7 @@ internal sealed class AgentCenter
         else if (Busy(session))
         {
             bool first = _starting.Remove(key) || before is null;
-            if ((first || prompted || fromLog && !Busy(before)) && !session.Muted)
+            if ((first || prompted || fromLog && !Busy(before)) && !session.Muted && !(localRecord && Waits(session)))
                 _notices.PostAgentPrompt(session.Harness, session.Id, session.Name, session.Project, prompted ? session.Prompt : "", first: first, distro: session.Distro, sessionKey: session.Key);
         }
         else if (session.State is AgentState.Done or AgentState.Failed) _starting.Remove(key);

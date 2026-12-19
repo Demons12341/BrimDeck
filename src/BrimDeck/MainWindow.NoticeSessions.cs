@@ -112,7 +112,8 @@ public partial class MainWindow
         string contextText = string.Join(" · ", new[] { session.Project, envBadge, hostLabel, session.IsReadOnly ? Loc.T("只读", "Read-only") : "", session.Pinned ? Loc.T("置顶", "Pinned") : "" }.Where(x => !string.IsNullOrWhiteSpace(x)));
         string look = string.Join('\u0001', session.Shown, session.Name, contextText, state, session.UpdatedAt.UtcTicks, session.Since.UtcTicks, session.Prompt,
             session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running, session.Icon,
-            session.PendingAskCount, session.HandedBack, session.Pinned, session.Muted, session.ActiveTool, SessionSpeed(session)?.Text);
+            session.PendingAskCount, session.HandedBack, session.Pinned, session.Muted, session.ActiveTool, SessionSpeed(session)?.Text,
+            session.HostPid, session.HostHwnd, session.HostSourceKind, SessionSpeed(session), session.Model, session.TokenInput, session.TokenOutput, session.CostUsd);
         if (kept.Look == look)
         {
             _sessionNotices[key] = (kept.Notice, look, session, Loc.IsEnglish);
@@ -215,7 +216,7 @@ public partial class MainWindow
     // The speed's tooltip, built when it opens: the turn's tokens as the token statistics split them, how long the model took
     // and in how many responses, a name on the left and its figure on the right of each line. The cache write line is left out when it is 0 (Codex),
     // and a figure a reported speed left out (NoticeTurnSpeed) has no line.
-    internal static void SpeedTip(FrameworkElement owner, AgentSpeed speed)
+    internal static void SpeedTip(FrameworkElement owner, AgentSpeed? speed, AgentSession? task = null)
     {
         owner.ToolTip = "";
         owner.ToolTipOpening += (_, _) =>
@@ -223,12 +224,16 @@ public partial class MainWindow
             if (owner.ToolTip is FrameworkElement) return;
             static string N(long n) => n.ToString("#,0", CultureInfo.InvariantCulture);
             var lines = new List<(string Name, string Figure)>();
-            if (speed.Input is { } input) lines.Add((Loc.T("输入", "Input"), N(input)));
-            if (speed.CacheWrite is > 0 and { } write) lines.Add((Loc.T("缓存写入", "Cache write"), N(write)));
-            if (speed.CacheRead is { } read) lines.Add((Loc.T("缓存读取", "Cache read"), N(read)));
-            lines.Add((Loc.T("输出", "Output"), N(speed.Output)));
-            lines.Add((Loc.T("生成用时", "Generation time"), GenerationTime(TimeSpan.FromMilliseconds(speed.Millis))));
-            if (speed.Responses is { } responses) lines.Add((Loc.T("回应次数", "Responses"), N(responses)));
+            if ((speed?.Model ?? task?.Model) is { Length: > 0 } model) lines.Add((Loc.T("模型", "Model"), model));
+            if ((speed?.Input ?? task?.TokenInput) is { } input) lines.Add((Loc.T("输入", "Input"), N(input)));
+            if (speed?.CacheWrite is > 0 and { } write) lines.Add((Loc.T("缓存写入", "Cache write"), N(write)));
+            if (speed?.CacheRead is { } read) lines.Add((Loc.T("缓存读取", "Cache read"), N(read)));
+            if ((speed?.Output ?? task?.TokenOutput) is { } output) lines.Add((Loc.T("输出", "Output"), N(output)));
+            if (speed is not null) lines.Add((Loc.T("生成用时", "Generation time"), GenerationTime(TimeSpan.FromMilliseconds(speed.Millis))));
+            if (speed?.Responses is { } responses) lines.Add((Loc.T("回应次数", "Responses"), N(responses)));
+            decimal? cost = speed?.CostUsd ?? (task?.CostUsd is >= 0 and < 1e20 and { } usd ? (decimal)usd : null);
+            if (cost is { } amount)
+                lines.Add((Loc.T("预计费用", "Estimated cost"), amount is > 0 and < .0001m ? "<$0.0001" : "$" + amount.ToString("0.00##", CultureInfo.InvariantCulture)));
             var table = new Grid();
             table.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             table.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -236,7 +241,7 @@ public partial class MainWindow
             {
                 table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 var name = new TextBlock { Text = lines[i].Name, Foreground = UI.Brush(UI.Secondary) };
-                var figure = new TextBlock { Text = lines[i].Figure, Margin = new Thickness(16, 0, 0, 0), TextAlignment = TextAlignment.Right };
+                var figure = new TextBlock { Text = lines[i].Figure, Margin = new Thickness(16, 0, 0, 0), TextAlignment = TextAlignment.Right, MaxWidth = 280, TextWrapping = TextWrapping.Wrap };
                 Grid.SetRow(name, i); Grid.SetRow(figure, i); Grid.SetColumn(figure, 1);
                 table.Children.Add(name); table.Children.Add(figure);
             }
@@ -268,11 +273,14 @@ public partial class MainWindow
 
     // The right of the focus's status line: how long the turn shown waited, worked or took, then its speed. Where the column
     // is too narrow for both, the speed is left out whole (the list still shows it). Hovering over the speed shows the turn's tokens.
-    internal static FrameworkElement StatusAside(string aside, AgentSpeed? speed)
+    internal static FrameworkElement StatusAside(string aside, AgentSpeed? speed, AgentSession? session = null)
     {
         if (speed is null)
         {
+            bool usage = session is { TokenInput: not null } or { TokenOutput: not null } or { CostUsd: not null } or { Model.Length: > 0 };
+            if (usage) aside += (aside.Length > 0 ? " · " : "") + Loc.T("会话用量", "Session usage");
             var only = UI.Fixed(aside, 11.5, 20, UI.Tertiary); only.HorizontalAlignment = HorizontalAlignment.Right;
+            if (usage) SpeedTip(only, null, session);
             return only;
         }
         var line = new DroppingLine { Height = 20, HorizontalAlignment = HorizontalAlignment.Right };
@@ -337,7 +345,7 @@ public partial class MainWindow
         var turn = past ? turns[_turnShown] : null;
         var (status, color) = turn is not null ? TurnWord(turn, session) : SessionWord(session);
         string aside = turn is not null ? Loc.T($"{Clock(turn.StartedAt, now)} 开始 · ", $"Started {Clock(turn.StartedAt, now)} · ") + TurnTime(turn, now) : SessionMeta(session, now);
-        stack.Children.Add(StatusLine(status, color, aside, turn is not null ? turn.Speed : SessionSpeed(session)));
+        stack.Children.Add(StatusLine(status, color, aside, turn is not null ? turn.Speed : SessionSpeed(session), past ? null : session));
         stack.Children.Add(SessionHero(notice, session, center, null));
 
         var buttons = SessionButtons(session, center);
@@ -395,12 +403,12 @@ public partial class MainWindow
     }
 
     // The status line of the focus: a dot and the state in its color, and on the right what goes with it.
-    private static DockPanel StatusLine(string status, string color, string aside, AgentSpeed? speed)
+    private static DockPanel StatusLine(string status, string color, string aside, AgentSpeed? speed, AgentSession? session = null)
     {
         var meta = new DockPanel { Height = 20 };
         DockPanel.SetDock(meta, System.Windows.Controls.Dock.Top);
         meta.Children.Add(DotWords(status, 12, 20, color, color, 6, FontWeights.SemiBold));
-        meta.Children.Add(StatusAside(aside, speed));
+        meta.Children.Add(StatusAside(aside, speed, session));
         return meta;
     }
 
@@ -437,7 +445,36 @@ public partial class MainWindow
         row.Children.Add(TurnsButton(session));
         row.Children.Add(PinSessionButton(session));
         row.Children.Add(MuteSessionButton(session));
+        AddSessionWindowButton(row, session);
         return row;
+    }
+
+    private static void AddSessionWindowButton(NoticeButtons row, AgentSession session)
+    {
+        if (AgentWindows.Host(session) is not { } host) return;
+        string app = ProcessAncestry.DisplayName(host);
+        string name = Loc.T($"切回 {app}", $"Switch to {app}");
+        Button? button = null;
+        button = PillButton(name, name, async () =>
+        {
+            var windows = new Native.AppWindowSystem();
+            if (AgentWindows.TryFocus(session, windows, Native.AppWindowSystem.WindowTitle)) return;
+            // The foreground change may complete after the click returns to the dispatcher.
+            if (windows.RequestedWindow != 0)
+            {
+                await Task.Delay(180);
+                if (windows.IsRequestedWindowActive) return;
+            }
+            if (button?.Content is not Border { Child: InkCentredText label }) return;
+            string failure = Loc.T("无法切回窗口", "Can't switch windows");
+            label.Text.Text = failure;
+            AutomationProperties.SetName(button, failure);
+            await Task.Delay(2200);
+            label.Text.Text = name;
+            AutomationProperties.SetName(button, name);
+        }, primary: session.HandedBack || session.IsReadOnly);
+        button.Margin = new Thickness(0);
+        row.Children.Add(button);
     }
 
     private Button PinSessionButton(AgentSession session)

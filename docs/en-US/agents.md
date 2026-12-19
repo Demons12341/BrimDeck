@@ -17,6 +17,18 @@ Everything stays on this PC: the hooks hand the session state to BrimDeck over a
 
 The table's "Approvals" and "Questions" columns say what the island can do: "On the island" means that both the island and the tool can answer, and the first answer counts; "Notice only" means that the island only tells you and you answer in the tool; "No notice" means that the tool does not report it. An item with an arrow can be changed to "Island only"; see "Approvals and questions" below.
 
+### Cline, Roo Code, Kilo Code and Continue
+
+Use “Find installed tools” and turn on the extensions you want individually. All four are off by default. BrimDeck reads each enabled extension's local records every 15 seconds and stops when you turn it off.
+
+Answer questions and review requests from Cline, Roo Code and Kilo Code in the editor. Continue shows recent sessions only.
+
+### Checking usage and returning to a window
+
+Hover over the output speed at the top right of a session to see the turn's token counts, model and estimated cost. BrimDeck uses reported costs when available and estimates the rest from model prices. It omits unavailable figures. If only session totals are available, hover over “Session usage”.
+
+Choose “Switch to” to return to the original application window. If the window contains several conversations or terminal tabs, select the tab in the app.
+
 ### Doubao and Doubao Work
 
 Doubao keeps its plugins in your Doubao account and syncs them to Doubao and Doubao Work signed in to that account, so the table has one Doubao row.

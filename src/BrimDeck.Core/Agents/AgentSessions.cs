@@ -246,7 +246,9 @@ public sealed class AgentSessions
         string? icon = message.HideIcon == true ? null : string.IsNullOrWhiteSpace(message.Icon) ? before?.Icon : message.Icon.Trim();
 
         // A new prompt starts the words over; a later report keeps what it does not say.
-        bool fresh = state == AgentState.Working && message.Title is { Length: > 0 };
+        bool repeatedTask = sourceKind == AgentSourceKinds.LocalState && before is { State: AgentState.Working or AgentState.Approval or AgentState.Question }
+            && before.Prompt == message.Title;
+        bool fresh = state == AgentState.Working && message.Title is { Length: > 0 } && !repeatedTask;
 
         // Out-of-order terminal guard: a late async Working/PostToolUse hook without a new prompt must never regress a
         // recently finished/failed/interrupted turn back to Working.
@@ -414,7 +416,8 @@ public sealed class AgentSessions
             Transcript = string.IsNullOrWhiteSpace(message.Transcript) ? before?.Transcript : message.Transcript,
             Title = before?.Title,
             Icon = icon,
-            FirstPrompt = before?.FirstPrompt is { Length: > 0 } first ? first : fresh ? Text(message.Title, "") : "",
+            FirstPrompt = before?.FirstPrompt is { Length: > 0 } first ? first
+                : fresh || sourceKind == AgentSourceKinds.LocalState ? Text(message.Title, "") : "",
             ParentSessionKey = parentKey,
             SubagentId = string.IsNullOrWhiteSpace(message.SubagentId) ? before?.SubagentId : message.SubagentId.Trim(),
             SubagentType = string.IsNullOrWhiteSpace(message.SubagentType) ? before?.SubagentType : message.SubagentType.Trim(),
@@ -502,11 +505,16 @@ public sealed class AgentSessions
         bool canUpdateHost = AgentSourceAuthority.HostRank(sourceKind) >= AgentSourceAuthority.HostRank(session.HostSourceKind)
             || string.IsNullOrEmpty(session.HostApp);
         string? hostApp = canUpdateHost && !string.IsNullOrWhiteSpace(message.HostApp) ? message.HostApp.Trim() : session.HostApp;
-        int? hostPid = canUpdateHost && message.HostPid is > 0 ? message.HostPid : session.HostPid;
-        long? hostHwnd = canUpdateHost && message.HostHwnd is > 0 ? message.HostHwnd : session.HostHwnd;
+        bool changedHost = !string.Equals(hostApp, session.HostApp, StringComparison.OrdinalIgnoreCase);
+        int? hostPid = canUpdateHost && message.HostPid is > 0 ? message.HostPid : changedHost ? null : session.HostPid;
+        // The same editor may start another workspace window between reports. An ambiguous
+        // process-only hook must not keep an old window handle or a different app's PID.
+        bool suppliesHost = !string.IsNullOrWhiteSpace(message.HostApp) || message.HostPid is > 0 || message.HostHwnd is > 0;
+        bool resetWindow = changedHost || hostPid != session.HostPid || (canUpdateHost && suppliesHost &&
+            (sourceKind != session.HostSourceKind || (message.HostPid is > 0 && sourceKind == AgentSourceKinds.Hook)));
+        long? hostHwnd = canUpdateHost && message.HostHwnd is > 0 ? message.HostHwnd : resetWindow ? null : session.HostHwnd;
         string? workspace = canUpdateHost && !string.IsNullOrWhiteSpace(message.Workspace) ? message.Workspace.Trim() : session.WorkspacePath;
-        string hostSource = canUpdateHost && (!string.IsNullOrWhiteSpace(message.HostApp) || message.HostPid is > 0 || message.HostHwnd is > 0 || !string.IsNullOrWhiteSpace(message.Workspace))
-            ? sourceKind : session.HostSourceKind;
+        string hostSource = canUpdateHost && suppliesHost ? sourceKind : session.HostSourceKind;
         string project = session.Project;
         if (string.IsNullOrEmpty(project) && !string.IsNullOrEmpty(workspace))
         {

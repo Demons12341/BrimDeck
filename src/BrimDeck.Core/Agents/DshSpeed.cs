@@ -131,7 +131,8 @@ public sealed class DshLineSpeed : ILineSpeed
                 : stepKey + ":" + (IdText(root, "seq") ?? time.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
             if (!_seen.Add(id)) return;
 
-            _responses.Add((id, new TimedResponse(start, time, input, cw, cr, output)));
+            _responses.Add((id, new TimedResponse(start, time, input, cw, cr, output)
+                { Model = msg.Get("source").Get("model").Text() }));
             if (_responses.Count > TranscriptSpeed.Kept)
             {
                 int drop = _responses.Count - TranscriptSpeed.Kept;
