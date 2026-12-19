@@ -36,6 +36,9 @@ internal sealed class WheelGlide
 
     private readonly ScrollViewer _viewer;
     private readonly bool _across;
+    private readonly bool _fullRate;
+    private static int _fullRateGlides;
+    internal static bool NeedsFullRate => Volatile.Read(ref _fullRateGlides) > 0;
     private double _target, _at, _speed;
     private bool _moving;
     private TimeSpan _frame;
@@ -44,9 +47,9 @@ internal sealed class WheelGlide
     private double _exact, _shown;
     private long _fineUntil;
 
-    public WheelGlide(ScrollViewer viewer, double step, bool across = false)
+    public WheelGlide(ScrollViewer viewer, double step, bool across = false, bool fullRate = false)
     {
-        _viewer = viewer; _across = across;
+        _viewer = viewer; _across = across; _fullRate = fullRate;
         viewer.PreviewMouseWheel += (_, e) =>
         {
             if (Room < 1 || e.Delta == 0 || InnerTakes(e.OriginalSource as DependencyObject)) return;
@@ -95,18 +98,22 @@ internal sealed class WheelGlide
     {
         double scale = VisualTreeHelper.GetDpi(_viewer).DpiScaleX;
         _exact = offset;
-        _shown = Math.Round(offset * scale) / scale;
+        double shown = Math.Round(offset * scale) / scale;
+        if (_shown == shown) return;
+        _shown = shown;
         if (_across) _viewer.ScrollToHorizontalOffset(_shown); else _viewer.ScrollToVerticalOffset(_shown);
     }
     private void Rest()
     {
         if (!_moving) return;
         _moving = false; _speed = 0;
+        if (_fullRate) Interlocked.Decrement(ref _fullRateGlides);
         CompositionTarget.Rendering -= Frame;
     }
     public void To(double target)
     {
         target = Math.Clamp(target, 0, Room);
+        if (!_moving && target == _exact) return;
         if (!Soft.At(_viewer)) { Rest(); Set(target); return; }
         if (!_moving)
         {
@@ -114,6 +121,7 @@ internal sealed class WheelGlide
             // with the old one meanwhile. The speed toward the place, Pull times the way left, makes the spring an even slowing down
             // from the first frame (Drawn: `turn` is then 0).
             _at = _exact; _speed = Pull * (target - _at); _moving = true; _frame = TimeSpan.MinValue;
+            if (_fullRate) Interlocked.Increment(ref _fullRateGlides);
             CompositionTarget.Rendering += Frame;
         }
         _target = target;
@@ -132,11 +140,19 @@ internal sealed class WheelGlide
         double passed = _frame == TimeSpan.MinValue ? 1.0 / 120 : Math.Clamp((now - _frame).TotalSeconds, 0, .05);
         _frame = now;
         _target = Math.Clamp(_target, 0, Room);
-        (double at, double speed) = Drawn(_at - _target, _speed, passed);
+        double away = _at - _target;
+        (double at, double speed) = Drawn(away, _speed, passed);
+        double pixel = 1 / VisualTreeHelper.GetDpi(_viewer).DpiScaleY;
+        // On a fast display the spring's last few pixels can each take five or six frames.
+        // Once decelerating toward the target, cover at least half a pixel per frame.
+        if (_fullRate && Math.Abs(away) <= 5 * pixel && away * speed < 0 && Math.Abs(speed) <= Math.Abs(_speed))
+        {
+            double remaining = Math.Max(0, Math.Abs(away) - .51 * pixel);
+            if (Math.Abs(at) > remaining) at = Math.CopySign(remaining, at);
+        }
         // Arrived, or about to pass the place (a step back made at speed): it stops there. Within a pixel of the display and slow, it
         // has arrived: the list is drawn on whole pixels, and the last pixel came three or four frames after the one before it.
-        double pixel = 1 / VisualTreeHelper.GetDpi(_viewer).DpiScaleY;
-        if (Math.Abs(at) <= pixel + .01 && Math.Abs(speed) < 60 || at != 0 && _at != _target && Math.Sign(at) != Math.Sign(_at - _target)) { _at = _target; Rest(); }
+        if (Math.Abs(at) <= pixel + .01 && Math.Abs(speed) < 60 || at == 0 || away * at < 0) { _at = _target; Rest(); }
         else { _at = _target + at; _speed = speed; }
         Set(_at);
     }

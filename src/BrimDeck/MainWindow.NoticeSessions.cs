@@ -26,7 +26,7 @@ public partial class MainWindow
 {
     private const string SessionKeyPrefix = "agent-session:";
     // The page's notice of each session, by the notice's key, with what it was last drawn from.
-    private readonly Dictionary<string, (Notice Notice, string Look)> _sessionNotices = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Notice Notice, string Look, AgentSession Source, bool English)> _sessionNotices = new(StringComparer.Ordinal);
     // The mixed list holds each session at the time it was first listed.
     private readonly Dictionary<string, long> _sessionPlaces = new(StringComparer.Ordinal);
     // The session whose turns the list shows in place of the notices, and the turn in the focus (0: the newest).
@@ -98,8 +98,14 @@ public partial class MainWindow
 
     // The page's notice of a session, the same object for as long as the session is known, its revision moved on with each change.
     private Notice SessionNotice(AgentSession session)
+        => SessionNotice(SessionNoticeKey(session), session);
+
+    private Notice SessionNotice(string key, AgentSession session)
     {
-        string key = SessionNoticeKey(session);
+        // Paging revisits every session. AgentSessions replaces the record on change, so unchanged
+        // sessions can skip formatting the context, prompt, reply and token counts again.
+        if (_sessionNotices.TryGetValue(key, out var kept) && ReferenceEquals(kept.Source, session) && kept.English == Loc.IsEnglish)
+            return kept.Notice;
         var state = session.State;
         string envBadge = session.Identity.EnvironmentBadge;
         string hostLabel = BrimDeck.Protocol.ProcessAncestry.DisplayName(session.HostApp);
@@ -107,14 +113,18 @@ public partial class MainWindow
         string look = string.Join('\u0001', session.Shown, session.Name, contextText, state, session.UpdatedAt.UtcTicks, session.Since.UtcTicks, session.Prompt,
             session.Message, session.Turns.Count, session.Turns.Count > 0 ? session.Turns[^1].End : AgentTurnEnd.Running, session.Icon,
             session.PendingAskCount, session.HandedBack, session.Pinned, session.Muted, session.ActiveTool, SessionSpeed(session)?.Text);
-        if (_sessionNotices.TryGetValue(key, out var kept) && kept.Look == look) return kept.Notice;
+        if (kept.Look == look)
+        {
+            _sessionNotices[key] = (kept.Notice, look, session, Loc.IsEnglish);
+            return kept.Notice;
+        }
         var notice = kept.Notice ?? new Notice { Id = key, ReplaceKey = key, InstanceKey = key, Origin = NoticeOrigin.Internal, Viewed = true, Category = NoticeCategory.Info };
         notice.AppKey = NoticeKeys.Cli(session.Distro, session.Name); notice.AppName = session.Name; notice.AppId = session.Harness;
         notice.Title = session.Shown; notice.Context = contextText; notice.Body = "";
         notice.IconRef = session.Icon ?? AgentIcons.Ref(session.Harness);
         notice.CreatedAt = session.StartedAt; notice.ReceivedAt = notice.UpdatedAt = session.UpdatedAt;
         notice.Revision++;
-        _sessionNotices[key] = (notice, look);
+        _sessionNotices[key] = (notice, look, session, Loc.IsEnglish);
         return notice;
     }
 
@@ -129,7 +139,7 @@ public partial class MainWindow
         {
             if (filter.UnreadOnly && !_sessionsUnread.GetValueOrDefault(key).Listed) continue;
             if (filter.Family == NoticeFamily.Agents && !ShownRank(session)) continue;
-            var notice = SessionNotice(session);
+            var notice = SessionNotice(key, session);
             if (terms.Count > 0 && !NoticeSearch.Matches(notice, terms, filter.CodesHidden)) continue;
             if (!_sessionPlaces.TryGetValue(key, out var place)) _sessionPlaces[key] = place = session.UpdatedAt.UtcTicks;
             listed.Add((notice, SessionRank(session), session.Pinned, place));

@@ -1152,7 +1152,7 @@ public partial class MainWindow
         return count >= listed.Count ? listed : listed.GetRange(0, count);
     }
 
-    // The list scrolled to within a view's height of its end, or the keyboard on its last row: the next page's rows are added under
+    // The list near its end, or the keyboard on its last row: the next page's rows are added under
     // the rows there, in batches as the first page's are. Nothing while rows are still to build, or while the rows shown are no
     // longer the head of the list (a notice arrived or went: the page is brought up to date first, RenderNoticesPage).
     private void ShowMoreNotices()
@@ -1165,7 +1165,10 @@ public partial class MainWindow
         _pageListed = [.. _pageListed, .. more];
         _moreNoticeRows = listed.Count > _pageListed.Count;
         _noticeShown = _pageListed.Count;
-        var batches = new RowBatches<Notice>(more, (i, notice) => AddNoticeRow(list, start + i, notice, DateTimeOffset.UtcNow), PostNoticeRows, NoticeBatchSize, WatchPageLive);
+        // These rows start below the viewport. Spread their layout over the scroll and skip the
+        // individual fades, which would still be running when the first rows come into view.
+        var batches = new RowBatches<Notice>(more, (i, notice) => AddNoticeRow(list, start + i, notice, DateTimeOffset.UtcNow, reveal: false),
+            PostNoticeRows, 1, WatchPageLive);
         _noticeBatches = batches;
         batches.Start(0);
     }
@@ -2236,11 +2239,12 @@ public partial class MainWindow
             // The strip has no room for a scroll bar beside its icons, which it would cut: the wheel scrolls it all the same.
             VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, PanningMode = PanningMode.VerticalOnly };
         // With rows enough to scroll the list keeps the wheel; a short or empty list lets it through to the panel (PassWheel).
-        _pageScroll = PassWheel(Glide(scroll));
-        // Scrolled to within a view's height of the end, the list adds its next page (ShowMoreNotices).
+        _ = new WheelGlide(scroll, WheelGlide.Notch, fullRate: true);
+        _pageScroll = PassWheel(scroll);
+        // Start two viewports ahead so the next page has time to grow even during a fast glide.
         scroll.ScrollChanged += (_, e) =>
         {
-            if (ReferenceEquals(e.OriginalSource, scroll) && scroll.ViewportHeight > 0 && scroll.ScrollableHeight - scroll.VerticalOffset <= scroll.ViewportHeight) ShowMoreNotices();
+            if (ReferenceEquals(e.OriginalSource, scroll) && scroll.ViewportHeight > 0 && scroll.ScrollableHeight - scroll.VerticalOffset <= 2 * scroll.ViewportHeight) ShowMoreNotices();
         };
         // The list fades out at its foot into the panel, by a mask that is the same on every material (NoticeFade); the free
         // space under the last row is as high as the fade.
@@ -2265,11 +2269,11 @@ public partial class MainWindow
         }
     }
 
-    private void AddNoticeRow(Panel list, int index, Notice notice, DateTimeOffset now)
+    private void AddNoticeRow(Panel list, int index, Notice notice, DateTimeOffset now, bool reveal = true)
     {
         bool selected = RowSelected(notice);
         var (row, select, retime) = Row(notice, now, selected);
-        if (_buildingNoticeBatch) PageFrame.Reveal(row);
+        if (reveal && _buildingNoticeBatch) PageFrame.Reveal(row);
         list.Children.Insert(index, row);
         _pageRows.Add((notice, notice.Revision, RowKey(notice, now), RowTime(notice, now), row, select, retime));
         // The page came into view with the selected row still to build: the list moves to it now that it is built.
@@ -2415,7 +2419,9 @@ public partial class MainWindow
     private (FrameworkElement Row, Action<bool> Select, Action<DateTimeOffset> Retime) Row(Notice notice, DateTimeOffset now, bool selected)
     {
         if (ListCompact) return CompactRow(notice, now, selected);
-        var row = new Border { CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Padding = new Thickness(8, 7, 8, 7), Background = UI.Brush(selected ? UI.FillSelected : "Transparent"), Cursor = Cursors.Hand };
+        // A row paints inside its padding. Its clip lets TextSurface rule out earlier rows
+        // without walking all their icons and text whenever a new line scrolls into view.
+        var row = new ClipBorder { ClipToBounds = true, CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Padding = new Thickness(8, 7, 8, 7), Background = UI.Brush(selected ? UI.FillSelected : "Transparent"), Cursor = Cursors.Hand };
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
