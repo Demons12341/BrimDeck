@@ -5,6 +5,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using BrimDeck;
 using BrimDeck.Core;
+using BrimDeck.Core.Notices;
 using BrimDeck.Native;
 
 // The notice window's warm-up on the real IslandNotice (IslandNotice.Prepare shows the window once, far off screen and transparent,
@@ -92,6 +93,23 @@ internal static class Checks
             if (window.IsVisible) return Fail("warm-up left the notice window shown");
             if (window.Covering) return Fail("warm-up left the notice window covering the island");
             Console.WriteLine("PASS: the notice window warms up without throwing and ends hidden");
+            // Present stores the item before the initial fade finishes. An icon or a replacement message
+            // can arrive during that fade, while Begin has not yet supplied the island's shape.
+            var pendingItem = typeof(IslandNotice).GetField("_item", instance)!;
+            AttentionItem Pending(string title) => new()
+            {
+                Lane = "test", Kind = AttentionKind.Notice, Key = "pending",
+                Payload = new Notice { Title = title, IconRef = "test-icon", Picture = "test-picture" }
+            };
+            pendingItem.SetValue(window, Pending("first"));
+            var iconLoaded = typeof(IslandNotice).GetMethod("IconLoaded", instance)!;
+            iconLoaded.Invoke(window, ["test-icon"]);
+            iconLoaded.Invoke(window, ["test-picture"]);
+            var updated = Pending("updated");
+            window.Update(updated);
+            if (!ReferenceEquals(window.Item, updated) || window.IsVisible) return Fail("an early update must wait for the first notice layout");
+            pendingItem.SetValue(window, null);
+            Console.WriteLine("PASS: icons, pictures and updates before the first notice layout");
             // Prepare skips effects until the first layout has supplied a shape.
             var monitor = new DipRect(0, 0, 1920, 1080);
             var shape = CollapsedGeometry.Resolve(app.Settings, CompactStyle.Capsule, monitor, monitor);

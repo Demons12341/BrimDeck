@@ -357,6 +357,8 @@ internal sealed partial class IslandNotice : Window
         // Its look changed so that it now takes the island instead of a part, or the other way round: shown again as a new one.
         if ((PartOf(item) is not null) != (_part is not null)) { Present(item); return; }
         _item = item;
+        // An update can precede the first Begin just like an icon callback. Begin will draw the latest item.
+        if (_shape is null) return;
         NameHit();
         if (_reboundUsed)
         {
@@ -1994,7 +1996,8 @@ internal sealed partial class IslandNotice : Window
 
     private void IconLoaded(string iconRef)
     {
-        if (_leaving || Notice?.IconRef != iconRef && Notice?.Picture != iconRef && !OwnMarkIcon(iconRef)) return;
+        // The icon may arrive during the initial fade, before Begin has measured the island.
+        if (_shape is null || _leaving || Notice?.IconRef != iconRef && Notice?.Picture != iconRef && !OwnMarkIcon(iconRef)) return;
         BuildContent();
     }
 
