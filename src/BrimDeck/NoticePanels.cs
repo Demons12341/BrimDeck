@@ -239,7 +239,7 @@ internal sealed class ViewportStack : Panel
         if (_viewer is not { ViewportHeight: > 0 } viewer || RenderSize.Height <= 0 || !viewer.IsAncestorOf(this)) return null;
         try
         {
-            var shown = TransformToAncestor(viewer).Inverse?.TransformBounds(new Rect(0, 0, viewer.ViewportWidth, viewer.ViewportHeight));
+            var shown = PixelClip.ToAncestor(this, viewer).Inverse?.TransformBounds(new Rect(0, 0, viewer.ViewportWidth, viewer.ViewportHeight));
             return shown is { } rect ? new Rect(rect.X, rect.Y - Slack, rect.Width, rect.Height + 2 * Slack) : null;
         }
         catch (InvalidOperationException) { return null; }
@@ -475,7 +475,7 @@ internal static class NoticeFade
             bool more = viewer.ViewportHeight > 0 && viewer.VerticalOffset < viewer.ScrollableHeight - 1;
             foreach (UIElement row in list.Children)
             {
-                double y = VisualTreeHelper.GetOffset(row).Y;
+                double y = PixelClip.Offset(row).Y;
                 bool fade = more && y < end && y + row.RenderSize.Height > start;
                 if (fade)
                 {
@@ -522,6 +522,9 @@ internal static class NoticeFade
 // left edge as far as the rows' fill and the column's padding do.
 internal sealed class NoticeListReveal : Decorator
 {
+    protected override Geometry? GetLayoutClip(Size layoutSlotSize) => PixelClip.Take(this, base.GetLayoutClip(layoutSlotSize));
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e) { base.OnPropertyChanged(e); PixelClip.Changed(this, e); }
+
     public NoticeHead Head { get; } = new();
     public FrameworkElement? Summary { get; set; }
     public required FrameworkElement Arrow { get; init; }
@@ -535,7 +538,7 @@ internal sealed class NoticeListReveal : Decorator
         {
             if (_contentWidth.Equals(value)) return;
             _contentWidth = value;
-            if (double.IsNaN(value)) Clip = null;
+            if (double.IsNaN(value)) PixelClip.SetWindow(this, null);
             InvalidateMeasure();
         }
     }
@@ -553,9 +556,9 @@ internal sealed class NoticeListReveal : Decorator
         if (Child is not { } child) return final;
         if (double.IsNaN(_contentWidth)) { child.Arrange(new Rect(final)); return final; }
         child.Arrange(new Rect(0, 0, _contentWidth, final.Height));
-        var cut = Clip as RectangleGeometry ?? new RectangleGeometry();
+        var cut = PixelClip.GetWindow(this) ?? new RectangleGeometry();
         cut.Rect = new Rect(-Reach, -Reach, final.Width + Reach, final.Height + 2 * Reach);
-        if (Clip != cut) Clip = cut;
+        if (PixelClip.GetWindow(this) != cut) PixelClip.SetWindow(this, cut);
         return final;
     }
 

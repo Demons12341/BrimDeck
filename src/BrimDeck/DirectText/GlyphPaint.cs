@@ -63,8 +63,7 @@ internal static partial class BrowserRaster
     {
         SharedRuns.Clear();
         SharedRuns.TrimExcess(0);
-        RunOrder.Clear();
-        RunOrder.TrimExcess();
+        RunLru.Clear();
         _sharedBytes = 0;
     }
 
@@ -108,9 +107,11 @@ internal static partial class BrowserRaster
         }
     }
 
-    private static readonly Dictionary<(Shape, RunKey, double X, double Y), BitmapSource> SharedRuns = [];
-    private static readonly Queue<(Shape, RunKey Key, double X, double Y)> RunOrder = [];
-    private const long RunBudget = 512 * 1024;
+    private readonly record struct SharedRunKey(Shape Shape, RunKey Key, double X, double Y);
+    private static readonly Dictionary<SharedRunKey, (BitmapSource Bitmap, LinkedListNode<SharedRunKey> Node)> SharedRuns = [];
+    private static readonly LinkedList<SharedRunKey> RunLru = [];
+    private const long RunBudget = 1024 * 1024;
+    private const int RunCapacity = 512;
     private static long _sharedBytes;
 
     // Keep WPF's chosen glyphs, advances and baseline. This preserves line breaks, inline objects,
@@ -130,8 +131,18 @@ internal static partial class BrowserRaster
         var color = solid?.Color ?? Colors.White;
         var key = new RunKey(grid with { PhaseX = PixelGrid.Phase(px), PhaseY = PixelGrid.Phase(py) }, w, h, color,
             solid is null ? null : ground, solid is null ? null : glow?.InPixels(dest, grid));
-        var shared = (Shapes.GetValue(run, static glyphs => new Shape(glyphs)), key, Math.Round(px - left, 6), Math.Round(py - top, 6));
-        if (!SharedRuns.TryGetValue(shared, out var bitmap))
+        var shared = new SharedRunKey(Shapes.GetValue(run, static glyphs => new Shape(glyphs)), key, Math.Round(px - left, 6), Math.Round(py - top, 6));
+        BitmapSource bitmap;
+        if (SharedRuns.TryGetValue(shared, out var cached))
+        {
+            bitmap = cached.Bitmap;
+            if (cached.Node != RunLru.First)
+            {
+                RunLru.Remove(cached.Node);
+                RunLru.AddFirst(cached.Node);
+            }
+        }
+        else
         {
             var native = new NativeRun { FontFace = Face(run.GlyphTypeface), FontEmSize = (float)run.FontRenderingEmSize,
                 BidiLevel = run.BidiLevel, IsSideways = run.IsSideways,
@@ -144,14 +155,14 @@ internal static partial class BrowserRaster
             long bytes = (long)w * h * 4;
             if (bytes <= RunBudget)
             {
-                while (_sharedBytes + bytes > RunBudget || RunOrder.Count >= 256)
+                while ((_sharedBytes + bytes > RunBudget || RunLru.Count >= RunCapacity) && RunLru.Last is { } oldest)
                 {
-                    var oldest = RunOrder.Dequeue();
-                    SharedRuns.Remove(oldest);
-                    _sharedBytes -= (long)oldest.Key.Width * oldest.Key.Height * 4;
+                    RunLru.RemoveLast();
+                    if (SharedRuns.Remove(oldest.Value))
+                        _sharedBytes -= (long)oldest.Value.Key.Width * oldest.Value.Key.Height * 4;
                 }
-                SharedRuns.Add(shared, bitmap);
-                RunOrder.Enqueue(shared);
+                var node = RunLru.AddFirst(shared);
+                SharedRuns.Add(shared, (bitmap, node));
                 _sharedBytes += bytes;
             }
         }
@@ -176,6 +187,9 @@ internal static partial class BrowserRaster
 // even when the existing WPF layout and the displayed text still fit exactly.
 internal abstract class RasterTextElement : FrameworkElement
 {
+    protected override Geometry? GetLayoutClip(Size layoutSlotSize) => PixelClip.Take(this, base.GetLayoutClip(layoutSlotSize));
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e) { base.OnPropertyChanged(e); PixelClip.Changed(this, e); }
+
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);

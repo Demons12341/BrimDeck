@@ -111,7 +111,7 @@ public sealed class MusicSeekSlider : Slider
         base.OnMouseMove(e);
         Source(e);
         if (Seeking && IsMouseCaptured && Mouse.LeftButton == MouseButtonState.Pressed)
-            Value = Math.Clamp(e.GetPosition(this).X / Math.Max(1, ActualWidth), 0, 1);
+            Value = Math.Clamp(PixelClip.Position(e, this).X / Math.Max(1, ActualWidth), 0, 1);
         UpdateBubble();
     }
     protected override void OnValueChanged(double oldValue, double newValue) { base.OnValueChanged(oldValue, newValue); UpdateBubble(); }
@@ -119,7 +119,7 @@ public sealed class MusicSeekSlider : Slider
     private void UpdateBubble()
     {
         if (BubbleVisible != Visibility.Visible) return;
-        double x = Math.Clamp(Mouse.GetPosition(this).X, 0, Math.Max(0, ActualWidth));
+        double x = Math.Clamp(PixelClip.Position(this).X, 0, Math.Max(0, ActualWidth));
         double fraction = Seeking ? Value : x / Math.Max(1, ActualWidth);
         if (Seeking) x = ActualWidth * fraction;
         var time = TimeSpan.FromSeconds(Math.Floor(DurationSeconds * fraction));

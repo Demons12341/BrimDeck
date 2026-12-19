@@ -41,14 +41,15 @@ public partial class MainWindow
     }
 
     // The row is built: the picture of the old one dissolves over it.
-    private void RowFadeRun(Image? ghost)
+    private void RowFadeRun(FrameworkElement? ghost)
     {
         if (ghost is null) return;
+        ghost.IsHitTestVisible = false;
         Compact.Children.Add(ghost);
         var length = TimeSpan.FromMilliseconds(RowFadeMs);
         var leave = new DoubleAnimation(1, 0, length) { EasingFunction = Soft.Out };
         leave.Completed += (_, _) => Compact.Children.Remove(ghost);
         ghost.BeginAnimation(OpacityProperty, leave);
-        CompactRings.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, length) { EasingFunction = Soft.Out, FillBehavior = FillBehavior.Stop });
+        CompactRings.BeginAnimation(OpacityProperty, new OpacityFade(0, 1, length) { EasingFunction = Soft.Out, FillBehavior = FillBehavior.Stop });
     }
 }

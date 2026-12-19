@@ -200,7 +200,7 @@ public partial class MainWindow
         double wanted = DevicePixels.Up(stack.Length, dpi);
         double required = lines.Count == 0 ? 0 : Math.Ceiling(lines.Max(line => line.Height));
         if (double.IsNaN(_compactWanted) || Math.Abs(wanted - _compactWanted) > .5 || Math.Abs(required - _compactRequired) > .5 || double.IsNaN(_compactColumn) || Math.Abs(wantedColumn - _compactColumn) > .5)
-        { _compactWanted = wanted; _compactRequired = required; _compactColumn = wantedColumn; Dispatcher.BeginInvoke(DispatcherPriority.Background, FitCompactToContent); }
+        { _compactWanted = wanted; _compactRequired = required; _compactColumn = wantedColumn; QueueCompactFit(); }
 
         var panel = new StackPanel { Width = column };
         for (int i = 0; i < lines.Count; i++)

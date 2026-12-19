@@ -92,6 +92,7 @@
     <Compile Include="..\..\src\BrimDeck\Fonts.cs" Link="Fonts.cs" />
     <!-- The island itself: the shadow observes its properties, and the settled clip is checked on its drawing. -->
     <Compile Include="..\..\src\BrimDeck\IslandBorder.cs" Link="IslandBorder.cs" />
+    <Compile Include="..\..\src\BrimDeck\PixelClip.cs" Link="PixelClip.cs" />
     <!-- Outlines and clips kept as stream geometry: checked to draw exactly as the geometry they were made from. -->
     <Compile Include="..\..\src\BrimDeck\StreamedGeometry.cs" Link="StreamedGeometry.cs" />
     <Compile Include="..\..\src\BrimDeck\IslandDecor.cs" Link="IslandDecor.cs" />

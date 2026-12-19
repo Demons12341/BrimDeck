@@ -36,7 +36,7 @@ internal static class WeatherData
     private static string _autoKey = "";
     private static int _started;
     // 进程内只做一次：清理过期缓存条目、恢复当日请求计数。
-    private static void Start()
+    internal static void Start()
     {
         if(Interlocked.Exchange(ref _started,1)==1)return;
         WeatherFiles.Ensure(WeatherFiles.Snapshots);

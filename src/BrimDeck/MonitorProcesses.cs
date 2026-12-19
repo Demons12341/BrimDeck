@@ -368,7 +368,7 @@ internal sealed class ProcessListView : RasterTextElement
     }
 
     // Whether the pointer is on an app's row: a click there opens or closes its card (Open), so the page leaves the card to it.
-    public bool PointerOnRow => IsMouseOver && At(Mouse.GetPosition(this), out _) is not null;
+    public bool PointerOnRow => IsMouseOver && At(PixelClip.Position(this), out _) is not null;
 
     private ProcessSample? At(Point point, out Rect box)
     {
@@ -400,7 +400,7 @@ internal sealed class ProcessListView : RasterTextElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        var point = e.GetPosition(this);
+        var point = PixelClip.Position(e, this);
         int sort = Array.FindIndex(_sortRects, r => r.Contains(point));
         string? hover = sort < 0 ? At(point, out _)?.Id : null;
         Cursor = sort >= 0 || hover is not null ? Cursors.Hand : null;
@@ -413,7 +413,7 @@ internal sealed class ProcessListView : RasterTextElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
-        var point = e.GetPosition(this);
+        var point = PixelClip.Position(e, this);
         if (Array.FindIndex(_sortRects, r => r.Contains(point)) is var sort and >= 0) { e.Handled = true; if (sort != (int)_sort) _sortChanged((ProcessSort)sort); return; }
         if (At(point, out _) is { } sample) { _pressed = _pressedShown = sample.Id; _press.Set(1, Motion.Enabled); Motion.Start(this, Step); e.Handled = true; }
     }
@@ -421,7 +421,7 @@ internal sealed class ProcessListView : RasterTextElement
     {
         base.OnMouseLeftButtonUp(e);
         if (_pressed is null) return;
-        var sample = At(e.GetPosition(this), out var box);
+        var sample = At(PixelClip.Position(e, this), out var box);
         bool same = sample?.Id == _pressed;
         _pressed = null; _press.Set(0, Motion.Enabled); Motion.Start(this, Step); e.Handled = true;
         if (same && sample is not null) _open(sample, box);
@@ -546,7 +546,7 @@ internal sealed class ProcessCard : Border
     public void Appear(bool motion)
     {
         if (!motion) return;
-        BeginAnimation(OpacityProperty, Soft.Fade(0, 1, Soft.Quick));
+        BeginAnimation(OpacityProperty, Soft.FadeOpacity(0, 1, Soft.Quick));
         var scale = (ScaleTransform)RenderTransform;
         scale.BeginAnimation(ScaleTransform.ScaleXProperty, Soft.Fade(.94, 1, Soft.Short));
         scale.BeginAnimation(ScaleTransform.ScaleYProperty, Soft.Fade(.94, 1, Soft.Short));
@@ -556,7 +556,7 @@ internal sealed class ProcessCard : Border
     public void Leave(Action done)
     {
         IsHitTestVisible = false;
-        var fade = Soft.Fade(Opacity, 0, Soft.Quick, Soft.InOut);
+        var fade = Soft.FadeOpacity(Opacity, 0, Soft.Quick, Soft.InOut);
         fade.Completed += (_, _) => done();
         BeginAnimation(OpacityProperty, fade);
         var scale = (ScaleTransform)RenderTransform;

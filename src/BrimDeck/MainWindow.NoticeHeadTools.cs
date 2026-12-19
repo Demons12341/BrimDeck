@@ -18,7 +18,35 @@ namespace BrimDeck;
 public partial class MainWindow
 {
     // The all read button of the head on screen, and what brings its state up to date (a row read in place leaves the head).
-    private Action? _refreshAllRead;
+    private Action<int>? _refreshAllRead;
+    private void RefreshAllRead()
+    {
+        if (_refreshAllRead is { } apply) apply(PageUnread(_app.Notices));
+    }
+
+    // Most refreshes need just the number. Do not collect deletion candidates or
+    // inspect their timers for a count shared by the button and the heading.
+    private int PageUnread(NoticeCenter center)
+    {
+        var filter = NoticeFilter with { UnreadOnly = false };
+        var terms = filter.Terms;
+        var sessions = PageSessions();
+        HashSet<AgentSession>? counted = null;
+        int count = 0;
+        foreach (var notice in center.Hub.Notices)
+        {
+            if (notice.Viewed && !Fresh(notice)) continue;
+            if (SessionOfHook(notice, sessions) is { } owner)
+            {
+                if (filter.Family is not (NoticeFamily.All or NoticeFamily.Agents) || !ShownRank(owner)
+                    || !(counted ??= new(ReferenceEqualityComparer.Instance)).Add(owner)) continue;
+                if (terms.Count != 0 && !NoticeSearch.Matches(SessionNotice(owner), terms, filter.CodesHidden)) continue;
+            }
+            else if (StatesChosen || !NoticePageFocus.Listed(notice, filter, _freshNotices, terms)) continue;
+            count++;
+        }
+        return count;
+    }
 
     private StackPanel HeadTools(NoticeCenter center, bool sessionsHead)
     {
@@ -30,9 +58,9 @@ public partial class MainWindow
     }
 
     // What the list covers under its family, its search and the state chosen under "Agent", the unread filter aside: the notices (a session's own among them, for
-    // each session it lists), how many of its rows are unread (a session once), and what clearing it takes: every notice but one
+    // each session it lists), and what clearing it takes: every notice but one
     // still waited on, a reminder to come or a stopwatch running (NoticeHub.KeptByClearing), and the sessions that have ended.
-    private sealed record NoticeScope(List<Notice> Notices, int Unread, List<Notice> Clearable, List<AgentSession> Ended, int Kept)
+    private sealed record NoticeScope(List<Notice> Notices, List<Notice> Clearable, List<AgentSession> Ended, int Kept)
     {
         public int Cleared => Clearable.Count + Ended.Count;
     }
@@ -49,27 +77,22 @@ public partial class MainWindow
         var chosenKeys = chosen.Select(SessionNoticeKey).ToHashSet(StringComparer.Ordinal);
         var notices = new List<Notice>();
         var own = new List<Notice>();
-        var unreadSessions = new HashSet<string>(StringComparer.Ordinal);
-        int unread = 0;
         foreach (var notice in center.Hub.Notices)
         {
-            bool fresh = !notice.Viewed || Fresh(notice);
             if (SessionOfHook(notice, sessions) is { } owner)
             {
                 string key = SessionNoticeKey(owner);
                 if (!chosenKeys.Contains(key)) continue;
                 notices.Add(notice);
-                if (fresh && unreadSessions.Add(key)) unread++;
                 continue;
             }
             if (StatesChosen || !NoticePageFocus.Listed(notice, filter, _freshNotices, terms)) continue;
             notices.Add(notice); own.Add(notice);
-            if (fresh) unread++;
         }
         var now = DateTimeOffset.UtcNow;
         var clearable = own.Where(notice => !NoticeHub.KeptByClearing(notice, now)).ToList();
         var ended = chosen.Where(session => session.State is AgentState.Done or AgentState.Idle or AgentState.Ended).ToList();
-        return new(notices, unread, clearable, ended, own.Count - clearable.Count + chosen.Count - ended.Count);
+        return new(notices, clearable, ended, own.Count - clearable.Count + chosen.Count - ended.Count);
     }
 
     // "未读": words on the head as its icon buttons are drawn, no fill until the pointer is on it; on, it keeps the selected fill
@@ -106,9 +129,11 @@ public partial class MainWindow
         var icon = new Viewbox { Width = 12, Height = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = new Canvas { Width = 24, Height = 24, Children = { mark } } };
         var (button, _) = HeadButton(icon, () => false);
         ToolTipService.SetShowOnDisabled(button, true);
-        void Refresh()
+        int previous = -1;
+        void Refresh(int count)
         {
-            int count = PageScope(center).Unread;
+            if (previous == count) return;
+            previous = count;
             string name = count == 0 ? (sessions ? Loc.T("没有未读的会话", "No unread sessions") : Loc.T("没有未读的通知", "No unread notices"))
                 : sessions ? Loc.T($"全部标为已读（{count} 个）", $"Mark all as read ({count})") : Loc.T($"全部标为已读（{count} 条）", $"Mark all as read ({count})");
             button.IsEnabled = count > 0;
@@ -117,7 +142,7 @@ public partial class MainWindow
             button.ToolTip = name;
             AutomationProperties.SetName(button, name);
         }
-        Refresh();
+        Refresh(PageUnread(center));
         _refreshAllRead = Refresh;
         button.Click += (_, _) => MarkScopeRead(center);
         return button;

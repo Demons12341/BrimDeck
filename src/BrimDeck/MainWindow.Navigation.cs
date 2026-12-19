@@ -46,7 +46,7 @@ public partial class MainWindow
         // A file changed while it was closed builds it again too (ShelfRowsCurrent).
         if (IsShelfPage && (_shelfStale || ShelfContent.Children.Count > 0 && _shelfDetail is null && !ShelfRowsCurrent(files: true))) RenderShelf();
     }
-    // The page switch moves as one: the page left behind leaves as a picture toward the side it is left for, while the next
+    // The page switch moves as one: the old page slides away at its original size, while the next
     // page is built at once and comes in from the other side and the panel takes its size (PageHandover).
     internal void SelectPage(DeckPage page, bool remember = true)
     {
@@ -60,47 +60,112 @@ public partial class MainWindow
             _hover.Stop(); _leave.Stop(); _pageSwitchHold.Stop(); _pageSwitchHold.Start();
         }
         if (remember) { Settings.LastPage = page; _app.PanelSettingsEdited(this); _app.PageChosen(this, page); }
-        bool animate = changed && _expanded && !_preview && Animates;
+        bool animate = changed && _expanded && !_preview && Animates && Soft.At(LeavingContent);
         var from = PageContent(before);
-        var picture = animate ? PageHandover.Capture(from) : null;
-        var place = picture is null ? default : PageHandover.Place(from);
+        var to = PageContent(page);
+        PageHandover.LiveSwitch? live = null;
+        if (animate)
+        {
+            var slot = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(PageHost);
+            live = _handover.BeginLiveSwitch(PageHost, from, to, slot.Width, slot.Height);
+        }
+        else if (changed)
+        {
+            _handover.SetActive(to);
+        }
         // The notice the page puts in front counts as read before the page is built (ShowPage builds it): marked after, the new
         // fresh set and the viewed marks changed what the page shows, and the whole page was built a second time at background
         // priority in the middle of the switch, which stalled it. Marked now, the change arrives while another page still shows.
         if (page == DeckPage.Notices && changed && _expanded) NoticesPageShown();
-        ShowPage(page, animatePage: changed && _expanded && !_preview);
+        ShowPage(page, animatePage: changed && _expanded && !_preview, keepLeaving: live is not null);
+        // Defensive guarantee: even if a page's Render* returned early, the chosen page is visible, hit-testable and active,
+        // and no non-leaving sibling stays visible.
+        if (changed) ShowPageContent(CurrentPage);
         if (changed) _app.PresentMusicPage(this, MusicPageShown);
-        if (picture is not null)
+        if (live is { } leaving)
         {
             bool back = Settings.PageOrder.IndexOf(page) < Settings.PageOrder.IndexOf(before);
-            _handover.Send(picture, place, PageContent(page), back ? Handover.Back : Handover.Forward);
+            _handover.SendLive(PageHost, leaving, PageContent(page), back ? Handover.Back : Handover.Forward);
+            RefreshIslandClip();
         }
         // Chosen again while it shows (the notices hotkey on an open panel): the page starts again from what is unread now.
         if (page == DeckPage.Notices && !changed && _expanded) NoticesPageShown();
     }
+    private bool _pageFollowPending, _pageFollowQueued;
     // The page chosen on another display's panel (App.PageChosen).
-    internal void FollowPage(DeckPage page) { if (CurrentPage != page) SelectPage(page, remember: false); }
+    // A collapsed panel only records the page now and catches up at idle (or immediately when it opens), so wheeling
+    // through pages on one display does not synchronously rebuild or detect contexts on every other display.
+    internal void FollowPage(DeckPage page)
+    {
+        if (CurrentPage == page) return;
+        if (_expanded || _preview) { SelectPage(page, remember: false); return; }
+        _page = page;
+        _pageFollowPending = true;
+        if (_pageFollowQueued) return;
+        _pageFollowQueued = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, FlushFollowPage);
+    }
+    internal void FlushFollowPage()
+    {
+        _pageFollowQueued = false;
+        if (!_pageFollowPending) return;
+        _pageFollowPending = false;
+        if (!_expanded && !_preview) ShowPage(CurrentPage, animatePage: false);
+    }
+    // Builds whichever page deferred its construction while the panel was collapsed.
+    internal void OnPageExpanded()
+    {
+        if (CurrentPage == DeckPage.Usage) OnUsagePageExpanded();
+        else if (IsMonitorPage && (_monitorStale || !Settings.ExpandedCustomCards && _monitorView is null || Settings.ExpandedCustomCards && MonitorContent.Children.Count == 0)) RenderMonitor();
+        else if (CurrentPage == DeckPage.Devices && (_devicesStale || _devicesView is null)) RenderDevices();
+        else if (CurrentPage == DeckPage.Agenda && (_agendaStale || _agenda is null)) RenderAgendaPage();
+    }
     private void ShowPageContent(DeckPage selected)
     {
         var next = PageContent(selected);
-        if (next.Visibility == Visibility.Visible) return;
+        _handover.SetActive(next);
         foreach (var page in DeckPages.Order)
         {
             var previous = PageContent(page);
-            if (previous.Visibility != Visibility.Visible) continue;
+            if (previous == next || previous.Visibility != Visibility.Visible || PageHost.IsLeaving(previous)) continue;
             previous.Visibility = Visibility.Collapsed;
-            break;
         }
-        next.Visibility = Visibility.Visible;
+        if (next.Visibility != Visibility.Visible) next.Visibility = Visibility.Visible;
+        if (!next.IsHitTestVisible) next.IsHitTestVisible = true;
+        RefreshIslandClip();
     }
 
     private FrameworkElement PageContent(DeckPage page) => page switch { DeckPage.Music => MusicContent, DeckPage.Monitor => MonitorContent, DeckPage.Clipboard => ShelfContent, DeckPage.Weather => WeatherContent, DeckPage.Devices => DevicesContent, DeckPage.Notices => NoticesContent, DeckPage.Agenda => AgendaContent, _ => UsageContent };
-    private void ShowPage(DeckPage page, bool animatePage)
+    private void ShowPage(DeckPage page, bool animatePage, bool keepLeaving = false)
     {
         // The music page keeps what it built while another page shows (RenderMusic's key), so switching back does not build it again.
-        _detailPopup?.Close(); _details = false; _page = page; _handover.Drop();
+        _detailPopup?.Close(); _details = false; _page = page; _pageFollowPending = false;
+        _handover.SetActive(PageContent(page));
+        if (!keepLeaving) _handover.Drop();
         if (page != DeckPage.Music) SyncMusicWash();
-        ApplySettings(animatePage, pageOnly: true);
+        // Once the window has its monitor frame and theme, switching pages only changes the active page width, layout expansion,
+        // and page content — avoiding ApplySettings' full Win32 context scan (DetectNow), monitor queries, and duplicate status work.
+        if (_fullFrameWidth <= 0 || _screenWork.Width <= 0 || _poweringOff || IsSuppressed || _hiding || _edgeClearing || _expanded && !IsVisible)
+        {
+            ApplySettings(animatePage, pageOnly: true);
+            return;
+        }
+        _pageWidth = Math.Max(240, Math.Min(DeckPages.Size(Settings, CurrentPage).Width, (_screenWork.Width - 24) / _scale));
+        if (_expanded)
+        {
+            UpdateMotion();
+            LayoutExpansion(expanded: true, wasExpanded: true, instant: !animatePage, keyboard: false);
+            RenderUsage();
+            if (IsMusicPage) UpdateMusicPosition();
+            UpdateMusicTimer();
+            UpdateMonitorDemand();
+            UpdateGrips();
+            ReportMoveShape();
+        }
+        else
+        {
+            RenderUsage();
+        }
     }
     // The wheel walks the shown pages (down moves along the switch, up moves back) or steps the system volume. A wheel that
     // a scrolling part of a page uses (the lyrics, the model details) never arrives, as those mark it handled on the way up;
@@ -152,6 +217,7 @@ public partial class MainWindow
         return PanelHeader.ForPanel(PageHeight(wanted, PanelFor(wanted)));
     }
 
+    private int _headerCornerTheme = -1;
     private void ApplyPageHeader(PanelHeader page)
     {
         var header = page.WithControlsOf(SharedHeader());
@@ -161,13 +227,18 @@ public partial class MainWindow
         Toolbar.Height = header.Height;
         PageSwitch.Margin = new Thickness(header.Side, 0, 0, 0);
         FitPageButtons(header);
-        foreach (var button in new[] { AIUsageButton, MonitorPageButton, MusicPageButton, ShelfPageButton, WeatherPageButton, DevicesPageButton, NoticesPageButton, AgendaPageButton })
+        if (_headerCornerTheme != Look.Generation)
         {
-            // A local corner for these two buttons only; PanelIconButton keeps its 5 DIP corner elsewhere.
-            button.ApplyTemplate();
-            if (button.Template?.FindName("Chrome", button) is Border chrome) chrome.CornerRadius = new CornerRadius(Look.Corner(PanelHeader.ButtonRadius));
+            _headerCornerTheme = Look.Generation;
+            var corner = new CornerRadius(Look.Corner(PanelHeader.ButtonRadius));
+            foreach (var button in new[] { AIUsageButton, MonitorPageButton, MusicPageButton, ShelfPageButton, WeatherPageButton, DevicesPageButton, NoticesPageButton, AgendaPageButton })
+            {
+                // A local corner for these two buttons only; PanelIconButton keeps its 5 DIP corner elsewhere.
+                button.ApplyTemplate();
+                if (button.Template?.FindName("Chrome", button) is Border chrome) chrome.CornerRadius = corner;
+            }
+            PageCapsule.CornerRadius = corner;
         }
-        PageCapsule.CornerRadius = new CornerRadius(Look.Corner(PanelHeader.ButtonRadius));
         SettingsButton.Height = header.SettingsHeight;
         ToolbarActions.Margin = new Thickness(0, 0, header.RightMargin, 0);
         PlaceClock();

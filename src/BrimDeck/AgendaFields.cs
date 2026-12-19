@@ -182,7 +182,7 @@ internal static class AgendaDraw
             if (fit && i > 0) segments[i].Margin = new Thickness(gap, 0, 0, 0);
             row.Children.Add(segments[i]);
         }
-        var track = new Border { Background = UI.Brush(look.Hex("switchFill")), CornerRadius = new CornerRadius(look.Corner(SegmentRadius + SegmentInset)), Padding = new Thickness(SegmentInset),
+        var track = new ClipBorder { Background = UI.Brush(look.Hex("switchFill")), CornerRadius = new CornerRadius(look.Corner(SegmentRadius + SegmentInset)), Padding = new Thickness(SegmentInset),
             VerticalAlignment = VerticalAlignment.Center };
         if (chosen < 0 || chosen >= segments.Count || segments[chosen].Content is not Border face)
         {
@@ -269,7 +269,7 @@ internal static class AgendaFields
         host.SetValue(FrameworkElement.VerticalAlignmentProperty, new TemplateBindingExtension(Control.VerticalContentAlignmentProperty));
         host.SetValue(ScrollViewer.FocusableProperty, false);
         // Under the words, a layer for the selection's band where LetterBox draws it itself.
-        var bands = new FrameworkElementFactory(typeof(Canvas), "Bands");
+        var bands = new FrameworkElementFactory(typeof(ClipCanvas), "Bands");
         bands.SetValue(UIElement.IsHitTestVisibleProperty, false);
         bands.SetValue(UIElement.ClipToBoundsProperty, true);
         var layers = new FrameworkElementFactory(typeof(Grid));

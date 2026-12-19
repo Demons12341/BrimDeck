@@ -532,7 +532,7 @@ internal sealed class ColumnGraph : RasterTextElement
     {
         base.OnMouseMove(e);
         if (_button) return;
-        var at = e.GetPosition(this);
+        var at = PixelClip.Position(e, this);
         double ppd = MonitorDraw.PixelsPerDip(this);
         int index;
         if (UseMatrix(ActualWidth, ppd)) index = Grid(ActualWidth, ActualHeight, ppd).CellAt(at.X, at.Y);

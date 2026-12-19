@@ -255,7 +255,7 @@ public partial class MainWindow
         var motion = _usageHandover; _usageHandover = Handover.None;
         string form = _usageForm;
         _handover.Hold(UsageContent);
-        RenderUsagePage(fit);
+        RenderUsagePage(fit, stagger: !shown && _expanded && !_preview && Animates && !Resizing);
         _usageBuilt = build; _usageHeaderBuilt = _header;
         if (motion == Handover.None && form.Length > 0 && form != _usageForm) motion = Handover.Morph;
         if (!shown) motion = Handover.None;
@@ -268,7 +268,7 @@ public partial class MainWindow
         foreach (var part in new UIElement[] { ModelToolbar, PageSwitch, ClockLabel }) PageHandover.Arrive(part, motion);
     }
 
-    private void RenderUsagePage(ColumnFit? fit)
+    private void RenderUsagePage(ColumnFit? fit, bool stagger)
     {
         if (_modelScroll is { IsLoaded: true }) _modelScrollOffset = _modelScroll.VerticalOffset;
         _modelScroll = null;
@@ -297,7 +297,7 @@ public partial class MainWindow
         // Totals of the previous run (UsageLastSeen) are dimmed row by row in the details (RenderModels), never the page itself, whose
         // opacity the page hand-over animates.
         if (_details) { _usageForm = "details"; RenderModels(DashboardUsage.Statistics(Settings, Snapshots)); }
-        else RenderColumns(fit!);
+        else RenderColumns(fit!, stagger);
     }
 
     // A joined switch: one rounded strip, the selected segment filled. Buttons carry accessible names. With a glide key the fill
@@ -385,7 +385,7 @@ public partial class MainWindow
         return new QuotaView(pages[page], pages.Count, page, slots);
     }
 
-    private void RenderColumns(ColumnFit fit)
+    private void RenderColumns(ColumnFit fit, bool stagger)
     {
         var (columns, layout, inline, wide, count, pageSize, columnWidth, views, top) = fit;
         int pages = Math.Max(1, (columns.Count + pageSize - 1) / pageSize);
@@ -414,9 +414,33 @@ public partial class MainWindow
         // instead of pinning them under the title until a threshold is crossed.
         const bool center = true;
         var grid = new UniformGrid { Columns = count, Rows = 1 };
-        for (int i = first; i < Math.Min(first + pageSize, columns.Count); i++)
-            grid.Children.Add(Column(columns[i].Entry, columns[i].Quota, columns[i].Usage, views[i], columns[i].ShowUsage ? layout : layout with { Footer = false }, inline, wide, center, i > first, columnWidth - layout.ColumnPad * 2 - (i > first ? 1 : 0)));
         UsageContent.Children.Add(grid);
+        int end = Math.Min(first + pageSize, columns.Count);
+        void Add(int i)
+        {
+            var column = Column(columns[i].Entry, columns[i].Quota, columns[i].Usage, views[i],
+                columns[i].ShowUsage ? layout : layout with { Footer = false }, inline, wide, center,
+                i > first, columnWidth - layout.ColumnPad * 2 - (i > first ? 1 : 0));
+            if (stagger) PageFrame.Reveal(column);
+            grid.Children.Add(column);
+        }
+        // UniformGrid reserves the final slots even before the last column arrives. A new
+        // build detaches this grid. A hidden partial page must miss the next cache lookup.
+        int next = first;
+        void Continue()
+        {
+            if (grid.Parent != UsageContent) return;
+            if (!_expanded || CurrentPage != DeckPage.Usage)
+            {
+                _usageBuilt = null;
+                _usageDirty = true;
+                return;
+            }
+            Add(next++);
+            if (next < end) PageFrame.Next(Continue);
+        }
+        if (stagger && next < end) PageFrame.Next(Continue);
+        else while (next < end) Add(next++);
     }
 
     // Before its first reading a quota has its defaults: nothing read, no time, and the label and the detail alike.

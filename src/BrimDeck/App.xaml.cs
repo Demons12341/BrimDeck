@@ -17,7 +17,11 @@ internal enum DeckRefresh { All, MusicPage, InstrumentalTitle, Clipboard, Notice
 
 public partial class App : Application
 {
-    public App() => InputInk.Register();
+    public App()
+    {
+        PixelClip.Register();
+        InputInk.Register();
+    }
 
     private Mutex? _mutex;
     // What the GPUs that draw BrimDeck's windows are, as asked at start (RenderAdapterProbe); Unknown when not asked.
@@ -143,6 +147,7 @@ public partial class App : Application
             Shutdown(); return;
         }
         SetCurrentProcessExplicitAppUserModelID("BrimDeck.Desktop");
+        ProcessSpeed.UseAboveNormalPriority();
         // Where the data is (About › 数据存储). A data folder that cannot be reached is asked about before anything is read, so
         // that no empty data is started somewhere else.
         if (!DataStartup.Load()) { Shutdown(); return; }
@@ -156,8 +161,11 @@ public partial class App : Application
         // swapchain — D3D9 renders offscreen, reads pixels back to CPU RAM, and calls UpdateLayeredWindow, while keeping
         // 80-150 MB of GPU driver DLLs/heaps resident and burning GPU+CPU on every animation frame. Blocking d3d9.dll keeps
         // composition in software on a compact layered surface with zero GPU driver overhead and avoids blocking Optimus.
-        Native.Direct3D9Block.Install();
-        RenderAdapters = Core.RenderAdapters.SharedMemory;
+        if (!GpuTrial.Enabled)
+        {
+            Native.Direct3D9Block.Install();
+            RenderAdapters = Core.RenderAdapters.SharedMemory;
+        }
         ReturnFromRule(); Profiles.Keep(Settings);
         // Before anything is read: a reading left unanswered when the last run ended stops now (SensorGuard).
         SensorGuard.Start(folder);
@@ -181,6 +189,7 @@ public partial class App : Application
             Settings.StartupMode = StartupRegistration.Refresh();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        ProcessSpeed.UseFullSpeed(Settings.FullSpeed);
         Prices = new Pricing(folder);
         Updates = new AppUpdates(BrimDeck.Updates.GitHubUpdates.Create(DataHome.Folder(DataPart.Updates)), folder);
         MiMo = new MiMoAccount(folder);
@@ -217,6 +226,7 @@ public partial class App : Application
         // The row's motion follows the memory mode from the first row built (ApplyMemoryMode applies the rest of the mode later).
         RowFrames.Use(MemoryPlan);
         Deck = new MainWindow(this); MainWindow = Deck;
+        FramePump.Install(Dispatcher); FramePump.Use(5);
         Displays = Native.Displays.Current(); AssignDisplays();
         // From here each step is on its own (Step): the app keeps running after an error at the start, and one step failing
         // used to skip every later one, which left a panel with no tray icon, no saving and no answer to a second start.
@@ -420,6 +430,7 @@ public partial class App : Application
         // A panel whose collapsed style changes morphs its surface into the new form (MainWindow.MorphShape).
         var styles = Decks.ToDictionary(deck => deck, deck => deck.PanelSettings.Style);
         bool memoryChanged = settings.MemoryMode != Settings.MemoryMode;
+        if (settings.FullSpeed != Settings.FullSpeed) ProcessSpeed.UseFullSpeed(settings.FullSpeed);
         bool profileChanged = settings.CurrentProfile != Settings.CurrentProfile || settings.ReturnProfile != Settings.ReturnProfile || !settings.Profiles.Select(p => (p.Id, p.Name)).SequenceEqual(Settings.Profiles.Select(p => (p.Id, p.Name)));
         settings.Normalize(); Profiles.Keep(settings);
         // A device's reading turned on again may be tried afresh, what went wrong on it forgotten (DeviceReadBook.Resume).

@@ -41,8 +41,16 @@ internal sealed partial class FxSurface : FrameworkElement
     private ThemeMotion _motion = ThemeMotion.Default;
     private MotionTiming _timing = MotionTiming.For(1);
     private int _generation = -1;
-    private bool _detached, _hooked;
+    private bool _detached, _hooked, _hadMarks;
     private int _stillFrames;
+    internal bool HasActiveMarks => _hover is not null || AnyLeaving();
+    private void NotifyMarks()
+    {
+        bool active = HasActiveMarks;
+        if (active == _hadMarks) return;
+        _hadMarks = active;
+        _input.InvalidateArrange();
+    }
     private Rect _lastBox = Rect.Empty;
 
     private FxMark? _hover;
@@ -181,6 +189,7 @@ internal sealed partial class FxSurface : FrameworkElement
         }
         next?.Timeline.Arrive(now, from);
         _hover = next;
+        NotifyMarks();
         if (next is not null || AnyLeaving()) Wake();
     }
 
@@ -254,6 +263,7 @@ internal sealed partial class FxSurface : FrameworkElement
         if (_hover is { Valid: false }) { if (!_hover.Control.IsVisible || PresentationSource.FromVisual(_hover.Control) is null) _hover = null; else HoverOn(null); }
         for (int i = 0; i < _leaving.Length; i++)
             if (_leaving[i] is { } mark && (!mark.Valid || mark.Timeline.Presence(now, _timing) <= 0)) _leaving[i] = null;
+        NotifyMarks();
 
         using (var dc = _visual.RenderOpen()) Draw(dc, now);
 
@@ -270,6 +280,7 @@ internal sealed partial class FxSurface : FrameworkElement
     {
         _hover = null;
         Array.Clear(_leaving);
+        NotifyMarks();
         _lastSource = null; _lastTarget = null;
         Sleep();
         _stillFrames = 0; _lastBox = Rect.Empty;

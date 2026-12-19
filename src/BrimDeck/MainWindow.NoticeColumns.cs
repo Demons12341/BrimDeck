@@ -115,7 +115,7 @@ public partial class MainWindow
             if (_listMoving) return;
             if (e.ClickCount == 2) { _listShareDrag = null; SaveListShare(NoticeColumns.DefaultShare); return; }
             WatchListShareDrag();
-            _listShareGrab = e.GetPosition(grip).X - DividerGrip / 2;
+            _listShareGrab = PixelClip.Position(e, grip).X - DividerGrip / 2;
             _listShareDrag = Settings.NoticeListShare;
             Show(true);
             // The page's grid takes the pointer, not the line: the page may be built again during the drag (new data), and the
@@ -333,7 +333,7 @@ public partial class MainWindow
         var bar = scroll.Template.FindName("PART_VerticalScrollBar", scroll) as FrameworkElement;
         var slide = new TranslateTransform();
         // A wrapped count, a session summary or a pixel of tool centring can lower the first row.
-        double lift = VisualTreeHelper.GetOffset(scroll).Y - NoticeLines.HeadLine - NoticeListGap;
+        double lift = PixelClip.Offset(scroll).Y - NoticeLines.HeadLine - NoticeListGap;
         var margin = scroll.Margin;
         if (lift > 1)
         {
@@ -348,7 +348,7 @@ public partial class MainWindow
         var rows = new List<(Border Row, DrawingBrush Paint, GeometryDrawing Fill, FrameworkElement Words, double Opacity, UIElement Bin)>();
         foreach (FrameworkElement row in list.Children)
         {
-            double y = VisualTreeHelper.GetOffset(row).Y;
+            double y = PixelClip.Offset(row).Y;
             if (y >= bottom) break;
             if (y + row.ActualHeight <= top || row is not Border { Child: Grid grid } border || !RowParts.TryGetValue(row, out var parts)) continue;
             double radius = border.CornerRadius.TopRight;
@@ -420,7 +420,7 @@ public partial class MainWindow
             e.Handled = true;
             double total = NoticesContent.ActualWidth;
             if (total <= 0 || NoticesContent.ColumnDefinitions.Count != 2) return;
-            double list = total - (e.GetPosition(NoticesContent).X - _listShareGrab);
+            double list = total - (PixelClip.Position(e, NoticesContent).X - _listShareGrab);
             list = Math.Clamp(list, ListMinimum, Math.Max(ListMinimum, total - FocusMinimum));
             double share = NoticeColumns.Clamp(list / total * 100);
             if (Math.Abs(share - _listShareDrag.Value) < .05) return;

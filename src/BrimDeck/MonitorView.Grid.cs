@@ -41,7 +41,7 @@ internal sealed partial class MonitorView
         }
 
         int rowCount = Math.Max(1, tiles.Max(tile => tile.Row + tile.Rows));
-        var surface = _gridSurface = new Grid { ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Center };
+        var surface = _gridSurface = new ClipGrid { ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Center };
         for (int column = 0; column < columns; column++)
             surface.ColumnDefinitions.Add(new ColumnDefinition());
         // A row's height: room for a gauge's figure, the tallest single line, with air around it; and the least, the figure's alone.
@@ -58,7 +58,7 @@ internal sealed partial class MonitorView
             // A reading sits in the middle of its tile's height, so readings side by side in a row line up however many lines each has.
             if (tile.Item is not (ExpandedItem.Cpu or ExpandedItem.Gpu or ExpandedItem.Processes))
                 reading.VerticalAlignment = VerticalAlignment.Center;
-            var frame = new Border
+            var frame = new ClipBorder
             {
                 Child = reading,
                 BorderThickness = new Thickness(0),
@@ -73,7 +73,7 @@ internal sealed partial class MonitorView
             surface.Children.Add(frame);
         }
 
-        var scroll = _gridScroll = new ScrollViewer
+        var scroll = _gridScroll = new ClipScrollViewer
         {
             Content = surface,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,

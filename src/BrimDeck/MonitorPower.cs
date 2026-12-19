@@ -179,7 +179,7 @@ internal sealed class PowerBlock : RasterTextElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        bool over = OverBattery(e.GetPosition(this));
+        bool over = OverBattery(PixelClip.Position(e, this));
         Cursor = over ? null : Cursors.Hand;
         if (over == _overBattery) return;
         _overBattery = over;
@@ -189,7 +189,7 @@ internal sealed class PowerBlock : RasterTextElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
-        if (OverBattery(e.GetPosition(this))) return;
+        if (OverBattery(PixelClip.Position(e, this))) return;
         e.Handled = true;
         var views = Views.ToList();
         _view = views[(views.IndexOf(_view) + 1) % views.Count];

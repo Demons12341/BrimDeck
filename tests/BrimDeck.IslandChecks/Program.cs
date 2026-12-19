@@ -17,6 +17,7 @@ internal static class Checks
     [STAThread]
     private static int Main(string[] args)
     {
+        PixelClip.Register();
         // "line [folder]": the collapsed row's midline and baseline, measured on its parts drawn offscreen (CompactLineChecks).
         if (args is ["line", ..]) return CompactLineChecks.Run(args.Length > 1 ? args[1] : null);
         if (args is ["toasts"]) { WindowsToastChecks.Run(); return 0; }
@@ -27,6 +28,12 @@ internal static class Checks
         if (args is ["weather-preview", ..]) return WeatherPreviewChecks.Run(args.Length > 1 ? args[1] : null);
         // "placement": a DirectWrite text is drawn again when a parent moves it to a new device-pixel phase (TextPlacementChecks).
         if (args is ["placement"]) return TextPlacementChecks.Run();
+        // "clips": compare layout and pixel clips off screen, including scroll viewports.
+        if (args is ["clips"]) return PixelClipChecks.Run();
+        // "handover": frame-by-frame live page handover, staged BrowserLabel painting, glow continuity and compact shadow/clock checks.
+        if (args is ["handover"]) return HandoverAndTextChecks.Run();
+        // "outline": off-screen pixel comparison of IslandBorder with AlwaysOutlineClip = true vs false.
+        if (args is ["outline"]) return IslandOutlineChecks.Run();
         if (args is ["settings-lines", ..]) return SettingsLineChecks.Run(args.Length > 1 ? args[1] : null);
         // "agent-icons": the copies of the icons coding agents' reports name (AgentIconChecks).
         if (args is ["agent-icons"]) return AgentIconChecks.Run();
@@ -115,12 +122,12 @@ internal static class Checks
             row.Opacity = 0;
             var clip = typeof(IslandNotice).GetMethod("UpdateReboundClips", instance)!;
             clip.Invoke(window, [rest.Width / 2]);
-            if (row.Clip is not RectangleGeometry cut || cut.Rect.Width > rest.Width / 2 || cut.Rect.Width <= 0
+            if (PixelClip.GetWindow(row) is not RectangleGeometry cut || cut.Rect.Width > rest.Width / 2 || cut.Rect.Width <= 0
                 || Math.Abs(cut.Rect.Left + cut.Rect.Right - rest.Width) > .001 || row.Width != rest.Width)
                 return Fail("the first visible return frame must clip the centred row without scaling it");
             row.Opacity = 1;
             clip.Invoke(window, [rest.Width]);
-            if (row.Clip is not null || row.Width != rest.Width) return Fail("the settled row must be fully visible");
+            if (PixelClip.GetWindow(row) is not null || row.Width != rest.Width) return Fail("the settled row must be fully visible");
             Console.WriteLine("PASS: the returning row keeps its width and is clipped from the first fade frame until it fits");
             CheckNoticeGap(window, deck, shape);
             NoticeRenderingChecks.CheckBackdrop(window, deck, shape);

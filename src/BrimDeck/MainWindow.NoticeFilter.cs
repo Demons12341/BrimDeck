@@ -187,10 +187,10 @@ public partial class MainWindow
     private void ClipNoticeFilter()
     {
         if (_noticeFilter is not { } filter) return;
-        if (!_noticeSearching && !_noticeSearchClosing || _noticeSearchHost is not { Visibility: Visibility.Visible } host) { filter.Clip = null; return; }
+        if (!_noticeSearching && !_noticeSearchClosing || _noticeSearchHost is not { Visibility: Visibility.Visible } host) { PixelClip.SetWindow(filter, null); return; }
         double covered = host.ActualWidth - NoticeToolbarFit.SearchButton - NoticeToolbarFit.FilterGap + BoxFilterGap;
         double shown = Math.Clamp(filter.ActualWidth - Math.Max(0, covered), 0, filter.ActualWidth);
-        filter.Clip = new RectangleGeometry(new Rect(0, 0, shown, Math.Max(1, filter.ActualHeight)));
+        PixelClip.SetWindow(filter, new RectangleGeometry(new Rect(0, 0, shown, Math.Max(1, filter.ActualHeight))));
     }
 
     private const double FamilyFont = 11.5;

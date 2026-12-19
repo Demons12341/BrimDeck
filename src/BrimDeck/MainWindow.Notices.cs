@@ -90,7 +90,15 @@ public partial class MainWindow
             timer.Stop();
             if (ReferenceEquals(_prepareNoticeTimer, timer)) _prepareNoticeTimer = null;
             if (!_noticesSubscribed || _expanded || _booting || _bootWaiting || !CanShowNotices || !Settings.NoticesOn || !_app.MemoryPlan.WarmAtStart) return;
-            if (_noticeWindow is null) (_noticeWindow = new IslandNotice(this, _app)).Prepare();
+            if (_noticeWindow is null)
+            {
+                var window = _noticeWindow = new IslandNotice(this, _app);
+                window.Prepare();
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () =>
+                {
+                    if (window == _noticeWindow && !_expanded && !CompactInMotion && CanShowNotices) window.PrepareLine();
+                });
+            }
             if (_lead is null && _noticeFilter is null && !NoticeCovering)
                 Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, PrepareNoticeControls);
         };
@@ -122,7 +130,6 @@ public partial class MainWindow
 
     internal void TrimNoticeWindowGpuCaches()
     {
-        if (!_compactSnapshotFading) { _compactSnapshotRtb = null; _compactSnapshotKey = default; }
         _noticeWindow?.ReleaseGpuCaches();
     }
 
@@ -145,7 +152,6 @@ public partial class MainWindow
         if (_app.Notices is not null) { _liveRows.Clear(); WatchPageLive(); }
         CancelCompactFade(restoreContent: false);
         _noticeWindow?.Close(); _noticeWindow = null;
-        _compactSnapshotRtb = null; _compactSnapshotKey = default;
         _bootNotice?.Stop(); _noticeAfterBoot = null;
         _app.Notices?.DeckRetired(this);
     }
@@ -304,7 +310,7 @@ public partial class MainWindow
         if (wasCovered && !_expanded && SurfaceOnScreen) RefreshCompactCounts();
         // The width the content asked for while the notice showed (FitCompactToContent) is taken once this call is done: it is
         // reached from inside SetExpanded (the panel opening over the notice) and ApplySettings, which a fit must not run within.
-        if (_fitAfterNotice) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, FitCompactToContent);
+        if (_fitAfterNotice) QueueCompactFit();
         bool faded = _compactFaded;
         _compactFaded = false;
         // The island's own content faded out for the notice (FadeIslandContent / HoldIslandContent) comes back: fade a single
@@ -317,7 +323,7 @@ public partial class MainWindow
             {
                 if (wasCovered || faded) SyncMusicWash(instant: true);
                 if (TryStartCompactSnapshotFade(0, 1, IslandNotice.FadeIn, Soft.Out, null, captureFresh: true)) return;
-                if (_musicWash is { } wash) Soft.Glide(wash, OpacityProperty, 0, false);
+                if (_musicWash is { } wash) Soft.Glide(wash, MusicWashSurface.LevelProperty, 0, false);
             }
             if (wasCovered || faded) SyncMusicWash(instant: false);
             Animate(Compact, OpacityProperty, 1, IslandNotice.FadeIn, new Track(0, 1), Soft.Out);
@@ -345,8 +351,6 @@ public partial class MainWindow
         SetImmediate(Compact, OpacityProperty, 0d);
     }
 
-    private System.Windows.Media.Imaging.RenderTargetBitmap? _compactSnapshotRtb;
-    private (int W, int H, int DpiQ) _compactSnapshotKey;
     private Image? _compactFadeImage;
     private int _compactFadeGen;
     private bool _compactSnapshotFading;
@@ -364,7 +368,7 @@ public partial class MainWindow
         if (!(dpi > 0)) return false;
 
         Image? image = _compactFadeImage;
-        System.Windows.Media.Imaging.BitmapSource? snap = !captureFresh && image?.Source is System.Windows.Media.Imaging.BitmapSource existing
+        ImageSource? snap = !captureFresh && image?.Source is { } existing
             ? existing
             : CaptureCompactSnapshot(dpi);
         if (snap is null) return false;
@@ -391,8 +395,9 @@ public partial class MainWindow
         _compactFadeEnds = Environment.TickCount64 + Math.Max(1, durationMs);
 
         SetImmediate(Compact, OpacityProperty, 0d);
-        if (_musicWash is { } wash) Soft.Glide(wash, OpacityProperty, 0, false);
+        if (_musicWash is { } wash) Soft.Glide(wash, MusicWashSurface.LevelProperty, 0, false);
 
+        image.CacheMode = CompactPictureCache(dpi);
         image.Source = snap;
         // The picture holds the row turned as the content is (CaptureCompactSnapshot), and it lies in that content: on the bottom
         // edge it is turned back about the content's middle, or the row faded in and out upside down (issue 616).
@@ -415,6 +420,7 @@ public partial class MainWindow
             image.BeginAnimation(OpacityProperty, null);
             image.Visibility = Visibility.Collapsed;
             image.Source = null;
+            image.CacheMode = null;
             if (to >= 0.999)
             {
                 SetImmediate(Compact, OpacityProperty, 1d);
@@ -439,6 +445,7 @@ public partial class MainWindow
             image.BeginAnimation(OpacityProperty, null);
             image.Visibility = Visibility.Collapsed;
             image.Source = null;
+            image.CacheMode = null;
         }
         if (!restoreContent) return;
         if (handOffFade && target >= 0.999 && remaining > 16 && !_expanded && Soft.Enabled)
@@ -454,56 +461,50 @@ public partial class MainWindow
         }
     }
 
-    // A picture of the collapsed row. RenderTargetBitmap draws IslandContent with its own transform (the frame's Upright) but not
-    // Stage's: on the bottom edge the row in it is upside down, as it lies in the frame, and whoever shows it sets it upright.
-    internal System.Windows.Media.Imaging.BitmapSource? CaptureCompactSnapshot(double dpi)
+    internal static BitmapCache CompactPictureCache(double dpi) => new()
+        { RenderAtScale = dpi / SystemScale, SnapsToDevicePixels = true };
+
+    // Let the compositor draw the two layers into the fading image's cache, on its normal render pass.
+    // A synchronous RenderTargetBitmap here also flushed pending layout for every window. The sources are
+    // *inside* the elements we hide, so there is no feedback from the fade image or its opacity. Keep the
+    // island's bounds (including the blank margins) and the edge transform, just as drawing IslandContent did.
+    internal ImageSource? CaptureCompactSnapshot(double dpi)
     {
         if (_expanded || _poweringOff || BootHoldsPointer || Collapsed.Style == CompactStyle.Line
-            || Compact.Visibility != Visibility.Visible || Island.ActualWidth <= 0 || Island.ActualHeight <= 0 || !(dpi > 0))
+            || Compact.Visibility != Visibility.Visible || Island.ActualWidth <= 0 || Island.ActualHeight <= 0 || !(dpi > 0)
+            || CompactRings.RenderSize.Width <= 0 || CompactRings.RenderSize.Height <= 0)
             return null;
-        if (_islandCovered || SurfaceOnScreen) RefreshCompactCounts();
+        RowLayer.Hold(400);
         if (_islandCovered && _compactClock is not null) _compactClock.Time = DateTime.Now;
-        var fadeImg = _compactFadeImage;
-        bool hideFade = fadeImg is { Visibility: Visibility.Visible };
-        double prevCompact = Compact.Opacity;
-        var wash = _musicWash is { Visibility: Visibility.Visible } ? _musicWash : null;
-        double prevWash = wash?.Opacity ?? 0;
-        double washTarget = wash is not null && MusicWashWanted ? MusicWashTargetOpacity(MusicWashMode) : 0;
-        bool needCompactRestore = prevCompact < 0.999;
-        bool needWashAdjust = wash is not null && washTarget > 0 && Math.Abs(prevWash - washTarget) > 0.005;
-        try
+        var bounds = new Rect(0, 0, Math.Ceiling(Island.ActualWidth * dpi) / dpi, Math.Ceiling(Island.ActualHeight * dpi) / dpi);
+        var drawing = new DrawingGroup { ClipGeometry = new RectangleGeometry(bounds) };
+        using (var dc = drawing.Open())
         {
-            // The picture is of the row as WPF draws it: what the row's layer draws (RowLayer) goes back to WPF first.
-            RowLayerBack(400);
-            if (hideFade) fadeImg!.Visibility = Visibility.Collapsed;
-            if (needCompactRestore) SetImmediate(Compact, OpacityProperty, 1d);
-            if (needWashAdjust) Soft.Glide(wash!, OpacityProperty, washTarget, false);
-            if (!IslandContent.IsMeasureValid || !IslandContent.IsArrangeValid || !Compact.IsMeasureValid || !Compact.IsArrangeValid)
-                IslandContent.UpdateLayout();
-            int pxW = Math.Max(1, (int)Math.Ceiling(Island.ActualWidth * dpi));
-            int pxH = Math.Max(1, (int)Math.Ceiling(Island.ActualHeight * dpi));
-            int dpiQ = (int)Math.Round(dpi * 100);
-            if (_compactSnapshotRtb is null || _compactSnapshotKey != (pxW, pxH, dpiQ))
+            dc.DrawRectangle(Brushes.Transparent, null, bounds);
+            void Layer(FrameworkElement source, double opacity)
             {
-                _compactSnapshotRtb = new System.Windows.Media.Imaging.RenderTargetBitmap(pxW, pxH, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
-                _compactSnapshotKey = (pxW, pxH, dpiQ);
+                if (opacity <= 0 || source.RenderSize.Width <= 0 || source.RenderSize.Height <= 0) return;
+                var box = new Rect(source.RenderSize);
+                // VisualBrush sees the source's offset in its parent. The transform below already includes it.
+                var brush = new VisualBrush(source) { AutoLayoutContent = false, ViewboxUnits = BrushMappingMode.Absolute,
+                    Viewbox = new Rect((Point)PixelClip.Offset(source), box.Size) };
+                if (PixelClip.ToAncestor(source, Island) is not Transform transform) return;
+                dc.PushTransform(transform);
+                dc.PushOpacity(opacity);
+                dc.DrawRectangle(brush, null, box);
+                dc.Pop();
+                dc.Pop();
             }
-            else
+            // The backdrop at the strength it is to have, drawn by the surface itself: it has no opacity of its own to take off.
+            if (_musicWash is { Visibility: Visibility.Visible } wash && MusicWashWanted && PixelClip.ToAncestor(wash, Island) is Transform toIsland)
             {
-                _compactSnapshotRtb.Clear();
+                dc.PushTransform(toIsland);
+                wash.Draw(dc, MusicWashTargetOpacity(MusicWashMode));
+                dc.Pop();
             }
-            _compactSnapshotRtb.Render(IslandContent);
-            return _compactSnapshotRtb;
+            Layer(CompactRings, ContentLayer.Opacity);
         }
-        finally
-        {
-            if (hideFade && _compactSnapshotFading) fadeImg!.Visibility = Visibility.Visible;
-            bool keepHidden = _compactFaded || _compactSnapshotFading;
-            if (needCompactRestore || keepHidden)
-                SetImmediate(Compact, OpacityProperty, keepHidden ? prevCompact : 1d);
-            if (needWashAdjust || (wash is not null && keepHidden))
-                Soft.Glide(wash!, OpacityProperty, !keepHidden && washTarget > 0 ? washTarget : prevWash, false);
-        }
+        return new DrawingImage(drawing);
     }
 
     // The rebound fades in a snapshot while the live row stays hidden. If no snapshot is available,
@@ -515,7 +516,7 @@ public partial class MainWindow
         _compactFaded = true;
         SetImmediate(Compact, OpacityProperty, 0d);
         RowLayer.Check(this);
-        if (_musicWash is { } wash) Soft.Glide(wash, OpacityProperty, 0, false);
+        if (_musicWash is { } wash) Soft.Glide(wash, MusicWashSurface.LevelProperty, 0, false);
     }
 
     // The island's own content fades out before a notice takes the island, so the notice's words come in after it rather than over
@@ -535,8 +536,8 @@ public partial class MainWindow
         {
             return;
         }
-        if (_musicWash is { Visibility: Visibility.Visible } wash && wash.Opacity > 0)
-            Soft.Glide(wash, OpacityProperty, 0, true, Math.Max(50, durationMs), .02);
+        if (_musicWash is { Visibility: Visibility.Visible } wash && wash.Level > 0)
+            Soft.Glide(wash, MusicWashSurface.LevelProperty, 0, true, Math.Max(50, durationMs), .02);
         Animate(Compact, OpacityProperty, 0, ms, new Track(0, 1), Soft.InOut, done);
     }
 
@@ -642,7 +643,7 @@ public partial class MainWindow
             if (_noticeOpening) return;
             if (now) scroll.UpdateLayout();
             if (scroll.ViewportHeight <= 0) return;
-            double top = VisualTreeHelper.GetOffset(row).Y;
+            double top = PixelClip.Offset(row).Y;
             double offset = NoticePageFocus.Offset(top, row.ActualHeight, scroll.ViewportHeight, FadeHeight);
             if (offset > 0) { scroll.ScrollToVerticalOffset(offset); if (now) scroll.UpdateLayout(); }
             _listAtFocus = true;
@@ -688,11 +689,11 @@ public partial class MainWindow
         var sessions = PageSessions();
         if (sessions.Count == 0) return hub.UnviewedCount;
         int count = 0;
-        HashSet<string>? counted = null;
+        HashSet<AgentSession>? counted = null;
         foreach (var notice in hub.Notices)
         {
             if (notice.Viewed) continue;
-            if (SessionOfHook(notice, sessions) is not { } session || (counted ??= new(StringComparer.Ordinal)).Add(SessionNoticeKey(session))) count++;
+            if (SessionOfHook(notice, sessions) is not { } session || (counted ??= new(ReferenceEqualityComparer.Instance)).Add(session)) count++;
         }
         return count;
     }
@@ -742,15 +743,11 @@ public partial class MainWindow
             : KeepNoticesPage(prepare: true);
 
     private string? _openingShown;
-    private bool _preparingOpening;
 
     private void ShowNoticesOnOpening()
     {
         NoticesPageShown();
-        bool ready;
-        _preparingOpening = true;
-        try { ready = PrepareNoticeOpening(); }
-        finally { _preparingOpening = false; }
+        bool ready = PrepareNoticeOpening();
         _noticesPrebuilt = _noticesStale = false;
         if (!ready) { RenderNotices(fresh: true); return; }
         WatchPageLive();
@@ -998,11 +995,23 @@ public partial class MainWindow
         if (!_toolbarFamilies.SequenceEqual(ShownFamilies(center))) RenderNoticeToolbar();
         if (_noticeFamily == NoticeFamily.Agents && !ListCompact) RefreshSessionSummary(sessions.Values);
         _refreshListCount?.Invoke();
-        _refreshAllRead?.Invoke();
+        RefreshAllRead();
         if (after.Count > 0)
         {
-            NoticesContent.UpdateLayout();
-            foreach (var apply in after) apply();
+            // Apply the movement after WPF has arranged the new rows, before it draws them.
+            // A second edit or a rebuilt list supersedes the pending positions.
+            var rowsAtLayout = _pageRows.Select(r => r.Row).ToArray();
+            var focusAtLayout = _focusScroll;
+            NoticesContent.LayoutUpdated += Placed;
+            void Placed(object? sender, EventArgs args)
+            {
+                NoticesContent.LayoutUpdated -= Placed;
+                if (_pageScroll?.Content != list || _focusScroll != focusAtLayout || !_expanded ||
+                    CurrentPage != DeckPage.Notices || _pageRows.Count < rowsAtLayout.Length) return;
+                for (int i = 0; i < rowsAtLayout.Length; i++)
+                    if (_pageRows[i].Row != rowsAtLayout[i]) return;
+                foreach (var apply in after) apply();
+            }
         }
         if (previous?.Parent == list && fill != null && LayoutY(previous) < _pageScroll.ViewportHeight)
             FadeSelection(previous, fill);
@@ -1180,6 +1189,7 @@ public partial class MainWindow
         _searchTerms = terms;
         sessions = PageSessions();
         _conversations.Clear(); _sessionsUnread.Clear();
+        bool filtered = filter.UnreadOnly || filter.Family != NoticeFamily.All || terms.Count > 0;
         var heads = new List<Notice>();
         foreach (var notice in center.Hub.Notices)
         {
@@ -1192,7 +1202,7 @@ public partial class MainWindow
                 _sessionsUnread[sessionKey] = (was.Listed || _freshNotices.Contains(notice.Id), was.Fresh || Fresh(notice));
                 continue;
             }
-            if (!NoticePageFocus.Listed(notice, filter, _freshNotices, terms)) continue;
+            if (filtered && !NoticePageFocus.Listed(notice, filter, _freshNotices, terms)) continue;
             string key = Conversation(notice);
             bool fresh = Fresh(notice);
             if (_conversations.TryGetValue(key, out var seen)) { _conversations[key] = (seen.Count + 1, seen.Fresh || fresh); continue; }
@@ -1250,9 +1260,6 @@ public partial class MainWindow
         _noticesPrebuilt = false; _noticesStale = false; _listAtFocus = false; _scrollToFocusPending = false;
         fresh |= NoticesContent.Visibility != Visibility.Visible;
         if (fresh) ResetSessionPlaces();
-        // Coming into view on the open panel, the page moves in: the panel takes its size (PanelMotion.Reshape), or opens.
-        if (fresh && _expanded && !_preview && Animates)
-            _noticeRowsAt = Environment.TickCount64 + Math.Max(PanelMotion.Reshape, PanelMotion.Length(Settings.AnimationDuration, closing: false, keyboard: false));
         SubscribeNotices();
         RefreshStatus();
         ShowPageContent(DeckPage.Notices);
@@ -1315,12 +1322,13 @@ public partial class MainWindow
         string conversation = Conversation(focus);
         // A session in front: its agent's notices, every turn's, and no other session's.
         var sessions = IsSession(focus) ? PageSessions() : null;
-        bool Member(Notice notice) => sessions is null ? Conversation(notice) == conversation
-            : SessionOfHook(notice, sessions) is { } session && SessionNoticeKey(session) == focus.Id;
+        var owner = sessions?.GetValueOrDefault(focus.Id);
         List<string>? read = null;
         foreach (var notice in center.Hub.Notices)
         {
-            if (!Member(notice)) continue;
+            if (notice.Viewed && !_freshNotices.Contains(notice.Id)) continue;
+            if (sessions is null ? Conversation(notice) != conversation
+                : owner is null || !ReferenceEquals(SessionOfHook(notice, sessions), owner)) continue;
             if (_freshNotices.Contains(notice.Id)) _readOnPage[notice.Id] = notice.ReceivedAt;
             if (onScreen && !notice.Viewed) (read ??= []).Add(notice.Id);
         }
@@ -1514,6 +1522,7 @@ public partial class MainWindow
         var scroll = new ScrollViewer { Content = words, Margin = new Thickness(0, 14, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, PanningMode = PanningMode.VerticalOnly,
             Background = Brushes.Transparent };
         _focusScroll = PassWheel(Glide(scroll));
+        if (group.Count > 1 && !_preview) PaceChatReturn(words);
         // A right click on the words or on the lines beside the icon offers to copy what is selected, the whole text and the title.
         // Also after a text box has marked the click handled, and marking it handled here keeps the text box's own menu away.
         void OfferCopy(object sender, MouseButtonEventArgs e)
@@ -1561,8 +1570,47 @@ public partial class MainWindow
         return column;
     }
 
+    // A retained conversation has up to twenty selectable TextBoxes. Making them
+    // visible together repaints all their wrapped text in one dispatcher operation.
+    // Hidden keeps the measured sizes and scroll extent. Keep the lead message ready.
+    private void PaceChatReturn(ViewportStack words)
+    {
+        int version = 0;
+        words.IsVisibleChanged += (_, _) =>
+        {
+            int current = ++version;
+            if (!words.IsVisible)
+            {
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (version != current || _focusScroll?.Content != words || !Animates) return;
+                    foreach (var line in words.Children.OfType<DockPanel>().Where(l => l.Tag is Notice).Skip(1))
+                        line.Visibility = Visibility.Hidden;
+                }, System.Windows.Threading.DispatcherPriority.Background);
+                return;
+            }
+            var pending = new Queue<DockPanel>(words.Children.OfType<DockPanel>()
+                .Where(l => l.Tag is Notice && l.Visibility == Visibility.Hidden));
+            void Reveal()
+            {
+                if (current != version || _focusScroll?.Content != words) return;
+                while (pending.TryDequeue(out var line))
+                {
+                    if (line.Parent != words) continue;
+                    line.Visibility = Visibility.Visible;
+                    if (!Animates) continue;
+                    PageFrame.Reveal(line);
+                    if (pending.Count > 0) PageFrame.Next(Reveal);
+                    break;
+                }
+            }
+            if (!Animates) Reveal();
+            else if (pending.Count > 0) PageFrame.Next(Reveal);
+        };
+    }
+
     // The earlier messages of the focus's conversation built at once, and per queued pass afterwards.
-    private const int InitialOtherWords = 4, OtherWordsBatch = 3;
+    private const int InitialOtherWords = 1, OtherWordsBatch = 1;
     // The focus column's words, while it shows them.
     private ScrollViewer? _focusScroll;
     private RowBatches<Notice>? _wordBatches;
@@ -1626,7 +1674,9 @@ public partial class MainWindow
         if (otherWords.Body.Length == 0) return;
         var text = SelectableWords(otherWords.Body, 13, 20, UI.Secondary, line: false);
         if (otherWords.HasCode) AutomationProperties.SetName(text, otherWords.SpokenBody);
-        words.Children.Add(MessageLine(other, now, text, newest: false));
+        var line = MessageLine(other, now, text, newest: false);
+        if (_buildingNoticeBatch) PageFrame.Reveal(line);
+        words.Children.Add(line);
     }
 
     // Words of the focus that the pointer can select (PanelSelectableText), drawn as the text they replace. line: one line of the
@@ -2028,7 +2078,7 @@ public partial class MainWindow
     private void ClearNoticeColumns()
     {
         _listReveal = null; _listDivider = null;
-        _openingShown = null; _newMessage = null; _noticeOpening = _noticeListDue = false; _heldBatches.Clear();
+        _openingShown = null; _newMessage = null; _noticeOpening = _noticeListDue = false;
         _waitingPlates.Clear(); _focusGlow = null; _focusTimes.Clear(); _focusWords.Clear(); _focusScroll = null;
         _refreshListCount = null; _refreshAllRead = null; _liveRows.Clear(); _pageRows.Clear(); _pageEmpty = null; _pageScroll = null;
         _noticeBatches?.Cancel(); _noticeBatches = null;
@@ -2039,25 +2089,22 @@ public partial class MainWindow
 
     // Rows built at once when the list is drawn, and rows added per background pass afterwards (a long list built whole took the
     // page's first frame well past a frame). A page built again, or released, drops what is left.
-    private const int InitialNoticeRows = 8, NoticeBatchSize = 3;
+    private const int InitialNoticeRows = 3, NoticeBatchSize = 2;
     private RowBatches<Notice>? _noticeBatches;
     private Action? _refreshListCount;
     private bool _builtCompact;
 
-    // Until when the rows and words still to build wait (Environment.TickCount64): the page has just come into view by the page
-    // switch or the opening, whose motion they would hold up. Built from the first frame on, the passes took most of each frame of
-    // the switch's motion (ReadmeMedia page-switch-perf, 2026-11-30: 200 to 400 ms in all), and the motion stuttered.
-    private long _noticeRowsAt;
-
+    private bool _buildingNoticeBatch;
     private void PostNoticeRows(Action pass)
     {
-        void Run() { if (_noticeOpening) _heldBatches.Enqueue(pass); else pass(); }
-        if (_noticeOpening || _preparingOpening) { _heldBatches.Enqueue(pass); return; }
-        long wait = _noticeRowsAt - Environment.TickCount64;
-        if (wait <= 0) { Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, Run); return; }
-        var timer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(wait) };
-        timer.Tick += (_, _) => { timer.Stop(); Run(); };
-        timer.Start();
+        void Run()
+        {
+            _buildingNoticeBatch = _expanded && !_preview && Animates && CurrentPage == DeckPage.Notices;
+            try { pass(); }
+            finally { _buildingNoticeBatch = false; }
+        }
+        if (_expanded && !_preview && Animates) PageFrame.Next(Run);
+        else Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, Run);
     }
 
     // holdHeight: the height of the list this one replaces on screen. The list keeps at least that height until its last rows have
@@ -2089,7 +2136,7 @@ public partial class MainWindow
         string label = NoticeFamilies.Label(family);
         // Beside the title: how many sessions "Agent" lists, how many notices a search found, else how many of the family's notices
         // are unread, as the folded strip counts them (RailHead).
-        string Count()
+        string Count(int? knownUnread = null)
         {
             string count;
             if (sessionsHead && !searching)
@@ -2103,7 +2150,7 @@ public partial class MainWindow
             }
             else
             {
-                int unread = PageScope(center).Unread;
+                int unread = knownUnread ?? PageUnread(center);
                 reveal.Unread = _noticeSyncSaid is null ? unread : 0;
                 count = unread > 0 ? Loc.T($"{unread} 条未读", $"{unread} unread") : Loc.T("没有未读", "Nothing unread");
             }
@@ -2119,7 +2166,7 @@ public partial class MainWindow
         if (!compact && !sessionsHead && !searching)
         {
             var allRead = _refreshAllRead;
-            _refreshAllRead = () => { allRead?.Invoke(); countText.Text = Count(); };
+            _refreshAllRead = unread => { allRead?.Invoke(unread); countText.Text = Count(unread); };
         }
         if (compact) { var railHead = RailHead(center).Head; DockPanel.SetDock(railHead, System.Windows.Controls.Dock.Top); column.Children.Add(railHead); }
         else if (sessionsHead && sessions.Count > 0) column.Children.Add(reveal.Summary = SessionSummary(sessions.Values));
@@ -2150,7 +2197,7 @@ public partial class MainWindow
         // once a later batch has built it (AddNoticeRow).
         string focusConversation = Conversation(focus);
         int focusIndex = !_expanded && !_preview ? rows.FindIndex(notice => Conversation(notice) == focusConversation) : -1;
-        int first = restoreScroll ? rows.Count : Math.Min(rows.Count, Math.Max(InitialNoticeRows, Math.Max(keyboardIndex, focusIndex) + 1));
+        int first = restoreScroll || rows.Count <= 8 ? rows.Count : Math.Min(rows.Count, Math.Max(InitialNoticeRows, Math.Max(keyboardIndex, focusIndex) + 1));
         // A later batch can bring the page's first live row: WatchPageLive after each, or nothing would follow the tick.
         RowBatches<Notice>? batches = null;
         batches = new RowBatches<Notice>(rows, (i, notice) => AddNoticeRow(list, i, notice, i < first ? now : DateTimeOffset.UtcNow),
@@ -2207,6 +2254,7 @@ public partial class MainWindow
     {
         bool selected = RowSelected(notice);
         var (row, select, retime) = Row(notice, now, selected);
+        if (_buildingNoticeBatch) PageFrame.Reveal(row);
         list.Children.Insert(index, row);
         _pageRows.Add((notice, notice.Revision, RowKey(notice, now), RowTime(notice, now), row, select, retime));
         // The page came into view with the selected row still to build: the list moves to it now that it is built.
@@ -2263,7 +2311,7 @@ public partial class MainWindow
         }
         _pageKey = NoticePageKey(center);
         WatchPageLive();
-        _refreshAllRead?.Invoke();
+        RefreshAllRead();
     }
 
     // An empty list under the source filter: what the family has none of.

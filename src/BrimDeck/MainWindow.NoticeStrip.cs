@@ -116,17 +116,17 @@ public partial class MainWindow
     private void NoticeStripChanged(int? knownCount = null)
     {
         UpdateLineDot();
-        if (_expanded || _islandCovered || !Settings.ShowsNotices(EffectiveStyle)) return;
+        if (_expanded || !Settings.ShowsNotices(EffectiveStyle)) return;
         var (count, apps) = NoticeStripContent(knownCount);
-        if (NoticeStripKey(count, apps) != _noticeStripShown) RenderCompact();
+        if (NoticeStripKey(count, apps) != _noticeStripShown) RequestCompact(attentionOnly: true);
     }
 
     // An icon arrived; the row shows it in place of the application's letter.
     private void NoticeStripIconLoaded(string iconRef)
     {
-        if (!_expanded && (_compactNotices is not null && _noticeStripIcons.Contains(iconRef)
-            || _compactAgents is not null && _agentStripIcons.Contains(iconRef)))
-            RenderCompact();
+        if (_compactNotices is not null && _noticeStripIcons.Contains(iconRef)
+            || (_compactAgents is not null || Settings.NoticeAgentsMerged) && _agentStripIcons.Contains(iconRef))
+            RequestCompact(attentionOnly: true);
     }
 
     // single: only the newest application's icon (CompactAttention's last step for a short surface). summary: how wide the newest

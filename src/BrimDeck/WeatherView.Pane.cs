@@ -19,7 +19,7 @@ internal sealed partial class WeatherView
 
     private FrameworkElement Pane(WeatherSnapshot s, double width, double height)
     {
-        var grid = new Grid { ClipToBounds = false };
+        var grid = new ClipGrid { ClipToBounds = false };
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeadHeight) });
         grid.RowDefinitions.Add(new RowDefinition());
         var now = Now(s);
@@ -59,7 +59,7 @@ internal sealed partial class WeatherView
         var head = new Grid { Height = HeadHeight };
         head.ColumnDefinitions.Add(new ColumnDefinition());
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var words = new StackPanel { Orientation = Orientation.Horizontal };
+        var words = new ClipStack { Orientation = Orientation.Horizontal };
         var titled = Text(title, 15, Look.Primary, FontWeights.SemiBold);
         words.Children.Add(titled);
         _restNote = note;
@@ -142,7 +142,7 @@ internal sealed partial class WeatherView
 
     private FrameworkElement BuildWarningPane(WarningItem[] warnings, DateTimeOffset now, Action onBack)
     {
-        var grid = new Grid { ClipToBounds = false };
+        var grid = new ClipGrid { ClipToBounds = false };
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeadHeight) });
         grid.RowDefinitions.Add(new RowDefinition());
         int index = Math.Clamp(_warning ?? 0, 0, warnings.Length - 1);
@@ -170,7 +170,7 @@ internal sealed partial class WeatherView
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var left = new Grid { ClipToBounds = true, Margin = new Thickness(0, 0, count > 1 ? 6 : 0, 0) };
+        var left = new ClipGrid { ClipToBounds = true, Margin = new Thickness(0, 0, count > 1 ? 6 : 0, 0) };
         left.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         left.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         left.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

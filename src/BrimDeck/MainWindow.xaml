@@ -1,6 +1,6 @@
 <Window x:Class="BrimDeck.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:BrimDeck" Title="BrimDeck" WindowStyle="None"
-        AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize" Topmost="True"
+        Background="Transparent" ResizeMode="NoResize" Topmost="True"
         ShowActivated="False" ShowInTaskbar="False" Width="760" Height="256" Style="{StaticResource {x:Type Window}}">
   <Window.Resources>
     <ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="ModelDetailsResources.xaml"/><ResourceDictionary Source="ToolbarResources.xaml"/><ResourceDictionary Source="MusicResources.xaml"/><ResourceDictionary Source="ShelfResources.xaml"/></ResourceDictionary.MergedDictionaries></ResourceDictionary>
@@ -42,26 +42,28 @@
           <!-- Pinned to the top. Its width follows the island's, before the panel's scale (MainWindow.Scale.cs). It only fades: it has no
                render transform, because text under a transform that is not exactly the identity is drawn unhinted and off the pixel
                grid, and snaps onto the grid on the frame the transform reaches the identity. -->
-          <Grid x:Name="ExpandedContent" Visibility="Hidden" Opacity="0"
+          <local:ClipGrid x:Name="ExpandedContent" Visibility="Hidden" Opacity="0"
                    HorizontalAlignment="Center" VerticalAlignment="Top">
-            <Grid x:Name="ContentCanvas" Width="760" Height="240" Margin="0" HorizontalAlignment="Center">
+            <local:ClipGrid x:Name="ContentCanvas" Width="760" Height="240" Margin="0" HorizontalAlignment="Center">
               <Grid.RowDefinitions><RowDefinition x:Name="ToolbarRow" Height="36"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-              <Grid Grid.Row="1" x:Name="UsageContent" Margin="6,0,6,10"/>
-              <Grid Grid.Row="1" x:Name="MonitorContent" Visibility="Collapsed"/>
-              <Grid Grid.Row="1" x:Name="MusicContent" Visibility="Collapsed"/>
-              <Grid Grid.Row="1" x:Name="NoticesContent" Visibility="Collapsed"/>
-              <!-- The clipboard and file transfer page (MainWindow.Shelf.cs); its full-content view spans the header row too. -->
-              <Grid Grid.Row="1" x:Name="ShelfContent" Visibility="Collapsed"/>
-              <Grid Grid.Row="1" x:Name="WeatherContent" Visibility="Collapsed"/>
-              <Grid Grid.Row="1" x:Name="DevicesContent" Visibility="Collapsed"/>
-              <!-- The planner: a month and the chosen day's events, to-dos or note (MainWindow.Agenda.cs). -->
-              <Grid Grid.Row="1" x:Name="AgendaContent" Visibility="Collapsed"/>
+              <local:PageStage Grid.Row="1" x:Name="PageHost">
+                <Grid x:Name="UsageContent" Margin="6,0,6,10"/>
+                <Grid x:Name="MonitorContent" Visibility="Collapsed"/>
+                <Grid x:Name="MusicContent" Visibility="Collapsed"/>
+                <Grid x:Name="NoticesContent" Visibility="Collapsed"/>
+                <!-- The clipboard and file transfer page (MainWindow.Shelf.cs); its full-content view spans the header row too. -->
+                <Grid x:Name="ShelfContent" Visibility="Collapsed"/>
+                <Grid x:Name="WeatherContent" Visibility="Collapsed"/>
+                <Grid x:Name="DevicesContent" Visibility="Collapsed"/>
+                <!-- The planner: a month and the chosen day's events, to-dos or note (MainWindow.Agenda.cs). -->
+                <Grid x:Name="AgendaContent" Visibility="Collapsed"/>
+              </local:PageStage>
               <!-- What a rebuilt usage or media page replaced, while it leaves (PageHandover). It spans the header row too and is
                    placed where the old content was: the next page's header row may be taller or shorter. -->
               <Grid Grid.Row="0" Grid.RowSpan="2" x:Name="LeavingContent"/>
               <!-- The music page's drag trail and the action it would run (MainWindow.MusicGestures.cs). -->
-              <Canvas Grid.Row="0" Grid.RowSpan="2" x:Name="GestureLayer" IsHitTestVisible="False" ClipToBounds="True"/>
-            </Grid>
+              <local:ClipCanvas Grid.Row="0" Grid.RowSpan="2" x:Name="GestureLayer" IsHitTestVisible="False" ClipToBounds="True"/>
+            </local:ClipGrid>
               <!-- Keep the toolbar outside the fixed page layout so neither resize direction clips its controls. -->
               <Grid x:Name="Toolbar" Height="{Binding Height.Value, ElementName=ToolbarRow}" VerticalAlignment="Top">
                 <!-- The clock is centered on the whole panel; the switches and the settings button sit inside their own insets. -->
@@ -70,7 +72,7 @@
                  <Grid>
                  <!-- The window onto the row of page buttons (MainWindow.PageRow.cs): its width holds the whole slots that fit, and the row
                       slides inside it to keep the chosen page in the middle. A side with pages beyond the window fades out (its OpacityMask). -->
-                 <Canvas x:Name="PageWindow" ClipToBounds="True">
+                 <local:ClipCanvas x:Name="PageWindow" ClipToBounds="True">
                  <Grid x:Name="PageRow">
                  <Grid.RenderTransform><TranslateTransform x:Name="PageRowShift"/></Grid.RenderTransform>
                  <!-- The chosen page's fill glides between the buttons, as the monitor page's sort pill does (MainWindow.PlacePageCapsule). -->
@@ -122,7 +124,7 @@
                 </Button>
                  </StackPanel>
                  </Grid>
-                 </Canvas>
+                 </local:ClipCanvas>
                  <!-- Unseen notices on a page beyond the window, or in the faded slot at its edge: a dot at that edge, outside the fade. -->
                  <Ellipse x:Name="PageEdgeDotLeft" Width="4" Height="4" Margin="1,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{DynamicResource PanelAccent}" Visibility="Collapsed" IsHitTestVisible="False"/>
                  <Ellipse x:Name="PageEdgeDotRight" Width="4" Height="4" Margin="0,0,1,0" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{DynamicResource PanelAccent}" Visibility="Collapsed" IsHitTestVisible="False"/>
@@ -205,7 +207,7 @@
                   <Button x:Name="SettingsButton" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource PanelSettingsButton}" Content="&#xE713;" FontFamily="{StaticResource FontIconMdl2}" FontSize="16" Click="Settings_Click"/>
                 </Grid>
               </Grid>
-          </Grid>
+          </local:ClipGrid>
           </Grid>
         </Grid>
       </local:IslandBorder>

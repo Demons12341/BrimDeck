@@ -158,9 +158,12 @@ public partial class MainWindow
         RenderDevices();
     }
 
+    private bool _devicesStale;
     // handover: a page on screen crossfades into the new build; false replaces it at once.
     private void RenderDevices(bool handover = true)
     {
+        if (!_expanded && !_preview) { _devicesStale = true; ShowPageContent(DeckPage.Devices); return; }
+        _devicesStale = false;
         bool shown = handover && DevicesContent.Visibility == Visibility.Visible && _devicesView is not null && DevicesContent.Children.Contains(_devicesView);
         RefreshStatus();
         ShowPageContent(DeckPage.Devices);

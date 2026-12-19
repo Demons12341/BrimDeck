@@ -32,7 +32,8 @@ internal sealed partial class IslandNotice
         double length = Math.Max(0, along - 2 * end);
         // The column's own frame: across x along, turned so that it reads upright on the screen.
         var turn = Upright(_frame);
-        var words = new Canvas { Width = across, Height = along, LayoutTransform = turn };
+        var words = new Canvas { Width = across, Height = along };
+        PixelClip.SetLayout(words, turn);
         var group = new StackPanel { Width = room };
 
         if (OwnLooks(_item) || Notice?.HideIcon != true)
@@ -88,7 +89,8 @@ internal sealed partial class IslandNotice
 
         if (_columnButtons is { } list)
         {
-            var pressable = new Canvas { Width = across, Height = along, LayoutTransform = turn };
+            var pressable = new Canvas { Width = across, Height = along };
+            PixelClip.SetLayout(pressable, turn);
             list.Width = room;
             Canvas.SetLeft(list, side); Canvas.SetTop(list, top + group.DesiredSize.Height + gap);
             pressable.Children.Add(list);

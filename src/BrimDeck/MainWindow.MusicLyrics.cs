@@ -33,7 +33,8 @@ public partial class MainWindow
     // each is drawn once; only the two that change cross-fade: the old current line into the line just sung, and the line after
     // it into the new current line. The lines after it settle under the new line however many rows it takes.
     private Grid? _lyricView;
-    private StackPanel? _lyricStack, _lyricLeaving, _lyricRest;
+    private Decorator? _lyricStack, _lyricLeaving;
+    private StackPanel? _lyricRest;
     private TranslateTransform? _lyricShift, _lyricCurrShift, _lyricRestShift;
     private readonly List<TextBlock> _lyricBefore = [], _lyricAfter = [];
     private string _lyricShown = "";
@@ -125,10 +126,10 @@ public partial class MainWindow
         _lyricViewTop = (areaHeight - _lyricViewHeight) / 2;
         _lyricLeaving = null;
 
-        _lyricView = new Grid { ClipToBounds = true };
+        _lyricView = new ClipGrid { ClipToBounds = true };
         _lyricView.SizeChanged += (_, e) => { if (e.WidthChanged) FitLyricCurrentHost(); };
         _lyricView.Children.Add(_lyricStack = NewLyricStack(out _lyricShift, out _lyricCurrShift, out _lyricRest, out _lyricRestShift));
-        var view = new Border
+        var view = new ClipBorder
         {
             Height = _lyricViewHeight,
             VerticalAlignment = VerticalAlignment.Center,
@@ -142,11 +143,12 @@ public partial class MainWindow
 
     // One set of lines in their places: the lines sung before the current one in the lines' quieter color, the current line,
     // and the lines after it. The fields name this set's lines.
-    private StackPanel NewLyricStack(out TranslateTransform shift, out TranslateTransform currentShift, out StackPanel rest, out TranslateTransform restShift)
+    private Decorator NewLyricStack(out TranslateTransform shift, out TranslateTransform currentShift, out StackPanel rest, out TranslateTransform restShift)
     {
         _lyricBefore.Clear(); _lyricAfter.Clear();
         shift = new TranslateTransform();
-        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, _lyricOffset, 0, 0), RenderTransform = shift };
+        // The layout clip belongs to the moving lines. Translate their parent so that the clip travels with them.
+        var stack = new ClipStack { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, _lyricOffset, 0, 0) };
         for (int i = 0; i < _lyricBeforeCount; i++)
         {
             var line = LyricNeighbor(UI.Brush(Look.Tertiary), _lyricDimFont, _lyricDimLine, _lyricAlign);
@@ -166,25 +168,24 @@ public partial class MainWindow
             Foreground = LyricInk,
             Backdrop = Look.MarqueeBackdrop,
             InkFade = Look.InkFade,
-            RenderTransform = currentShift,
             PanelLayer = PanelLayerOn,
         };
         // The current line's top never moves, so which of its rows are level with the equalizer is known now.
         double top = LyricCurrentTop;
         var insets = Enumerable.Range(0, _lyricWrapLines).Select(row => LyricInset(top + row * _lyricCurLine, _lyricCurLine, _lyricCurFont)).ToArray();
         if (insets.Any(inset => inset > 0)) _lyricCurrent.RowInsets = insets;
-        stack.Children.Add(_lyricCurrent);
+        stack.Children.Add(new Decorator { Child = _lyricCurrent, RenderTransform = currentShift });
         restShift = new TranslateTransform();
-        rest = new StackPanel { RenderTransform = restShift };
+        rest = new ClipStack();
         for (int i = 0; i < _lyricAfterCount; i++)
         {
             var line = LyricNeighbor(UI.Brush(Look.Secondary), _lyricDimFont, _lyricDimLine, _lyricAlign);
             _lyricAfter.Add(line); rest.Children.Add(line);
         }
-        stack.Children.Add(rest);
+        stack.Children.Add(new Decorator { Child = rest, RenderTransform = restShift });
         _lyricNext = _lyricAfter.FirstOrDefault();
         FitLyricAfter();
-        return stack;
+        return new Decorator { Child = stack, RenderTransform = shift };
     }
 
     // Karaoke while the line holds; a new line moves the lines up (AdvanceLyrics).
@@ -225,6 +226,8 @@ public partial class MainWindow
         FitLyricCurrentHost();
     }
 
+    internal static DoubleAnimation LyricSlide(double from, double to) => Soft.Fade(from, to, LyricMove, LyricSlideEase);
+
     private void AdvanceLyrics(string current, IReadOnlyList<string> before, IReadOnlyList<string> after)
     {
         EndLyricMove();
@@ -255,10 +258,9 @@ public partial class MainWindow
         // Everything rises by a line. Beyond that the line after the current one rises from under the old current line to the
         // current line's place (the old current line's height in all), and the lines after it from under the old line after it
         // to under the new current line.
-        var move = TimeSpan.FromMilliseconds(LyricMove);
         void Slide(TranslateTransform target, double from, double to, Action? done = null)
         {
-            var slide = new DoubleAnimation(from, to, move) { EasingFunction = LyricSlideEase };
+            var slide = LyricSlide(from, to);
             if (done is not null) slide.Completed += (_, _) => done();
             target.BeginAnimation(TranslateTransform.YProperty, slide);
         }
@@ -281,7 +283,7 @@ public partial class MainWindow
         void Fade(UIElement element, double from, double to, double start, double end)
         {
             element.Opacity = from;
-            element.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(LyricMove * (end - start)))
+            element.BeginAnimation(UIElement.OpacityProperty, new OpacityFade(from, to, TimeSpan.FromMilliseconds(LyricMove * (end - start)))
             { BeginTime = TimeSpan.FromMilliseconds(LyricMove * start), EasingFunction = LyricFadeEase });
         }
     }
@@ -329,7 +331,7 @@ public partial class MainWindow
         {
             _dragPress = null;
             _musicSplitDrag = true;
-            _musicSplitStartX = e.GetPosition(grip.Parent as IInputElement ?? grip).X;
+            _musicSplitStartX = PixelClip.Position(e, grip.Parent as UIElement ?? grip).X;
             _musicSplitStartShare = _musicInfoShare;
             _musicSplitBody = layout.BodyWidth;
             Paint(true);
@@ -339,7 +341,7 @@ public partial class MainWindow
         grip.MouseMove += (_, e) =>
         {
             if (!_musicSplitDrag || e.LeftButton != MouseButtonState.Pressed) return;
-            double x = e.GetPosition(grip.Parent as IInputElement ?? grip).X;
+            double x = PixelClip.Position(e, grip.Parent as UIElement ?? grip).X;
             double share = MusicLayout.ClampInfoShare(_musicSplitStartShare + (x - _musicSplitStartX) / Math.Max(1, _musicSplitBody));
             if (Math.Abs(share - _musicInfoShare) < .002) return;
             _musicInfoShare = share;

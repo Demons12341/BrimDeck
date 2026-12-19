@@ -46,6 +46,7 @@ public partial class MainWindow
         if (_sessionsSubscribed && _app.Agents is not null) _app.Agents.Changed -= NoticesChanged;
         _sessionsSubscribed = false;
         _sessionNotices.Clear();
+        _indexedSessions = null; _sessionIndex = null;
         _sessionPlaces.Clear();
     }
 
@@ -61,11 +62,18 @@ public partial class MainWindow
     private static string SessionNoticeKey(AgentSession session) => SessionKeyPrefix + session.Key;
 
     // The sessions the page knows of, by their notices' keys.
+    // AgentSessions replaces All whenever a session changes. Badge, focus and list read the same snapshot.
+    private IReadOnlyList<AgentSession>? _indexedSessions;
+    private Dictionary<string, AgentSession>? _sessionIndex;
     private Dictionary<string, AgentSession> PageSessions()
     {
-        var sessions = new Dictionary<string, AgentSession>(StringComparer.Ordinal);
-        if (_app.Agents is { } agents && Settings.NoticesEnabled)
-            foreach (var session in agents.All) sessions[SessionNoticeKey(session)] = session;
+        var all = Settings.NoticesEnabled ? _app.Agents?.All : null;
+        if (_sessionIndex is not null && ReferenceEquals(_indexedSessions, all)) return _sessionIndex;
+        var sessions = new Dictionary<string, AgentSession>(all?.Count ?? 0, StringComparer.Ordinal);
+        if (all is not null)
+            foreach (var session in all) sessions[SessionNoticeKey(session)] = session;
+        _indexedSessions = all;
+        _sessionIndex = sessions;
         foreach (var gone in _sessionNotices.Keys.Where(key => !sessions.ContainsKey(key)).ToList()) _sessionNotices.Remove(gone);
         return sessions;
     }

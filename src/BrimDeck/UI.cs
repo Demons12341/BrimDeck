@@ -22,7 +22,7 @@ internal static class UI
     // Draws element at scale (none at 1), as the expanded panel and its menus are.
     public static void Scale(FrameworkElement element, double scale)
     {
-        element.LayoutTransform = scale == 1 ? Transform.Identity : new ScaleTransform(scale, scale);
+        PixelClip.SetLayout(element, scale == 1 ? Transform.Identity : new ScaleTransform(scale, scale));
         SetScale(element, scale);
     }
     // The families of the interface's text are Fonts' (the one place that names a font, and where the user's own font goes in).

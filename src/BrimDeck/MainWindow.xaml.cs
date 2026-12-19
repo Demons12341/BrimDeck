@@ -156,6 +156,9 @@ public partial class MainWindow : Window
             if (_expanded && !_preview) PointerChanged(_pointerInside);
         }) { Interval = TimeSpan.FromSeconds(1) };
         InitializeComponent();
+        AllowsTransparency = !GpuTrial.Enabled;
+        PixelClip.Enable(this);
+        if (GpuTrial.Enabled) SourceInitialized += StartGpuTrial;
         Compact.SetValue(SuppressToolTipsProperty, true);
         CompactRings.IsVisibleChanged += (_, _) => UpdateWeatherDemand();
         Closed += (_, _) => { _liveWeather?.Release(CompactWeatherChanged); _liveWeather = null; ReleaseWeatherView(); };
@@ -184,6 +187,7 @@ public partial class MainWindow : Window
         InitializeShadow();
         InitializeThemeFade();
         InitializeMotion();
+        InitializeIslandClip();
         Island.Background = _surface;
         _refresh.Tick += async (_, _) => await RefreshAutomaticallyAsync();
         _clock.Tick += (_, _) => { UpdateClock(); ScheduleClock(); if (_expanded) RenderUsage(); else if (OffPeakChanged() || CompactResetsChanged()) RenderCompact(); if (_lead is null) _app.CheckUpdatesIfDue(); };
@@ -256,7 +260,7 @@ public partial class MainWindow : Window
         PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (e.ClickCount != 3 || !_expanded || !ClockLabel.IsVisible || ClockLabel.ActualWidth <= 0) return;
-            var at = e.GetPosition(ClockLabel);
+            var at = PixelClip.Position(e, ClockLabel);
             const double room = 4;
             if (at.X >= -room && at.Y >= -room && at.X <= ClockLabel.ActualWidth + room && at.Y <= ClockLabel.ActualHeight + room) ShowMemoryMark(_app.ReleaseMemoryNow());
         };
@@ -735,12 +739,36 @@ public partial class MainWindow : Window
     // While a notice shows on the island (from its arrival until the island is uncovered again), the island keeps its width: a
     // new lyric line or a new unread count laid the notice out again at the new width in one frame and restarted its motion.
     // The width is taken once the island is uncovered (SetIslandCovered).
+    private bool _compactFitPosted;
+    private void QueueCompactFit()
+    {
+        if (_compactFitPosted) return;
+        _compactFitPosted = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (_compactFitPosted) FitCompactToContent();
+        });
+    }
+
     private void FitCompactToContent()
     {
+        _compactFitPosted = false;
         if (NoticeHoldsWidth) { _fitAfterNotice = true; return; }
         _fitAfterNotice = false;
+        if (!_edgeArriving && !_preview && (_expanded || _compactSnapshotFading || Environment.TickCount64 < _collapseEnds))
+        {
+            // Keep the old row throughout the closing track. The settled build reads the latest
+            // requests, also when no further lyric or count arrives to trigger another fit.
+            _fitOnSettle = true;
+            RequestCompact(attentionOnly: true);
+            return;
+        }
+        _fitOnSettle = false;
+        if (_shapeAsks.Equals(ShapeAsks)) return;
         var before = Collapsed;
-        UpdateCollapsedGeometry();
+        // Display changes already refresh monitor geometry through ApplySettings. A content change
+        // needs only the width calculation on the current monitor.
+        Collapsed = CollapsedNow();
         if (Equals(Collapsed.Surface, before.Surface)) return;
         ReportMoveShape();
         _app.CollapsedChanged();
@@ -983,12 +1011,42 @@ public partial class MainWindow : Window
     // The compact island shows one ring per enabled application: the highest used share among its quotas.
     internal void RenderCompact()
     {
+        // Initial layout, a different shape, a settings preview and a live drag need the row immediately.
+        if (_compactRendered == Collapsed && !_preview && !_flowRunning && !Resizing && !_edgeArriving
+            && (_expanded || CompactInMotion))
+        {
+            RequestCompact();
+            return;
+        }
+        BuildCompact(keepParts: false);
+    }
+
+    private void BuildCompact(bool keepParts)
+    {
+        keepParts &= !_compactFull;
+        _compactPending = _compactFull = false;
+        _compactRetry?.Stop();
         UpdateWeatherDemand();
         _inRenderCompact = true;
         InvalidateHoverParts();
         try
         {
             var fade = RowFadeStart();
+            // Only attention or the content's own width changed. Keep the grid attached so unrelated
+            // controls, their automation peers and their ongoing animations survive the change.
+            if (keepParts && fade is null && !CompactColumnMode && !_flowRunning && !Resizing
+                && _compactRendered is { } built && built.Style == Collapsed.Style && built.Scale == Collapsed.Scale
+                && CompactRings.Children.Count == 1 && CompactRings.Children[0] is Grid row && _compactSlots.Count > 0)
+            {
+                RenderCompactMusic(row);
+                ApplyCollapsedLayout();
+                return;
+            }
+            _compactSlots.Clear();
+            // For deferred work the old grid itself can dissolve. Capturing it here would synchronously
+            // flush the layout that we just waited to get out of the way of.
+            var outgoing = _compactDeferred && fade is null && Animates && SurfaceOnScreen && !_expanded && !_islandCovered
+                && CompactRings.Children.Count == 1 ? CompactRings.Children[0] as FrameworkElement : null;
             CompactRings.Children.Clear();
             CompactRings.HorizontalAlignment = HorizontalAlignment.Center;
             if (_quotaCarousel is not null) { _quotaElapsed = _quotaCarousel.Elapsed; _quotaCarousel.SetRunning(false, false); }
@@ -1002,9 +1060,13 @@ public partial class MainWindow : Window
             // A notch on a side edge stands its content in a column (MainWindow.CompactColumn.cs).
             if (CompactColumnMode) RenderCompactColumn(); else RenderCompactMusic();
             ApplyCollapsedLayout();
-            RowFadeRun(fade);
+            RowFadeRun(fade ?? outgoing);
         }
-        finally { _inRenderCompact = false; }
+        finally
+        {
+            _inRenderCompact = _compactDeferred = false;
+            if (_fitOnSettle) QueueCompactFit();
+        }
     }
 
     // The main panel tells of a quota that rose to its warning or critical level, once for every screen: the notice shows on each
@@ -1081,6 +1143,8 @@ public partial class MainWindow : Window
     // top edge. Left and Top stay unchanged so Windows never shifts the existing layered bitmap on shrink or restore.
     private void ShrinkWindowForCompact()
     {
+        // Trial: a resize replaces the surface the graphics card presents to (MainWindow.GpuTrial.cs).
+        if (GpuTrial.Enabled) return;
         // Not while the pointer is near the surface: it is likely to open the panel again (WindowForApproach).
         if (_nearRow) return;
         if (_expanded || _preview || _poweringOff || _booting || _bootWaiting || Resizing || _moveArmed) return;
@@ -1143,12 +1207,12 @@ public partial class MainWindow : Window
     private void RefreshCompactCounts()
     {
         var style = EffectiveStyle;
-        bool stale = Settings.ShowsNotices(style) && NoticeStripContent() is var (count, apps) && NoticeStripKey(count, apps) != _noticeStripShown
-            || Settings.ShowsAgents(style) && AgentStripKey(AgentStripContent()) != _agentStripShown
-            || Settings.ShowsAgenda(style) && AgendaStripKey(AgendaStripContent()) != _agendaStripShown
+        bool attention = Settings.ShowsNotices(style) && NoticeStripContent() is var (count, apps) && NoticeStripKey(count, apps) != _noticeStripShown
+            || Settings.ShowsAgents(style) && AgentStripKey(AgentStripContent()) != _agentStripShown;
+        bool other = Settings.ShowsAgenda(style) && AgendaStripKey(AgendaStripContent()) != _agendaStripShown
             || Settings.ShowsTransfer(style) && ShelfData.Files.Count != _transferShown;
         UpdateLineDot();
-        if (stale) RenderCompact();
+        if (attention || other || _compactPending) RequestCompact(attentionOnly: !other);
         else ResumeAgentClock();
     }
 
@@ -1164,6 +1228,7 @@ public partial class MainWindow : Window
         // Only the panel under the pointer is open; the others close at once and give up the Escape key.
         if (expanded && !_preview)
             foreach (var other in _app.Decks.Where(deck => deck != this && deck._expanded && !deck._preview).ToList()) other.SetExpanded(false);
+        if (expanded && !_expanded && _pageFollowPending) FlushFollowPage();
         if (expanded && !_expanded && !_preview) ApplyDefaultMusicPage();
         // A hand-over cut short by closing the panel leaves nothing behind for the next opening.
         if (expanded && !_expanded) _handover.Drop();
@@ -1201,7 +1266,7 @@ public partial class MainWindow : Window
         if (wasExpanded && !expanded) PanelClosed();
         if (!LayoutExpansion(expanded, wasExpanded, instant, keyboard)) return;
         // The panel is rebuilt when data or settings change, never here: a rebuild on the first frame reads as a stall.
-        if (expanded) { RefreshStatus(); UpdateMusicPosition(); if (!wasExpanded && CurrentPage == DeckPage.Usage) OnUsagePageExpanded(); }
+        if (expanded) { RefreshStatus(); UpdateMusicPosition(); if (!wasExpanded) OnPageExpanded(); }
         else RenderSyncButton();
         ApplySecondClock();
         UpdateMusicTimer();
@@ -1254,7 +1319,12 @@ public partial class MainWindow : Window
             panelCentre = Math.Clamp(pointer, shape.Surface.X + pageWidth / 2, shape.Surface.Right - pageWidth / 2);
         double panelLeft = Math.Clamp(panelCentre - pageWidth / 2, 0, Math.Max(0, MonitorBoundsDip.Width - pageWidth));
         double left = (expanded ? panelLeft : shape.Surface.X) - _windowOffset;
-        ApplyCollapsedLayout();
+        // An event can have changed the requested width while the panel was open. The previous row
+        // still has the right orientation and scale, so it can ride the closing track as it stands.
+        if (wasExpanded && !expanded && !instant && Animates && !_preview && !line && !across
+            && _compactRendered is { } built && built.Style == style && built.Scale == shape.Scale && built != shape)
+            RequestCompact();
+        else ApplyCollapsedLayout();
         if (wasExpanded && !expanded) RefreshCompactCounts();
         else if (!wasExpanded && expanded) StopAgentClock();
         // The boot circle is still jumping: do not grow the island to the collapsed size under its lift.
@@ -1370,7 +1440,7 @@ public partial class MainWindow : Window
             : resizing ? resizeUnderWay ? Soft.Out : Soft.InOut : Soft.Drawer;
         IEasingFunction settle = bounce ? Soft.Bounce : corners;
         Animate(ExpandedContent, OpacityProperty, expanded ? 1 : 0, duration, content, easeOut,
-            !expanded && ExpandedContent.Visibility == Visibility.Visible ? () => { if (!_expanded) ExpandedContent.Visibility = Visibility.Hidden; } : null);
+            !expanded && ExpandedContent.Visibility == Visibility.Visible ? () => { if (!_expanded) { ExpandedContent.Visibility = Visibility.Hidden; RefreshIslandClip(); } } : null);
         // The content only fades, in and out on the same track and curve (motion-review F13: what leaves eases out as what arrives
         // does). It used to scale between .96 and 1 as well; text under a scale that is not exactly 1 is drawn unhinted at fractional
         // places, and snapped onto the pixel grid on the frame the scale reached 1.
@@ -1442,7 +1512,7 @@ public partial class MainWindow : Window
         if (!resizing || line)
         {
             Animate(Compact, OpacityProperty, compactGone ? 0 : 1, duration, compact, easeOut,
-                compactGone && Compact.Visibility == Visibility.Visible ? () => { if (_expanded || ShapeFor(EffectiveStyle).Style == CompactStyle.Line) Compact.Visibility = Visibility.Hidden; } : null);
+                compactGone && Compact.Visibility == Visibility.Visible ? () => { if (_expanded || ShapeFor(EffectiveStyle).Style == CompactStyle.Line) { Compact.Visibility = Visibility.Hidden; RefreshIslandClip(); } } : null);
             Animate(CompactScale, ScaleTransform.ScaleXProperty, compactGone ? Soft.Shrunk : 1, duration, compact, easeOut);
             Animate(CompactScale, ScaleTransform.ScaleYProperty, compactGone ? Soft.Shrunk : 1, duration, compact, easeOut);
         }
@@ -1472,6 +1542,7 @@ public partial class MainWindow : Window
         if (duration == 0 || expanded && line && !wasExpanded || fromIndicator && !morphing) SetImmediate(_surface, SolidColorBrush.ColorProperty, tone);
         else if (!AtAnimationTarget(_surface, SolidColorBrush.ColorProperty, tone))
             _surface.BeginAnimation(SolidColorBrush.ColorProperty, Timed(new ColorAnimation { To = tone, EasingFunction = easeInOut }, duration, tint), HandoffBehavior.SnapshotAndReplace);
+        RefreshIslandClip();
         return true;
     }
     private static T Timed<T>(T animation, int duration, Track track) where T : AnimationTimeline
@@ -1484,7 +1555,7 @@ public partial class MainWindow : Window
     {
         if (duration == 0) { SetImmediate(target, property, value); completed?.Invoke(); return; }
         if (completed is null && AtAnimationTarget(target, property, value)) return;
-        var animation = Timed(new DoubleAnimation { To = value, EasingFunction = easing }, duration, track);
+        var animation = Timed(Soft.To(property, value, easing), duration, track);
         if (completed is not null) animation.Completed += (_, _) => completed();
         RowLayer.Hold(duration * track.End);
         target.BeginAnimation(property, animation, HandoffBehavior.SnapshotAndReplace);
@@ -1658,6 +1729,10 @@ public partial class MainWindow : Window
             if (NeedsShelfApproachPrebuild) RenderShelf();
         });
     }
+    // Since when the opening delay has been counting for a pointer on the island, if it is: a notice that comes meanwhile takes
+    // the pointer from the panel and goes on with this count (IslandNotice.RestHover).
+    private long _hoverStarted;
+    internal long? HoverCountingSince => _hover.IsEnabled ? _hoverStarted : null;
     internal void PointerChanged(bool inside)
     {
         // Dragging an edge may take the pointer outside; the panel stays open until the drag ends.
@@ -1678,7 +1753,7 @@ public partial class MainWindow : Window
             if (_expanded || IsSuppressed) return;
             // The capsule of the line opens the panel by a click only.
             _hover.Stop(); if (IslandFromLine || Settings.ClickToExpand) return;
-            _hover.Interval = TimeSpan.FromMilliseconds(Math.Max(1, Settings.OpenDelay)); _hover.Start();
+            _hover.Interval = TimeSpan.FromMilliseconds(Math.Max(1, Settings.OpenDelay)); _hover.Start(); _hoverStarted = Environment.TickCount64;
         }
         else
         {

@@ -62,7 +62,7 @@ internal sealed class DevicesView : RasterTextElement
         _layout = layout; _inks = inks; _pace = pace;
         SnapsToDevicePixels = true;
         ClipToBounds = true;
-        MouseMove += (_, e) => Hover(e.GetPosition(this));
+        MouseMove += (_, e) => Hover(PixelClip.Position(e, this));
         MouseLeave += (_, _) => Hover(null);
         _tip.PlacementTarget = this;
         _tipDelay.Tick += (_, _) => { _tipDelay.Stop(); OpenToolTip(); };
@@ -147,7 +147,7 @@ internal sealed class DevicesView : RasterTextElement
         if (MaxScroll <= 0) return;
         _scroll = Math.Clamp(_scroll - e.Delta / 120.0 * DevicesLayout.ListRow, 0, MaxScroll);
         e.Handled = true;
-        Hover(e.GetPosition(this));
+        Hover(PixelClip.Position(e, this));
         InvalidateVisual();
     }
 

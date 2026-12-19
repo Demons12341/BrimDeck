@@ -25,7 +25,20 @@ namespace BrimDeck;
 //   3: one icon for each group (merged: the front icon), with the unread total.
 public partial class MainWindow
 {
-    private const int AttentionLevels = 4;
+    // Level 3 has no agent text or summary. In a merged stack a waiting session precedes unread
+    // applications, and the other sessions follow them. Only a session has the outer ring.
+    private double AttentionLeast(double scale, double dpi)
+    {
+        var sessions = AgentStripContent();
+        var (count, _) = NoticeStripContent();
+        double icon = CompactStacks.Diameter(scale), ring = icon + 2 * CompactStacks.RingPad(scale);
+        if (count == 0) return sessions.Count == 0 ? 0 : CompactStacks.RowWidth(ring, 0, scale, dpi);
+        double words = NoticeNumber(count, null, scale)!.WordsWidth;
+        if (Settings.NoticeAgentsMerged)
+            return CompactStacks.RowWidth(sessions.Any(AgentStacks.Waits) ? ring : icon, words, scale, dpi);
+        double agents = sessions.Count == 0 ? 0 : CompactStacks.RowWidth(ring, 0, scale, dpi) + CompactMusicLayout.Whole(8 * scale);
+        return agents + CompactStacks.RowWidth(icon, words, scale, dpi);
+    }
 
     private FrameworkElement? CompactAttention(double scale, int level)
     {
@@ -49,6 +62,8 @@ public partial class MainWindow
     // sessions wait for, then the unread total; without either, what the agents are doing.
     private FrameworkElement? MergedAttention(double scale, int level, double summary)
     {
+        _agentStripIcons.Clear();
+        _noticeStripIcons.Clear();
         var sessions = AgentStripContent();
         var (count, apps) = NoticeStripContent();
         _agentStripShown = AgentStripKey(sessions); _noticeStripShown = NoticeStripKey(count, apps);

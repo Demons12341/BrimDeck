@@ -158,6 +158,7 @@ internal static class CompactRaster
         var images = For(owner);
         if (solid != null) image = image with { Key = image.Key with { Background = images.Background(dc, owner) } };
         var slot = images.Get(dc, image, layout);
+        if (owner is CompactWords words) words.RecordDrawn(image.Destination);
         if (solid != null)
         {
             dc.PushOpacity(solid.Opacity);

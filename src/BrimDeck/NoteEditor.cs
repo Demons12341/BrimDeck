@@ -34,7 +34,7 @@ internal sealed class NoteEditor : Grid
     // How far the pointer moves with the button down before a press on a picture is a drag rather than a click.
     internal const double DragDistance = 4;
     private readonly PanelLook _look;
-    private readonly Canvas _marks = new() { IsHitTestVisible = false, ClipToBounds = true };
+    private readonly ClipCanvas _marks = new() { IsHitTestVisible = false, ClipToBounds = true };
     private readonly Border _line;
     private ScrollViewer? _scroll;
     private bool _loading, _restoring, _apart, _stacking;
@@ -482,7 +482,7 @@ internal sealed class NoteEditor : Grid
     // The place in the words nearest a point over the note (in this element).
     private TextPointer Target(Point point)
     {
-        var inBox = TranslatePoint(point, Box);
+        var inBox = PixelClip.FromAncestor(Box, this, point);
         return Box.GetPositionFromPoint(inBox, snapToText: true) ?? Box.Document.ContentEnd.GetInsertionPosition(LogicalDirection.Backward);
     }
 
@@ -492,7 +492,7 @@ internal sealed class NoteEditor : Grid
         var rect = at.GetCharacterRect(LogicalDirection.Backward);
         if (rect.IsEmpty || rect.Height <= 0) rect = at.GetCharacterRect(LogicalDirection.Forward);
         if (rect.IsEmpty) { _line.Visibility = Visibility.Collapsed; return; }
-        var top = Box.TranslatePoint(rect.TopLeft, this);
+        var top = PixelClip.ToAncestor(Box, this).Transform(rect.TopLeft);
         _line.Height = Math.Max(rect.Height, 4);
         Canvas.SetLeft(_line, Math.Round(top.X - 1));
         Canvas.SetTop(_line, Math.Round(top.Y));
@@ -526,7 +526,7 @@ internal sealed class NoteEditor : Grid
         if (!AgendaPictures.Offered(e.Data)) return;
         e.Effects = DragDropEffects.Copy;
         e.Handled = true;
-        ShowLine(Target(e.GetPosition(this)));
+        ShowLine(Target(PixelClip.Position(e, this)));
     }
 
     private void PictureDrop(object sender, DragEventArgs e)
@@ -534,7 +534,7 @@ internal sealed class NoteEditor : Grid
         _line.Visibility = Visibility.Collapsed;
         if (!AgendaPictures.Offered(e.Data)) return;
         e.Handled = true;
-        Place(AgendaPictures.From(e.Data), Target(e.GetPosition(this)));
+        Place(AgendaPictures.From(e.Data), Target(PixelClip.Position(e, this)));
     }
 
     // ---- Clipboard and keys ----
@@ -806,13 +806,13 @@ internal sealed class NotePictureView : Grid
         _face.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
-            _pressed = true; _dragging = false; _from = e.GetPosition(_editor);
+            _pressed = true; _dragging = false; _from = PixelClip.Position(e, _editor);
             _face.CaptureMouse();
         };
         _face.MouseMove += (_, e) =>
         {
             if (!_pressed) return;
-            var at = e.GetPosition(_editor);
+            var at = PixelClip.Position(e, _editor);
             if (!_dragging && (at - _from).Length < NoteEditor.DragDistance) return;
             _dragging = true;
             _editor.Moving(this, at);
@@ -823,22 +823,22 @@ internal sealed class NotePictureView : Grid
             e.Handled = true;
             _pressed = false;
             _face.ReleaseMouseCapture();
-            if (_dragging) { _dragging = false; _editor.Moved(this, e.GetPosition(_editor)); }
+            if (_dragging) { _dragging = false; _editor.Moved(this, PixelClip.Position(e, _editor)); }
             else _editor.Open(this);
         };
-        _face.LostMouseCapture += (_, _) => { if (_dragging) { _dragging = false; _editor.Moved(this, Mouse.GetPosition(_editor)); } _pressed = false; };
+        _face.LostMouseCapture += (_, _) => { if (_dragging) { _dragging = false; _editor.Moved(this, PixelClip.Position(_editor)); } _pressed = false; };
 
         _handle.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
-            _sizing = true; _from = e.GetPosition(_editor); _fromWidth = _face.Width;
+            _sizing = true; _from = PixelClip.Position(e, _editor); _fromWidth = _face.Width;
             _editor.Resizing();
             _handle.CaptureMouse();
         };
         _handle.MouseMove += (_, e) =>
         {
             if (!_sizing) return;
-            var at = e.GetPosition(_editor);
+            var at = PixelClip.Position(e, _editor);
             // The corner follows the pointer: the width changes by as much as the pointer moved across, or down (times the shape).
             double across = at.X - _from.X, down = (at.Y - _from.Y) * Aspect;
             _editor.Resize(this, _fromWidth + (Math.Abs(across) >= Math.Abs(down) ? across : down));

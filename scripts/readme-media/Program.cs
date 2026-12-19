@@ -157,6 +157,13 @@ internal sealed partial class Renderer(App app, string output, string language, 
         _deck.LocationChanged += (_, _) => { if (_deck.Left > -10000) _deck.Left = -20000; };
         // The one-minute read would overwrite the invented state. The timer itself still runs for the countdown ring.
         Program.SetField(Program.Field(_deck, "_refresh")!, "Tick", null);
+        if (scenes.Contains("compact-perf"))
+        {
+            // Before ApplySettings, which shows the window. This scene only arranges the detached stage.
+            try { await CompactPerf(); }
+            finally { Directory.Delete(folder, true); }
+            return;
+        }
         _deck.ApplySettings();
         await Settle();
         _stage = (FrameworkElement)_deck.Content;
@@ -278,6 +285,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("notice-perf")) await NoticePerfScene();
             // What switching to each page of the open panel costs; for checking.
             if (scenes.Contains("page-switch-perf")) await PageSwitchPerfScene();
+            if (scenes.Contains("fluid-pages-perf")) await FluidPagesPerfScene();
             // The clipboard and file transfer page built with few and with many entries, in each way of showing them; for checking.
             if (scenes.Contains("shelf-many-perf")) await ShelfManyPerfScene();
             // The clipboard page's "表情" and "符号" in their sizes and states; for checking.

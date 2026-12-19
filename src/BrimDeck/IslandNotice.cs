@@ -73,14 +73,18 @@ internal sealed partial class IslandNotice : Window
     private double _dpi = 1;
     // The stage and the island in the frame of the edge the island hangs from (_frame), as Collapsed.Surface is given.
     private Rect _stageRect, _island;
+    private double _stageScale;
     private EdgeFrame _frame;
     // In a part's place: the part's area in the stage, within _island; null while the notice takes the whole island.
     private Rect? _part;
     // The backlight's color of the shown item (NoticeStyle.Color for levels 2 and 3), white otherwise.
     private Color _light = GlowColor;
-    private bool _leaving, _arrivedUnderPointer, _held, _awaitingStart;
+    private bool _leaving, _held, _awaitingStart;
+    // When the panel began counting its own opening delay for a pointer that was on the island as this notice came (MainWindow.
+    // HoverCountingSince): the notice goes on with that count instead of starting one of its own.
+    private long? _restedSince;
     // The picture of the island's content a notice with the rebound takes over (Present, ShowIslandPicture).
-    private System.Windows.Media.Imaging.BitmapSource? _enterPicture;
+    private ImageSource? _enterPicture;
     private int _generation;
 
     // The motion: its model, what of it plays and for how long, when it started, the factor from its design size to DIPs, and the
@@ -100,6 +104,7 @@ internal sealed partial class IslandNotice : Window
     {
         _deck = deck; _app = app;
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize;
+        PixelClip.Enable(this);
         Topmost = true; ShowActivated = false; ShowInTaskbar = false; Title = "BrimDeck notices"; UseLayoutRounding = true;
         Content = _stage;
         // Back to front: the shadow, the shade and over it the backlight (or the indicator's bloom) behind the island, the island,
@@ -133,7 +138,7 @@ internal sealed partial class IslandNotice : Window
         _hoverOpen = new(Dispatcher, () =>
         {
             _hoverOpen!.Stop();
-            if (_item is not null && !_leaving && !_arrivedUnderPointer && (_hit.IsMouseOver || OverGap()))
+            if (_item is not null && !_leaving && UnderPointer())
                 OpenPage(byKey: false);
         });
         // A notice that stays until handled plays its motion again while it shows.
@@ -167,6 +172,7 @@ internal sealed partial class IslandNotice : Window
     }
 
     // True while a notice covers the island: the panel then leaves hovering to this window.
+    internal bool ChangingSurface => _awaitingStart || _leaving || _reboundPhase != ReboundPhase.None || _liquid is not null;
     public bool Covering => _item is not null || IsVisible && !_leaving;
     public AttentionItem? Item => _item;
     private NoticeCenter Center => _app.Notices;
@@ -183,6 +189,7 @@ internal sealed partial class IslandNotice : Window
     public void Present(AttentionItem item)
     {
         Presented++;
+        if (!_held) _restedSince = _deck.HoverCountingSince;
         bool part = PartOf(item) is not null;
         var effect = NoticeLevels.Effect(item.Level, item.Subdued, _deck.Collapsed.Style switch { CompactStyle.Notch => IslandForm.Notch, CompactStyle.Capsule => IslandForm.Capsule, _ => IslandForm.Line },
             item.Style?.Liquid, item.Style?.Light ?? true, item.Style?.EffectiveMotion);
@@ -283,12 +290,13 @@ internal sealed partial class IslandNotice : Window
                 EnsureReboundGlowSlices();
             }
             if (!continuing) _stage.Opacity = 1;
-            if (!IsVisible) Show();
+            bool showing = !IsVisible;
+            if (showing) Show();
             // Layout has already placed the visible window. Reordering it in the middle of a
             // rebound can synchronously render a partial frame on each monitor.
             if (!handoff)
             {
-                Place();
+                if (showing || VisualTreeHelper.GetDpi(this).DpiScaleX != _dpi) Place();
                 if (VisualTreeHelper.GetDpi(this).DpiScaleX != _dpi) Dress();
                 NoticeNative.BringToTop(new WindowInteropHelper(this).Handle);
             }
@@ -314,8 +322,11 @@ internal sealed partial class IslandNotice : Window
                 });
             }
         }
-        var cursor = CursorInStage();
-        _arrivedUnderPointer = (_part ?? _island).Contains(cursor) || InHoverGap(cursor);
+        // A notice that comes up under the pointer is rested on from the start: the pointer need not leave and come back. A
+        // pointer that stays still may send no mouse message, so it is looked for once the notice has been laid out, and again by
+        // the panel's pointer check (TrackHoverGap).
+        if (OnNotice(CursorInStage()))
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => { if (UnderPointer()) PointerEntered(); });
         NameHit();
         BuildContent();
         StopFades(_content, _buttons);
@@ -465,7 +476,7 @@ internal sealed partial class IslandNotice : Window
         _reboundBackdrop.Visibility = Visibility.Collapsed;
         _reboundBackdrop.ClearVisuals();
         _reboundContentSlot.Visibility = Visibility.Collapsed;
-        _reboundContentSlot.Clip = null;
+        PixelClip.SetWindow(_reboundContentSlot, null);
         AttachContentHost(false);
         _stage.Opacity = 0;
         // Hidden once the empty picture has reached the screen: hidden at the next render, before it was drawn, the window kept
@@ -538,43 +549,56 @@ internal sealed partial class IslandNotice : Window
         return point.X >= body.Left && point.X < body.Right;
     }
 
+    // On the notice or in the gap beside it. A pointer that has not moved since the notice came up is not yet over it for WPF.
+    private bool UnderPointer() => _item is not null && !_leaving && IsVisible && !_deck.ClickThrough && !_app.WindowDrags.Active
+        && (_hit.IsMouseOver || OnNotice(CursorInStage()));
+
+    // On the notice's body (as wide as it shows now) or in the gap above it.
+    private bool OnNotice(Point point) => (_part ?? (_reboundUsed ? ReboundRect(LiveReboundWidth()) : _island)).Contains(point) || InHoverGap(point);
+
     private bool OverGap() => IsVisible && _shape?.Style == CompactStyle.Capsule && !_deck.ClickThrough
         && !_app.WindowDrags.Active && InHoverGap(CursorInStage());
 
     internal void TrackHoverGap(Point? screen)
     {
-        if (_item is null || _leaving || !IsVisible || _hit.IsMouseOver || _shape?.Style != CompactStyle.Capsule) return;
-        if (screen is { } cursor && InHoverGap(_stage.PointFromScreen(cursor))) PointerEntered();
-        else if (_held || _arrivedUnderPointer) PointerLeft();
+        // Asked on each of the panel's pointer checks while a notice covers the island: the pointer counts as resting on the notice
+        // wherever it is over it, also where no mouse message has told of it (a pointer that was there, still, as the notice came).
+        if (_item is null || _leaving || !IsVisible) return;
+        if (_hit.IsMouseOver) { if (screen is not null) PointerEntered(); return; }
+        if (screen is { } cursor && PresentationSource.FromVisual(_stage) is not null && OnNotice(_stage.PointFromScreen(cursor))) PointerEntered();
+        else { _restedSince = null; if (_held) PointerLeft(); }
     }
 
     private void PointerEntered()
     {
         if (_item is null || _leaving || _held) return;
         Hold();
-        // A notice that arrives under a resting pointer does not open the panel by itself: the pointer leaves and comes back, or clicks.
-        RestHover();
+        RestHover(entered: true);
     }
 
     // The pointer rests on the notice (not on one of its buttons): the panel opens after its delay.
-    private void RestHover()
+    private void RestHover(bool entered = false)
     {
         // With the panel set to open on a click (ClickToExpand), resting on the notice does not open it either; nor, with
         // NoticeHoverStays, resting on a notice that shows its buttons. An agent's approval or question shows its buttons
         // however the panel opens; resting on it opens the panel only after a delay long enough to reach them.
-        if (_item is null || _leaving || _arrivedUnderPointer) return;
+        if (_item is null || _leaving) return;
         var panel = _deck.PanelSettings;
         if (panel.ClickToExpand) return;
         if (_item.Kind == AttentionKind.Notice && NoticeActions.HoverStays(Settings.NoticeHoverStays, Form, _part is not null)) return;
         bool ask = _item.Kind == AttentionKind.Notice && AgentAsk(Notice) is not null && _buttons.Children.Count > 0;
-        _hoverOpen.Interval = TimeSpan.FromMilliseconds(Math.Max(1, NoticeActions.HoverDelay(panel.OpenDelay, ask)));
+        // The time the pointer had already rested on the island as the notice came counts: the delay goes on, it does not restart.
+        double rested = entered && _restedSince is { } since ? Math.Max(0, Environment.TickCount64 - since) : 0;
+        _restedSince = null;
+        _hoverOpen.Stop();
+        _hoverOpen.Interval = TimeSpan.FromMilliseconds(Math.Max(1, NoticeActions.HoverDelay(panel.OpenDelay, ask) - rested));
         _hoverOpen.Start();
     }
 
     private void PointerLeft()
     {
         _hoverOpen.Stop();
-        _arrivedUnderPointer = false;
+        _restedSince = null;
         Release();
     }
 
@@ -635,6 +659,13 @@ internal sealed partial class IslandNotice : Window
         // A notice that follows another over the shown window keeps the window where it is, grown only when it needs more room:
         // moved and resized while shown, the window drew one frame of its new content where it stood before, to one side.
         if (preserveWidth && IsVisible && !_stageRect.IsEmpty && _stageRect.Width > 0) stage.Union(_stageRect);
+        // A shorter rebound can reuse the previous transparent backing surface even after Hide.
+        // Keep the same device-pixel origin and recompute every content/hit offset from it.
+        // Never borrow space off the current monitor or from a different pixel grid.
+        else if (rebound && _stageScale == scale && _stageRect.Contains(stage)
+            && new Rect(0, 0, monitor.Width, monitor.Height).Contains(_stageRect))
+            stage = _stageRect;
+        _stageScale = scale;
         _stageRect = stage;
         _restIsland = new Rect(island.X - stage.X, island.Y - stage.Y, island.Width, island.Height);
         _cx = _restIsland.X + _restIsland.Width / 2;
@@ -643,7 +674,8 @@ internal sealed partial class IslandNotice : Window
         _island = rebound ? ReboundRect(_currentWidth) : _restIsland;
         // The stage keeps the frame's size and is drawn through the frame's mapping, as the panel's Stage is.
         _stage.Width = stage.Width; _stage.Height = stage.Height;
-        _stage.LayoutTransform = Turn(_frame.Matrix);
+        var turn = Turn(_frame.Matrix);
+        if (_stage.LayoutTransform.Value != turn.Value) PixelClip.SetLayout(_stage, turn);
         // Where the frame mirrors the island (the bottom and the left edges), the words and the buttons are mirrored back.
         bool mirrored = Mirrors(_frame);
         var upright = mirrored ? FlipY : Transform.Identity;
@@ -693,7 +725,7 @@ internal sealed partial class IslandNotice : Window
                 _reboundBackdrop.ClearVisuals();
             }
             _reboundContentSlot.Visibility = Visibility.Collapsed;
-            _reboundContentSlot.Clip = null;
+            PixelClip.SetWindow(_reboundContentSlot, null);
             AttachContentHost(false);
             _shadow.Shown = _keepBackdrop ? 0 : 1;
             // The pointer's area: the island (a part's place), and for the thin indicator the band round it the island's own hover area takes.
@@ -761,8 +793,15 @@ internal sealed partial class IslandNotice : Window
     private void Place(Rect bounds, double scale)
     {
         var onScreen = _frame.ToScreen(new DipRect(_stageRect.X, _stageRect.Y, _stageRect.Width, _stageRect.Height));
-        if (!(Math.Abs(Width - onScreen.Width) <= 1e-4)) Width = onScreen.Width;
-        if (!(Math.Abs(Height - onScreen.Height) <= 1e-4)) Height = onScreen.Height;
+        // WM_SIZE synchronously lays out a layered window. Avoid an intermediate surface and a
+        // second application-wide layout when both dimensions change. WPF sets Width/Height from WM_SIZE.
+        bool width = !(Math.Abs(Width - onScreen.Width) <= 1e-4), height = !(Math.Abs(Height - onScreen.Height) <= 1e-4);
+        if (!(width && height && VisualTreeHelper.GetDpi(this).DpiScaleX == scale
+            && WindowsHost.TryResizePanel(this, onScreen.Width, onScreen.Height)))
+        {
+            if (width) Width = onScreen.Width;
+            if (height) Height = onScreen.Height;
+        }
         int x = (int)Math.Round(bounds.Left + onScreen.X * scale), y = (int)Math.Round(bounds.Top + onScreen.Y * scale);
         if (PresentationSource.FromVisual(this) is not null && VisualTreeHelper.GetDpi(this).DpiScaleX is var current && Math.Abs(current - scale) > .001)
             WindowsHost.MoveTo(this, x, y);
@@ -1019,7 +1058,7 @@ internal sealed partial class IslandNotice : Window
                 ClearReturnSnapshot();
                 _reboundBackdrop.Visibility = Visibility.Collapsed;
                 _reboundContentSlot.Visibility = Visibility.Collapsed;
-                _reboundContentSlot.Clip = null;
+                PixelClip.SetWindow(_reboundContentSlot, null);
                 AttachContentHost(false);
                 if (_item is not null && _liquidLayersActive && _shape is not null && _stageRect.Width > 0)
                 {
@@ -1663,12 +1702,8 @@ internal sealed partial class IslandNotice : Window
             double measuredWords = (withIcon ? plate + gap : 0) + Math.Ceiling(measuredW) + 2 * scale;
             return 2 * inset + buttonsUsed + Math.Max(trailingUsed + measuredWords, buttonsUsed > 0 ? NoticeActions.WordsRoom * scale : 0);
         }
-        var line = new BrowserLabel { FontFamily = UI.PanelFont, FontSize = 12.5 * scale, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center };
-        line.Inlines.Add(new Run(title) { FontWeight = FontWeights.SemiBold, Foreground = UI.Brush(TitleInk()) });
-        if (summary.Length > 0) line.Inlines.Add(new Run("  " + summary) { Foreground = UI.Brush(_look.Secondary), FontSize = 12 * scale });
-        Directed(line, title + summary);
+        var line = NoticeLine(title, summary, scale);
         double viewport = Math.Max(0, available - plate - gap);
-        line.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double width = line.DesiredSize.Width;
         // With buttons, the room left of them is at least the words' room, or they would not show (NoticeActions.Fit).
         double words = (withIcon ? plate + gap : 0) + Math.Ceiling(width) + 2 * scale;
@@ -1687,7 +1722,7 @@ internal sealed partial class IslandNotice : Window
         // The room left over goes before the group: none of it, half, or all.
         double shift = NoticeAligns.Shift(viewport, width, Align);
         Canvas.SetLeft(icon, origin + inset + shift);
-        var window = new Canvas { Width = viewport - shift, Height = _island.Height, ClipToBounds = true };
+        var window = new ClipCanvas { Width = viewport - shift, Height = _island.Height, ClipToBounds = true };
         Canvas.SetLeft(window, origin + inset + shift + plate + gap);
         _content.Children.Add(window);
         CompactLine.Centre(line, _island.Height / 2, _dpi);
@@ -1696,6 +1731,25 @@ internal sealed partial class IslandNotice : Window
         if (!Soft.Enabled) { line.Width = viewport; line.TextTrimming = TextTrimming.CharacterEllipsis; return layoutWidth; }
         Scroll(line, width - viewport, (width - viewport) / (32 * scale));
         return layoutWidth;
+    }
+
+    private BrowserLabel NoticeLine(string title, string summary, double scale)
+    {
+        var line = new BrowserLabel { FontFamily = UI.PanelFont, FontSize = 12.5 * scale, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center };
+        line.Inlines.Add(new Run(title) { FontWeight = FontWeights.SemiBold, Foreground = UI.Brush(TitleInk()) });
+        if (summary.Length > 0) line.Inlines.Add(new Run("  " + summary) { Foreground = UI.Brush(_look.Secondary), FontSize = 12 * scale });
+        Directed(line, title + summary);
+        line.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return line;
+    }
+
+    // The empty 16-DIP warm-up window has no text. Exercise the real two-run line separately
+    // at idle so font initialization does not land in the first notice's Begin.
+    internal void PrepareLine()
+    {
+        if (_item is not null || IsVisible) return;
+        var line = NoticeLine("BrimDeck", Loc.T("通知", "Notice"), _deck.Collapsed.Scale);
+        line.Arrange(new Rect(line.DesiredSize));
     }
 
     // Stops the scrolling of the words that show (Scroll); null while none scroll.

@@ -94,7 +94,7 @@ public partial class MainWindow
     private DipRect IslandBox()
     {
         if (PresentationSource.FromVisual(Island) is null || Island.ActualWidth <= 0) return default;
-        var origin = Island.TranslatePoint(new Point(), Stage);
+        var origin = PixelClip.ToAncestor(Island, Stage).Transform(new Point());
         return new DipRect(origin.X, origin.Y, Island.ActualWidth, Island.ActualHeight);
     }
 
@@ -120,7 +120,7 @@ public partial class MainWindow
     // handles as the pointer nears them. Returns the grip under the pointer.
     private ResizeEdges TrackGrips(Point screen)
     {
-        // At rest collapsed (no animation/resize in flight and island dimensions match the grip rect), skip repeated TranslatePoint calls.
+        // At rest collapsed (no animation/resize in flight and island dimensions match the grip rect), skip repeated transforms.
         long now = Environment.TickCount64;
         bool settledCompact = !_expanded && !Resizing && !_moveArmed && _grips.Shape == ResizeGripLayer.Form.Compact
             && now > _collapseEnds + 100 && now > _contentResizeEnds + 100

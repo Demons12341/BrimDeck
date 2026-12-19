@@ -126,7 +126,7 @@ public partial class MainWindow
         else
         {
             MonitorContent.Children.Clear(); MonitorContent.Children.Add(_monitorView);
-            if (fade && MonitorMotion) _monitorView.BeginAnimation(OpacityProperty, Soft.Fade(.15, 1, Soft.Short));
+            if (fade && MonitorMotion) _monitorView.BeginAnimation(OpacityProperty, Soft.FadeOpacity(.15, 1, Soft.Short));
         }
     }
 

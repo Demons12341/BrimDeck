@@ -35,9 +35,8 @@ public partial class MainWindow
         var line = new StackPanel { Height = NoticeLines.HeadLine + NoticeListGap, Margin = new Thickness(0, -RailHeadLift, 0, RailHeadLift), Children = { count, word } };
         // Centered over the icons, which lie 8 left of the column's content (the rows' fill reaches out of the padding).
         var head = new Grid { Width = RailRowWidth, Margin = new Thickness(-8, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Children = { line } };
-        void Refresh()
+        void Refresh(int unread)
         {
-            int unread = PageScope(center).Unread;
             // From a thousand on, 999+; the name says the whole count.
             count.Text = unread > RailCountMost ? RailCountMost.ToString(System.Globalization.CultureInfo.CurrentCulture) + "+" : unread.ToString(System.Globalization.CultureInfo.CurrentCulture);
             line.Visibility = unread > 0 ? Visibility.Visible : Visibility.Hidden;
@@ -45,7 +44,7 @@ public partial class MainWindow
             string name = unread > 0 ? Loc.T($"{unread} 条未读", $"{unread} unread") : Loc.T("没有未读", "Nothing unread");
             AutomationProperties.SetName(head, name);
         }
-        Refresh();
+        Refresh(PageUnread(center));
         if (moving)
         {
             ((BrowserLabel)count).Silent = ((BrowserLabel)word).Silent = true;
@@ -53,7 +52,7 @@ public partial class MainWindow
         }
         // Brought up to date with the header's "mark all read" (built, not shown), as a notice is read on the page.
         var allRead = _refreshAllRead;
-        _refreshAllRead = () => { allRead?.Invoke(); Refresh(); };
+        _refreshAllRead = unread => { allRead?.Invoke(unread); Refresh(unread); };
         return (head, count, word);
     }
 

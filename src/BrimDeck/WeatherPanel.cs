@@ -9,6 +9,8 @@ namespace BrimDeck;
 public partial class MainWindow
 {
     private WeatherView? _weatherView;
+    private int _weatherRequest;
+    private bool _weatherPreparing;
     private WeatherLive? _liveWeather;
     private System.Windows.Threading.DispatcherTimer? _weatherRelease;
     private DateTime? _weatherHiddenSince;
@@ -82,6 +84,7 @@ public partial class MainWindow
     {
         _weatherRelease?.Stop();
         _weatherHiddenSince = null;
+        _weatherRequest++; _weatherPreparing = false;
         if (_weatherView is null) return false;
         _weatherView.IsVisibleChanged -= WeatherVisibilityChanged;
         _weatherView.Release();
@@ -165,11 +168,51 @@ public partial class MainWindow
         if (_weatherView is null)
         {
             if (!_expanded && !_preview) return;
-            _weatherView = new WeatherView(_app, this);
-            _weatherView.IsVisibleChanged += WeatherVisibilityChanged;
-            WeatherContent.Children.Add(_weatherView);
+            if (_expanded && !_preview && Animates)
+            {
+                if (!_weatherPreparing) _ = PrepareWeatherAsync(++_weatherRequest);
+                return;
+            }
+            AttachWeather(new WeatherView(_app, this));
         }
         FitWeather();
+    }
+
+    private void AttachWeather(WeatherView view)
+    {
+        _weatherView = view;
+        view.IsVisibleChanged += WeatherVisibilityChanged;
+        WeatherContent.Children.Add(view);
+    }
+
+    private async Task PrepareWeatherAsync(int request)
+    {
+        _weatherPreparing = true;
+        bool Current() => request == _weatherRequest && _weatherView is null && _expanded && IsWeatherPage;
+        try
+        {
+            await Task.Run(WeatherData.Start);
+            if (!Current()) return;
+            var view = new WeatherView(_app, this);
+            try { await view.ReadInitialAsync(); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+            if (!Current()) return;
+            AttachWeather(view);
+            FitWeather();
+            if (Animates) PageFrame.Reveal(view);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            if (Current())
+            {
+                // The startup cache is optional. Keep the ordinary fetch and retry UI usable.
+                AttachWeather(new WeatherView(_app, this));
+                FitWeather();
+                if (Animates) PageFrame.Reveal(_weatherView!);
+            }
+        }
+        finally { if (request == _weatherRequest) _weatherPreparing = false; }
     }
 
     internal void FitWeather()
@@ -216,6 +259,13 @@ public partial class MainWindow
         else
         {
             SelectPage(DeckPage.Weather);
+        }
+        // A deep link has already verified the snapshot. Give it a reader immediately,
+        // even if the ordinary page entrance is still loading.
+        if (_weatherView is null && _expanded && IsWeatherPage)
+        {
+            AttachWeather(new WeatherView(_app, this));
+            FitWeather();
         }
         _weatherView?.OpenWarningFor(notice.Title);
     }

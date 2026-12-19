@@ -28,8 +28,8 @@ namespace BrimDeck;
 internal sealed partial class IslandNotice
 {
     private readonly ReboundBackdrop _reboundBackdrop = new();
-    private readonly Canvas _reboundContentSlot = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
-    private readonly Image _returnImage = new() { IsHitTestVisible = false, Opacity = 0, Stretch = Stretch.Fill, Visibility = Visibility.Collapsed };
+    private readonly ClipCanvas _reboundContentSlot = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly ClipImage _returnImage = new() { IsHitTestVisible = false, Opacity = 0, Stretch = Stretch.Fill, Visibility = Visibility.Collapsed };
     private readonly RectangleGeometry _contentClip = new();
     private readonly RectangleGeometry _returnClip = new();
 
@@ -262,11 +262,11 @@ internal sealed partial class IslandNotice
                 double clipW = Math.Max(0, w - 2 * safeInset);
                 double clipX = (_targetWidth - clipW) * 0.5;
                 _contentClip.Rect = new Rect(clipX, 0, clipW, _restIsland.Height);
-                if (!ReferenceEquals(_reboundContentSlot.Clip, _contentClip)) _reboundContentSlot.Clip = _contentClip;
+                if (!ReferenceEquals(PixelClip.GetWindow(_reboundContentSlot), _contentClip)) PixelClip.SetWindow(_reboundContentSlot, _contentClip);
             }
-            else if (_reboundContentSlot.Clip is not null)
+            else if (PixelClip.GetWindow(_reboundContentSlot) is not null)
             {
-                _reboundContentSlot.Clip = null;
+                PixelClip.SetWindow(_reboundContentSlot, null);
             }
         }
         if (_returnImage.Visibility == Visibility.Visible && _restIsland.Width > 0)
@@ -277,11 +277,11 @@ internal sealed partial class IslandNotice
                 double clipW = Math.Max(0, w - 2 * safeInset);
                 double clipX = (_restIsland.Width - clipW) * 0.5;
                 _returnClip.Rect = new Rect(clipX, 0, clipW, _restIsland.Height);
-                if (!ReferenceEquals(_returnImage.Clip, _returnClip)) _returnImage.Clip = _returnClip;
+                if (!ReferenceEquals(PixelClip.GetWindow(_returnImage), _returnClip)) PixelClip.SetWindow(_returnImage, _returnClip);
             }
-            else if (_returnImage.Clip is not null)
+            else if (PixelClip.GetWindow(_returnImage) is not null)
             {
-                _returnImage.Clip = null;
+                PixelClip.SetWindow(_returnImage, null);
             }
         }
     }
@@ -374,8 +374,9 @@ internal sealed partial class IslandNotice
     {
         StopFades(_returnImage);
         _returnImage.Source = null;
+        _returnImage.CacheMode = null;
         _returnImage.Opacity = 0;
-        _returnImage.Clip = null;
+        PixelClip.SetWindow(_returnImage, null);
         _returnImage.Visibility = Visibility.Collapsed;
     }
 
@@ -409,12 +410,13 @@ internal sealed partial class IslandNotice
 
     internal double? CoveringWidth => IsVisible && _reboundUsed && _part is null && _deck.IslandCovered && (_item is not null || _leaving) ? LiveReboundWidth() : null;
 
-    private void ShowIslandPicture(BitmapSource picture)
+    private void ShowIslandPicture(ImageSource picture)
     {
         if (!(_restIsland.Width > 0 && _restIsland.Height > 0)) return;
         StopFades(_returnImage);
+        _returnImage.CacheMode = MainWindow.CompactPictureCache(_dpi);
         _returnImage.Source = picture;
-        _returnImage.Clip = null;
+        PixelClip.SetWindow(_returnImage, null);
         Canvas.SetLeft(_returnImage, _cx - _restIsland.Width * 0.5);
         Canvas.SetTop(_returnImage, _restIsland.Y);
         _returnImage.Width = _restIsland.Width;

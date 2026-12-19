@@ -527,6 +527,8 @@ public sealed class DeckSettings
     public StartupMode StartupMode { get => _startupMode; set => _startupMode = Enum.IsDefined(value) ? value : StartupMode.Off; }
     // The on/off switch StartupMode replaced (SettingsMigrations.StartupModeFromSwitch). Written to match the mode, for older versions.
     public bool LaunchAtStartup => StartupMode != StartupMode.Off;
+    // 提高运行优先级: tells Windows not to slow BrimDeck down (ProcessSpeed). Off, Windows decides from the window's state.
+    public bool FullSpeed { get; set; }
     // Off, the notification area has no BrimDeck icon. Starting BrimDeck again then shows the panels and the settings
     // (App.ShowFromRelaunch), and the settings window has its own exit button.
     public bool ShowTrayIcon { get; set; } = true;
