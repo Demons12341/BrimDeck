@@ -38,7 +38,18 @@ public sealed class BrowserLabel : TextBlock
     internal TextGlow.Map? OverGlow => _painted ? _glow : null;
     internal bool IsPainted => _painted;
     internal bool IsRevealing => _lastDrawing is { HasAnimatedProperties: true };
-    internal Rect? TextBounds => _painted && !_dirty && VisualTreeHelper.GetChildrenCount(this) == 0 ? _textBounds : null;
+    internal Rect? TextBounds
+    {
+        get
+        {
+            if (!_painted || VisualTreeHelper.GetChildrenCount(this) != 0) return null;
+            // A queued layout can leave our bitmap on screen until a later paint slice.
+            // Ignore its transparent padding, but never reuse its ink bounds for new WPF text.
+            if (!_dirty || VisualTreeHelper.GetDrawing(this) is { Children.Count: 1 } drawing &&
+                drawing.Children[0] == _lastDrawing) return _textBounds;
+            return null;
+        }
+    }
 
     private ScrollContentPresenter? _viewport;
     private ScrollViewer? _scroller;
