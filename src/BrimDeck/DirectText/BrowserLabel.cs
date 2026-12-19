@@ -34,6 +34,8 @@ public sealed class BrowserLabel : TextBlock
     private Rect _textBounds;
     // Drawn for a known opaque ground (ClearType) rather than in grayscale (PopupFadeChecks).
     internal bool OnGround => _painted && _ground != null;
+    // The glow these words were drawn for, where it lay then (TextPlacementChecks).
+    internal TextGlow.Map? OverGlow => _painted ? _glow : null;
     internal bool IsPainted => _painted;
     internal bool IsRevealing => _lastDrawing is { HasAnimatedProperties: true };
     internal Rect? TextBounds => _painted && !_dirty && VisualTreeHelper.GetChildrenCount(this) == 0 ? _textBounds : null;
@@ -251,6 +253,17 @@ public sealed class BrowserLabel : TextBlock
             finally { _inPaint = false; }
         }
 
+        // Every painted label under root is looked at again as at rest (a glow behind them changed its color).
+        internal void Resettle(Visual root)
+        {
+            var pending = Labels.Where(label => label._painted && label.IsVisible && root.IsAncestorOf(label)).ToArray();
+            if (pending.Length == 0) return;
+            _refreshing++;
+            _bounds.Clear();
+            _boundsStamp = _layoutStamp;
+            RefreshSettled(pending, 0);
+        }
+
         internal void AfterFade(Visual root)
         {
             var pending = Labels.Where(label => label._painted && label._ground == null && label.IsVisible &&
@@ -271,7 +284,7 @@ public sealed class BrowserLabel : TextBlock
             while (index < labels.Length)
             {
                 var label = labels[index++];
-                if (label.IsLoaded && label.IsVisible) label.Refresh(_bounds);
+                if (label.IsLoaded && label.IsVisible) label.Refresh(_bounds, settled: true);
                 if (index < labels.Length && System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= 2)
                 {
                     _listener.Dispatcher.BeginInvoke(DispatcherPriority.Background, () => RefreshSettled(labels, index));
@@ -475,6 +488,11 @@ public sealed class BrowserLabel : TextBlock
 
     // Batch a whole page's arrival like a settled layout, so a long list
     // does not hold up the next interaction on the last frame of a fade.
+    internal static void Resettle(Visual root)
+    {
+        if (Layouts.TryGetValue(root.Dispatcher, out var layout)) layout.Resettle(root);
+    }
+
     internal static void RefreshAfterFade(Visual root)
     {
         if (Layouts.TryGetValue(root.Dispatcher, out var layout)) layout.AfterFade(root);
@@ -530,7 +548,7 @@ public sealed class BrowserLabel : TextBlock
             if (VisualTreeHelper.GetChild(root, i) is Visual child) RefreshBackground(child);
     }
 
-    private void Refresh(Dictionary<Visual, Rect>? siblingBounds = null, bool scrolling = false, bool fadeIn = false)
+    private void Refresh(Dictionary<Visual, Rect>? siblingBounds = null, bool scrolling = false, bool fadeIn = false, bool settled = false)
     {
         if (RenderSize.Width <= 0 || RenderSize.Height <= 0) return;
         // WPF also arranges off-viewport rows in non-virtualized lists. Convert their
@@ -541,6 +559,15 @@ public sealed class BrowserLabel : TextBlock
         if (_clipHost is { } host && PixelClip.GetWindow(host) is { } clip && OutsideClip(host, clip.Rect)) return;
         var grid = PixelGrid.Of(this, VisualTreeHelper.GetDpi(this).PixelsPerDip, _grid);
         var ground = TextSurface.ForLabel(this, siblingBounds, out var glow);
+        // A glow's share in each edge pixel depends on where the text lies in the glow, so text drawn for a glow is rasterized
+        // again at every new place. Not while things move (a list scrolling under the glow, the column changing its width, a
+        // page arriving): text that has its bitmap keeps it over the few pixels it moves, new or changed text is drawn in
+        // grayscale, which serves at any place, and all of it is drawn for the glow once the layout has rested (SettledLayout).
+        if (glow is not null && !settled && !(_painted && _glow == glow))
+        {
+            if (_painted && !_dirty && _glow is not null && _grid == grid && _ground == ground) return;
+            ground = null; glow = null;
+        }
         bool same = _grid == grid && _ground == ground && _glow == glow;
         if (!_dirty && same) return;
         var native = VisualTreeHelper.GetDrawing(this);

@@ -1376,10 +1376,7 @@ public partial class MainWindow
         // A faint glow in the color of the picture in front (the sender's avatar, or the application's icon) behind the column, as
         // the music page takes its color from the cover. As wide as the column (and 60 beyond it to the left), not a fixed 420: a glow
         // wider than its column is cut at the column's edge where it is still visible.
-        var glow = new Border
-        {
-            Height = 300, Margin = new Thickness(-60, -64, 0, 0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false
-        };
+        var glow = NewGlow();
         PaintGlow(glow, notice);
         FitGlow(column, glow);
         _focusGlow = (glow, notice);
@@ -2415,7 +2412,7 @@ public partial class MainWindow
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -3, -3, 0), IsHitTestVisible = false });
         grid.Children.Add(icon);
         // The title, the time and a line of preview; the time moves under a title it would leave too short (NoticeRowTexts).
-        var texts = new NoticeRowTexts { Opacity = ShownPresent(notice) ? 1 : .78 };
+        var texts = new NoticeRowTexts();
         Grid.SetColumn(texts, 1); grid.Children.Add(texts);
         var codeWords = NoticeCodes.Words(notice, Settings.CodesHidden);
         // While a search is typed: what it found, marked, in the words the row shows (hidden codes stay dots).
@@ -2576,30 +2573,34 @@ public partial class MainWindow
     private readonly Dictionary<string, List<(Grid Plate, Notice Notice)>> _waitingPlates = new(StringComparer.Ordinal);
 
     // The focus column's glow and its notice: an avatar or icon that arrives after the page was drawn gives the glow its color.
-    private (Border Glow, Notice Notice)? _focusGlow;
+    private (TextGlow Glow, Notice Notice)? _focusGlow;
+
+    // The glow reaches GlowLeft beyond the column to the left and GlowTop above it, behind the toolbar. It is a TextGlow, so the
+    // text over it is drawn for it (ClearType with the glow's share in each edge pixel) once the page rests; as a plain border
+    // with a gradient it was something unknown behind the text, which was then drawn in grayscale.
+    private const double GlowLeft = 60, GlowTop = 64, GlowHeight = 300;
+    private static TextGlow NewGlow() => new(new Rect(-GlowLeft, -GlowTop, 0, GlowHeight), Colors.Transparent, NoticeGlow.Stops);
 
     // The glow is as wide as the column with the list unfolded, and no wider with the list folded into its strip (or folding):
     // wider, it reached its full strength over a longer stretch of the page's top edge, where it is cut, and drew a line there.
-    private void FitGlow(Grid column, Border glow)
+    private void FitGlow(Grid column, TextGlow glow)
     {
         column.SizeChanged += (_, _) =>
         {
             double total = NoticesContent.ActualWidth;
             if (total <= 0) return;
             double unfolded = Math.Max(FocusMinimum, total - UnfoldedListWidth(total)) - column.Margin.Right;
-            glow.Width = Math.Min(column.ActualWidth, unfolded) - glow.Margin.Left;
-            glow.HorizontalAlignment = HorizontalAlignment.Left;
+            glow.Breadth = Math.Min(column.ActualWidth, unfolded) + GlowLeft;
         };
     }
 
-    private void PaintGlow(Border glow, Notice notice)
+    private void PaintGlow(TextGlow glow, Notice notice)
     {
         var color = PanelTheme.Readable(_app.Notices.Icons.GlowFor(notice, Settings.NoticeRule(notice.AppKey), NoticeLetter.ShowsPicture(notice, Settings)) ?? PanelTheme.ColorOf("textSecondary"));
         byte center = NoticeGlow.Center(new ThemeColor(255, color.R, color.G, color.B), PanelTheme.Current);
-        var stops = new GradientStopCollection();
-        foreach (var (offset, share) in NoticeGlow.Stops) stops.Add(new GradientStop(Color.FromArgb((byte)Math.Round(center * share), color.R, color.G, color.B), offset));
-        var brush = new RadialGradientBrush(stops); brush.Freeze();
-        glow.Background = brush;
+        glow.Paint(Color.FromArgb(center, color.R, color.G, color.B), NoticeGlow.Stops);
+        // Text already drawn over the glow in its last color is drawn again.
+        if (glow.IsLoaded) BrowserLabel.Resettle(glow.Parent as Visual ?? glow);
     }
 
     private void NoticeIconLoaded(string iconRef)

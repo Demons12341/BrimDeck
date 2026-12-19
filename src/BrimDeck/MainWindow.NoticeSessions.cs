@@ -316,7 +316,7 @@ public partial class MainWindow
 
         _focusScroll = null;
         var column = new Grid { Margin = new Thickness(0, 4, 20, 0), ClipToBounds = false };
-        var glow = new Border { Height = 300, Margin = new Thickness(-60, -64, 0, 0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false };
+        var glow = NewGlow();
         PaintGlow(glow, notice);
         FitGlow(column, glow);
         _focusGlow = (glow, notice);

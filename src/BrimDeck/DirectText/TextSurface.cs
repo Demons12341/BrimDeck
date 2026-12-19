@@ -10,21 +10,32 @@ namespace BrimDeck;
 internal sealed class TextGlow : Canvas
 {
     private readonly Border _face;
-    private readonly Profile _profile;
+    private Profile _profile;
 
     internal TextGlow(Rect bounds, Color tint, IReadOnlyList<(double Offset, double Share)> stops)
     {
         IsHitTestVisible = false;
-        var colors = stops.Select(stop => new GradientStop(Color.FromArgb(
-            (byte)Math.Round(tint.A * stop.Share), tint.R, tint.G, tint.B), stop.Offset)).ToArray();
-        var brush = new RadialGradientBrush(new GradientStopCollection(colors));
-        brush.Freeze();
-        _profile = new Profile(tint, colors.Select(s => (s.Offset, s.Color.A)).ToArray());
-        _face = new Border { Width = bounds.Width, Height = bounds.Height, Background = brush, IsHitTestVisible = false };
+        _face = new Border { Width = bounds.Width, Height = bounds.Height, IsHitTestVisible = false };
+        _profile = Paint(tint, stops);
         SetLeft(_face, bounds.Left);
         SetTop(_face, bounds.Top);
         Children.Add(_face);
     }
+
+    // Another tint (the notice page's glow takes its color from a picture that can arrive late). Text already drawn over the
+    // glow keeps the old one in its edges until it is drawn again (BrowserLabel.Resettle).
+    internal Profile Paint(Color tint, IReadOnlyList<(double Offset, double Share)> stops)
+    {
+        var colors = stops.Select(stop => new GradientStop(Color.FromArgb(
+            (byte)Math.Round(tint.A * stop.Share), tint.R, tint.G, tint.B), stop.Offset)).ToArray();
+        var brush = new RadialGradientBrush(new GradientStopCollection(colors));
+        brush.Freeze();
+        _face.Background = brush;
+        return _profile = new Profile(tint, colors.Select(s => (s.Offset, s.Color.A)).ToArray());
+    }
+
+    // How wide the glow is; its left edge, top and height stay.
+    internal double Breadth { get => _face.Width; set => _face.Width = Math.Max(0, value); }
 
     internal sealed record Profile(Color Tint, (double Offset, byte Alpha)[] Stops);
 
@@ -359,6 +370,9 @@ internal static class TextSurface
                         bounds = Rect.Transform(bounds, sibling);
                     }
                     if (!Overlaps(area, bounds)) continue;
+                    // Words beside or above these: their ink can reach a fraction of a pixel into this box (a letter that leans
+                    // past its own box, a width rounded to whole pixels). That is not something drawn behind the text.
+                    if (other is BrowserLabel && bounds.Width > 1 && bounds.Height > 1 && !Overlaps(area, Rect.Inflate(bounds, -.5, -.5))) continue;
                     // Only a single known glow directly over a solid surface.
                     // More layers, translucent windows and unrelated artwork stay grayscale.
                     if (allowGlow && layers == null && glow == null && other is TextGlow light &&

@@ -66,7 +66,7 @@ public partial class MainWindow
             CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Width = RailRowWidth, Height = rowHeight, Padding = new Thickness(8, (rowHeight - 24) / 2, 8, 0),
             HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand
         };
-        var icon = new Grid { Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Top, Opacity = ShownPresent(notice) ? 1 : .78 };
+        var icon = new Grid { Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Top };
         icon.Children.Add(NoticePlate(notice, 24));
         Ellipse? dot = null;
         var (_, fresh) = ConversationOf(notice);
