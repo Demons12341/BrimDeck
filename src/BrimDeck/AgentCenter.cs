@@ -462,6 +462,18 @@ internal sealed class AgentCenter
         bool localRecord = fromLog && message.SourceKind == AgentSourceKinds.LocalState;
         if (localRecord && message.CreatedAt is { } recorded && recorded < now) now = recorded;
 
+        // When a remote (WSL) or hook-reported single-response turn speed names a model without an explicit cost, estimate its
+        // cost using the local pricing catalog. Restricted to Responses == 1 so multi-response turns never mix unknown-model
+        // requests or push cumulative tokens across per-request tiered pricing thresholds.
+        if (!fromLog && message.TurnSpeed is { CostUsd: null, Responses: 1, Model: { Length: > 0 } model } wire && !model.Contains(" / ", StringComparison.Ordinal))
+        {
+            long rawInput = wire.Input ?? 0, write = wire.CacheWrite ?? 0, read = wire.CacheRead ?? 0;
+            long input = harness == "codex" ? Math.Max(0, rawInput - write) : rawInput;
+            string priceModel = harness == "kimi" ? (BrimDeck.Core.KimiUsage.PriceModel(model) ?? model) : model;
+            var entry = new BrimDeck.Core.TokenEntry("", now, priceModel, input, read, write, 0, wire.Output);
+            if (_prices.Estimate(entry) is { } estimated && estimated >= 0) wire.CostUsd = estimated;
+        }
+
         // A report of a turn's speed alone changes nothing else (AgentSessions.Speed); one that names no session or turn BrimDeck
         // knows is refused, so that the sender hears it went nowhere.
         if (message.State is null)

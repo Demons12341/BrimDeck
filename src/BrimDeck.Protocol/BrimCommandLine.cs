@@ -171,17 +171,35 @@ public static class BrimCommandLine
         var message = new NoticeMessage { Type = NoticeTypes.Agent };
         var speed = new NoticeTurnSpeed();
         bool output = false, took = false, counts = false;
+        double? ttftMs = null, streamMs = null;
         for (int i = 2; i < args.Count; i++)
         {
             string arg = args[i];
             if (arg is "-h" or "--help") return new(NotifyCommandKind.Help);
             if (arg is not ("--tool" or "--session" or "--state" or "--project" or "--title" or "--message" or "--icon"
                 or "--workspace" or "--host-app" or "--env" or "--remote-host" or "--tool-name" or "--parent-session" or "--model" or "--read-only"
-                or "--turn" or "--output-tokens" or "--gen-ms" or "--responses" or "--input-tokens" or "--cache-write" or "--cache-read"))
-                return Fail("agent report takes --tool, --session, --state, --project, --title, --message, --icon, --workspace, --host-app, --env, --remote-host, --tool-name, --parent-session, --model, --read-only, --turn, --output-tokens, --gen-ms, --responses, --input-tokens, --cache-write and --cache-read: unexpected " + arg);
+                or "--turn" or "--output-tokens" or "--gen-ms" or "--responses" or "--input-tokens" or "--cache-write" or "--cache-read"
+                or "--ttft-ms" or "--stream-ms" or "--cost-usd"))
+                return Fail("agent report takes --tool, --session, --state, --project, --title, --message, --icon, --workspace, --host-app, --env, --remote-host, --tool-name, --parent-session, --model, --read-only, --turn, --output-tokens, --gen-ms, --responses, --input-tokens, --cache-write, --cache-read, --ttft-ms, --stream-ms and --cost-usd: unexpected " + arg);
             if (arg == "--read-only") { message.ReadOnly = true; message.SourceKind = AgentSourceKinds.LocalState; continue; }
             if (i + 1 >= args.Count) return Fail(arg + " needs a value");
             string value = args[++i];
+            if (arg is "--ttft-ms" or "--stream-ms")
+            {
+                if (!double.TryParse(value.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double ms) || !double.IsFinite(ms) || ms < 0)
+                    return Fail(arg + " takes a non-negative number");
+                if (arg == "--ttft-ms") ttftMs = ms; else streamMs = ms;
+                counts = true;
+                continue;
+            }
+            if (arg == "--cost-usd")
+            {
+                if (!decimal.TryParse(value.Trim(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal usd) || usd < 0)
+                    return Fail("--cost-usd takes a non-negative number");
+                speed.CostUsd = usd;
+                counts = true;
+                continue;
+            }
             if (arg is "--output-tokens" or "--gen-ms" or "--responses" or "--input-tokens" or "--cache-write" or "--cache-read")
             {
                 if (!long.TryParse(value.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long n))
@@ -221,9 +239,16 @@ public static class BrimCommandLine
             }
         }
         if (output != took) return Fail("--output-tokens and --gen-ms go together");
-        if (counts && !output) return Fail("--responses, --input-tokens, --cache-write and --cache-read need --output-tokens and --gen-ms");
+        if (counts && !output) return Fail("--responses, --input-tokens, --cache-write, --cache-read, --ttft-ms, --stream-ms and --cost-usd need --output-tokens and --gen-ms");
+        if (streamMs is not null && ttftMs is null) return Fail("--stream-ms needs --ttft-ms");
         if (output)
         {
+            if (ttftMs is { } ttft)
+            {
+                speed.Responses ??= 1;
+                speed.Timing = new AgentTiming(ttft, streamMs, speed.Responses.Value);
+            }
+            if (!string.IsNullOrWhiteSpace(message.Model)) speed.Model = message.Model;
             if (!NoticeProtocol.TurnSpeedValid(speed)) return Fail("--gen-ms must be above 0, --responses at least 1, and the counts within range");
             message.TurnSpeed = speed;
         }

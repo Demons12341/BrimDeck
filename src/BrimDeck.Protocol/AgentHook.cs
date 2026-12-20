@@ -178,21 +178,38 @@ public static partial class AgentHook
         return plan;
     }
 
-    // "turn_speed": {"output_tokens": N, "gen_ms": MS, "responses": N, "input_tokens": N, "cache_write": N, "cache_read": N}, named
-    // as brim agent report's options are: the turn's whole count so far; output_tokens and gen_ms needed. Null when the input has
-    // none, or one that is not whole numbers within NoticeProtocol.TurnSpeedValid.
+    // "turn_speed": {"output_tokens": N, "gen_ms": MS, "responses": N, "input_tokens": N, "cache_write": N, "cache_read": N,
+    // "model": "...", "cost_usd": D, "ttft_ms": D, "stream_ms": D, "timing_samples": N}, named as brim agent report's options are:
+    // the turn's whole count so far; output_tokens and gen_ms needed. Null when invalid.
     public static NoticeTurnSpeed? TurnSpeedOf(JsonElement input)
     {
         if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("turn_speed", out var given) || given.ValueKind != JsonValueKind.Object) return null;
         static long? Whole(JsonElement element, string name)
             => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long n) ? n : null;
+        static double? Float(JsonElement element, string name)
+            => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out double d) && double.IsFinite(d) ? d : null;
+        static decimal? Money(JsonElement element, string name)
+            => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out decimal m) ? m : null;
         if (Whole(given, "output_tokens") is not { } output || Whole(given, "gen_ms") is not { } ms) return null;
         long? responses = Whole(given, "responses");
         if (responses is > int.MaxValue) return null;
+        AgentTiming? timing = null;
+        if (Float(given, "ttft_ms") is { } ttft)
+        {
+            double? stream = Float(given, "stream_ms");
+            long? samples = Whole(given, "timing_samples");
+            if (samples is > int.MaxValue) return null;
+            int? sampleCount = (int?)samples;
+            if (responses is null) responses = sampleCount is > 0 ? sampleCount.Value : 1;
+            timing = new AgentTiming(ttft, stream, sampleCount ?? (int)responses);
+        }
+        string? model = Text(given, "model");
+        if (model is not null && (model.Length > 256 || model.Any(char.IsControl))) model = null;
         var speed = new NoticeTurnSpeed
         {
             Output = output, Ms = ms, Responses = (int?)responses,
-            Input = Whole(given, "input_tokens"), CacheWrite = Whole(given, "cache_write"), CacheRead = Whole(given, "cache_read")
+            Input = Whole(given, "input_tokens"), CacheWrite = Whole(given, "cache_write"), CacheRead = Whole(given, "cache_read"),
+            Model = model, CostUsd = Money(given, "cost_usd"), Timing = timing
         };
         return NoticeProtocol.TurnSpeedValid(speed) ? speed : null;
     }

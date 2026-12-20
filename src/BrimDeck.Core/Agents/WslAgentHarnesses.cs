@@ -18,6 +18,17 @@ public sealed record WslAgentEntry(string HarnessId, string Distro, string Home)
 
     public AgentPaths Paths(string? wslRoot = null) => new(UncHome(wslRoot), "", "", _ => null);
 
+    // Translates a path under UncHome(wslRoot) back into its POSIX path inside this WSL distribution (for files read by Linux tools such as cordis.patch.yml).
+    public string ToPosix(string file, string? wslRoot = null)
+    {
+        string uncHome = UncHome(wslRoot).TrimEnd('\\', '/');
+        string norm = file.TrimEnd('\\', '/');
+        if (norm.StartsWith(uncHome + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || norm.StartsWith(uncHome + '/', StringComparison.OrdinalIgnoreCase))
+            return Home.TrimEnd('/') + "/" + norm[(uncHome.Length + 1)..].Replace('\\', '/');
+        return file;
+    }
+
     // Both ~/.local/bin/brim and ~/.local/share/brimdeck/brimdeck-agent must exist in this user's own home,
     // because the brim wrapper executes "$HOME/.local/share/brimdeck/brimdeck-agent".
     public bool HasBrimRuntime(string? wslRoot = null, Func<string, bool>? fileExists = null)
@@ -157,10 +168,18 @@ public static class WslAgentHarnesses
     }
 
     public static HookState State(WslAgentEntry entry, AgentHarness harness, string? wslRoot = null)
-        => AgentHookFiles.State(harness, entry.Paths(wslRoot), entry.BrimPath);
+    {
+        var paths = entry.Paths(wslRoot);
+        string? registered = harness.Registration is null ? null : entry.ToPosix(harness.SettingsFile(paths), wslRoot);
+        return AgentHookFiles.State(harness, paths, entry.BrimPath, registered);
+    }
 
     public static string? Install(WslAgentEntry entry, AgentHarness harness, string? wslRoot = null)
-        => AgentHookFiles.Install(harness, entry.Paths(wslRoot), entry.BrimPath);
+    {
+        var paths = entry.Paths(wslRoot);
+        string? registered = harness.Registration is null ? null : entry.ToPosix(harness.SettingsFile(paths), wslRoot);
+        return AgentHookFiles.Install(harness, paths, entry.BrimPath, registered);
+    }
 
     public static string? Uninstall(WslAgentEntry entry, AgentHarness harness, string? wslRoot = null)
         => AgentHookFiles.Uninstall(harness, entry.Paths(wslRoot));
