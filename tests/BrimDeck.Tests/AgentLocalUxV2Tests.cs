@@ -75,13 +75,17 @@ internal static class AgentLocalUxV2Tests
             {
                 var dir = Path.Combine(temp, "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "tasks", "long");
                 Directory.CreateDirectory(dir);
-                string output = new('x', 6 * 1024 * 1024);
-                File.WriteAllText(Path.Combine(dir, "ui_messages.json"),
+                // The long output has escapes all through it and a byte that is not UTF-8 (a tool's raw output): it is shown by its start.
+                string output = string.Concat(Enumerable.Repeat("line\\n\\u4e2d\\\"", 600_000));
+                var bytes = System.Text.Encoding.UTF8.GetBytes(
                     "[{\"type\":\"say\",\"say\":\"task\",\"text\":\"Long task\"}," +
                     "{\"type\":\"say\",\"say\":\"api_req_started\",\"text\":\"{\\\"tokensIn\\\":10,\\\"tokensOut\\\":5,\\\"cost\\\":0.01}\"}," +
                     "{\"type\":\"say\",\"say\":\"tool\",\"text\":\"" + output + "\"}," +
                     "{\"type\":\"say\",\"say\":\"api_req_started\",\"text\":\"{\\\"tokensIn\\\":20,\\\"tokensOut\\\":7,\\\"cost\\\":0.02}\"}," +
+                    "{\"type\":\"say\",\"say\":\"text\",\"text\":\"bad \u0001 byte\"}," +
                     "{\"type\":\"ask\",\"ask\":\"command\",\"text\":\"npm test\"}]");
+                bytes[Array.IndexOf(bytes, (byte)1)] = 0xFF;
+                File.WriteAllBytes(Path.Combine(dir, "ui_messages.json"), bytes);
                 var big = reader.Scan(temp, temp, now, "cline").SingleOrDefault(o => o.SessionId.EndsWith("long", StringComparison.Ordinal));
                 check("Cline reads a task whose messages pass 4 MB, title and usage whole",
                     big is { Prompt: "Long task", State: AgentSessionStates.Approval, TokenInput: 30, TokenOutput: 12 } && Math.Abs((big.CostUsd ?? 0) - .03) < 1e-9);

@@ -62,8 +62,8 @@ internal sealed class BudsLinkBatteries(Dispatcher dispatcher, Action<DeviceSour
     {
         _demand = DeviceDemand.None;
         _timer?.Stop();
-        // Not listened to while stopped: until the next list a device is taken to be away, and a device that did not come back
-        // is dropped then (Consider).
+        // Not listened to while stopped: until a list shows it again a device is taken to be away (Consider), and it keeps what
+        // it was asked and how it answered.
         foreach (var target in _targets.Values) target.Present = false;
         Publish();
     }
@@ -91,6 +91,9 @@ internal sealed class BudsLinkBatteries(Dispatcher dispatcher, Action<DeviceSour
             // Dropped within seconds of the channel opening: that protocol is taken to have upset the device. The target is kept
             // (without its reading) so the mark stays while the device reconnects.
             var target = _targets[gone];
+            // Kept while away: since the source stopped (the Bluetooth list starts empty and fills as Windows lists the devices
+            // again, which is no sign of a device leaving), or for its harm mark. A device seen to drop only counts while present.
+            if (!target.Present) continue;
             if (target.OpenedAt is { } opened && now - opened < Harm && target.OpenedWith is { } id)
             {
                 target.Harmful.Add(id);
@@ -163,7 +166,7 @@ internal sealed class BudsLinkBatteries(Dispatcher dispatcher, Action<DeviceSour
         var session = use.Protocol.Start();
         using var socket = new StreamSocket();
         using var timeout = new CancellationTokenSource(Connect);
-        await socket.ConnectAsync(use.Service.ConnectionHostName, use.Service.ConnectionServiceName,
+        await socket.ConnectAsync(use.Host, use.Service,
             SocketProtectionLevel.BluetoothEncryptionAllowNullAuthentication).AsTask(timeout.Token);
         target.OpenedAt = DateTimeOffset.UtcNow;
         target.OpenedWith = use.Protocol.Id;
@@ -199,15 +202,24 @@ internal sealed class BudsLinkBatteries(Dispatcher dispatcher, Action<DeviceSour
 
     // The first protocol whose service the device's records list, in the protocols' order. The records are fetched once for all
     // the protocols: uncached, each fetch is a query sent to the device.
-    private static async Task<(BudsProtocol Protocol, RfcommDeviceService Service)?> Find(BluetoothDevice device, IReadOnlyList<BudsProtocol> protocols, BluetoothCacheMode mode)
+    // Only where to connect is kept: every service object the fetch gave is released here.
+    private static async Task<(BudsProtocol Protocol, Windows.Networking.HostName Host, string Service)?> Find(BluetoothDevice device, IReadOnlyList<BudsProtocol> protocols, BluetoothCacheMode mode)
     {
         if (protocols.Count == 0) return null;
         var result = await device.GetRfcommServicesAsync(mode);
-        if (result.Error != BluetoothError.Success) return null;
-        foreach (var protocol in protocols)
-            foreach (var uuid in protocol.Services)
-                if (result.Services.FirstOrDefault(service => service.ServiceId.Uuid == uuid) is { } listed) return (protocol, listed);
-        return null;
+        try
+        {
+            if (result.Error != BluetoothError.Success) return null;
+            foreach (var protocol in protocols)
+                foreach (var uuid in protocol.Services)
+                    if (result.Services.FirstOrDefault(service => service.ServiceId.Uuid == uuid) is { } listed)
+                        return (protocol, listed.ConnectionHostName, listed.ConnectionServiceName);
+            return null;
+        }
+        finally
+        {
+            foreach (var service in result.Services) service.Dispose();
+        }
     }
 
     private void Publish()

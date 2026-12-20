@@ -70,10 +70,11 @@ internal sealed class QwenWorkSpeedFeed : ISpeedFeed
     private string? _database;
     private string? _sessionId;
     private long _cursorMs;
-    // When the session was last looked for: a session not in the databases yet is looked for again at most this often, as
-    // AgentSpeedWatch does for a feed that does not open (each look queries every database and reads the transcript's head).
-    private DateTimeOffset _lookedAt = DateTimeOffset.MinValue;
-    private static readonly TimeSpan LookAgain = TimeSpan.FromSeconds(30);
+    // When the session was first and last looked for. A session not in the databases yet is looked for again at each read for
+    // its first minute (a short turn's rows come within seconds, and the turn is read only shortly after it ends), then every
+    // half minute: each look queries every database and reads the transcript's head.
+    private DateTimeOffset _firstLook = DateTimeOffset.MinValue, _lookedAt = DateTimeOffset.MinValue;
+    private static readonly TimeSpan LookOften = TimeSpan.FromMinutes(1), LookAgain = TimeSpan.FromSeconds(30);
 
     public string Source { get; }
 
@@ -88,7 +89,11 @@ internal sealed class QwenWorkSpeedFeed : ISpeedFeed
 
     public IEnumerable<TimedResponse> Read(DateTimeOffset now)
     {
-        if ((_database is null || _sessionId is null) && now - _lookedAt >= LookAgain) { _lookedAt = now; Resolve(); }
+        if (_database is null || _sessionId is null)
+        {
+            if (_firstLook == DateTimeOffset.MinValue) _firstLook = now;
+            if (now - _firstLook < LookOften || now - _lookedAt >= LookAgain) { _lookedAt = now; Resolve(); }
+        }
         if (_database is null || _sessionId is null) return _responses.Select(x => x.Response);
 
         var rows = _desktop.QueryDatabase(_database, QwenWorkSpeed.MessagesQuery(_sessionId, _cursorMs));

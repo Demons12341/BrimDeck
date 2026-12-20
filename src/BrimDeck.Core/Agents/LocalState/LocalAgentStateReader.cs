@@ -302,7 +302,8 @@ public sealed class LocalAgentStateReader(Pricing? prices = null)
             string? type = Str(item, "type");
             string? say = Str(item, "say");
             string? ask = Str(item, "ask");
-            string? text = Str(item, "text");
+            // A request's usage is a short JSON text read whole; any other text only shows its start.
+            string? text = say == "api_req_started" ? Str(item, "text") : Str(item, "text", TextHead);
             bool partial = item.TryGetProperty("partial", out var p) && p.ValueKind == JsonValueKind.True;
 
             if (type == "say" && say == "task" && string.IsNullOrEmpty(firstPrompt) && !string.IsNullOrWhiteSpace(text))
@@ -465,8 +466,38 @@ public sealed class LocalAgentStateReader(Pricing? prices = null)
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    private static string? Str(JsonElement obj, string name)
-        => obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    // A string property; with most, only its first that many bytes as written in the file (with their escapes): a tool's output
+    // can run to megabytes, of which a line is shown, and is not turned whole into a string. Null when it is not a string or does
+    // not decode (bytes that are not UTF-8: the old reader took the file as text and put U+FFFD there, this one skips it).
+    private static string? Str(JsonElement obj, string name, int most = int.MaxValue)
+    {
+        if (!obj.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.String) return null;
+        try
+        {
+            var raw = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(v);
+            if (raw.Length <= most) return v.GetString();
+            // Whole escapes only, and not into a character's bytes; then closed with a quote and read as a string of its own.
+            int end = 1;
+            while (end < most)
+            {
+                int step = raw[end] != (byte)'\\' ? 1 : raw[end + 1] == (byte)'u' ? 6 : 2;
+                if (end + step > most) break;
+                end += step;
+            }
+            while (end > 1 && (raw[end] & 0xC0) == 0x80) end--;
+            var head = new byte[end + 1];
+            raw[..end].CopyTo(head);
+            head[end] = (byte)'"';
+            var reader = new Utf8JsonReader(head);
+            reader.Read();
+            return reader.GetString();
+        }
+        catch (InvalidOperationException) { return null; }
+        catch (JsonException) { return null; }
+    }
+
+    // Raw bytes of a shown text read at most: far more than the 300 characters kept (ClipLine).
+    private const int TextHead = 16 * 1024;
 
     private static string ClipLine(string text, int max)
     {
