@@ -8,6 +8,7 @@ internal static class HandoverScaleChecks
 {
     public static void Run(Action<string, bool> check)
     {
+        PixelClip.Off = false;
         const double width = 120, height = 40;
         bool ok = true;
         foreach (var (monitor, panel) in new[] { (1.25, 1.5), (1.5, 1.25) })

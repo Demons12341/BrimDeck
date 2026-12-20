@@ -35,7 +35,8 @@ internal static class QueMusicLyricsTests
         using var web = new Web();
 
         WriteSettings(settings, (song, -1, "人芝居.flac"), (other, -1, "上一首.flac"));
-        using (var service = new LyricsService(web.Http, queMusicSettings: () => settings))
+        // Shorter waits than the app's six seconds and half-second poll, so the cases that wait for QueMusic's record take no longer here.
+        using (var service = new LyricsService(web.Http, queMusicSettings: () => settings) { QueMusicWait = TimeSpan.FromSeconds(2), QueMusicPoll = TimeSpan.FromMilliseconds(50) })
         {
             var embedded = await service.FindAsync(track, true, CancellationToken.None);
             File.WriteAllText(Path.ChangeExtension(song, ".lrc"), "﻿[00:00.00]同名文件\r\n[00:03.00]第二行\r\n");
@@ -58,7 +59,7 @@ internal static class QueMusicLyricsTests
             WriteSettings(settings, (other, -1, "上一首.flac"));
             File.SetLastWriteTimeUtc(settings, DateTime.UtcNow.AddMinutes(-1));
             var pending = service.FindAsync(track, true, CancellationToken.None);
-            await Task.Delay(1200);
+            await Task.Delay(300);
             bool waited = !pending.IsCompleted;
             WriteSettings(settings, (song, -1, "人芝居.flac"), (other, -1, "上一首.flac"));
             var delayed = await pending;
@@ -93,7 +94,7 @@ internal static class QueMusicLyricsTests
             WriteSettings(settings, ("https://example.com/stream", 3, "在线歌曲"));
             var watch = System.Diagnostics.Stopwatch.StartNew();
             await service.FindAsync(track with { Title = "在线歌曲" }, true, CancellationToken.None);
-            bool streamFast = web.Requests > asked && watch.Elapsed < TimeSpan.FromSeconds(3);
+            bool streamFast = web.Requests > asked && watch.Elapsed < service.QueMusicWait / 2;
             WriteSettings(settings, ("BV1xx411c7mD", 2, "在线歌曲"));
             web.Uris.Clear(); await service.FindAsync(online with { Album = "哔哩哔哩" }, true, CancellationToken.None);
             bool otherPlatformSearch = web.Uris.FirstOrDefault()?.Host == "mobiles.kugou.com";

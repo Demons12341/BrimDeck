@@ -82,39 +82,56 @@ internal sealed class ClipboardWatch : IDisposable
             return IntPtr.Zero;
         }
 
-        private void Read()
+        // Keep the debounce timer and the subscribers (including their settings) on their own dispatcher.
+        // A slow delayed-rendering clipboard owner must not queue up one OLE request per notification.
+        private bool _reading;
+        private async void Read()
         {
             _read.Stop();
-            if (_disposed || _subscribers.Count == 0) return;
+            if (_disposed || _reading || _subscribers.Count == 0) return;
             uint sequence = GetClipboardSequenceNumber();
             if (sequence == _seen) return;
             var active = _subscribers.ToArray();
             bool anyInterested = false;
             foreach (var sub in active) if (sub._ignored != sequence) { anyInterested = true; break; }
             if (!anyInterested) { _seen = sequence; return; }
+            _reading = true;
             try
             {
-                if (Private()) { _seen = sequence; return; }
-                var (source, path) = Owner();
-                var interested = active.Where(sub => sub._ignored != sequence && (source.Length == 0 || !sub._excluded(source))).ToArray();
+                var owner = await ShellAppIcon.RunOnStaAsync(() =>
+                    GetClipboardSequenceNumber() == sequence && !Private() ? Owner() : ((string Name, string Path)?)null);
+                if (_disposed || GetClipboardSequenceNumber() != sequence) return;
+                if (owner is not { } origin) { _seen = sequence; return; }
+                bool Interested(ClipboardWatch sub) => !sub._disposed && sub._ignored != sequence
+                    && (origin.Name.Length == 0 || !sub._excluded(origin.Name));
+                var interested = active.Where(Interested).ToArray();
                 if (interested.Length == 0) { _seen = sequence; return; }
-                var copy = ReadCopy(source, path, sequence, interested.Any(sub => !sub._history));
-                // Keep binary formats local to the history, out of the sync queues and RecentCopies.
-                var formats = copy is not null && interested.Any(sub => sub._history)
-                    ? ReadFormats(copy.Png is not null, sequence) : new ClipFormats();
-                // A newer copy arrived while this one was read: read again for that one.
-                if (GetClipboardSequenceNumber() != sequence) { Retry(); return; }
+                bool sync = interested.Any(sub => !sub._history), history = interested.Any(sub => sub._history);
+                // GetDataObject, its streams, WPF bitmaps and the encoder stay together on the STA.
+                // Only strings and owned bytes cross back. Binary formats stay out of RecentCopies.
+                var (copy, formats) = await ShellAppIcon.RunOnStaAsync(() =>
+                {
+                    var data = GetClipboardSequenceNumber() == sequence ? ReadCopy(origin.Name, origin.Path, sequence, sync) : null;
+                    return (data, data is not null && history ? ReadFormats(data.Png is not null, sequence) : new ClipFormats());
+                });
+                if (_disposed || GetClipboardSequenceNumber() != sequence) return;
                 _seen = sequence;
-                if (copy is null) return;
+                if (copy is null || !interested.Any(Interested)) return;
                 RecentCopies.Remember(copy);
                 foreach (var sub in interested)
                 {
-                    if (sub._disposed || sub._ignored == sequence) continue;
+                    if (!Interested(sub)) continue;
                     sub._copied(copy, formats);
                 }
             }
             catch (Exception error) when (error is ExternalException or IOException or ArgumentException or InvalidOperationException or NotSupportedException or OutOfMemoryException)
-            { Retry(); }
+            { if (!_disposed && GetClipboardSequenceNumber() == sequence) Retry(); }
+            finally
+            {
+                _reading = false;
+                // A tick that fired during either await was consumed above. Start fresh for the new copy.
+                if (!_disposed && GetClipboardSequenceNumber() != sequence) { _tries = 0; _read.Start(); }
+            }
         }
         private void Retry() { if (++_tries < 4) _read.Start(); else _seen = GetClipboardSequenceNumber(); }
 

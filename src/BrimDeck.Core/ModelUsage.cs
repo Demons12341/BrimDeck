@@ -19,7 +19,12 @@ public sealed record UsageDateRange
     }
 }
 
-public sealed record ModelUsageRow(ProviderId Provider, string Model, IReadOnlyList<TokenEntry> Entries);
+// Fast requests have a row of their own: they are priced at the fast price, which a row mixing them with standard requests could
+// not be checked against.
+public sealed record ModelUsageRow(ProviderId Provider, string Model, IReadOnlyList<TokenEntry> Entries, bool Fast = false)
+{
+    public string Name => Fast ? Model + " · Fast" : Model;
+}
 public sealed record ModelUsageResult(IReadOnlyList<ModelUsageRow> Rows, IReadOnlyList<TokenEntry> Entries, IReadOnlyList<ProviderId> IncompleteProviders);
 
 public static class ModelUsage
@@ -28,9 +33,12 @@ public static class ModelUsage
     {
         var providers = snapshots.Where(s => selected.Contains(s.Id)).ToList();
         var rows = providers.SelectMany(s => s.Entries.Where(t => range.Contains(t.Time)).Select(t => (s.Id, Token: t)))
-            .GroupBy(item => (item.Id, item.Token.Model))
-            .Select(group => new ModelUsageRow(group.Key.Id, group.Key.Model, group.Select(item => item.Token).ToArray()))
-            .OrderByDescending(row => row.Entries.Sum(t => t.Total)).ThenBy(row => row.Provider).ThenBy(row => row.Model, StringComparer.Ordinal)
+            .GroupBy(item => (item.Id, item.Token.Model, item.Token.Fast))
+            .Select(group => new ModelUsageRow(group.Key.Id, group.Key.Model, group.Select(item => item.Token).ToArray(), group.Key.Fast))
+            // A model's Fast row follows its standard row; the pair is placed by their sum.
+            .GroupBy(row => (row.Provider, row.Model))
+            .OrderByDescending(pair => pair.Sum(row => row.Entries.Sum(t => t.Total))).ThenBy(pair => pair.Key.Provider).ThenBy(pair => pair.Key.Model, StringComparer.Ordinal)
+            .SelectMany(pair => pair.OrderBy(row => row.Fast))
             .ToArray();
         // Keep records from different applications, even if their message keys or model names coincide.
         return new(rows, rows.SelectMany(row => row.Entries).ToArray(), providers.Where(s => !s.UsageAvailable || !s.UsageComplete ||

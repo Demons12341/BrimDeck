@@ -49,9 +49,11 @@ static class CodeAgentUsageTests
             && hours.Next(CreditPeriod.Idle, At(13, 9, 20)) == (At(13, 10), true) && hours.Next(CreditPeriod.Busy, At(13, 19)) == (At(16, 10), false)
             && CreditHours.Parse(JsonDocument.Parse("{}").RootElement) is null
             && metrics.Select(m => m.Label).SequenceEqual(["每月额度", "忙时每日额度", "闲时每日额度", "外部模型 · 每月额度"])
-            && metrics[0] is { Kind: MetricKind.Count, Used: 542.03m, Total: 400000m, Period: null }
-            && metrics[1] is { Period: CreditPeriod.Busy, Hours: not null, Window: 1440 }
-            && metrics[1].ResetAt == new DateTimeOffset(2026, 11, 14, 0, 0, 0, china));
+            && metrics[0] is { Kind: MetricKind.Count, Used: 542.03m, Total: 400000m, Period: null, Hours: null }
+            && metrics[0].Start == new DateTimeOffset(2026, 11, 1, 0, 0, 0, china) && metrics[0].Pace(At(16, 0)) is { } cpmPace && Math.Abs(cpmPace - 0.5) < 1e-9
+            && metrics[1] is { Period: CreditPeriod.Busy, Hours: not null, Window: 1440, Start: null } && metrics[1].Pace(At(13, 12)) is null
+            && metrics[1].ResetAt == new DateTimeOffset(2026, 11, 14, 0, 0, 0, china)
+            && metrics[3] is { Period: null, Hours: null } && metrics[3].Start == new DateTimeOffset(2026, 11, 1, 0, 0, 0, china));
 
         // Service: unsigned, live decrypted token + hours, expired/401 renewal, failed renewal + 10-min throttle, CLI discovery.
         void Credential(string token, DateTimeOffset expires) => File.WriteAllText(CodeAgentUsage.CredentialFile(home), JsonSerializer.Serialize(new

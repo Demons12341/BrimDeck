@@ -142,7 +142,7 @@ public partial class MainWindow
             {
                 if (!element.IsVisible || element.ActualWidth <= 0 || element.ActualHeight <= 0) continue;
                 Rect box;
-                try { box = element.TransformToAncestor(Stage).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight)); }
+                try { box = PixelClip.ToAncestor(element, Stage).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight)); }
                 catch (InvalidOperationException) { continue; }
                 double start = Math.Max(box.Left, surface.Left), end = Math.Min(box.Right, surface.Right);
                 if (end > start) found.Add((element, (HoverPart)element.Tag, start, end));
@@ -191,7 +191,7 @@ public partial class MainWindow
         {
             if (!Equals(element.GetValue(CompactPartOfProperty), part) || !element.IsVisible || element.ActualWidth <= 0 || element.ActualHeight <= 0) continue;
             Rect box;
-            try { box = element.TransformToAncestor(Stage).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight)); }
+            try { box = PixelClip.ToAncestor(element, Stage).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight)); }
             catch (InvalidOperationException) { continue; }
             box.Offset(_windowOffset, 0);
             if (VisualTreeHelper.GetParent(element) is Grid row && ReferenceEquals(VisualTreeHelper.GetParent(row), CompactRings)) box = new Rect(box.X, surface.Y, box.Width, surface.Height);
@@ -269,7 +269,7 @@ public partial class MainWindow
         foreach (var group in groups)
         {
             var box = Rect.Empty;
-            try { foreach (var element in group) box.Union(element.TransformToAncestor(IslandContent).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight))); }
+            try { foreach (var element in group) box.Union(PixelClip.ToAncestor(element, IslandContent).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight))); }
             catch (InvalidOperationException) { continue; }
             if (box.IsEmpty) continue;
             var frame = CompactColumnMode
@@ -332,7 +332,8 @@ public partial class MainWindow
         if (_hoverFrameShown) return;
         _hoverFrameShown = true; RowLayer.Check(this);
         _hoverFrames.Visibility = Visibility.Visible;
-        if (Animates) _hoverFrames.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(HoverFrameFade)) { EasingFunction = HoverEaseOut }, HandoffBehavior.SnapshotAndReplace);
+        RefreshIslandClip();
+        if (Animates) _hoverFrames.BeginAnimation(OpacityProperty, new OpacityFade(1, TimeSpan.FromMilliseconds(HoverFrameFade)) { EasingFunction = HoverEaseOut }, HandoffBehavior.SnapshotAndReplace);
         else SetImmediate(_hoverFrames, OpacityProperty, 1d);
     }
 
@@ -341,7 +342,7 @@ public partial class MainWindow
     {
         if (!_hoverFrameShown || _hoverFrames is not { } frames) return;
         _hoverFrameShown = false; _hoverFrameAt.Clear();
-        void Gone() { foreach (UIElement border in frames.Children) border.Visibility = Visibility.Collapsed; frames.Visibility = Visibility.Hidden; }
+        void Gone() { foreach (UIElement border in frames.Children) border.Visibility = Visibility.Collapsed; frames.Visibility = Visibility.Hidden; RefreshIslandClip(); }
         if (!Animates) { SetImmediate(frames, OpacityProperty, 0d); Gone(); return; }
         var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(HoverFrameFade)) { EasingFunction = HoverEaseIn };
         fade.Completed += (_, _) => { if (!_hoverFrameShown) Gone(); };

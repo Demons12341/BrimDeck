@@ -340,7 +340,7 @@ internal sealed partial class NoticeCenter : IDisposable
         var show = Show(notice, now);
         if (show.Level == NoticeLevel.Silent) return;
         if (Attention.Suppressed) { if (!notice.Unlisted) Attention.Submit(Item("", notice, show, now), now); return; }
-        var lanes = Lanes();
+        var lanes = Lanes(show.Level);
         // The next copy is the user's own new event: it shows for its whole time (AttentionItem.Restart).
         bool restart = refresh && ClipboardNotices.Owns(notice);
         foreach (var lane in lanes) Apply(Attention.Submit(Item(lane, notice, show, now, refresh, restart), now));
@@ -350,9 +350,9 @@ internal sealed partial class NoticeCenter : IDisposable
     }
 
     // The panels that show an arriving notice: each one whose profile shows notices (NoticesOn) and that can show one now. A
-    // panel hidden at the moment (by a full-screen rule, or by the user) does not show it later; the notice stays in the list.
-    private IReadOnlyList<string> Lanes() =>
-        _app.Decks.Where(deck => deck.ShowsNewNotices && deck.CanShowNotices).Select(deck => deck.NoticeLane).Distinct(StringComparer.Ordinal).ToList();
+    // hidden panel participates only if its profile allows popups while hidden.
+    private IReadOnlyList<string> Lanes(NoticeLevel level) =>
+        _app.Decks.Where(deck => deck.ShowsNewNotices && deck.CanPresentNotice(level)).Select(deck => deck.NoticeLane).Distinct(StringComparer.Ordinal).ToList();
 
     private async Task<NoticePipeServer.Answer> HandlePipeAsync(NoticeMessage message)
     {
@@ -372,6 +372,10 @@ internal sealed partial class NoticeCenter : IDisposable
         // the icon the report names (AgentCenter), so that what the hook sends next shows with it.
         if (message.Type == NoticeTypes.Agent)
         {
+            // A report that names a distribution came from it through the Windows helper (its agent not running): it is that
+            // distribution's, as one through the agent is (NoticeIntake.FromDistro). What runs in a distribution can start Windows
+            // programs, so this keeps an honest sender's sessions apart rather than guarding against a dishonest one.
+            if (!string.IsNullOrWhiteSpace(message.Distro)) message.Env = NoticeIntake.FromDistro(message.Env, message.Distro.Trim());
             var reported = await _dispatcher.InvokeAsync(() =>
                 _disposed ? Task.FromResult(NoticeProtocol.Reply(NoticeResults.Rejected, "shutting-down", message.EventId))
                 : AgentReport is not { } report ? Task.FromResult(NoticeProtocol.Reply(NoticeResults.Rejected, "unknown-type", message.EventId))
@@ -388,6 +392,7 @@ internal sealed partial class NoticeCenter : IDisposable
             if (message.Type == NoticeTypes.List) return Admit("pipe") ? new(ListReply(message)) : Refuse("rate-limited");
             if (message.Type != NoticeTypes.Notify) return Refuse("unknown-type");
             if (!Admit("pipe")) return Refuse("rate-limited");
+            if (AgentNoticeHeld?.Invoke(message) == true) return new(NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId));
             // A coding agent's notice that names no icon of its own carries its session's (AgentCenter.SessionIcon).
             var (input, agentWait) = AgentAsks.FromPipe(message, Settings, AgentNoticeIcon);
             var outcome = Receive(input);
@@ -396,6 +401,8 @@ internal sealed partial class NoticeCenter : IDisposable
             if (!input.Awaited || outcome is not { Notice: { } notice, Receipt: NoticeReceipt.Accepted or NoticeReceipt.Updated }) return new(reply);
             reply.Waiting = true;
             var wait = WaitAsPlanned(notice, agentWait);
+            if (AgentKeys.Ask(notice.ReplaceKey) is not null)
+                AskStarted?.Invoke(notice, message, agentWait is { Kind: AgentWaitKind.Answer } planned ? planned.For : TimeSpan.FromMilliseconds(NoticeProtocol.MaxTimeoutMs));
             return new NoticePipeServer.Answer(reply, wait.Task, () => _dispatcher.BeginInvoke(() => Abandon(notice.Id, wait)));
         });
     }
@@ -489,6 +496,9 @@ internal sealed partial class NoticeCenter : IDisposable
 
     // Takes a coding agent's report of its session (AgentCenter) and gives the reply; set once at start. Called on the UI thread.
     public Func<NoticeMessage, Task<NoticeMessage>>? AgentReport { get; set; }
+    // Whether a coding agent's notice is kept back (AgentCenter.HoldNotice): a Doubao turn's finish held while its sub-agents run,
+    // or a notice of a desktop client switched off; set once at start.
+    public Func<NoticeMessage, bool>? AgentNoticeHeld { get; set; }
     // A session's icon (AgentCenter.SessionIcon); set once at start.
     public Func<string, string, string?>? AgentSessionIcon { get; set; }
 
@@ -504,13 +514,31 @@ internal sealed partial class NoticeCenter : IDisposable
     public event Action<Notice, string?>? Answered;
     // The sender of a notice that waited went away before any answer here.
     public event Action<Notice>? Abandoned;
+    // A coding agent ask (approval/question) began waiting for a decision on the island.
+    public event Action<Notice, NoticeMessage, TimeSpan>? AskStarted;
 
-    // Closes the notices of a coding agent's approval or question (key: AgentKeys.For), waited for or only told, once its
-    // session moved on: as their sender's own close would. A hook that still waits hears that its notice was dismissed, and
-    // prints nothing.
-    public void CloseAsk(string key)
+    private static bool SameDistro(string? a, string? b)
+        => string.Equals(string.IsNullOrWhiteSpace(a) ? null : a.Trim(), string.IsNullOrWhiteSpace(b) ? null : b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    // Closes the notices of a coding agent's approval or question (key: AgentKeys.For, or exact "agent:h:s#req"),
+    // waited for or only told, once its session moved on. Scoped by canonical sessionKey (falling back to distro
+    // for legacy notices without AgentSessionKey) so Windows, WSL, SSH and Container sessions never collide.
+    public void CloseAsk(string key, bool exact = false, string? distro = null, string? sessionKey = null)
     {
-        foreach (var notice in Hub.Notices.Where(notice => notice.ReplaceKey == key && notice.SourcePresent && notice.Timing is null).ToList())
+        string prefix = key + "#";
+        bool legacyAllowed = string.IsNullOrEmpty(sessionKey)
+            || (AgentIdentity.TryParseKey(sessionKey, out var sid) && sid.Environment is AgentEnvironments.Windows or AgentEnvironments.Wsl);
+        foreach (var notice in Hub.Notices.Where(notice =>
+        {
+            if (!notice.SourcePresent || notice.Timing is not null || notice.ReplaceKey is not { } rk) return false;
+            bool sameScope = !string.IsNullOrEmpty(sessionKey) && !string.IsNullOrEmpty(notice.AgentSessionKey)
+                ? string.Equals(notice.AgentSessionKey, sessionKey, StringComparison.Ordinal)
+                : legacyAllowed && SameDistro(notice.Distro, distro);
+            if (!sameScope) return false;
+            if (exact) return rk == key;
+            return rk == key || rk.StartsWith(prefix, StringComparison.Ordinal)
+                || (!string.IsNullOrEmpty(sessionKey) && string.Equals(notice.AgentSessionKey, sessionKey, StringComparison.Ordinal) && AgentKeys.Ask(rk) is not null);
+        }).ToList())
         {
             EndWait(notice.Id, NoticeWaits.Dismissed);
             Hub.SourceRemoved(notice.InstanceKey);
@@ -639,6 +667,12 @@ internal sealed partial class NoticeCenter : IDisposable
                     break;
                 }
                 var (input, agentWait) = AgentAsks.FromAgent(message, distro, server, Settings, AgentNoticeIcon);
+                // Reject over-cap WSL waits before Receive so no orphaned awaiting notice stays on the island.
+                if (input.Awaited && message.Origin == "cli" && message.EventId is { } overCapId && _agentWaits.Count >= NoticePipeServer.Waiters)
+                {
+                    _wsl.Send(distro, NoticeProtocol.Reply(NoticeResults.Rejected, "too-many-waiting", overCapId));
+                    break;
+                }
                 var outcome = Receive(input);
                 // brim-notify inside the distribution waits for this reply through the agent.
                 if (message.Origin == "cli" && message.EventId is { } id)
@@ -650,6 +684,8 @@ internal sealed partial class NoticeCenter : IDisposable
                     {
                         reply.Waiting = true;
                         var wait = WaitAsPlanned(notice, agentWait);
+                        if (AgentKeys.Ask(notice.ReplaceKey) is not null)
+                            AskStarted?.Invoke(notice, message, agentWait is { Kind: AgentWaitKind.Answer } planned ? planned.For : TimeSpan.FromMilliseconds(NoticeProtocol.MaxTimeoutMs));
                         string key = distro + "\n" + id;
                         _agentWaits[key] = (notice.Id, wait);
                         _ = wait.Task.ContinueWith(done => _dispatcher.BeginInvoke(() =>
@@ -726,7 +762,9 @@ internal sealed partial class NoticeCenter : IDisposable
             if (change.Ended is { } ended) deck.AttentionEnded(ended);
             // Shown is not seen: a notice counts as viewed only once its details open, the pointer rests on it or its page
             // lists it (the user may be away while it shows).
-            if (change.Started is { } started) { deck.AttentionStarted(started); if (!started.Persistent) PlayOnce(started); }
+            // A notice the panel could not show (hidden with its switch off, or a rule that started meanwhile) keeps quiet: the
+            // sound is for a notice that shows, not for one that only reaches the history.
+            if (change.Started is { } started) { if (deck.AttentionStarted(started) && !started.Persistent) PlayOnce(started); }
             if (change.Updated is { } updated) deck.AttentionUpdated(updated);
         }
         SyncLoop();
@@ -811,7 +849,7 @@ internal sealed partial class NoticeCenter : IDisposable
         if (!item.IsNotice) return true;
         if (!_enabled) return false;
         if (item.Payload is Notice notice && Hub.Find(notice.Id) is null) return false;
-        return _app.Decks.FirstOrDefault(d => d.NoticeLane == item.Lane) is { CanShowNotices: true, ShowsNewNotices: true };
+        return _app.Decks.FirstOrDefault(d => d.NoticeLane == item.Lane) is { ShowsNewNotices: true } deck && deck.CanPresentNotice(item.Level);
     }
 
     // What the recent notices lost no longer shows or waits. Neither does a notice that stayed on the island until handled
@@ -1006,7 +1044,7 @@ internal sealed partial class NoticeCenter : IDisposable
     // (AgentHook), its key an agent's, so that the island gives it the tool's icon and marks. It is a test notice of BrimDeck's
     // own (TestAppKey), never saved, and waited for by nobody outside: its buttons and options only close it. tool: whose name
     // and icon it shows, Claude Code's when none is given. A moment that does not show on the island sends nothing.
-    public void SendAgentSample(AgentStyle style, AgentMoment moment, AgentHarness? tool)
+    public void SendAgentSample(AgentStyle style, AgentMoment moment, IAgentTool? tool)
     {
         var look = style.Of(moment).Copy();
         if (look.Show == AgentShow.None || _disposed) return;
@@ -1065,6 +1103,17 @@ internal sealed partial class NoticeCenter : IDisposable
         if (input.Awaited) BeginWait(notice, Show(notice, DateTimeOffset.UtcNow) is { Level: not NoticeLevel.Silent } shown ? shown.OnIsland : null);
     }
 
+    internal void PostAgentLogNotice(NoticeMessage message)
+    {
+        if (!_enabled || _disposed) return;
+        var (input, _) = AgentAsks.FromPipe(message, Settings, AgentNoticeIcon);
+        // Only this PC's session's notice goes: one of the same tool and session reported from elsewhere stays (PostAgentPrompt).
+        if (Hub.Notices.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == input.ReplaceKey
+            && (string.IsNullOrEmpty(n.AgentSessionKey) || string.IsNullOrEmpty(input.AgentSessionKey) || n.AgentSessionKey == input.AgentSessionKey)) is { } previous)
+            Delete(previous);
+        Receive(input);
+    }
+
     internal void MarkAgentSeen(string harness) => _app.MarkAgentSeen(harness);
 
     // A session of a coding agent took a new prompt (AgentCenter; first: the session's first, which starts it): it shows when
@@ -1072,14 +1121,24 @@ internal sealed partial class NoticeCenter : IDisposable
     // the prompt, under a key of the session's own and waited for by nobody. The session's notice of its prompt before goes
     // first, so that the same words sent again ("继续") show again, as an update with the same words would not. With the
     // moment not shown, nothing is posted at all.
-    public void PostAgentPrompt(string harness, string session, string name, string project, string prompt, bool first)
+    public void PostAgentPrompt(string harness, string session, string name, string project, string prompt, bool first, string? distro = null, string? sessionKey = null)
     {
         if (!_enabled || _disposed || Settings.AgentStyleFor(harness).Start.Show == AgentShow.None) return;
-        string key = AgentKeys.Start(harness, session), app = NoticeKeys.Cli(null, name);
-        if (Hub.Notices.FirstOrDefault(notice => notice.AppKey == app && notice.ReplaceKey == key) is { } earlier) Delete(earlier);
+        string key = AgentKeys.Start(harness, session), app = NoticeKeys.Cli(distro, name);
+        string resolvedKey = string.IsNullOrWhiteSpace(sessionKey)
+            ? AgentIdentity.FormatKey(harness, string.IsNullOrWhiteSpace(distro) ? AgentEnvironments.Windows : AgentEnvironments.Wsl, distro, session)
+            : sessionKey;
+        if (Hub.Notices.FirstOrDefault(notice => notice.AppKey == app && notice.ReplaceKey == key
+            && (string.IsNullOrEmpty(notice.AgentSessionKey) || string.Equals(notice.AgentSessionKey, resolvedKey, StringComparison.Ordinal))) is { } earlier)
+            Delete(earlier);
+        string instanceSuffix = resolvedKey.Contains(':') ? ":" + resolvedKey : "";
         Receive(new NoticeInput
         {
-            Origin = NoticeOrigin.Cli, AppKey = app, AppName = name, InstanceKey = "cli::" + name + ":" + key, ReplaceKey = key, IconRef = AgentIcon(harness, session),
+            Origin = string.IsNullOrWhiteSpace(distro) ? NoticeOrigin.Cli : NoticeOrigin.Wsl,
+            Distro = string.IsNullOrWhiteSpace(distro) ? null : distro,
+            AppKey = app, AppName = name, AppId = harness,
+            InstanceKey = (string.IsNullOrWhiteSpace(distro) ? "cli::" : "cli:" + distro + ":") + name + ":" + key + instanceSuffix,
+            ReplaceKey = key, AgentSessionKey = resolvedKey, IconRef = AgentIcon(harness, session),
             Title = first ? Loc.T("会话开始", "Session started") : Loc.T("开始处理指令", "Working on a prompt"), Body = prompt, Context = project, Category = NoticeCategory.Info
         });
     }
@@ -1213,7 +1272,7 @@ internal sealed partial class NoticeCenter : IDisposable
         var now = DateTimeOffset.UtcNow;
         Apply(Attention.SetSuppressed(false, now, out int arrived));
         if (arrived <= 0) return;
-        foreach (var lane in Lanes())
+        foreach (var lane in Lanes(NoticeLevel.Glow))
             Apply(Attention.Submit(new AttentionItem
             {
                 Lane = lane, Kind = AttentionKind.Summary, Key = "summary:" + now.Ticks, Payload = arrived, Level = NoticeLevel.Glow,
@@ -1351,6 +1410,8 @@ internal sealed partial class NoticeCenter : IDisposable
                 // The first time, notices an earlier version kept in the install folder move to the data folder.
                 if (moveLegacy) NoticeStorage.MoveLegacy(history.DirectoryPath);
                 var state = history.Load(out var notices, out var apps, out var agents);
+                if (agents.Any(s => s.Harness == AgentHookFormats.Antigravity))
+                    AntigravityHistory.Repair(agents, AntigravityUsage.Folders(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), new DesktopSources());
                 return (trust, state, notices, apps, agents);
             });
         }

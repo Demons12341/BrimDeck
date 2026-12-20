@@ -77,7 +77,7 @@ internal sealed class FxMark
             if (visible)
             {
                 Rect bounds;
-                try { bounds = element.TransformToAncestor(control).TransformBounds(new Rect(element.RenderSize)); }
+                try { bounds = PixelClip.ToAncestor(element, control).TransformBounds(new Rect(element.RenderSize)); }
                 catch (InvalidOperationException) { return null; }
                 box = new DipRect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
                 bool shows = element.Opacity > .01;
@@ -125,7 +125,7 @@ internal sealed class FxMark
         if (content.IsEmpty || content.Width <= 0 || content.Height <= 0) return null;
         try
         {
-            var bounds = visual.TransformToAncestor(control).TransformBounds(content);
+            var bounds = PixelClip.ToAncestor(visual, control).TransformBounds(content);
             return new DipRect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
         }
         catch (InvalidOperationException) { return null; }
@@ -164,7 +164,7 @@ internal sealed class FxMark
                 if (element is ScrollContentPresenter viewport && viewports < ViewportLimit) _viewports[viewports++] = viewport;
             }
             if (VisualTreeHelper.GetTransform(visual) is { } transform) matrix.Append(transform.Value);
-            var offset = VisualTreeHelper.GetOffset(visual);
+            var offset = PixelClip.Offset(visual);
             matrix.Translate(offset.X, offset.Y);
         }
         if (!anchorPassed) return;
@@ -203,7 +203,7 @@ internal sealed class FxMark
             if (ReferenceEquals(node, scope)) break;
             if (node is not Visual visual) return Rect.Empty;
             if (VisualTreeHelper.GetTransform(visual) is { } transform) matrix.Append(transform.Value);
-            var offset = VisualTreeHelper.GetOffset(visual);
+            var offset = PixelClip.Offset(visual);
             matrix.Translate(offset.X, offset.Y);
         }
         return Rect.Transform(new Rect(viewport.RenderSize), matrix);

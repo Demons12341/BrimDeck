@@ -258,12 +258,12 @@ public partial class SettingsWindow
         var color = new Button { Style = (Style)FindResource("SettingsColorButton"), Foreground = UI.Brush(category.Color) };
         AutomationProperties.SetName(color, Loc.T($"{category.Name}颜色", $"{category.Name} color"));
         var popup = new Popup { PlacementTarget = color, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 4 };
-        popup.Child = ColorPicker(category.Color, true, value =>
+        UIElement Picker() => ColorPicker(category.Color, true, value =>
         {
             popup.IsOpen = false;
             PopupMotion.AfterClose(() => { if (value.Length == 0) return; category.Color = value; ShelfEdited(); RefreshCategories(); });
         });
-        TogglePopup(color, popup);
+        TogglePopup(color, popup, Picker);
         Grid.SetColumn(color, 1); row.Children.Add(color);
         var name = new TextBox { Style = (Style)FindResource("SettingsField"), Height = 30, Padding = new Thickness(10, 0, 10, 0), FontSize = 12.5, MaxLength = 24, Text = category.Name, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(name, Loc.T("分类名称", "Category name"));

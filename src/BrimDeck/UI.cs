@@ -22,7 +22,7 @@ internal static class UI
     // Draws element at scale (none at 1), as the expanded panel and its menus are.
     public static void Scale(FrameworkElement element, double scale)
     {
-        element.LayoutTransform = scale == 1 ? Transform.Identity : new ScaleTransform(scale, scale);
+        PixelClip.SetLayout(element, scale == 1 ? Transform.Identity : new ScaleTransform(scale, scale));
         SetScale(element, scale);
     }
     // The families of the interface's text are Fonts' (the one place that names a font, and where the user's own font goes in).
@@ -64,7 +64,6 @@ internal static class UI
         });
     }
     internal static void ClearStaticCaches() { Brushes.Clear(); ColorBrushes.Clear(); }
-    public static string ColorFor(ProviderId id) => PanelTheme.DefaultAppColor(id);
     public static TextBlock Text(string text, double size = 13, string color = "#E6E8EF", FontWeight? weight = null)
         => new BrowserLabel() { Text = text, FontFamily = TextFont, FontSize = size, Foreground = Brush(color), FontWeight = weight ?? FontWeights.Normal, TextWrapping = TextWrapping.Wrap };
     public static TextBlock Line(string text, double size = 13, string color = "#E6E6E9", FontWeight? weight = null)

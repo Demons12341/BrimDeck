@@ -28,15 +28,17 @@ static class QianwenUsageTests
         var weekly = QianwenUsage.Cycle(Json("""{"per1WeekPercentage":0.5,"per1WeekResetTime":1796832000000}"""));
         bool ratioRejected; try { QianwenUsage.Cycle(Json("""{"per1MonthPercentage":1.5}""")); ratioRejected = false; } catch (InvalidDataException) { ratioRejected = true; }
         var solo = QianwenUsage.Solo(Json("""{"status":"VALID","specCode":"lite","endTime":1799424000000}"""), Json("""{"lite":{"monthly":20000}}"""), Json("""{"per1MonthPercentage":0.25,"per1MonthResetTime":1796832000000}"""));
+        var soloWeekly = QianwenUsage.Solo(Json("""{"status":"VALID","specCode":"lite","endTime":1799424000000}"""), Json("""{"lite":{"weekly":5000}}"""), Json("""{"per1WeekPercentage":0.5,"per1WeekResetTime":1796832000000}"""));
         var seats = QianwenUsage.Seats(Json("""{"Data":{"PeriodEnd":1799424000000,"SubscriptionGroupList":[{"SpecType":"standard","EquityList":[{"TotalValue":"50000","SurplusValue":"30000.5"}],"NextCycleFlushTime":1796832000000},{"SpecType":"pro","TotalValue":"100000","SurplusValue":"100000"}]}}"""));
         var endingSeats = QianwenUsage.Seats(Json("""{"PeriodEnd":1796000000000,"SubscriptionGroupList":[{"SpecType":"max","TotalValue":"250000","SurplusValue":"0","NextCycleFlushTime":1796832000000}]}"""));
         check("Qianwen parses Cycle, Solo, and Team Seats (with reset vs PeriodEnd guard) and rejects ratios > 1",
             Math.Abs(cycle.Ratio - 0.1874060507) < 1e-9 && cycle.Reset == reset && weekly.Ratio == 0.5 && QianwenUsage.Cycle(default).Ratio == 0 && ratioRejected
-            && solo is { Name: "Lite", Metric: { Kind: MetricKind.Count, Total: 20000, Used: 5000 } }
-            && QianwenUsage.Solo(Json("""{"status":"VALID","specCode":"essential"}"""), default, Json("""{"per1MonthPercentage":0.4}""")) is { Metric: { Kind: MetricKind.Percent, Percent: 40 } }
+            && solo is { Name: "Lite", Metric: { Kind: MetricKind.Count, Total: 20000, Used: 5000, Window: null } } && solo.Metric.Start == reset.AddMonths(-1)
+            && soloWeekly is { Metric: { Kind: MetricKind.Count, Total: 5000, Used: 2500, Window: null } } && soloWeekly.Metric.Start == soloWeekly.Metric.ResetAt?.AddDays(-7)
+            && QianwenUsage.Solo(Json("""{"status":"VALID","specCode":"essential"}"""), default, Json("""{"per1MonthPercentage":0.4}""")) is { Metric: { Kind: MetricKind.Percent, Percent: 40, Start: null } }
             && QianwenUsage.Solo(Json("""{"status":"EXPIRED","specCode":"lite"}"""), default, default) is null
-            && seats is { Metric: { Total: 150000, Used: 19999.5m } } && seats.Metric.ResetAt == reset
-            && endingSeats is { Metric: { ResetAt: null, Used: 250000 } } && QianwenUsage.Seats(Json("""{"Data":{"SubscriptionGroupList":[]}}""")) is null);
+            && seats is { Metric: { Total: 150000, Used: 19999.5m } } && seats.Metric.ResetAt == reset && seats.Metric.Start == reset.AddMonths(-1)
+            && endingSeats is { Metric: { ResetAt: null, Start: null, Used: 250000 } } && QianwenUsage.Seats(Json("""{"Data":{"SubscriptionGroupList":[]}}""")) is null);
 
         var legacy = QianwenUsage.Instances(Json("""{"Data":[{"Status":"expired","InitCapacityBaseValue":"10","CurrCapacityBaseValue":"0"},{"Status":{"Code":"valid"},"TemplateName":"Token Plan 个人版 Lite","InitCapacityBaseValue":"20000","CurrCapacityBaseValue":"15000"}]}"""), "个人版");
         var monthly = QianwenUsage.Instances(Json("""{"Data":[{"Status":"valid","CommodityName":"Team","CapacityTypeCode":"periodMonthlyShift","InitCapacityBaseValue":100,"CurrCapacityBaseValue":90,"periodCapacityBaseValue":40}]}"""), "团队版");
@@ -50,7 +52,9 @@ static class QianwenUsageTests
             && ProviderCatalog.HasAccountBalance(ProviderId.Qianwen) && !ProviderCatalog.HasAccountBalance(ProviderId.QwenCloud)
             && QianwenUsage.CostAnalysisTotal(Json("""{"GroupByTotal":[{"Key":"qwen","Amount":"1.5"},{"Key":"glm","Amount":2.25}],"CostTotals":{"Amount":"9"}}""")) == 3.75m
             && QianwenUsage.ConsumeTotal(Json("""{"Data":[{"LineItemCategory":"Usage","RequireAmount":"1.25"},{"LineItemCategory":"Refund","RequireAmount":"-5"},{"LineItemCategory":"Free Tier","Amount":"3"},{"LineItemCategory":"Usage","Amount":0.75}]}""")) == 2m
-            && QianwenUsage.MonthCharge(2m, "USD", now).ResetAt == new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero)
+            && QianwenUsage.MonthCharge(2m, "USD", now) is { } charge
+            && charge.Start == new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero)
+            && charge.ResetAt == new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero)
             && session is { AccessToken: "at", Account: "a@b.c" } && !session.Expired(now) && session.Expired(now.AddDays(8))
             && QianwenUsage.Session.Parse(session.Serialize()) == session && QianwenUsage.Session.Parse("{}") is null);
     }
@@ -102,7 +106,7 @@ static class QianwenUsageTests
         });
         using var http = new HttpClient(site);
         var secrets = new Secrets();
-        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", ""), http, () => now, secrets);
+        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", ""), http, () => now, secrets) { SignInPause = (_, _) => Task.CompletedTask };
         var settings = new DeckSettings { Apps = [new AppEntry { QuotaSource = ProviderId.Qianwen }] }; settings.Normalize();
 
         var before = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.Qianwen);
@@ -120,6 +124,16 @@ static class QianwenUsageTests
         account = "both"; var both = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.Qianwen);
         account = "full"; await service.RefreshAsync(settings);
         failing = "GetFundAccountAvailableAmount"; var part = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.Qianwen);
+        var other = new AppEntry { QuotaSource = ProviderId.Qianwen, LoginRevision = Guid.NewGuid() };
+        var otherSettings = settings.Copy();
+        otherSettings.Apps[0].Enabled = false;
+        otherSettings.Apps.Add(other);
+        secrets.Write(other.LoginKey, new QianwenUsage.Session("access", null, "me@example.com").Serialize());
+        var noPrior = (await service.RefreshAsync(otherSettings)).Single(s => s.Id == ProviderId.Qianwen);
+        service.DisconnectQianwen(ProviderId.Qianwen, other.LoginKey);
+        check("Qianwen a failed part cannot borrow the balance cached for a different row even for the same account",
+            noPrior.LiveQuota && !noPrior.Metrics.Any(m => m.Label == "账户余额")
+            && service.QianwenConnected(ProviderId.Qianwen) && !service.QianwenConnected(ProviderId.Qianwen, other.LoginKey));
         failing = "*"; var allFail = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.Qianwen);
         failing = null; signInRefused = true; calls.Clear();
         var expired = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.Qianwen);
@@ -159,7 +173,7 @@ static class QianwenUsageTests
         using var http = new HttpClient(site);
         var secrets = new Secrets();
         secrets.Write(QianwenUsage.International.SessionKey, new QianwenUsage.Session("access", null, "").Serialize());
-        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", ""), http, () => now, secrets);
+        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", ""), http, () => now, secrets) { SignInPause = (_, _) => Task.CompletedTask };
         var settings = new DeckSettings { Apps = [new AppEntry { QuotaSource = ProviderId.QwenCloud }] }; settings.Normalize();
 
         var snap = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.QwenCloud);

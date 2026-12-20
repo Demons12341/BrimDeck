@@ -67,8 +67,12 @@ internal static class VolcengineArkUsageTests
                 check("Volcengine extracts running seats and combines AFP, Coding Plan, enterprise seats, and CNY balance",
                     VolcengineArkUsage.ExtractSeatIds(seatDoc.RootElement.Get("Result")).SequenceEqual(["seat-c-1", "seat-c-2"])
                     && reading.Metrics.Any(m => m.Id.StartsWith("afp-personal") && m is { Kind: MetricKind.Count, Window: 300, Used: 49, Total: 200 } && m.ResetAt == DateTimeOffset.FromUnixTimeMilliseconds(1796000000000))
+                    && reading.Metrics.Single(m => m.Id == "afp-personal-monthly") is { ResetAt: { } afpMoReset, Start: { } afpMoStart } && afpMoStart == afpMoReset.AddMonths(-1)
                     && reading.Metrics.Where(m => m.Id.StartsWith("coding-personal")).Select(m => m.Percent).SequenceEqual([18d, 40d, 22d])
-                    && reading.Metrics.Any(m => m.Id.StartsWith("coding-seat")) && reading.Metrics.Any(m => m.Id.StartsWith("afp-seat"))
+                    && reading.Metrics.Single(m => m.Id == "coding-personal-monthly") is { ResetAt: { } codMoReset, Start: { } codMoStart } && codMoStart == codMoReset.AddMonths(-1)
+                    && reading.Metrics.Single(m => m.Id == "coding-seat-monthly") is { ResetAt: { } seatMoReset, Start: { } seatMoStart } && seatMoStart == seatMoReset.AddMonths(-1)
+                    && reading.Metrics.Single(m => m.Id == "coding-seat-weekly") is { ResetAt: null, Start: null }
+                    && reading.Metrics.Single(m => m.Id == "afp-seat-monthly") is { ResetAt: { } afpSeatMoReset, Start: { } afpSeatMoStart } && afpSeatMoStart == afpSeatMoReset.AddMonths(-1)
                     && reading.Metrics.Any(m => m is { Kind: MetricKind.Balance, Amount: 128.50m, Currency: "CNY" }));
             }
 
@@ -109,6 +113,7 @@ internal static class VolcengineArkUsageTests
                 check("Volcengine skips 403 per action, reads single-seat GetSeatInfoUsage, paginates >100 seats, and throws RejectedException on 401",
                     partial.Metrics.Count == 4 && partial.Metrics.Any(m => m.Kind == MetricKind.Balance)
                     && single.Metrics.First(m => m.Id == "coding-seat-5h").Percent == 12.5 && singleBody.Contains("\"SeatID\":\"seat-c-1\"") && !singleBody.Contains("Scene")
+                    && single.Metrics.Single(m => m.Id == "coding-seat-monthly") is { ResetAt: { } singleMoReset, Start: { } singleMoStart } && singleMoStart == singleMoReset.AddMonths(-1)
                     && listBodies.Count == 2 && listBodies.All(b => b.Contains("\"BillingStatus\":[2]")) && usageSeats == 150
                     && rejected401);
             }
@@ -131,14 +136,22 @@ internal static class VolcengineArkUsageTests
                 return JsonResponse("""{"Result":{"Data":[]}}""");
             })))
             {
-                using var service = new UsageService(new FakeDesktop(), DataLocations.Resolve(root, root, root, null, null), oauthHttp, () => now, secrets);
+                using var service = new UsageService(new FakeDesktop(), DataLocations.Resolve(root, root, root, null, null), oauthHttp, () => now, secrets) { SignInPause = (_, _) => Task.CompletedTask };
                 string openedUrl = "", shownCode = "", codeWhenOpened = "";
                 bool connected = await service.ConnectVolcengineAsync(ProviderId.VolcengineArk, url => { openedUrl = url; codeWhenOpened = shownCode; return true; }, c => shownCode = c, CancellationToken.None);
                 secrets.Write(VolcengineArkUsage.China.SessionKey, new VolcengineArkUsage.Session("AK_OLD", "SK_OLD", "STS_OLD", "RT_INIT", now.AddSeconds(30)).Serialize());
                 using var signedIn = new ConfiguredProviders(secrets, oauthHttp, () => now);
                 var snap = (await signedIn.TestAsync(new AppEntry { Id = ProviderId.VolcengineArk })).Snapshot;
                 var savedAfter = VolcengineArkUsage.Session.Parse(secrets.Read(VolcengineArkUsage.China.SessionKey));
+                var legacyRow = new AppEntry { Id = ProviderId.VolcengineArk };
+                var otherRow = new AppEntry { Id = ProviderId.VolcengineArk, LoginRevision = Guid.NewGuid() };
+                var pair = await signedIn.RefreshAsync([legacyRow, otherRow], default);
+                check("Ark isolates OAuth request groups and caches even with two empty AK/SK fields",
+                    pair.Count == 2 && DashboardUsage.Quota(legacyRow, pair).LiveQuota && !DashboardUsage.Quota(otherRow, pair).LiveQuota);
+                secrets.Write(otherRow.LoginKey, savedAfter!.Serialize());
                 service.DisconnectVolcengine(ProviderId.VolcengineArk);
+                check("Ark sign-out leaves the second row's independent grant intact",
+                    service.VolcengineConnected(ProviderId.VolcengineArk, otherRow.LoginKey));
                 check("Volcengine OAuth device flow shows code before browser, auto-refreshes expiring STS, and disconnects cleanly",
                     connected && openedUrl.StartsWith("https://signin.volcengine.com/") && codeWhenOpened == "ABCD-1234"
                     && refreshedCalled && snap.LiveQuota && savedAfter is { AccessKeyId: "AK_NEW", RefreshToken: "RT_NEW" }

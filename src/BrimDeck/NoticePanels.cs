@@ -72,6 +72,8 @@ internal sealed class NoticeHead : Panel
 internal sealed class DroppingLine : Panel
 {
     private bool _drop;
+    // A neighbouring label that must fit before this line's optional part is shown.
+    public UIElement? ReserveFor { get; init; }
 
     protected override Size MeasureOverride(Size available)
     {
@@ -82,7 +84,8 @@ internal sealed class DroppingLine : Panel
             child.Measure(open);
             width += child.DesiredSize.Width; height = Math.Max(height, child.DesiredSize.Height);
         }
-        _drop = InternalChildren.Count > 1 && width > available.Width;
+        ReserveFor?.Measure(open);
+        _drop = InternalChildren.Count > 1 && width + (ReserveFor?.DesiredSize.Width ?? 0) > available.Width;
         if (_drop) width -= InternalChildren[^1].DesiredSize.Width;
         return new Size(Math.Min(width, available.Width), height);
     }
@@ -239,7 +242,7 @@ internal sealed class ViewportStack : Panel
         if (_viewer is not { ViewportHeight: > 0 } viewer || RenderSize.Height <= 0 || !viewer.IsAncestorOf(this)) return null;
         try
         {
-            var shown = TransformToAncestor(viewer).Inverse?.TransformBounds(new Rect(0, 0, viewer.ViewportWidth, viewer.ViewportHeight));
+            var shown = PixelClip.ToAncestor(this, viewer).Inverse?.TransformBounds(new Rect(0, 0, viewer.ViewportWidth, viewer.ViewportHeight));
             return shown is { } rect ? new Rect(rect.X, rect.Y - Slack, rect.Width, rect.Height + 2 * Slack) : null;
         }
         catch (InvalidOperationException) { return null; }
@@ -295,7 +298,8 @@ internal sealed class ViewportStack : Panel
 
 // What a row says: the title and when, and a line of preview. The time sits at the right of the title; when that would leave the
 // title under RowTitleMinimum it moves to the front of the preview line, so the title is read whole. Children in order: title,
-// time, preview. EndRoom is kept free at the right end of the title line for a button over the row (the row's bin, shown under the
+// time, preview, and optionally a fourth that sits at the right end of the preview line, under the time (a session's speed); the
+// preview is cut short of it. EndRoom is kept free at the right end of the title line for a button over the row (the row's bin, shown under the
 // pointer), which the time gives its place to.
 internal sealed class NoticeRowTexts : Panel
 {
@@ -344,6 +348,9 @@ internal sealed class NoticeRowTexts : Panel
         var preview = _preview ??= new FitLine(Children[2]);
         time.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double timeWidth = time.DesiredSize.Width;
+        var end = Children.Count > 3 ? Children[3] : null;
+        end?.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double endWidth = end?.DesiredSize.Width ?? 0, endRoom = end is null ? 0 : endWidth + NoticeLines.Gap;
         double secondY = NoticeLines.RowTitleLine + NoticeLines.RowGap;
         bool beside = NoticeLines.TimeBesideTitle(final.Width);
         double remaining = Math.Max(0, final.Width - timeWidth - NoticeLines.Gap);
@@ -351,19 +358,21 @@ internal sealed class NoticeRowTexts : Panel
         double titleWidth = Math.Max(0, beside ? final.Width - Math.Max(timeWidth, _endRoom) - NoticeLines.Gap
             : _endRoom > 0 ? final.Width - _endRoom - NoticeLines.Gap : final.Width);
         title.Measure(titleWidth, NoticeLines.RowTitleLine);
-        preview.Measure(beside ? final.Width : remaining, NoticeLines.RowPreviewLine);
+        double previewWidth = Math.Max(0, (beside ? final.Width : remaining) - endRoom);
+        preview.Measure(previewWidth, NoticeLines.RowPreviewLine);
         if (beside)
         {
             time.Arrange(new Rect(Math.Max(0, final.Width - timeWidth), 0, timeWidth, NoticeLines.RowTitleLine));
             title.Arrange(new Rect(0, 0, titleWidth, NoticeLines.RowTitleLine));
-            preview.Arrange(new Rect(0, secondY, final.Width, NoticeLines.RowPreviewLine));
+            preview.Arrange(new Rect(0, secondY, previewWidth, NoticeLines.RowPreviewLine));
         }
         else
         {
             title.Arrange(new Rect(0, 0, titleWidth, NoticeLines.RowTitleLine));
             time.Arrange(new Rect(0, secondY, timeWidth, NoticeLines.RowPreviewLine));
-            preview.Arrange(new Rect(timeWidth + NoticeLines.Gap, secondY, remaining, NoticeLines.RowPreviewLine));
+            preview.Arrange(new Rect(timeWidth + NoticeLines.Gap, secondY, previewWidth, NoticeLines.RowPreviewLine));
         }
+        end?.Arrange(new Rect(Math.Max(0, final.Width - endWidth), secondY, endWidth, NoticeLines.RowPreviewLine));
         return final;
     }
 }
@@ -461,15 +470,22 @@ internal static class NoticeFade
     // layer. Limit the list's fade to the rows crossing its foot. The stack is the
     // viewer's direct content and scrolls in DIPs, with only a bottom margin.
     public static void Rows(ScrollViewer viewer, Panel list, double height)
+        => Rows(viewer, list, height, list.Children);
+
+    public static void Rows(ScrollViewer viewer, FrameworkElement list, double height, System.Collections.IEnumerable rows)
     {
         void Fit()
         {
             double end = viewer.VerticalOffset + viewer.ViewportHeight;
             double start = Math.Max(viewer.VerticalOffset, end - height);
             bool more = viewer.ViewportHeight > 0 && viewer.VerticalOffset < viewer.ScrollableHeight - 1;
-            foreach (UIElement row in list.Children)
+            foreach (UIElement row in rows)
             {
-                double y = VisualTreeHelper.GetOffset(row).Y;
+                // Virtualized rows sit in item containers already translated by the scroll offset.
+                if (list is ItemsControl && !viewer.IsAncestorOf(row)) continue;
+                double y = list is ItemsControl
+                    ? PixelClip.ToAncestor(row, viewer).Transform(new Point()).Y + viewer.VerticalOffset
+                    : PixelClip.Offset(row).Y;
                 bool fade = more && y < end && y + row.RenderSize.Height > start;
                 if (fade)
                 {
@@ -508,4 +524,55 @@ internal static class NoticeFade
         viewer.ScrollChanged += (_, _) => Fit();
         Fit();
     }
+}
+
+// The list column's content while the column folds into the strip of icons or unfolds from it (MainWindow.NoticeColumns.cs): laid
+// out at the width of the whole list (ContentWidth) and cut at the column's edge, so that the rows keep their places and are not
+// laid out again at every width of the move. NaN (at rest): laid out at the column's own width, uncut. The cut reaches out of the
+// left edge as far as the rows' fill and the column's padding do.
+internal sealed class NoticeListReveal : Decorator
+{
+    protected override Geometry? GetLayoutClip(Size layoutSlotSize) => PixelClip.Take(this, base.GetLayoutClip(layoutSlotSize));
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e) { base.OnPropertyChanged(e); PixelClip.Changed(this, e); }
+
+    public NoticeHead Head { get; } = new();
+    public FrameworkElement? Summary { get; set; }
+    public required FrameworkElement Arrow { get; init; }
+    // The number the head's count starts with, which moves into the strip as the list folds, and the words before it ("共 ").
+    public int Unread { get; set; }
+    public string CountLead { get; set; } = "";
+
+    private double _contentWidth = double.NaN;
+    public double ContentWidth
+    {
+        get => _contentWidth;
+        set
+        {
+            if (_contentWidth.Equals(value)) return;
+            _contentWidth = value;
+            if (double.IsNaN(value)) PixelClip.SetWindow(this, null);
+            InvalidateMeasure();
+        }
+    }
+
+    protected override Size MeasureOverride(Size available)
+    {
+        if (Child is not { } child) return default;
+        if (double.IsNaN(_contentWidth)) { child.Measure(available); return child.DesiredSize; }
+        child.Measure(new Size(_contentWidth, available.Height));
+        return new Size(Math.Min(child.DesiredSize.Width, available.Width), child.DesiredSize.Height);
+    }
+
+    protected override Size ArrangeOverride(Size final)
+    {
+        if (Child is not { } child) return final;
+        if (double.IsNaN(_contentWidth)) { child.Arrange(new Rect(final)); return final; }
+        child.Arrange(new Rect(0, 0, _contentWidth, final.Height));
+        var cut = PixelClip.GetWindow(this) ?? new RectangleGeometry();
+        cut.Rect = new Rect(-Reach, -Reach, final.Width + Reach, final.Height + 2 * Reach);
+        if (PixelClip.GetWindow(this) != cut) PixelClip.SetWindow(this, cut);
+        return final;
+    }
+
+    private const double Reach = 40;
 }

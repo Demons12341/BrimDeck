@@ -25,7 +25,20 @@ namespace BrimDeck;
 //   3: one icon for each group (merged: the front icon), with the unread total.
 public partial class MainWindow
 {
-    private const int AttentionLevels = 4;
+    // Level 3 has no agent text or summary. In a merged stack a waiting session precedes unread
+    // applications, and the other sessions follow them. Only a session has the outer ring.
+    private double AttentionLeast(double scale, double dpi)
+    {
+        var sessions = AgentStripContent();
+        var (count, _) = NoticeStripContent();
+        double icon = CompactStacks.Diameter(scale), ring = icon + 2 * CompactStacks.RingPad(scale);
+        if (count == 0) return sessions.Count == 0 ? 0 : CompactStacks.RowWidth(ring, 0, scale, dpi);
+        double words = NoticeNumber(count, null, scale)!.WordsWidth;
+        if (Settings.NoticeAgentsMerged)
+            return CompactStacks.RowWidth(sessions.Any(AgentStacks.Waits) ? ring : icon, words, scale, dpi);
+        double agents = sessions.Count == 0 ? 0 : CompactStacks.RowWidth(ring, 0, scale, dpi) + CompactMusicLayout.Whole(8 * scale);
+        return agents + CompactStacks.RowWidth(icon, words, scale, dpi);
+    }
 
     private FrameworkElement? CompactAttention(double scale, int level)
     {
@@ -49,6 +62,8 @@ public partial class MainWindow
     // sessions wait for, then the unread total; without either, what the agents are doing.
     private FrameworkElement? MergedAttention(double scale, int level, double summary)
     {
+        _agentStripIcons.Clear();
+        _noticeStripIcons.Clear();
         var sessions = AgentStripContent();
         var (count, apps) = NoticeStripContent();
         _agentStripShown = AgentStripKey(sessions); _noticeStripShown = NoticeStripKey(count, apps);
@@ -86,7 +101,7 @@ public partial class MainWindow
         else if (count > 0) Say((words is not null ? "  " : "") + (count > 99 ? "99+" : count.ToString(CultureInfo.InvariantCulture)), Look.Primary);
         else if (!waits && stack is not null && level <= 1)
         {
-            Say(AgentWords(stack), Look.Secondary);
+            Say(AgentWords(stack), stack.Label == AgentLabel.Failed ? Look.Hex("danger") : Look.Secondary);
             if (stack.Label == AgentLabel.Elapsed)
             {
                 // The clock sets the words' text (CompactWords.Text), its only run.
@@ -111,6 +126,7 @@ public partial class MainWindow
         AgentLabel.Approval => Loc.T("待批准", "Approval"),
         AgentLabel.Question => Loc.T("待回答", "Question"),
         AgentLabel.Waiting => Loc.T($"{stack.Count} 个待处理", $"{stack.Count} waiting"),
+        AgentLabel.Failed => stack.Count > 1 ? Loc.T($"{stack.Count} 个出错", $"{stack.Count} failed") : Loc.T("出错", "Failed"),
         AgentLabel.Working => Loc.T($"{stack.Count} 个运行中", $"{stack.Count} working"),
         AgentLabel.Elapsed => AgentStacks.Elapsed(DateTimeOffset.UtcNow - stack.Front.Since),
         _ => Loc.T("已完成", "Done")

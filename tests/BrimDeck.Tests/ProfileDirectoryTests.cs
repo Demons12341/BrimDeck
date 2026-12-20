@@ -41,6 +41,7 @@ internal static class ProfileDirectoryTests
             ["claude"] = At("claude", "settings.json"), ["codex"] = At("codex", "hooks.json"), ["dsh"] = At("dsh", "brimdeck.mjs"),
             ["zcode"] = At("home", ".zcode", "cli", "config.json"),
             ["antigravity"] = At("home", ".gemini", "config", "hooks.json"),
+            ["codebuddy"] = At("other", "settings.json"),
             ["workbuddy"] = At("home", ".workbuddy", "settings.json"),
             ["workbuddy-ai"] = Path.Combine(buddy, "settings.json"),
             ["commandcode"] = At("home", ".commandcode", "mods", CommandCodeMod.FileName)
@@ -54,6 +55,15 @@ internal static class ProfileDirectoryTests
                 && AgentHookFiles.State(h, paths, brim) == HookState.Installed && AgentHookFiles.Uninstall(h, paths) is null
                 && AgentHookFiles.State(h, paths, brim) == HookState.Missing);
         }
+        variables.Remove("WORKBUDDY_CONFIG_DIR");
+        check("CodeBuddy owns its config override without a WorkBuddy snapshot",
+            locations.CodeBuddyHome == At("other") && paths.CodeBuddyConfig == At("other")
+            && paths.WorkBuddyConfig(".workbuddy") == At("home", ".workbuddy"));
+        variables["CODEBUDDY_CONFIG_DIR"] = buddy;
+        var shared = DataLocations.Resolve(paths.Home, paths.Roaming, paths.Local, null, null).WithOverrides(paths.Home, Env);
+        check("WorkBuddy AI snapshot excludes CodeBuddy hooks and token history",
+            shared.CodeBuddyHome == At("home", ".codebuddy") && paths.CodeBuddyConfig == shared.CodeBuddyHome
+            && shared.WorkBuddyAiHome == buddy && paths.WorkBuddyConfig(".workbuddy-ai") == buddy);
         variables.Remove("MIMOCODE_HOME");
         variables.Remove("OPENCODE_CONFIG_DIR");
         check("XDG global plugins apply without an OpenCode override or MiMo home; an extra MiMo config does not replace them",

@@ -40,6 +40,17 @@ try
     await WslAgentRelayTests.Run(Check);
     WslTranscriptWatchTests.Run(Check);
     AgentHookTests.Run(Check);
+    AgentSpeedTests.Run(Check);
+    AgentSpeedCodeAgentTests.Run(root, Check);
+    AgentSpeedQoderTests.Run(root, Check);
+    AgentSpeedSqliteTests.Run(root, Check);
+    AgentSpeedTraeTests.Run(root, Check);
+    AgentSpeedGroupATests.Run(root, Check);
+    AgentSpeedGroupCTests.Run(root, Check);
+    DesktopAgentLogTests.Run(root, Check);
+    AgentSystemV2CoreTests.Run(Check);
+    AgentLocalUxV2Tests.Run(Check);
+    AgentProtocolV2Tests.Run(Check);
     WslAgentHarnessesTests.Run(Check);
     AgentConnectTests.Run(Check);
     await MailTests.Run(Check);
@@ -47,6 +58,7 @@ try
     NoticeCodeTests.Run(root, Check);
     NoticeWindowsAppTests.Run(Check);
     NoticeFocusTests.Run(Check);
+    NoticeRowOrderTests.Run(Check);
     NoticeFilterTests.Run(Check);
     NoticeFlashTests.Run(Check);
     NoticeDingTalkTests.Run(Check);
@@ -64,7 +76,10 @@ try
     await NeteaseSongDetailsTests.Run(Check);
     await AppleMusicLyricsTests.Run(root, Check);
     await QueMusicLyricsTests.Run(root, Check);
+    LocalLyricFilesTests.Run(root, Check);
+    await LocalLyricsLibraryTests.Run(root, Check);
     await SodaMusicLyricsTests.Run(root, Check);
+    await BodianTests.Run(Check);
     await KugouTests.Run(Check);
     EqualizerModeTests.Run(root, Check);
     ColorMathTests.Run(Check);
@@ -74,6 +89,7 @@ try
     MemoryNoticeTests.Run(Check);
     CompactSpacingTests.Run(Check);
     QuotaRingTests.Run(root, Check);
+    QuotaPaceTests.Run(Check);
     PanelThemeTests.Run(root, Check);
     DaylightTests.Run(root, Check);
     PanelThemeEditorTests.Run(root, Check);
@@ -100,6 +116,14 @@ try
     DeviceArrivalsTests.Run(Check);
     PhoneLinkMergeTests.Run(Check);
     EncoDeckBatteryTests.Run(Check);
+    BudsAdvertTests.Run(Check);
+    BudsHuaweiTests.Run(Check);
+    BudsVivoTests.Run(Check);
+    BudsOppoTests.Run(Check);
+    BudsSamsungTests.Run(Check);
+    BudsSonyTests.Run(Check);
+    BudsNothingTests.Run(Check);
+    BudsFastPairTests.Run(Check);
     DeviceProtocolTests.Run(Check);
     DeviceSafetyTests.Run(Check);
     DevicePollingTests.Run(Check);
@@ -140,6 +164,7 @@ try
     SettingsUnavailableTests.Run(root, Check);
     ConfigBackupTests.Run(root, Check);
     MemoryModeTests.Run(Check);
+    StartupModeTests.Run(Check);
     RenderPathTests.Run(Check);
     OffPeakTests.Run(root, Check);
     UsageTrendTests.Run(Check);
@@ -149,6 +174,7 @@ try
     await ConfiguredProviderTests.Run(Check);
     await ZCodeUsageTests.Run(root, Check);
     await DshUsageTests.Run(root, Check);
+    await CopilotUsageTests.Run(root, Check);
     await KimiUsageTests.Run(root, Check);
     await ClaudeRateLimitTests.Run(root, Check);
     await ClaudeUpgradeCacheTests.Run(root, Check);

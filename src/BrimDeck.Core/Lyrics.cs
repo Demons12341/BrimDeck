@@ -17,9 +17,11 @@ public sealed record LyricWord(double Time, int Count, double Duration = 0);
 // come four times a second (MusicMarquee), so a character lights up as it is sung rather than the line jumping word by word.
 public readonly record struct LyricSweep(double Sung, double Rate, double Rest);
 // Lines without per-word times carry no Words (null): they are shown whole, with no Karaoke highlighting.
-public sealed record LyricLine(double Seconds, string Text, IReadOnlyList<LyricWord>? Words = null);
+// Translation is the line in the listener's language (a Chinese translation of a foreign song), empty when there is none.
+public sealed record LyricLine(double Seconds, string Text, IReadOnlyList<LyricWord>? Words = null, string Translation = "");
 // The lines shown around the one being sung: Before ends with the line just sung, After starts with the next one.
-public sealed record LyricWindow(IReadOnlyList<string> Before, string Current, IReadOnlyList<string> After)
+// Translation is the current line's translation, empty when it has none.
+public sealed record LyricWindow(IReadOnlyList<string> Before, string Current, IReadOnlyList<string> After, string Translation = "")
 {
     public static LyricWindow Empty { get; } = new([], "", []);
     public static LyricWindow Only(string current) => new([], current, []);
@@ -35,6 +37,8 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
     // A QQ preview's position restarts at zero inside its clip, while the lyrics are timed to the whole song. The clip's start
     // shifts a zero-based position onto the full song's timeline; null when it is not known, and the reported line is all there is.
     public double? QqPreviewStart { get; init; }
+    public bool HasTranslations => Lines.Any(line => line.Translation.Length > 0);
+    public double RecordingSeconds { get; init; }
     // No lyrics were found because no lyrics site could be reached: every request failed before any answer (no connection, a
     // name that does not resolve, or a timeout). The page then says the PC is offline rather than that the song has none.
     public bool Offline { get; init; }
@@ -137,8 +141,9 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
         // LRC timestamps start a line; they do not specify how long it is sung.
         // Only an explicit blank line marks a gap before the next timestamp (Parse keeps only those of Gap or longer).
         string text = string.IsNullOrWhiteSpace(Lines[index].Text) ? "♪" : Lines[index].Text;
+        string translation = string.IsNullOrWhiteSpace(Lines[index].Text) ? "" : Lines[index].Translation;
         int first = Math.Max(0, index - before);
-        return new(Texts(first, index - first), text, Texts(index + 1, after));
+        return new(Texts(first, index - first), text, Texts(index + 1, after), translation);
     }
     // The line the position falls in (-1 before the first). hold keeps the line on show through a small
     // step back of the position (LyricHold), as the line the position fell in when it stepped back.
@@ -177,15 +182,19 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
         return (words, track.State == MediaState.Playing ? sweep : sweep with { Rate = 0 });
     }
     private readonly Dictionary<int, IReadOnlyList<LyricWord>> _simulatedWords = new();
-    // The simulated sweep crosses a line at the song's singing pace, not over all the time until the next line: a line before an
-    // interlude is sung through and the sweep then rests on its last character until the next line starts.
+    // Follow consecutive line timestamps, allowing for slower phrases and held notes. Before a long
+    // break or at the end of the song, estimate the singing time so the sweep rests during the music.
     private (IReadOnlyList<LyricWord>? Words, LyricSweep Sweep) SimulatedKaraoke(double seconds, double duration, LyricHold? hold)
     {
         int index = FindIndex(seconds, hold);
         if (index < 0 || Instrumental || string.IsNullOrWhiteSpace(Lines[index].Text)) return (null, default);
         var line = Lines[index];
-        double end = index + 1 < Lines.Count ? Lines[index + 1].Seconds : duration > line.Seconds ? duration : line.Seconds + 4.8;
-        double span = Math.Clamp(TrimmedLength(line.Text) * CharacterSeconds(), .75, Math.Max(.75, end - line.Seconds));
+        bool hasNext = index + 1 < Lines.Count;
+        double end = hasNext ? Lines[index + 1].Seconds : duration > line.Seconds ? duration : line.Seconds + 4.8;
+        double available = end - line.Seconds;
+        double estimate = Math.Max(.75, TrimmedLength(line.Text) * CharacterSeconds(index));
+        double span = hasNext && available > 0 && available <= Math.Max(estimate + 1, estimate * 1.5)
+            ? available : Math.Min(estimate, Math.Max(.75, available));
         double progress = Math.Clamp((seconds - line.Seconds) / span, 0, 1);
         // Words made for a line are kept, so the lyric area sees the same line from one frame to the next; a copy of these
         // lyrics with other lines (with) makes them again.
@@ -196,22 +205,37 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
     // The seconds one character takes to sing in this lyric: the median of each line's time until the next line shared among its
     // characters. Most lines run on into the next one, so the median is the song's pace; lines before an interlude are the few
     // that give much more. Kept for these lines.
-    private (IReadOnlyList<LyricLine> Lines, double Seconds)? _characterSeconds;
-    internal double CharacterSeconds()
+    private (IReadOnlyList<LyricLine> Lines, double Seconds, double[] Local)? _characterSeconds;
+    internal double CharacterSeconds(int index = -1)
     {
-        if (_characterSeconds is { } known && ReferenceEquals(known.Lines, Lines)) return known.Seconds;
+        if (_characterSeconds is { } known && ReferenceEquals(known.Lines, Lines))
+            return index < 0 ? known.Seconds : known.Local[index];
+        var local = new double[Lines.Count];
         var paces = new List<double>();
         for (int i = 0; i + 1 < Lines.Count; i++)
         {
             int length = TrimmedLength(Lines[i].Text);
             double gap = Lines[i + 1].Seconds - Lines[i].Seconds;
-            if (length > 0 && gap > 0) paces.Add(gap / length);
+            // Rapidly timed production credits can otherwise set the pace for an entire song.
+            if (length > 0 && gap > 0 && !CreditRegex().IsMatch(Lines[i].Text)) paces.Add(local[i] = gap / length);
         }
         paces.Sort();
         // The lower middle of an even count, so two lines with one interlude between them still give the singing pace.
         double seconds = paces.Count > 0 ? paces[(paces.Count - 1) / 2] : .35;
-        _characterSeconds = (Lines, seconds);
-        return seconds;
+        // Several slow lines in succession are a change of pace. A single long gap should
+        // not stretch the highlight over an instrumental break.
+        var estimates = new double[Lines.Count];
+        Span<double> nearby = stackalloc double[5];
+        for (int i = 0; i < Lines.Count; i++)
+        {
+            int count = 0;
+            for (int j = Math.Max(0, i - 2); j <= Math.Min(i + 2, Lines.Count - 1); j++)
+                if (local[j] > 0) nearby[count++] = local[j];
+            nearby[..count].Sort();
+            estimates[i] = count < 3 ? seconds : Math.Clamp(nearby[(count - 1) / 2], seconds, 2 * seconds);
+        }
+        _characterSeconds = (Lines, seconds, estimates);
+        return index < 0 ? seconds : estimates[index];
     }
     // A look at another time (the bar under the pointer) asks for the same sweep as playing does: a line without word times is
     // simulated at the song's pace when simulate is set, over the song's own duration.
@@ -263,11 +287,45 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
         return new(lines.Select(line => new LyricLine(0, line)).ToArray(), false, source, instrumental);
     }
     // A timestamp match carries minutes, seconds and an optional fraction; shared by the line and word tags.
-    private static double StampSeconds(Match stamp)
+    internal static double StampSeconds(Match stamp)
     {
         double time = int.Parse(stamp.Groups[1].Value) * 60 + int.Parse(stamp.Groups[2].Value);
         if (stamp.Groups[3].Success) time += double.Parse("0." + stamp.Groups[3].Value, CultureInfo.InvariantCulture);
         return time;
+    }
+    // Timed lines from a source that already gives each line its time (KRC): pauses are marked by blank lines, as Parse's
+    // blank timestamps do (WithoutShortGaps drops those shorter than Gap), and an instrumental's notice is recognised the same.
+    internal static Lyrics FromLines(IEnumerable<LyricLine> lines, string source)
+    {
+        var ordered = lines.OrderBy(line => line.Seconds).Distinct().ToList();
+        if (ordered.Count == 0) return new([], true, source);
+        return InstrumentalNotice(ordered.Select(line => line.Text)) ? new([], true, source, true)
+            : new(WithoutShortGaps(ordered), true, source);
+    }
+    // A translation lyric (NetEase's tlyric, QQ's trans) is an LRC on the same clock as the lyric it translates, or rows of
+    // words in the lyric's language. Each translation row is paired with the lyric line whose time it is nearest to (within
+    // Tolerance), so a row a few hundredths apart from its line still lands on it. Lines left bare have no translation.
+    internal static Lyrics WithTranslations(Lyrics lyrics, string? translation)
+    {
+        if (string.IsNullOrWhiteSpace(translation) || !lyrics.Synced || lyrics.Lines.Count == 0) return lyrics;
+        var rows = Parse(translation, null, 0, lyrics.Source).Lines;
+        const double Tolerance = .6;
+        var lines = lyrics.Lines.ToArray();
+        int i = 0;
+        double best = double.PositiveInfinity;
+        bool any = false;
+        foreach (var row in rows)
+        {
+            if (row.Text.Length == 0 || row.Text == "//") continue;
+            while (i + 1 < lines.Length && Math.Abs(lines[i + 1].Seconds - row.Seconds) <= Math.Abs(lines[i].Seconds - row.Seconds))
+            { i++; best = double.PositiveInfinity; }
+            double distance = Math.Abs(lines[i].Seconds - row.Seconds);
+            if (distance > Tolerance || distance >= best || lines[i].Text.Length == 0 || row.Text == lines[i].Text) continue;
+            lines[i] = lines[i] with { Translation = row.Text };
+            best = distance;
+            any = true;
+        }
+        return any ? lyrics with { Lines = lines } : lyrics;
     }
     private static LyricLine? ParseCredit(string row, double offset)
     {
@@ -288,7 +346,7 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
     }
     // Some LRC files put a blank line wherever a line ends before the next one starts, often less than a second ahead of it.
     // A blank line the next line follows within Gap seconds is dropped, so the line before it stays shown through the pause.
-    private static List<LyricLine> WithoutShortGaps(List<LyricLine> lines)
+    internal static List<LyricLine> WithoutShortGaps(List<LyricLine> lines)
     {
         var kept = new List<LyricLine>(lines.Count);
         double? next = null;
@@ -396,7 +454,8 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
                 var fields = tail[(position + 1)..tokenEnd].Split(',');
                 if (fields.Length < 2 || !Milliseconds(fields[0], out double at)) break;
                 Milliseconds(fields[1], out double sung);
-                int next = tail.IndexOf('(', tokenEnd + 1);
+                // The next word starts at the next whole token: a word may hold a "(" of its own ("Crying(Live)").
+                int next = YrcTokenRegex().Match(tail, tokenEnd + 1) is { Success: true } token ? token.Index : -1;
                 string fragment = next < 0 ? tail[(tokenEnd + 1)..] : tail[(tokenEnd + 1)..next];
                 position = next < 0 ? tail.Length : next;
                 if (fragment.Length == 0) continue;
@@ -420,7 +479,7 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
     // QQ Music, NetEase and KuGou give a song without words a lyric of only credits ("作曲 : Yiruma") and a notice such as
     // "纯音乐，请欣赏" or "此歌曲为没有填词的纯音乐，请您欣赏"; such a lyric is the song's mark as instrumental. A notice worded
     // otherwise is not recognised, and its lines are shown as a lyric.
-    private static bool InstrumentalNotice(IEnumerable<string> lines)
+    internal static bool InstrumentalNotice(IEnumerable<string> lines)
     {
         var texts = lines.Select(text => text.Trim()).Where(text => text.Length > 0).ToArray();
         static bool Notice(string text) => text.Contains("纯音乐", StringComparison.Ordinal) && text.Contains("欣赏", StringComparison.Ordinal);
@@ -433,9 +492,10 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
         while (end > start && char.IsWhiteSpace(text[end - 1])) end--;
         return end - start;
     }
-    [GeneratedRegex(@"\[offset:([+-]?\d+)\]", RegexOptions.IgnoreCase)] private static partial Regex OffsetRegex();
-    [GeneratedRegex(@"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")] private static partial Regex StampRegex();
-    [GeneratedRegex(@"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")] private static partial Regex WordTagRegex();
+    [GeneratedRegex(@"\[offset:([+-]?\d+)\]", RegexOptions.IgnoreCase)] internal static partial Regex OffsetRegex();
+    [GeneratedRegex(@"\(\d{1,10},\d{1,10},-?\d{1,10}\)")] private static partial Regex YrcTokenRegex();
+    [GeneratedRegex(@"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")] internal static partial Regex StampRegex();
+    [GeneratedRegex(@"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")] internal static partial Regex WordTagRegex();
     [GeneratedRegex(@"\A[^:：]{1,16}[:：]")] private static partial Regex CreditRegex();
 }
 
@@ -489,9 +549,33 @@ public sealed partial class LyricsService : IDisposable
         // Redirects are followed by Get, only to HTTPS on the same host.
         _http = http ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
     }
+    public const string LocalSource = "本地歌词";
+    // The lyric folders the user added (Settings › Music › Local lyrics); none in tests that do not set it.
+    public LocalLyricsLibrary? Local { get; set; }
+    // Lyrics from the user's lyric folders for the track, read from their file. Untimed ones are returned too: the caller
+    // uses them only when no timed lyrics are found elsewhere.
+    public async Task<Lyrics?> FindLocalAsync(MediaTrack track, CancellationToken token)
+    {
+        if (Local?.Find(track) is not { } entry) return null;
+        try
+        {
+            var lyrics = await Task.Run(() => LocalLyricFiles.Load(entry.Path, track.Duration.TotalSeconds, LocalSource), token);
+            return lyrics is { } found && (found.Lines.Count > 0 || found.Instrumental) ? found : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
     public async Task<Lyrics> FindAsync(MediaTrack track, bool enabled, CancellationToken token)
     {
         if (!enabled) return Lyrics.Empty;
+        // Timed lyrics from the user's own folders come before everything else. Untimed ones wait for timed lyrics from
+        // elsewhere and are shown only when there are none.
+        var local = await FindLocalAsync(track, token);
+        if (local is { Synced: true } || local is { Instrumental: true }) return local;
+        var found = await FindElsewhereAsync(track, token);
+        return local is not null && found.Lines.Count == 0 && !found.Instrumental ? local : found;
+    }
+    private async Task<Lyrics> FindElsewhereAsync(MediaTrack track, CancellationToken token)
+    {
         // An exact NetEase ID also works while the player is still filling in the metadata used for searching.
         bool canSearch = !string.IsNullOrWhiteSpace(track.Title) && (!string.IsNullOrWhiteSpace(track.Artist) || track.Duration > TimeSpan.Zero);
         if (!canSearch && NeteaseSongId(track.SongId) == 0) return Lyrics.Empty;
@@ -520,7 +604,7 @@ public sealed partial class LyricsService : IDisposable
                 lock (_cacheGate) { _order.Remove(cacheKey); _order.AddLast(cacheKey); }
                 return cached!;
             }
-            // First the player's own lyrics: Apple Music's cache, and the lyrics KuGou, NetEase, QQ Music and Soda Music keep for the
+            // First the player's own lyrics: Apple Music's cache, and the lyrics KuGou, NetEase, QQ Music, Soda Music and Bodian Music keep for the
             // song. A player without an ID (or without its own lyrics) has none of these.
             bool kugou = false, qq = false, netease = false;
             Func<CancellationToken, Task<Lyrics>>? own = null;
@@ -529,6 +613,7 @@ public sealed partial class LyricsService : IDisposable
             else if (NeteaseSongId(track.SongId) is > 0 and var id) { own = stop => FindNeteaseId(id, track.Duration.TotalSeconds, stop); netease = true; }
             else if (track.SongId.StartsWith("kugou:", StringComparison.Ordinal)) { own = stop => FindKugou(track, stop); kugou = true; }
             else if (track.IsSodaMusic) own = stop => FindSoda(track, stop);
+            else if (BodianLog.KuwoId(track.SongId) is { Length: > 0 } kuwo) own = stop => FindBodian(kuwo, track.Duration.TotalSeconds, stop);
             // A third-party result kept for Apple Music stays until Apple Music caches its own lyrics. A QQ song without its length
             // is not matched elsewhere yet: a preview reports the clip's length, which keeps other providers from taking the whole
             // song's lyrics for it.
@@ -550,11 +635,11 @@ public sealed partial class LyricsService : IDisposable
     // How long lyrics found by a provider wait for the providers before it in the order that have not answered yet. Providers
     // answer within about a second (measured); one that is down (QQ's search answered 500 after five seconds for over 40 minutes
     // on 2026-12-05, asked again on failure) holds the others no longer than this.
-    internal static readonly TimeSpan PreferredWait = TimeSpan.FromSeconds(2);
+    internal TimeSpan PreferredWait { get; init; } = TimeSpan.FromSeconds(2);
     // The longest a whole lookup takes. A request waits 8 seconds and is asked once more, and a provider may ask a few in turn
     // (KuGou: its search, then each recording's lyric search and download), so a provider that does not answer is not waited for
     // past this: what the others found by then is taken.
-    internal static readonly TimeSpan LookupLimit = TimeSpan.FromSeconds(10);
+    internal TimeSpan LookupLimit { get; init; } = TimeSpan.FromSeconds(10);
     // The player's own lyrics first, then the same providers in the same order for every player, leaving out one it has already
     // asked by the song's ID: KuGou, QQ Music and NetEase, whose catalogs hold most Chinese songs and many others, then LRCLIB.
     // Cloudy's NetEase title search waits for its exact ID to miss. Other providers start in parallel. The first in the order
@@ -748,12 +833,12 @@ public sealed partial class LyricsService : IDisposable
 
     private static string Normalize(string value) => NormalizeRegex().Replace(value, "").ToUpperInvariant();
     // Players and providers write one name in either script (李耀陽, 李耀阳); names are compared in simplified Chinese.
-    private static string MatchText(string value) => Normalize(Simplify(value));
+    internal static string MatchText(string value) => Normalize(Simplify(value));
 
     // How well a provider's song fits the track; a lower one fits better. Title 0: the same title; 1: the same title once a
     // note at the end of either is removed ("(Live)", "【DJ版】", "- Remastered 2011", "feat. …"), that is another version of
     // the song, taken only when no result has the title itself. Artists 0: all the track's artists; 1: some of them.
-    private readonly record struct Fit(int Title, int Artists, double Gap);
+    internal readonly record struct Fit(int Title, int Artists, double Gap);
     // A song whose title marks it as without words ("(伴奏)", "Instrumental") is not the sung track (measured: an accompaniment
     // lasts as long as the song to the second, so the length does not tell them apart).
     [GeneratedRegex(@"[\s\p{P}\p{S}]")] private static partial Regex NormalizeRegex();
@@ -763,7 +848,7 @@ public sealed partial class LyricsService : IDisposable
     [GeneratedRegex(@"\s[-–—]\s.*(?:remaster|live|version|edit|mix|mono|stereo|acoustic|版|现场|重制)[^-–—]*$", RegexOptions.IgnoreCase)] private static partial Regex VersionNoteRegex();
     [GeneratedRegex(@"\s*(?:[/、,，&;；]|\s(?:feat\.?|ft\.|featuring)\s)\s*", RegexOptions.IgnoreCase)] private static partial Regex ArtistSplitRegex();
     [GeneratedRegex(@"\A[0-9]{1,16}\z")] private static partial Regex NumericIdRegex();
-    private static string BareTitle(string title)
+    internal static string BareTitle(string title)
     {
         string text = title.Trim();
         while (true)
@@ -778,7 +863,7 @@ public sealed partial class LyricsService : IDisposable
         .Select(MatchText).Where(name => name.Length > 0).Distinct()];
     // seconds: the song's length at the provider. A track with no artist (some players report none) is told by its title and
     // length alone; FindAsync asks for none without a length.
-    private static Fit? FitOf(MediaTrack track, string title, string artist, double seconds)
+    internal static Fit? FitOf(MediaTrack track, string title, string artist, double seconds)
     {
         double gap = 0;
         if (track.Duration.TotalSeconds > 0 && (gap = Math.Abs(seconds - track.Duration.TotalSeconds)) > 2) return null;
@@ -817,15 +902,16 @@ public sealed partial class LyricsService : IDisposable
         if (value.TryGetProperty("pureMusic", out var pure) && pure.ValueKind == JsonValueKind.True) return new([], true, "网易云音乐", true);
         // The word-timed lyric (yrc, or klyric in older replies) wins over the plain one when it has words; the plain
         // lrc is the fallback for a song without word timings.
-        static string WordTimed(JsonElement root, string name) => root.TryGetProperty(name, out var entry) ? Str(entry, "lyric") : "";
+        static string WordTimed(JsonElement root, string name) => root.TryGetProperty(name, out var entry) && entry.ValueKind == JsonValueKind.Object ? Str(entry, "lyric") : "";
+        string translation = WordTimed(value, "tlyric");
         string wordTimed = WordTimed(value, "yrc");
         if (wordTimed.Length == 0) wordTimed = WordTimed(value, "klyric");
         if (wordTimed.Length > 0)
         {
-            var karaoke = Lyrics.ParseYrc(wordTimed, duration, "网易云音乐");
+            var karaoke = Lyrics.WithTranslations(Lyrics.ParseYrc(wordTimed, duration, "网易云音乐"), translation);
             if (karaoke.Lines.Count > 0 || karaoke.Instrumental) return karaoke;
         }
-        return value.TryGetProperty("lrc", out var lrc) ? Lyrics.Parse(Str(lrc, "lyric"), null, duration, "网易云音乐") : Lyrics.Empty;
+        return value.TryGetProperty("lrc", out var lrc) ? Lyrics.WithTranslations(Lyrics.Parse(Str(lrc, "lyric"), null, duration, "网易云音乐"), translation) : Lyrics.Empty;
     }
     private async Task<Lyrics> FindLrclib(MediaTrack track, CancellationToken token)
     {

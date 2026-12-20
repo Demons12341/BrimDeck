@@ -413,8 +413,8 @@ internal sealed class WindowsNoticeSource : IDisposable
         var binding = visual?.GetBinding(KnownNotificationBindings.ToastGeneric) ?? visual?.Bindings.FirstOrDefault();
         var texts = binding?.GetTextElements().Select(text => text.Text?.Trim() ?? "").Where(text => text.Length > 0).ToList() ?? [];
         var extras = row is null ? null : WindowsToastPicture.ParseToast(row);
-        var toast = new WindowsToastStore.Toast(id, appId, created, row?.Version ?? 0, null);
-        return new(true, appId, CreateInput(toast, new(texts, extras?.Picture, extras?.Launch), app));
+        var toast = new WindowsToastStore.Toast(id, appId, created, row?.Version ?? 0, null, row?.Tag, row?.Group);
+        return new(true, appId, CreateInput(toast, new(texts, extras?.Picture, extras?.Launch, extras?.Progress), app));
     }
 
     private void Publish(WindowsNoticeList.Changes changes)
@@ -453,11 +453,11 @@ internal sealed class WindowsNoticeSource : IDisposable
         return new NoticeInput
         {
             Origin = NoticeOrigin.Windows, AppKey = who.AppKey, AppName = who.AppName, AppId = appId,
-            InstanceKey = $"windows:{appId}:{notification.Id}:{at.UtcTicks}",
+            InstanceKey = $"windows:{appId}:{notification.Id}:{at.UtcTicks}", ReplaceKey = NoticeReplacements.ToastKey(notification.Tag, notification.Group),
             Title = BrimDeck.Protocol.NoticeProtocol.Clip(who.Title, BrimDeck.Protocol.NoticeProtocol.MaxTitle)!,
             Body = BrimDeck.Protocol.NoticeProtocol.Clip(who.Body, BrimDeck.Protocol.NoticeProtocol.MaxBody)!,
             IconRef = known ? registered.Icon ?? "aumid:" + appId : null, Picture = content.Picture,
-            CreatedAt = at, Category = who.Category, Call = who.Call, Capabilities = known ? NoticeCapabilities.OpenApp : NoticeCapabilities.None,
+            CreatedAt = at, Category = who.Category, Call = who.Call, Progress = content.Progress, Capabilities = known ? NoticeCapabilities.OpenApp : NoticeCapabilities.None,
             Launch = content.Launch, WindowsVersion = notification.Stamp
         };
     }

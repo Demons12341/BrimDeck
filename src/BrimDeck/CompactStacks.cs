@@ -29,7 +29,7 @@ internal static class CompactStacks
     public static double Diameter(double s) => CompactMusicLayout.Whole(19 * s);
     private static double Outline(double s) => Math.Max(1, Math.Round(1.5 * s * 2) / 2);
     // How far each next icon stands from the one before it: they overlap by about 40%.
-    private static double Step(double s) => Diameter(s) - CompactMusicLayout.Whole(7.5 * s);
+    public static double Step(double s) => Diameter(s) - CompactMusicLayout.Whole(7.5 * s);
     // The room the state's ring takes around the front icon.
     public static double RingPad(double s) => Math.Max(1.5, Math.Round(1.5 * s * 2) / 2);
 
@@ -186,6 +186,13 @@ internal static class CompactStacks
     // The row's words beside a stack, as the other parts' (the file transfer's count): 11.5 at scale 1, semibold.
     public static CompactWords Words(string text, double s, string color) => new(text, CompactMusicLayout.Half(11.5 * s), color, FontWeights.SemiBold);
 
+    // Also used to measure the one-icon minimum without building a second stack or touching its live clock.
+    public static double RowWidth(double stack, double words, double s, double dpi)
+        => DevicePixels.Up(words > 0 ? WordStart(stack, s, dpi) + words : stack, dpi);
+
+    private static double WordStart(double stack, double s, double dpi)
+        => DevicePixels.Up(stack + CompactMusicLayout.Whole(5 * s), dpi);
+
     // A stack and the words after it, as one fixed part: it starts and ends on whole device pixels (see TransferBadge). reserve:
     // the words' widest form, whose width the part keeps while the words change within it (a running time).
     public static Grid Row(FrameworkElement stack, CompactWords? words, double s, double dpi, string? reserve = null)
@@ -201,7 +208,7 @@ internal static class CompactStacks
         {
             double wordsWidth = words.WordsWidth;
             if (reserve is not null) wordsWidth = Math.Max(wordsWidth, Words(reserve, s, "#000000").WordsWidth);
-            double start = DevicePixels.Up(stack.Width + CompactMusicLayout.Whole(5 * s), dpi);
+            double start = WordStart(stack.Width, s, dpi);
             words.HorizontalAlignment = HorizontalAlignment.Left; words.VerticalAlignment = VerticalAlignment.Top;
             words.Margin = new Thickness(start, 0, 0, 0); words.Height = height;
             row.Children.Add(words);
@@ -256,7 +263,7 @@ internal static class CompactStacks
         var body = new Grid { Width = whole, Height = whole, UseLayoutRounding = false };
         grid.Children.Add(body);
         bool waits = state is AgentState.Approval or AgentState.Question;
-        var color = look.ColorOf(waits ? "caution" : state == AgentState.Working ? "working" : "success");
+        var color = look.ColorOf(waits ? "caution" : state == AgentState.Failed ? "danger" : state == AgentState.Working ? "working" : "success");
         var brush = UI.Brush(color);
         var ring = RingShape(whole, stroke);
         DrivenMotion? motion = null;
@@ -340,7 +347,7 @@ internal static class CompactStacks
         // Drawn on a 10-unit square, so each mark sits in the middle of the badge whatever the font.
         var data = state switch
         {
-            AgentState.Approval => s_badgeApproval,
+            AgentState.Approval or AgentState.Failed => s_badgeApproval,
             AgentState.Question => s_badgeQuestion,
             _ => s_badgeDone
         };
@@ -356,9 +363,31 @@ internal static class CompactStacks
 
     // The element's box (and well beyond it) less the given shape, as a clip; frozen, as it never moves, and combined once
     // (StreamedGeometry): a CombinedGeometry is combined afresh on every render pass that asks for its bounds.
+    // A stack has at most five marks. The same cuts recur for different apps, sessions and colours.
+    // Key the frozen result by the actual ellipses, including the pads in a mixed stack.
+    private readonly record struct Cut(Point Center, double X, double Y);
+    private static readonly Dictionary<(double W, double H, Cut A, Cut B, Cut C, Cut D), Geometry> Cuts = [];
+
     private static Geometry Without(double width, double height, Geometry hole)
     {
-        return StreamedGeometry.From(new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(-width, -height, 3 * width, 3 * height)), hole));
+        Geometry Build() => StreamedGeometry.From(new CombinedGeometry(GeometryCombineMode.Exclude,
+            new RectangleGeometry(new Rect(-width, -height, 3 * width, 3 * height)), hole));
+        Span<Cut> cuts = stackalloc Cut[4];
+        cuts.Clear();
+        if (hole is EllipseGeometry badge) cuts[0] = new(badge.Center, badge.RadiusX, badge.RadiusY);
+        else if (hole is GeometryGroup group && group.Children.Count <= cuts.Length)
+        {
+            for (int i = 0; i < group.Children.Count; i++)
+            {
+                var circle = (EllipseGeometry)group.Children[i];
+                cuts[i] = new(circle.Center, circle.RadiusX, circle.RadiusY);
+            }
+        }
+        else return Build();
+        var key = (width, height, cuts[0], cuts[1], cuts[2], cuts[3]);
+        if (Cuts.TryGetValue(key, out var clip)) return clip;
+        if (Cuts.Count >= 128) Cuts.Clear();
+        return Cuts[key] = Build();
     }
 
     // Pre-rendered frozen sprite ring for the working spinner: eliminates per-frame vector arc tessellation and stroke expansion

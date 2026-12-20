@@ -16,16 +16,7 @@ public static class Darkrim
 
     public static byte[] Request() => BrandFamilies.Frame(65, 0x00, 0xFE, 0x00, 0x10, 0x00, 0x02, 0x00, 0x00, 0x03, 0x00, 0x09, 0x01, 0x00, 0xE2, 0x3C);
 
-    public static ushort Crc16(ReadOnlySpan<byte> data)
-    {
-        ushort crc = 0xFFFF;
-        foreach (byte b in data)
-        {
-            crc ^= (ushort)(b << 8);
-            for (int i = 0; i < 8; i++) crc = (crc & 0x8000) != 0 ? (ushort)(crc << 1 ^ 0x1021) : (ushort)(crc << 1);
-        }
-        return crc;
-    }
+    public static ushort Crc16(ReadOnlySpan<byte> data) => Checksums.Crc16Ccitt(data, 0xFFFF);
 
     // The reply with its report id 0 taken off (StripZero).
     public static BatteryRead? Battery(byte[] r)

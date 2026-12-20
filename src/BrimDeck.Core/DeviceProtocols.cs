@@ -111,13 +111,44 @@ public static class Hidpp
         => (product == G535 ? usagePage == 0x000C && usage == 0x0001 : UsagePages.Is(usagePage, 0xFF43) && usage == 0x0202)
             && inputLength >= LongLength && outputIds.Contains(Long);
 
+    // Every HID++ collection, as Logitech G HUB and Logi Options+ take one: their shared devio Win32Device::open (strings in
+    // lghub_agent.exe and logioptionsplus_agent.exe) opens a Logitech collection only on a vendor-defined usage page
+    // (NonVendorUsagePage), with a HID++ usage (NotHidppUsageCode) and HID++ report ids of matching sizes. The pages differ by
+    // generation: receivers and cabled devices put the pair on 0xFF00 (usage 0x0001 short, 0x0002 long), the G headsets one
+    // collection on 0xFF43 usage 0x0202 (the G535 on its consumer collection, HeadsetCollection), the later G keyboards the long
+    // one on 0xFF43 usage 0x0602 (OpenRGB; GPL, facts only), and the PRO X3 SUPERSTRIKE's receiver (046D:C54F) and cable (C0A9)
+    // the long one alone on 0xFF43 usage 0x0302 (ldkv/battery-notify, MIT, measured on Windows; logitech-mouse-battery-tray-icon,
+    // GPL, facts only). Taken here: usage low byte 0x02 for the long one, which sends and takes report 0x11 of 20 bytes; 0x01 for
+    // a short one, report 0x10 of 7 bytes; each report declared both ways. A short one goes with the long one of its page and
+    // usage high byte. Logitech's other vendor collections (Centurion's 0xFFA0 with report 0x50 or 0x51, the ASTRO A50's 0xFF32
+    // usage 0x74 with report 0x02, the G321's 0xFF00 usage 0x0212 with report 0x24, the very long 0x12 ones, webcams and
+    // microphones) have neither shape.
+    private static bool Carries(HidShape s, byte id, int length)
+        => s.InputIds.Contains(id) && s.OutputIds.Contains(id) && s.InputLength >= length && s.OutputLength >= length;
+    public static bool LongCollection(HidShape s) => s.Vendor == Vendor && Carries(s, Long, LongLength)
+        && (HeadsetCollection(s.Product, s.UsagePage, s.Usage, s.InputLength, s.OutputIds) || UsagePages.Vendor(s.UsagePage) && (s.Usage & 0xFF) == 0x02);
+    public static bool ShortCollection(HidShape s) => s.Vendor == Vendor && UsagePages.Vendor(s.UsagePage) && (s.Usage & 0xFF) == 0x01 && Carries(s, Short, ShortLength);
+    // A long collection that takes the short reports too (a G headset's one collection): sent HID++ 1.0 register reads.
+    public static bool CarriesShort(HidShape s) => Carries(s, Short, ShortLength);
+    // The pair whose receiver has its wireless notices turned on (HidppEvents): only the 0xFF00 one this was measured on.
+    public static bool NoticePair(HidShape longOne, HidShape? shortOne)
+        => longOne.UsagePage == 0xFF00 && longOne.Usage == 0x0002 && shortOne is { UsagePage: 0xFF00, Usage: 0x0001 };
+    public static bool Pair(HidShape longOne, HidShape shortOne) => shortOne.UsagePage == longOne.UsagePage && shortOne.Usage >> 8 == longOne.Usage >> 8;
+    // The order a device's long collections are tried in when it has more than one: 0xFF00 first, then the G535's consumer
+    // collection, then any other vendor page.
+    public static int LongRank(int usagePage) => UsagePages.Is(usagePage, 0xFF00) ? 0 : usagePage == 0x000C ? 1 : 2;
+    // Whether a long collection is a receiver's (devices 1 to 6) rather than its own device's (0xFF). A G headset's dongle carries
+    // its headset alone, whatever its name says.
+    public static bool ReceiverCollection(HidShape s)
+        => HeadsetName(s.Product) is null && !HeadsetCollection(s.Product, s.UsagePage, s.Usage, s.InputLength, s.OutputIds) && IsReceiver(s.Product, s.Name);
+
     // The name a G headset is shown under when it reports none (myfinder-device-battery's logitech.py, after HeadsetControl's
-    // device list); null for any other product.
+    // device list; G735 0x0AD8 from Logitech G HUB's plaintext devices_0010.json); null for any other product.
     public static string? HeadsetName(int product) => product switch
     {
         0x0A66 => "Logitech G533", 0x0AC4 => "Logitech G535", 0x0A5C => "Logitech G633", 0x0A89 => "Logitech G635", 0x0A5B => "Logitech G933",
-        0x0A87 => "Logitech G935", 0x0AB5 or 0x0AFE or 0x0B1F => "Logitech G733", 0x0AA7 => "Logitech G PRO", 0x0AAA or 0x0ABA => "Logitech G PRO X",
-        0x0AFB or 0x0AFC => "Logitech G PRO X 2", _ => null
+        0x0A87 => "Logitech G935", 0x0AB5 or 0x0AFE or 0x0B1F => "Logitech G733", 0x0AD8 => "Logitech G735",
+        0x0AA7 => "Logitech G PRO", 0x0AAA or 0x0ABA => "Logitech G PRO X", 0x0AFB or 0x0AFC => "Logitech G PRO X 2", _ => null
     };
 
     // A receiver (Unifying, Bolt, Lightspeed, Nano) holds devices 1 to 6; a device on a cable or its own dongle is 0xFF.
@@ -162,19 +193,21 @@ public static class Hidpp
         return 0;
     }
 
-    // The battery replies as myfinder-device-battery's logitech.py reads them (after Solaar; AGPL, facts only). Each is null when
-    // it carries no valid level, and the next battery feature the device has is asked instead.
-    // A 0x1004 and 0x1000 status at 1 to 4 (charging, almost full, full, charging slowly) is on the charger: a full battery still
-    // on it counts as charging.
+    // The battery replies as the Linux driver (hid-logitech-hidpp.c; GPL, facts only) and myfinder-device-battery's logitech.py
+    // read them. Each is null when it carries no valid level, and the next battery feature the device has is asked instead.
+    // 0x1004 Unified Battery status: 0 discharging, 1 charging, 2 slow charging, 3 full on charger, 4 charging error (not charging;
+    // Linux hid-logitech-hidpp.c hidpp20_unifiedbattery_map_status). 0x1000 Battery Status: 1 charging, 2 almost full, 3 full on
+    // charger, 4 slow charging, 5..7 errors. A full battery still on the charger counts as charging.
+    private static bool UnifiedOnCharger(byte status) => status is >= 1 and <= 3;
     private static bool OnCharger(byte status) => status is >= 1 and <= 4;
 
     // 0x1004 function 1: the state of charge 1 to 100; at 0, the level flags give an approximate step (8 full 90 %, 4 good 50 %,
     // 2 low 20 %, 1 critical 5 %); any other byte is no reading. Byte 2 is the status.
     public static BatteryRead? Unified(byte[] status)
     {
-        if (status[0] is > 0 and <= 100) return new(status[0], OnCharger(status[2]));
+        if (status[0] is > 0 and <= 100) return new(status[0], UnifiedOnCharger(status[2]));
         int? step = status[0] == 0 ? status[1] switch { 8 => 90, 4 => 50, 2 => 20, 1 => 5, _ => null } : null;
-        return step is { } percent ? new(percent, OnCharger(status[2]), BatteryAccuracy.Steps) : null;
+        return step is { } percent ? new(percent, UnifiedOnCharger(status[2]), BatteryAccuracy.Steps) : null;
     }
 
     // 0x1000 function 0: the level 1 to 100 (any other byte is no reading) and the status in byte 2. At status 3 (charge
@@ -394,6 +427,16 @@ public static class Dongles
     // command (0x05), percent, ...]. Only that answer is a reading.
     public const int AulaVendor = 0x3554;
     public const int AulaF87Pro = 0xFA09;
+    // The level asked outright, as Darmoshark's web driver for this receiver asks it (darmoshark.hubx.pro, its wireless class:
+    // 4A 00 00 00 after report 0x13, checksummed the same way); answered 13 4A 01 00 02 <percent> <flags> (AulaBattery).
+    public static byte[] AulaLevelRequest()
+    {
+        var frame = new byte[20];
+        frame[0] = 0x13; frame[1] = 0x4A;
+        int sum = 0; for (int i = 0; i < 19; i++) sum += frame[i];
+        frame[19] = (byte)sum;
+        return frame;
+    }
     public static byte[] AulaRequest(byte command)
     {
         var frame = new byte[20];
@@ -439,6 +482,11 @@ public static class Dongles
         ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x09], "MCHOSE Z75S"), ([0x03, 0x00, 0x00, 0x00, 0x01, 0x74], "MCHOSE GX87"),
         ([0x03, 0x00, 0x00, 0x00, 0x01, 0xED], "MCHOSE GX87 V2"), ([0x03, 0x00, 0x00, 0x00, 0x01, 0x35], "MCHOSE K87"),
         ([0x03, 0x00, 0x00, 0x00, 0x03, 0x35], "MCHOSE G75 V2"), ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x34], "MCHOSE G87 V2"),
+        // Darmoshark's keyboards behind this receiver: each model's Psd in its driver's KB.ini (darmoshark.cn, TOP87, K6, K3PRO,
+        // K9 PRO, K2PRO, SK88 packages; names only). The TOP87 and the K6 share a code; the K3PRO's (00 11) is RK's R87RGB's and
+        // the K2PRO's (01 35) MCHOSE's K87's, so those two keep the names already given.
+        ([0x03, 0x00, 0x00, 0x00, 0x00, 0x06], "Darmoshark TOP87 / K6"), ([0x03, 0x00, 0x00, 0x00, 0x00, 0x0F], "Darmoshark K9 PRO"),
+        ([0x03, 0x00, 0x00, 0x00, 0x03, 0xBE], "Darmoshark SK88"), ([0x03, 0x00, 0x00, 0x00, 0x03, 0xE5], "Darmoshark SK88 PRO"),
     ];
     private static bool AulaChecked(byte[] r)
     {
@@ -453,6 +501,8 @@ public static class Dongles
         if (!AulaChecked(r) || r[1] != 0x05 || r[2] != 0x01 || r[3] != 0x00 || r.AsSpan(0, 20).SequenceEqual(AulaRequest(0x05))) return null;
         foreach (var (code, name) in AulaModels)
             if (r.AsSpan(5, 6).SequenceEqual(code)) return (name, true);
+        // RK's keyboards on this receiver (its M70, for one): the identities RK's own driver lists.
+        if (RkKeyboard.Model(r) is { } rk) return (rk, true);
         return (null, false);
     }
     // The keyboard an answer to 13 05 names; null for another report or a code not known.
@@ -835,7 +885,32 @@ public static class Dongles
     // The answer to 0x03: whether the mouse is online; null for another report.
     public static bool? CompxSplitOnline(byte[] r) => CompxSplitFrame(r, 0x03) && r[2] == 0 ? r[6] == 1 : null;
 
-    // ----- The 0x83 feature exchange (WLmouse, G-Wolves, LAMZU, MCHOSE A5 Pro Max) -----
+    // ----- The YZW 2.4 GHz keyboard receiver -----
+
+    // 25A7:2420 ("2.4G Wireless Keyboard"), the receiver of the keyboards on Rongyuan's older YZW firmware: Akko's, and
+    // Darmoshark's K7 PRO, K980, SK63, SK66 and older K9 PRO and KT75 (Darmoshark's driver lists them on it). The read is
+    // Akko's web driver's (web.akkogear.com, its device filter "DeviceYZW", 9639/9248, usage page 1, usage 6, interface 0, and
+    // its class ZF): on the keyboard collection's 64-byte feature report 0, set FD and get it back 10 ms later: AA 55 says a
+    // keyboard is on 2.4 GHz; then set FB and get back <1 can read> <percent> <0 online> <1 can write> (after the report id).
+    // Darmoshark's iot_driver.exe (yzw_vender.rs) keeps the same four fields as its Status24 (is_ready_read, battery,
+    // is_online, is_write_finish). No charging state; while the keyboard is away the receiver keeps its last percent and the
+    // online byte says so (asleep). The keyboard collection is opened without access, as Windows keeps it for itself. Battery
+    // Hub's table.js (MIT; issue #456) reads it the same way. Not measured by us.
+    public const int YzwVendor = 0x25A7, YzwReceiver = 0x2420;
+    public const byte YzwMode = 0xFD, YzwStatus = 0xFB;
+    public static bool YzwCollection(int usagePage, int usage, int iface, int featureLength) => usagePage == 0x0001 && usage == 0x0006 && iface is 0 or -1 && featureLength >= 65;
+    public static byte[] YzwRequest(byte command) => BrandFamilies.Frame(65, 0x00, command);
+    // The answer to FD, report id first: a keyboard on 2.4 GHz.
+    public static bool YzwOn24G(byte[] r) => r.Length >= 3 && r[0] == 0x00 && r[1] == 0xAA && r[2] == 0x55;
+    // The answer to FB, report id first; null for the request read back or anything else.
+    public static BatteryRead? YzwBattery(byte[] r)
+    {
+        if (r.Length < 5 || r[0] != 0x00 || r[1] > 1 || r[4] > 1) return null;
+        if (r[3] != 0) return new(null, Asleep: true);
+        return r[2] is > 0 and <= 100 ? new(r[2]) : null;
+    }
+
+    // ----- The 0x83 feature exchange (WLmouse, G-Wolves, LAMZU, MCHOSE A5 Pro Max, Darmoshark M3 4K) -----
 
     // One firmware family's exchange, on a vendor collection with a 64-byte feature report and no report id (FeatureLength 65
     // with the id byte): set feature report 0 to 00 00 02 02 00 83 (marker, route 2, length 2, page 0, command 0x83) and read
@@ -886,6 +961,12 @@ public static class Dongles
             new(0x2023, 0xF017, "MCHOSE A5 Pro", true, Clamp: true, Interface: 2), new(0x2023, 0xF022, "MCHOSE AX5 Pro Max", true, Clamp: true, Interface: 2),
             new(0x2023, 0xF024, "MCHOSE AX5 Pro", false, Clamp: true, Interface: 2),
             new(0x2023, 0xF026, "MCHOSE AX5 Pro", true, Clamp: true, Interface: 2, Receiver: 0xF024),
+            // Darmoshark's M3 4K on the same vendor id: its 4K receiver F006, 1K receiver F00A and cable F008, interface 2, by its driver's
+            // model table (darmoshark.cn, DriverCore 2023-07-10, Config/xvi_models.xlsx); the driver's GetBattery sends this exchange
+            // (feature report 0, 65 bytes, 00 00 00 02 02 00 83) and reads the charging state at 7 and the percent at 8. Its bootloader
+            // ids (F005, F007) are left out. Not measured by us.
+            new(0x2023, 0xF006, "Darmoshark M3 4K", false, Clamp: true, Interface: 2), new(0x2023, 0xF00A, "Darmoshark M3 4K", false, Clamp: true, Interface: 2),
+            new(0x2023, 0xF008, "Darmoshark M3 4K", true, Clamp: true, Interface: 2, Receiver: 0xF006),
             // The shared 8K receiver does not say which mouse is behind it.
             new(GwolvesVendor, 0x3854, "G-Wolves", false, Strict: true),
         };
@@ -1420,6 +1501,7 @@ public static class Dongles
         void Pair(int vendor, int receiver, int cable) => twins.Add((Devices.Hardware(vendor, receiver), Devices.Hardware(vendor, cable)));
         foreach (var cable in F83Models.Where(model => model.Receiver >= 0)) Pair(cable.Vendor, cable.Receiver, cable.Product);
         Pair(0x2023, 0xF013, 0xF019); Pair(0x2023, 0xF015, 0xF019);
+        Pair(0x2023, 0xF00A, 0xF008);
         foreach (int receiver in new[] { 0xAE1C, 0xAE8A, 0xAE8C })
             foreach (int cable in new[] { 0xAE11, 0xAE12, 0xAE13, 0xAE14, 0xAE15, 0xAE16 })
                 Pair(NordicVendor, receiver, cable);
@@ -1715,7 +1797,7 @@ public static class Dongles
     public enum Protocol
     {
         BitMouse, Compx, Vgn, Endgame, Vaxee, Inphic, Mchose, Ajazz, CompxFramed, F83, Nordic, MchoseRealtek, Gmouse, Lingbao, Nzxt, Cherry, Hecate,
-        Asus, SteelSeries, RapooGen1, Aula, MchoseKeyboard, CompxSplit, AtkSerial, RapooQuery, EposSerial
+        Asus, SteelSeries, RapooGen1, Aula, MchoseKeyboard, CompxSplit, AtkSerial, RapooQuery, EposSerial, Yzw
     }
 
     // The Compx receivers atkctl documents (the ATK A9 Ultra), by vendor, product and usage page.
@@ -1737,6 +1819,7 @@ public static class Dongles
         int inputLength = 0, int outputLength = 0, int collection = -1, IReadOnlySet<byte>? outputIds = null)
     {
         if (IsAjazz(vendor, product)) return AjazzCollection(iface, usagePage, usage, inputLength, outputLength) ? Protocol.Ajazz : null;
+        if (vendor == YzwVendor && product == YzwReceiver) return YzwCollection(usagePage, usage, iface, featureLength) ? Protocol.Yzw : null;
         if (vendor == AulaVendor && product == AulaF87Pro)
             return usagePage == 0xFF02 && usage == 0x0002 && inputLength == 20 && outputLength == 20 && featureLength == 0 && (outputIds is null || outputIds.Contains(0x13)) ? Protocol.Aula : null;
         if (IsCompxFramed(vendor, product)) return CompxFramedCollection(usagePage, usage, inputLength, outputLength) ? Protocol.CompxFramed : null;

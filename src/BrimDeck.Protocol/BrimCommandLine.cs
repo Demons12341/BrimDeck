@@ -25,13 +25,22 @@ public static class BrimCommandLine
         brim event add TITLE --at TIME            An event; reminds before it starts
         brim event remove KEY                     Cancel an event
         brim status [--json]                      Check that BrimDeck is running and receives notices
-        brim hook FORMAT [--name N] [--id ID] [--icon PATH]
-                                                  What a coding agent's hook runs (claude, codex, cursor, ...); reads its input
+        brim hook FORMAT [--event EVT] [--name N] [--id ID] [--icon PATH]
+                                                  What a coding agent's hook runs (claude, codex, cursor, copilot, ...); reads its input
                                                   on standard input, and prints an approval or an answer chosen in BrimDeck
+        brim hook acp [--name N] [--id ID]        Observe a copy of one ACP connection (both directions, one JSON-RPC
+                                                  message per line on stdin). Answer requests in the original tool.
         brim agent report --tool NAME --session ID --state STATE [--project P] [--title T] [--message M] [--icon PATH]
-                                                  Report a coding agent's state: started, working, approval, question,
-                                                  done, idle or ended. --icon: a local PNG, ICO, JPEG or BMP file the
-                                                  session shows; "none" takes it away
+                          [--workspace DIR] [--host-app APP] [--env ENV] [--remote-host HOST] [--tool-name TOOL]
+                          [--parent-session ID] [--model MODEL] [--read-only] [--turn ID]
+                          [--output-tokens N --gen-ms MS [--responses N] [--input-tokens N] [--cache-write N] [--cache-read N]]
+                                                  Report a coding agent's state: started, working, approval, question, paused,
+                                                  done, failed, interrupted, idle, disconnected or ended. --icon: a local
+                                                  PNG, ICO, JPEG or BMP file the session shows; "none" takes it away.
+                                                  --turn: names the turn a report with --title starts, and the turn a speed
+                                                  is for (else the session's last). --output-tokens and --gen-ms: the turn's
+                                                  output so far and the milliseconds the model spent writing it, whole counts
+                                                  each time; with them --state may be left out
 
         Options of notify send:
           -b, --body TEXT        Body text
@@ -133,45 +142,94 @@ public static class BrimCommandLine
         if (args.Count < 2 || args[1] is "-h" or "--help") return Fail("hook takes a format: brim hook " + string.Join('|', AgentHookFormats.All.Order()) + " [--name NAME] [--id ID] [--icon PATH]");
         string format = args[1].Trim().ToLowerInvariant();
         if (!AgentHookFormats.All.Contains(format)) return Fail("unknown hook format: " + args[1] + " (" + string.Join(", ", AgentHookFormats.All.Order()) + ")");
-        string? name = null, id = null, icon = null;
+        string? name = null, id = null, icon = null, evt = null;
         for (int i = 2; i < args.Count; i++)
         {
-            if (args[i] is not ("--name" or "--id" or "--icon")) return Fail("hook takes only --name, --id and --icon: unexpected " + args[i]);
+            if (args[i] is not ("--name" or "--id" or "--icon" or "--event")) return Fail("hook takes only --name, --id, --icon and --event: unexpected " + args[i]);
             if (i + 1 >= args.Count || string.IsNullOrWhiteSpace(args[i + 1])) return Fail(args[i] + " needs a value");
             string value = args[++i].Trim();
             switch (args[i - 1])
             {
                 case "--name": name = value; break;
                 case "--id": id = value; break;
+                case "--event": evt = value; break;
                 default: icon = value; break;
             }
         }
         // Without a name the sessions are the format's own tool, told apart by the format; a named tool by its name.
         id ??= name is null ? format : ToolId(name);
-        return new(NotifyCommandKind.Hook, Hook: new AgentHookCommand(format, name ?? AgentHookFormats.DefaultName(format), id, icon));
+        return new(NotifyCommandKind.Hook, Hook: new AgentHookCommand(format, name ?? AgentHookFormats.DefaultName(format), id, icon, evt));
     }
 
     // brim agent report --tool NAME --session ID --state STATE [--project P] [--title T] [--message M] [--icon PATH]: a session's
     // state for a tool without hooks BrimDeck knows, from the user's own script. The icon is the session's from this report on
-    // (AgentIconCopies); a report without one keeps the session's, and "none" takes it away.
+    // (AgentIconCopies); a report without one keeps the session's, and "none" takes it away. --turn names a turn (TurnId);
+    // --output-tokens and --gen-ms, with the counts beside them, are a turn's speed (TurnSpeed), and a report of a speed alone
+    // needs no --state.
     private static NotifyCommand AgentReport(IReadOnlyList<string> args)
     {
         var message = new NoticeMessage { Type = NoticeTypes.Agent };
+        var speed = new NoticeTurnSpeed();
+        bool output = false, took = false, counts = false;
+        double? ttftMs = null, streamMs = null;
         for (int i = 2; i < args.Count; i++)
         {
             string arg = args[i];
             if (arg is "-h" or "--help") return new(NotifyCommandKind.Help);
-            if (arg is not ("--tool" or "--session" or "--state" or "--project" or "--title" or "--message" or "--icon"))
-                return Fail("agent report takes --tool, --session, --state, --project, --title, --message and --icon: unexpected " + arg);
+            if (arg is not ("--tool" or "--session" or "--state" or "--project" or "--title" or "--message" or "--icon"
+                or "--workspace" or "--host-app" or "--env" or "--remote-host" or "--tool-name" or "--parent-session" or "--model" or "--read-only"
+                or "--turn" or "--output-tokens" or "--gen-ms" or "--responses" or "--input-tokens" or "--cache-write" or "--cache-read"
+                or "--ttft-ms" or "--stream-ms" or "--cost-usd"))
+                return Fail("agent report takes --tool, --session, --state, --project, --title, --message, --icon, --workspace, --host-app, --env, --remote-host, --tool-name, --parent-session, --model, --read-only, --turn, --output-tokens, --gen-ms, --responses, --input-tokens, --cache-write, --cache-read, --ttft-ms, --stream-ms and --cost-usd: unexpected " + arg);
+            if (arg == "--read-only") { message.ReadOnly = true; message.SourceKind = AgentSourceKinds.LocalState; continue; }
             if (i + 1 >= args.Count) return Fail(arg + " needs a value");
             string value = args[++i];
+            if (arg is "--ttft-ms" or "--stream-ms")
+            {
+                if (!double.TryParse(value.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double ms) || !double.IsFinite(ms) || ms < 0)
+                    return Fail(arg + " takes a non-negative number");
+                if (arg == "--ttft-ms") ttftMs = ms; else streamMs = ms;
+                counts = true;
+                continue;
+            }
+            if (arg == "--cost-usd")
+            {
+                if (!decimal.TryParse(value.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal usd) || usd < 0)
+                    return Fail("--cost-usd takes a non-negative number");
+                speed.CostUsd = usd;
+                counts = true;
+                continue;
+            }
+            if (arg is "--output-tokens" or "--gen-ms" or "--responses" or "--input-tokens" or "--cache-write" or "--cache-read")
+            {
+                if (!long.TryParse(value.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long n))
+                    return Fail(arg + " takes a whole number");
+                switch (arg)
+                {
+                    case "--output-tokens": speed.Output = n; output = true; break;
+                    case "--gen-ms": speed.Ms = n; took = true; break;
+                    case "--responses": speed.Responses = n <= int.MaxValue ? (int)n : int.MaxValue; counts = true; break;
+                    case "--input-tokens": speed.Input = n; counts = true; break;
+                    case "--cache-write": speed.CacheWrite = n; counts = true; break;
+                    default: speed.CacheRead = n; counts = true; break;
+                }
+                continue;
+            }
             switch (arg)
             {
+                case "--turn": message.TurnId = value.Trim(); break;
                 case "--tool": message.AppName = value.Trim(); message.AppId = ToolId(value); break;
                 case "--session": message.Session = value.Trim(); break;
                 case "--state": message.State = value.Trim().ToLowerInvariant(); break;
                 case "--project": message.Context = value; break;
                 case "--title": message.Title = value; break;
+                case "--workspace": message.Workspace = value.Trim(); break;
+                case "--host-app": message.HostApp = value.Trim(); break;
+                case "--env": message.Env = value.Trim(); break;
+                case "--remote-host": message.RemoteHost = value.Trim(); break;
+                case "--tool-name": message.ActiveTool = value.Trim(); break;
+                case "--parent-session": message.ParentSession = value.Trim(); break;
+                case "--model": message.Model = value.Trim(); break;
                 case "--icon":
                     if (string.IsNullOrWhiteSpace(value)) return Fail("--icon needs a value");
                     if (value.Trim().Equals("none", StringComparison.OrdinalIgnoreCase)) { message.HideIcon = true; message.Icon = null; }
@@ -180,9 +238,26 @@ public static class BrimCommandLine
                 default: message.Body = value; break;
             }
         }
-        if (string.IsNullOrWhiteSpace(message.AppName) || string.IsNullOrWhiteSpace(message.Session) || string.IsNullOrWhiteSpace(message.State))
-            return Fail("agent report needs --tool, --session and --state");
-        if (!AgentSessionStates.All.Contains(message.State)) return Fail("unknown state: " + message.State + " (" + string.Join(", ", AgentSessionStates.All) + ")");
+        if (output != took) return Fail("--output-tokens and --gen-ms go together");
+        if (counts && !output) return Fail("--responses, --input-tokens, --cache-write, --cache-read, --ttft-ms, --stream-ms and --cost-usd need --output-tokens and --gen-ms");
+        if (streamMs is not null && ttftMs is null) return Fail("--stream-ms needs --ttft-ms");
+        if (output)
+        {
+            if (ttftMs is { } ttft)
+            {
+                speed.Responses ??= 1;
+                speed.Timing = new AgentTiming(ttft, streamMs, speed.Responses.Value);
+            }
+            if (!string.IsNullOrWhiteSpace(message.Model)) speed.Model = message.Model;
+            if (!NoticeProtocol.TurnSpeedValid(speed)) return Fail("--gen-ms must be above 0, --responses at least 1, and the counts within range");
+            message.TurnSpeed = speed;
+        }
+        if (string.IsNullOrWhiteSpace(message.AppName) || string.IsNullOrWhiteSpace(message.Session) || string.IsNullOrWhiteSpace(message.State) && !output)
+            return Fail("agent report needs --tool, --session and --state (or --output-tokens and --gen-ms)");
+        if (string.IsNullOrWhiteSpace(message.State)) message.State = null;
+        else if (!AgentSessionStates.All.Contains(message.State)) return Fail("unknown state: " + message.State + " (" + string.Join(", ", AgentSessionStates.All) + ")");
+        if (!string.IsNullOrWhiteSpace(message.Env) && !AgentEnvironments.TryNormalize(message.Env, null, out _))
+            return Fail("unknown env: " + message.Env + " (windows, wsl, ssh, container)");
         return new(NotifyCommandKind.Send, message);
     }
 

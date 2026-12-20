@@ -19,7 +19,7 @@ internal readonly record struct QuotaStripItem(IReadOnlyList<double?> Shares, st
 
 // Quota rings paired with optional detail labels (application name and one or more metric label/figure/reset entries) in the collapsed
 // row. A ringless item (QuotaStripItem.Ringless) draws no ring, and its words start where the ring would have stood.
-internal sealed class QuotaStrip : Canvas
+internal sealed class QuotaStrip : ClipCanvas
 {
     private readonly double _scale, _ringGap, _textGap, _ringSize, _dpi;
     private readonly PanelLook _look;
@@ -84,7 +84,7 @@ internal sealed class QuotaStrip : Canvas
         var panel = BuildDetailPanel(item, safeScale, dpi, rowHeight, theme, out double textWidth);
         double lead = item.Ringless ? 0 : ringSize + textGap;
         double detailWindow = Math.Max(0, window - lead);
-        var host = new Canvas
+        var host = new ClipCanvas
         {
             Width = window,
             Height = rowHeight,

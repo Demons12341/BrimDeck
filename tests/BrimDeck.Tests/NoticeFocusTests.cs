@@ -1,4 +1,6 @@
 using BrimDeck.Core.Notices;
+using BrimDeck.Core.Agents;
+using BrimDeck.Protocol;
 
 // Which existing window opening a notice's application brings forward (NoticeAppWindows), with a fake window system.
 internal static class NoticeFocusTests
@@ -41,6 +43,84 @@ internal static class NoticeFocusTests
         Hints(check);
         Selection(check);
         Stale(check);
+        AgentHosts(check);
+        AgentFocus(check);
+    }
+
+    private static void AgentHosts(Action<string, bool> check)
+    {
+        static HostAttribution? Trace(string[] names, params int[] visible)
+        {
+            var tree = names.Select((name, i) => (name, i)).ToDictionary(x => x.i + 1, x => (x.i + 2, x.name));
+            return ProcessAncestry.FindHost(1, tree, pids => visible.Where(pids.Contains).ToDictionary(id => id, id => (long?)id));
+        }
+        check("Agent hosts: Claude desktop worker and CLI processes share the same name",
+            Trace(["brim", "claude.exe", "claude.exe", "Claude.exe"], 4) is { HostApp: "claude-desktop", HostPid: 4 }
+            && Trace(["brim", "claude.exe", "claude.exe", "T3 Code (Beta)", "T3 Code (Beta)"], 5) is { HostApp: "t3code", HostPid: 5 }
+            && Trace(["brim", "claude.exe", "powershell", "WindowsTerminal.exe"], 4) is { HostApp: "windows-terminal" }
+            && Trace(["brim", "claude.exe", "cmd"]) is null);
+        check("Agent hosts: Codex in ChatGPT, VS Code and a stand-alone terminal",
+            Trace(["brim", "codex", "ChatGPT", "ChatGPT"], 4) is { HostApp: "codex-desktop", HostPid: 4 }
+            && Trace(["brim", "codex", "Code", "Code"], 4) is { HostApp: "vscode", HostPid: 4 }
+            && Trace(["brim", "codex", "WindowsTerminal", "Code"], 3, 4) is { HostApp: "windows-terminal" });
+        check("Agent hosts: only attribute github.exe to Copilot with its worker in the chain",
+            Trace(["brim", "copilot.exe", "github.exe"], 3) is { HostApp: "github-copilot" }
+            && Trace(["brim", "copilot-runtime.exe", "github.exe"], 3) is { HostApp: "github-copilot" }
+            && Trace(["brim", "github.exe"], 2) is null);
+        foreach (var (name, host) in new (string, string)[] {
+            ("Cursor", "cursor"), ("Antigravity", "antigravity"), ("WorkBuddy", "workbuddy"), ("WorkBuddyAI", "workbuddy-ai"),
+            ("WorkBuddy-app", "workbuddy"), ("WorkBuddyAI-app", "workbuddy-ai"),
+            ("opencode-desktop", "opencode-desktop"), ("DeepSeek Harness", "dsh-desktop"), ("Command Code", "commandcode-desktop"),
+            ("Qoder", "qoder"), ("Qoder CN", "qoder-cn"), ("Qoder IDE", "qoder-ide"), ("Qoder CN IDE", "qoder-cn-ide"),
+            ("mintty", "mintty"), ("Gemini", "gemini-desktop"),
+            ("Antigravity IDE", "antigravity-ide"), ("Xshell", "xshell"), ("QwenWork", "qwenwork"),
+            ("CodeBuddy", "codebuddy"), ("CodeBuddy CN", "codebuddy-cn"), ("Kimi Code", "kimi-desktop"), ("OpenCode", "opencode-desktop"),
+            ("Trae", "trae"), ("Trae CN", "trae-cn"), ("ZCode", "zcode"), ("QwenWorkCN", "qwenworkcn"), ("Xiaomi MiMo", "mimo-desktop"),
+            ("Doubao", "doubao"), ("DoubaoWork", "doubaowork"), ("Cici", "dola"), ("Grok Bot", "grokbot") })
+            check($"Agent hosts: {name} worker resolves to its window owner",
+                Trace(["brim", "node", name, name + ".exe"], 4) is { HostPid: 4 } found && found.HostApp == host);
+    }
+
+    private static void AgentFocus(Action<string, bool> check)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var session = new AgentSession("claude", "Claude Code", "id", AgentState.Working, "repo", "", "", now, now)
+            { HostApp = "vscode", HostPid = 13, HostHwnd = 2, HostSourceKind = AgentSourceKinds.Hook };
+        var app = new Fake().Add(1, 13, "Code.exe").Add(2, 13, "Code.exe", w => w with { Minimized = true });
+        check("Agent windows: same process, only one exact project, restore minimized window",
+            AgentWindows.TryFocus(session, app, h => h == 1 ? "repo-old - Code" : "file - repo - Code")
+            && app.Raised.Single() == (2, true));
+        app.Raised.Clear();
+        check("Agent windows: ambiguous or absent project never guesses",
+            !AgentWindows.TryFocus(session, app, _ => "repo - Code") && !AgentWindows.TryFocus(session, app, _ => "other - Code")
+            && app.Raised.Count == 0);
+        check("Agent windows: extension can identify an exact window without a project title",
+            AgentWindows.TryFocus(session with { HostSourceKind = AgentSourceKinds.Extension }, app, _ => "") && app.Raised.Single().Handle == 2);
+        var closed = new Fake().Add(1, 13, "Code.exe").Add(2, 14, "Code.exe");
+        check("Agent windows: closed window, reused handle and wrong process rejected",
+            !AgentWindows.TryFocus(session, closed, _ => "repo") && closed.Raised.Count == 0);
+        var replaced = new Fake().Add(2, 13, "Code.exe");
+        replaced.OnSecondLook = _ => replaced.Paths[13] = "another.exe";
+        check("Agent windows: recheck executable before focus",
+            !AgentWindows.TryFocus(session, replaced, _ => "") && replaced.Raised.Count == 0);
+        var local = session with { HostApp = null, HostPid = null, HostHwnd = null };
+        var desktop = new Fake().Add(1, 14, "Cici.exe");
+        check("Agent windows: desktop-only local records may focus their app, unknown CLI origin cannot",
+            AgentWindows.Host(local) is null && AgentWindows.TryFocus(local with { Harness = "dola" }, desktop, _ => ""));
+        var sessions = new AgentSessions();
+        void Report(string app, int? pid, long? hwnd, int seq) => sessions.Apply(new NoticeMessage
+        {
+            Type = NoticeTypes.Agent, AppId = "claude", Session = "id", EventId = "host-" + seq,
+            State = AgentSessionStates.Working, HostApp = app, HostPid = pid, HostHwnd = hwnd
+        }, now.AddSeconds(seq));
+        Report("vscode", 13, 2, 1);
+        Report("vscode", 13, null, 2);
+        check("Agent windows: an ambiguous new report discards the old window",
+            sessions.Find("claude", "id") is { HostPid: 13, HostHwnd: null });
+        Report("vscode", 13, 3, 3);
+        Report("t3code", null, null, 4);
+        check("Agent windows: changing host never carries stale process or window IDs",
+            sessions.Find("claude", "id") is { HostApp: "t3code", HostPid: null, HostHwnd: null });
     }
 
     private static void Hints(Action<string, bool> check)

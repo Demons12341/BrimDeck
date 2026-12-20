@@ -18,6 +18,10 @@ internal static class MusicTests
         check("Supported modes omit shuffle when unsupported and hide control when none supported",
             MusicPlaybackModes.Supported(modes with { CanShuffle = false }).SequenceEqual([MusicPlaybackMode.List, MusicPlaybackMode.Track, MusicPlaybackMode.Order])
             && MusicPlaybackModes.Supported(new MediaTrack()).Count == 0);
+        var heart = modes with { Repeat = MediaRepeat.None, Heartbeat = true };
+        check("Heart mode is shown as itself, offered only as the current mode, and left for repeat all",
+            MusicPlaybackModes.Current(heart) == MusicPlaybackMode.Heartbeat && !MusicPlaybackModes.Supported(heart).Contains(MusicPlaybackMode.Heartbeat)
+            && MusicPlaybackModes.Next(heart) == MusicPlaybackMode.List && MusicPlaybackModes.Label(MusicPlaybackMode.Heartbeat).Length > 0);
 
         PageLayout(check);
         CompactLayout(check);
@@ -55,6 +59,14 @@ internal static class MusicTests
         var lastLine = Lyrics.Parse("[00:00]一二\n[00:02]三四", null, 60, "test");
         check("Simulated karaoke sweeps the last line at the song's pace, not until the song ends",
             lastLine.Karaoke(PlayingAt(3), now, simulate: true).Sweep is { Rate: 1 } && lastLine.Karaoke(PlayingAt(10), now, simulate: true).Sweep is { Sung: 2, Rate: 0 });
+        var phrases = Lyrics.Parse("[00:00]作曲：甲\n[00:00.25]作词：乙\n[00:00.50]编曲：丙\n[00:01]一二三四\n[00:03]五六七八\n[00:05]甲乙丙丁戊\n[00:08.47]下一句", null, 40, "test");
+        check("Credits do not accelerate simulated lyrics and a slower phrase uses its own line interval",
+            Math.Abs(phrases.CharacterSeconds() - .5) < .001
+            && Math.Abs(phrases.Karaoke(PlayingAt(6.735), now, simulate: true).Sweep.Sung - 2.5) < .001
+            && phrases.Karaoke(PlayingAt(8), now, simulate: true).Sweep is { Sung: > 4 and < 5, Rate: > 0 });
+        var slower = Lyrics.Parse("[00:00]甲乙丙丁\n[00:02]甲乙丙丁\n[00:04]甲乙丙丁\n[00:06]甲乙丙丁\n[00:08]甲乙丙丁\n[00:12]甲乙丙丁\n[00:16]甲乙丙丁\n[00:20]下一句", null, 40, "test");
+        check("A run of slower lines follows the local pace even when the rest of the song is twice as fast",
+            slower.CharacterSeconds() == .5 && slower.Karaoke(PlayingAt(11), now, simulate: true).Sweep.Sung == 3);
 
         var track = new MediaTrack { Title = "测试曲目", Artist = "测试歌手", Start = TimeSpan.FromSeconds(10), End = TimeSpan.FromSeconds(210), ReportedPosition = TimeSpan.FromSeconds(20), PositionAt = now, State = MediaState.Playing, Rate = 2 };
         check("Playback position applies rate and origin, freezes on pause, and clamps at duration",
@@ -160,6 +172,8 @@ internal static class MusicTests
             && Math.Abs(firstVersion.Karaoke(0.8).Sweep.Sung - 1.17) < .01
             && NeteaseLyricRequests(versioned).Count == 1 && NeteaseLyricRequests(versioned).All(u => !u.Contains("lv=1") && !u.Contains("yv=1") && u.Contains("yv=-1"))
             && lineOnlyLyrics.At(1.5).Current == "first" && lineOnlyLyrics.Lines[0].Words is null && NeteaseLyricRequests(lineOnly).Count == 1);
+        check("NetEase translations follow both YRC words and plain LRC",
+            firstVersion.Around(.8, 0, 0).Translation == "译文" && lineOnlyLyrics.Around(1.5, 0, 0).Translation == "译文");
         // The other providers are asked at the same time (LyricsService.FindAll); only NetEase's lyric requests are counted.
         static List<string> NeteaseLyricRequests(NeteaseLyricHandler handler) =>
             [.. handler.Requested.Where(u => u.StartsWith("https://music.163.com/api/song/lyric?", StringComparison.Ordinal))];
@@ -249,6 +263,14 @@ internal static class MusicTests
         var track = new MediaTrack { Id = "qq", SongId = "qq:one", Title = "Song", Artist = "Artist", State = MediaState.Playing,
             CanSeek = true, End = TimeSpan.FromSeconds(200), ReportedPosition = TimeSpan.FromSeconds(60), PositionAt = now.AddSeconds(-1) };
         var preview = new MediaSeekPreview();
+        var neteaseTrack = track with { Source = "网易云音乐", SongId = "netease:42" };
+        var sought = neteaseTrack with { ReportedPosition = TimeSpan.FromSeconds(90), PositionAt = now.AddMilliseconds(350), Rate = 0 };
+        var advancing = sought with { ReportedPosition = TimeSpan.FromSeconds(90.05), PositionAt = now.AddMilliseconds(600), Rate = 1 };
+        preview.Begin(neteaseTrack, .45, now);
+        check("NetEase full control holds the seek target through dispatch and buffering, then follows the moving sample",
+            preview.Position(neteaseTrack, now.AddMilliseconds(300)).TotalSeconds == 90 && preview.Pending is not null
+            && preview.Position(sought, now.AddMilliseconds(500)).TotalSeconds == 90 && preview.Pending is null
+            && Math.Abs(preview.Position(advancing, now.AddMilliseconds(800)).TotalSeconds - 90.25) < .001);
         preview.Begin(track, .45, now);
         var stale = track with { ReportedPosition = TimeSpan.FromSeconds(61), PositionAt = now.AddSeconds(1) };
         var oldTarget = track with { ReportedPosition = TimeSpan.FromSeconds(90) };
@@ -365,6 +387,26 @@ internal static class MusicTests
 
     private static void PageLayout(Action<string, bool> check)
     {
+        check("Lyrics translation starts off", !new DeckSettings().MusicLyricsTranslation);
+        foreach (var preset in new[] { PanelSize.Compact, PanelSize.Standard, PanelSize.Spacious })
+        {
+            var size = MusicSizes.For(preset);
+            var page = MusicLayout.Calculate(size.Width, size.Height, true, true);
+            var dual = page.WithTranslationRoom();
+            check($"{preset} translations leave the seek bar and times in place",
+                dual.ProgressY == page.ProgressY && dual.TimesY == page.TimesY && dual.ControlsY == page.ControlsY);
+            foreach (bool rightSlot in new[] { true, false })
+            {
+                var (volume, slot, translate, mode, icon) = page.SideButtons(rightSlot, true);
+                check($"{preset} volume and translation icons follow their slot with or without lyrics",
+                    icon == (rightSlot ? page.Metrics.Mode * .75 : Math.Round(page.Metrics.Mode * 1.25)) &&
+                    page.SideButtons(rightSlot, false).IconSize == icon);
+                check($"{preset} translation mirrors volume and clears the mode button (right slot {rightSlot})",
+                    translate + slot + volume == page.BodyWidth && Math.Min(translate, mode) >= 8 &&
+                    (translate + slot + 16 <= mode || mode + page.Metrics.Mode + 16 <= translate) &&
+                    Math.Max(translate + slot, mode + page.Metrics.Mode) + 16 <= page.TripletX);
+            }
+        }
         const double width = 560;
         var waiting = MusicLayout.Calculate(width, 280, false, true, lyricsExpected: true);
         var playing = MusicLayout.Calculate(width, 280, true, true, lyricsExpected: true);
@@ -405,7 +447,11 @@ internal static class MusicTests
             static bool Held(string url, string name) => System.Text.RegularExpressions.Regex.Match(url, $@"[?&]{name}=(-?\d+)") is { Success: true } held && int.Parse(held.Groups[1].Value) >= 1;
             string lyric = Held(url, "lv") ? "" : "[00:01]first";
             string yrc = !WordTimed || Held(url, "yv") ? "" : "[0,0](0,0,0)逐(700,600,0)字(1300,600,0)歌词";
-            var body = $"{{\"lrc\":{{\"version\":1,\"lyric\":\"{lyric}\"}},\"yrc\":{{\"version\":1,\"lyric\":\"{yrc}\"}},\"code\":200}}";
+            var body = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                lrc = new { version = 1, lyric }, yrc = new { version = 1, lyric = yrc },
+                tlyric = new { lyric = WordTimed ? "[00:00]译文" : "[00:01]译文" }, code = 200
+            });
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
         }
     }

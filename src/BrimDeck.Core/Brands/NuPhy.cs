@@ -22,6 +22,10 @@ public static class NuPhy
         // Wired-only G-COME magnetic HE keyboards listed by drive.nuphy.io (including alternate product IDs).
         0x6100, 0x6112, 0x6113, 0x6120, 0x6130, 0x6131, 0x6132, 0x6135, 0x6136, 0x6138,
         0xFE70, 0xFE71, 0xFEE0,
+        // Darmoshark's G-COME magnetic keyboards and their upgrade ids (its magnetic web driver darmoshark.keybord.net.cn and the
+        // MFC drivers of the KT65 MAX, KT68 MAX and K6 MAX): its drivers read no battery from them, and most are sold as wired.
+        0x904D, 0x9042, 0x9052, 0x904A, 0xFEBD, 0x9041, 0x9040, 0xFD70, 0xFD20, 0xFB89,
+        0xAF2E, 0xA00C, 0xAF36, 0xAF17, 0xFF90, 0xA00B, 0xFF72, 0xFF36, 0xFF23, 0xAF6F,
     ];
 
     // Known 2.4 GHz receivers and wireless-capable keyboards; U1 (0x2620) and unlisted wireless IDs fall back to the USB name.
@@ -62,8 +66,10 @@ public static class NuPhy
 
     public static bool IsWh80(int product) => product is 0x8F01 or 0xA011 or 0x6139;
 
-    // 19F5 is not NuPhy's alone: GravaStar's G-COME devices are on it too (GravaStar.OnGcomeVendor), and are not read here.
+    // 19F5 is not NuPhy's alone: GravaStar's G-COME devices are on it too (GravaStar.OnGcomeVendor), and RK's (RkKeyboard.Gcome);
+    // they are not read here.
     public static bool IsExcluded(int product, string? name = "") => WiredOnly.Contains(product) || GravaStar.OnGcomeVendor.Contains(product)
+        || RkKeyboard.IsGcome(product)
         || product is (>= 0x0700 and <= 0x07FF) or 0x1020 or (>= 0x6F00 and <= 0x6FFF) or 0x8A04 or 0xAF0F or 0xFE00 or 0xFF02 or 0xFF20 or 0xFF5A
         || (!string.IsNullOrEmpty(name) && (name.Contains("Upgrader", StringComparison.OrdinalIgnoreCase)
             || name.Contains("Boot", StringComparison.OrdinalIgnoreCase)

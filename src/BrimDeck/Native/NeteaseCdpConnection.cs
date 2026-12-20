@@ -195,7 +195,7 @@ internal sealed partial class NeteaseCdpConnection(NeteaseProcess process) : IMe
         if (data.ValueKind != JsonValueKind.Object) return null;
         string title = Text(data, "title"), id = Text(data, "songId"), mode = Text(data, "mode");
         if (title.Length == 0 || title.Length > 4096) return null;
-        double? duration = Number(data, "durationMs"), position = Number(data, "positionMs");
+        double? duration = Number(data, "durationMs"), position = Number(data, "positionMs"), rate = Number(data, "rate");
         if (duration is not (> 0 and <= 604_800_000)) duration = null;
         if (position is not >= 0 || duration is null || position > duration) position = null;
         bool control = Boolean(data, "canControl"), modes = Boolean(data, "canMode");
@@ -207,7 +207,8 @@ internal sealed partial class NeteaseCdpConnection(NeteaseProcess process) : IMe
             CoverUrl: NeteaseLog.SafeCover(Text(data, "coverUrl")), PositionAt: now, TimelinePending: position is null,
             CanShuffle: modes, CanRepeat: modes, Shuffle: mode == "playRandom",
             Repeat: mode switch { "playCycle" => MediaRepeat.List, "playOneCycle" => MediaRepeat.Track, _ => MediaRepeat.None },
-            CanLike: Boolean(data, "canLike"), Liked: Boolean(data, "liked"));
+            Rate: rate is >= 0 and <= 4 ? rate.Value : 1,
+            Heartbeat: modes && mode == "playAi", CanLike: Boolean(data, "canLike"), Liked: Boolean(data, "liked"));
     }
     // Liking names the song, so a click that arrives after a skip cannot change the next song.
     public Task<DesktopCommandResult> CommandAsync(MediaCommand command, MediaState state) => command == MediaCommand.Like

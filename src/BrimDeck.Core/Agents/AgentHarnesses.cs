@@ -79,8 +79,7 @@ public sealed record AgentForm(Func<string>? Name, AgentAnswer Approvals, AgentA
 
 // A coding agent ("harness") whose hooks BrimDeck can install: where its settings are, how they hold hooks, and which events
 // it reports. Tools that share one settings file are one harness (the Claude desktop app and the Claude Code CLI; the
-// Antigravity app, IDE and CLI). Only tools whose sessions BrimDeck can connect are listed: one it cannot (QwenWork has no hooks
-// a settings file could hold) is not looked for, and so never shown.
+// Antigravity app, IDE and CLI). Desktop apps that supply only local status records have their own switches.
 // Components: the apps the hooks cover, in a few words, under the tool's name in the settings page.
 public sealed record AgentHarness(
     string Id, string Name, string Format, Func<string> Components,
@@ -105,7 +104,11 @@ public sealed record AgentHarness(
     // not what Approvals, Questions and Tells give (Codex and Antigravity tell of a question their hooks cannot answer).
     IReadOnlyList<AgentForm>? Forms = null,
     // The file that must name the plugin file before the tool loads it (HookFileShape.PluginFile), when the tool has one.
-    PluginRegistration? Registration = null)
+    PluginRegistration? Registration = null,
+    // Whether the tool expects hook timeout values in milliseconds instead of seconds (Gemini CLI, Augment Code).
+    bool TimeoutInMilliseconds = false,
+    // Whether the tool uses Copilot's hook schema ({type, powershell/bash, timeoutSec} with --event <Event>).
+    bool CopilotFormat = false) : IAgentTool
 {
     // The tool shows no approval prompt, or no question, of its own while its hook waits on the island (AgentHook says which
     // tools, and how that is known). Such a one is answered on the island only when the user chose so (AgentAsks); otherwise
@@ -128,6 +131,12 @@ public sealed record AgentPaths(string Home, string Roaming, string Local, Func<
     public static AgentPaths Current() => new(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable);
 
+    // The data folder a desktop client runs with, by its process name (a shortcut's --user-data-dir can move it); null: unknown.
+    public Func<string, string?> AppData { get; init; } = _ => null;
+
+    // A client's data folder: the one it runs with, otherwise its default.
+    public string AppFolder(string process, string fallback) => DataLocations.AbsolutePath(AppData(process)) ?? fallback;
+
     // A folder in the user's home, or the one the variable names.
     public string Under(string? variable, params string[] parts)
         => variable is not null && DataLocations.AbsolutePath(Variable(variable)) is { } set ? Path.Combine([set, .. parts.Skip(1)]) : Path.Combine([Home, .. parts]);
@@ -137,11 +146,16 @@ public sealed record AgentPaths(string Home, string Roaming, string Local, Func<
     internal string OpenCodeConfig => DataLocations.AbsolutePath(Variable("OPENCODE_CONFIG_DIR"))
         ?? Under("XDG_CONFIG_HOME", ".config", "opencode");
 
+    // GEMINI_CLI_HOME replaces the home directory, not the .gemini folder inside it.
+    internal string GeminiCliSettings => Path.Combine(DataLocations.AbsolutePath(Variable("GEMINI_CLI_HOME")) ?? Home, ".gemini", "settings.json");
+
     internal string MiMoConfig => DataLocations.AbsolutePath(Variable("MIMOCODE_HOME")) is { } home
         ? Path.Combine(home, "config") : Under("XDG_CONFIG_HOME", ".config", "mimocode");
 
+    internal string CodeBuddyConfig => WorkBuddyUsage.CodeBuddyConfig(Home, Variable);
+
     internal string WorkBuddyConfig(string folder) =>
-        WorkBuddyUsage.ConfigOverride(Variable, out var edition) is { } path && edition == folder ? path : Path.Combine(Home, folder);
+        WorkBuddyUsage.ConfigOverride(Home, Variable, out var edition) is { } path && edition == folder ? path : Path.Combine(Home, folder);
 
     // A program found in a folder of PATH.
     public IEnumerable<string> OnPath(string file) => (Variable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -163,7 +177,9 @@ public static class AgentHarnesses
     // hook waits for one, which would hold Claude Code's prompt up. StopFailure ends a turn the API refused, in place of Stop.
     private static readonly HookEntry[] ClaudeHooks =
     [
-        new("SessionStart", null, false), new("UserPromptSubmit", null, false), new("PostToolUse", "*", false), new("Stop", null, false), new("StopFailure", null, false),
+        new("SessionStart", null, false), new("UserPromptSubmit", null, false), new("PostToolUse", "*", false),
+        new("SubagentStart", null, false), new("SubagentStop", null, false),
+        new("Stop", null, false), new("StopFailure", null, false),
         new("Notification", null, false), new("SessionEnd", null, false), new("PermissionRequest", "*", true)
     ];
 
@@ -182,15 +198,66 @@ public static class AgentHarnesses
     // (codex-rs/hooks/src/engine/discovery.rs).
     private static readonly HookEntry[] CodexHooks =
     [
-        new("SessionStart", null, false), new("UserPromptSubmit", null, false), new("PostToolUse", null, false), new("Stop", null, false),
+        new("SessionStart", null, false), new("UserPromptSubmit", null, false), new("PostToolUse", null, false),
+        new("SubagentStart", null, false), new("SubagentStop", null, false),
+        new("Stop", null, false),
         new("SessionEnd", null, false, Inline: true, Timeout: 3), new("Interrupt", null, false, Timeout: 3),
         new("PreToolUse", "request_user_input", false), new("PermissionRequest", null, true)
     ];
 
     private static readonly HookEntry[] CursorHooks =
     [
-        new("sessionStart", null, false), new("beforeSubmitPrompt", null, false), new("postToolUse", null, false), new("stop", null, false), new("sessionEnd", null, false)
+        new("sessionStart", null, false), new("beforeSubmitPrompt", null, false),
+        new("beforeShellExecution", null, true),
+        new("postToolUse", null, false), new("afterFileEdit", null, false), new("afterShellExecution", null, false), new("afterMCPExecution", null, false),
+        new("subagentStart", null, false), new("subagentStop", null, false),
+        new("stop", null, false), new("sessionEnd", null, false)
     ];
+
+    private static readonly HookEntry[] CopilotHooks =
+    [
+        new("sessionStart", null, false), new("userPromptSubmitted", null, false),
+        new("preToolUse", null, true), new("postToolUse", null, false), new("postToolUseFailure", null, false),
+        new("subagentStart", null, false), new("subagentStop", null, false),
+        new("agentStop", null, false), new("errorOccurred", null, false), new("sessionEnd", null, false)
+    ];
+
+    private static readonly HookEntry[] WindsurfHooks =
+    [
+        new("pre_user_prompt", null, false),
+        new("pre_run_command", null, true), new("pre_write_code", null, true), new("pre_mcp_tool_use", null, true),
+        new("post_run_command", null, false), new("post_write_code", null, false), new("post_mcp_tool_use", null, false),
+        new("post_cascade_response", null, false)
+    ];
+
+    private static readonly HookEntry[] GeminiCliHooks =
+    [
+        new("SessionStart", "*", false), new("BeforeAgent", "*", false),
+        new("BeforeTool", "*", true), new("AfterTool", "*", false),
+        new("AfterAgent", "*", false), new("Notification", "*", false), new("SessionEnd", "*", false)
+    ];
+
+    private static readonly HookEntry[] AugmentHooks =
+    [
+        new("SessionStart", null, false), new("PromptSubmit", null, false),
+        new("PreToolUse", ".*", true), new("PostToolUse", ".*", false),
+        new("Stop", null, false), new("SessionEnd", null, false)
+    ];
+
+    // Kiro standalone v1 hook manifest (~/.kiro/hooks/brimdeck.json).
+    private static readonly AgentPlugin KiroPlugin = new(
+        "{\n  \"version\": \"v1\",\n  \"_managedBy\": \"brimdeck\",",
+        brim =>
+        {
+            string cmd = EscapeJsonString(FormatCommandLine(["hook", AgentHookFormats.Kiro], HookCommandStyle.Cmd, brim));
+            return "{\n  \"version\": \"v1\",\n  \"_managedBy\": \"brimdeck\",\n  \"hooks\": [\n"
+                + $"    {{ \"name\": \"brimdeck-pre-tool\", \"trigger\": \"PreToolUse\", \"action\": {{ \"type\": \"command\", \"command\": \"{cmd}\" }}, \"timeout\": {WaitingTimeoutSeconds}, \"enabled\": true }},\n"
+                + $"    {{ \"name\": \"brimdeck-post-tool\", \"trigger\": \"PostToolUse\", \"action\": {{ \"type\": \"command\", \"command\": \"{cmd}\" }}, \"timeout\": 10, \"enabled\": true }},\n"
+                + $"    {{ \"name\": \"brimdeck-stop\", \"trigger\": \"Stop\", \"action\": {{ \"type\": \"command\", \"command\": \"{cmd}\" }}, \"timeout\": 10, \"enabled\": true }}\n"
+                + "  ]\n}\n";
+        });
+
+    private static string EscapeJsonString(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
 
     // ZCode's own agent knows seven events (no Notification, no SessionEnd); its hooks always run inline. A tool that failed
     // says so with its own event, without which an approval's state would stay.
@@ -231,9 +298,9 @@ public static class AgentHarnesses
 
     // A tool built on Claude Code that reads hooks from its own folder in Claude Code's format.
     private static AgentHarness ClaudeLike(string id, string name, Func<string> components, string folder, string? variable, Func<AgentPaths, IEnumerable<string>> evidence,
-        IReadOnlyList<AgentForm>? forms = null)
+        IReadOnlyList<AgentForm>? forms = null, IReadOnlyList<Func<string>>? afterInstall = null)
         => new(id, name, AgentHookFormats.Claude, components, p => Path.Combine(p.Under(variable, folder), "settings.json"), evidence,
-            HookFileShape.Nested, HookCommandStyle.Shell, ClaudeLikeHooks, Approvals: true, Questions: true, Async: false, Forms: forms);
+            HookFileShape.Nested, HookCommandStyle.Shell, ClaudeLikeHooks, Approvals: true, Questions: true, Async: false, AfterInstall: afterInstall, Forms: forms);
 
     // Qoder and Qoder CN read one settings file for three apps that answer differently (AgentHook): the CLI's prompts work beside
     // the island; the desktop app holds its question back while the hook waits, and the IDE its approval, and it only tells
@@ -246,6 +313,11 @@ public static class AgentHarnesses
     ];
 
     private static string QoderCovers() => Loc.T("命令行、桌面版、IDE", "CLI, desktop app, IDE");
+
+    // Turning Qoder on also sets its token switch (SettingsWindow.SwitchOnQoderTokens), which its CLI and desktop app read only when
+    // they start; a terminal keeps the environment it was opened with.
+    private static Func<string>[] QoderReopen(string name)
+        => [() => Loc.T($"重新打开 {name} 的命令行和桌面版，命令行要在新打开的终端中启动。", $"Open the {name} CLI and desktop app again, the CLI from a newly opened terminal.")];
 
     // What to do in a tool that loads its hooks or plugins only when it starts.
     private static Func<string>[] Restart(string name) => [() => Loc.T($"重新启动 {name}。", $"Restart {name}.")];
@@ -293,16 +365,56 @@ public static class AgentHarnesses
         new("cursor", "Cursor", AgentHookFormats.Cursor, () => Loc.T("编辑器、命令行", "Editor, CLI"),
             p => Path.Combine(p.Home, ".cursor", "hooks.json"),
             p => [Path.Combine(p.Local, "Programs", "cursor", "Cursor.exe"), Path.Combine(p.Home, ".cursor", "cli-config.json"), Path.Combine(p.Home, ".cursor", "hooks.json"), Path.Combine(p.EditorData("Cursor"), "User", "globalStorage", "state.vscdb"), .. p.OnPath("cursor-agent.cmd"), .. p.OnPath("cursor-agent.exe"), .. p.OnPath("cursor.cmd")],
-            HookFileShape.Flat, HookCommandStyle.PowerShell, CursorHooks, Approvals: false, Questions: false, Versioned: true),
+            HookFileShape.Flat, HookCommandStyle.PowerShell, CursorHooks, Approvals: true, Questions: false, Versioned: true),
+        new("copilot", "GitHub Copilot", AgentHookFormats.Copilot, () => Loc.T("Copilot 桌面版、CLI、VS Code", "Copilot app, CLI, VS Code"),
+            p => Path.Combine(p.Under("COPILOT_HOME", ".copilot"), "hooks", "brimdeck.json"),
+            p => [Path.Combine(p.Under("COPILOT_HOME", ".copilot"), "hooks"), p.Under("COPILOT_HOME", ".copilot"), Path.Combine(p.EditorData("Code"), "User", "globalStorage", "github.copilot-chat"), Path.Combine(p.EditorData("Code - Insiders"), "User", "globalStorage", "github.copilot-chat"), .. p.OnPath("copilot.exe"), .. p.OnPath("copilot.cmd")],
+            HookFileShape.Flat, HookCommandStyle.PowerShell, CopilotHooks, Approvals: true, Questions: false, Versioned: true, CopilotFormat: true,
+            AfterInstall: [() => Loc.T("请新建 Copilot 会话。VS Code 的 Copilot 模式会自动读取钩子，本地模式可在 chat.hookFilesLocations 中加入 ~/.copilot/hooks。", "Start a new Copilot session. VS Code Copilot sessions load user hooks automatically. For Local sessions, add ~/.copilot/hooks to chat.hookFilesLocations.")]),
+        new("windsurf", "Windsurf", AgentHookFormats.Windsurf, () => Loc.T("编辑器（Cascade）", "Editor (Cascade)"),
+            p => Path.Combine(p.Home, ".codeium", "windsurf", "hooks.json"),
+            p => [Path.Combine(p.Home, ".codeium", "windsurf"), Path.Combine(p.EditorData("Windsurf"), "User", "globalStorage", "state.vscdb"), Path.Combine(p.Local, "Programs", "Windsurf", "Windsurf.exe")],
+            HookFileShape.Flat, HookCommandStyle.PowerShell, WindsurfHooks, Approvals: true, Questions: false),
+        new("gemini-cli", "Gemini CLI", AgentHookFormats.GeminiCli, () => Loc.T("命令行", "CLI"),
+            p => p.GeminiCliSettings,
+            p => [p.GeminiCliSettings, .. p.OnPath("gemini.cmd"), .. p.OnPath("gemini.exe")],
+            HookFileShape.Nested, HookCommandStyle.Cmd, GeminiCliHooks, Approvals: true, Questions: false, Async: false, TimeoutInMilliseconds: true),
+        new("augment", "Augment Code", AgentHookFormats.Augment, () => Loc.T("IDE 扩展、命令行", "IDE extensions, CLI"),
+            p => Path.Combine(p.Home, ".augment", "settings.json"),
+            p => [Path.Combine(p.Home, ".augment"), .. p.OnPath("auggie.cmd"), .. p.OnPath("auggie.exe")],
+            HookFileShape.Nested, HookCommandStyle.Shell, AugmentHooks, Approvals: true, Questions: false, Async: false, TimeoutInMilliseconds: true),
+        new("kiro", "Kiro", AgentHookFormats.Kiro, () => Loc.T("编辑器、命令行", "Editor, CLI"),
+            p => Path.Combine(p.Under("KIRO_HOME", ".kiro"), "hooks", "brimdeck.json"),
+            p => [p.Under("KIRO_HOME", ".kiro"), Path.Combine(p.EditorData("Kiro"), "User", "globalStorage", "state.vscdb"), .. p.OnPath("kiro.cmd"), .. p.OnPath("kiro.exe")],
+            HookFileShape.PluginFile, HookCommandStyle.Cmd, [], Approvals: true, Questions: false, Plugin: KiroPlugin),
         ClaudeLike("codeagent", "CodeAgent", () => Loc.T("命令行", "CLI"), ".cac", "CODEAGENT3_CONFIG_DIR",
             p => [Path.Combine(p.Under("CODEAGENT3_CONFIG_DIR", ".cac"), "settings.json"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CodeAgentCLI"), .. p.OnPath("codeagent.exe")]),
         ClaudeLike("qoder", "Qoder", QoderCovers, ".qoder", "QODER_CONFIG_DIR",
-            p => [Path.Combine(p.Under("QODER_CONFIG_DIR", ".qoder"), "bin", "qodercli"), Path.Combine(p.Under("QODER_CONFIG_DIR", ".qoder"), "settings.json")], QoderForms()),
+            p => [Path.Combine(p.Under("QODER_CONFIG_DIR", ".qoder"), "bin", "qodercli"), Path.Combine(p.Under("QODER_CONFIG_DIR", ".qoder"), "settings.json")], QoderForms(), QoderReopen("Qoder")),
         ClaudeLike("qoder-cn", "Qoder CN", QoderCovers, ".qoder-cn", "QODERCN_CONFIG_DIR",
-            p => [Path.Combine(p.Under("QODERCN_CONFIG_DIR", ".qoder-cn"), "bin"), Path.Combine(p.Under("QODERCN_CONFIG_DIR", ".qoder-cn"), "settings.json")], QoderForms()),
+            p => [Path.Combine(p.Under("QODERCN_CONFIG_DIR", ".qoder-cn"), "bin"), Path.Combine(p.Under("QODERCN_CONFIG_DIR", ".qoder-cn"), "settings.json")], QoderForms(), QoderReopen("Qoder CN")),
+        // QwenWork CN 2.1.0 loads user hooks on its OpenCode engine. Its imported plugin
+        // adapter handles only tool calls. A returned AskUserQuestion answer still opens its form.
+        new("qwenworkcn", "千问办公", AgentHookFormats.Claude, () => Loc.T("桌面版 · OpenCode 引擎", "QwenWork CN · OpenCode engine"),
+            p => Path.Combine(p.Home, ".qwenworkcn", "settings.json"),
+            p => [Path.Combine(p.Home, ".qwenworkcn", ".harness", "flash-cli"), Path.Combine(p.Home, ".qwenworkcn", "settings.json")],
+            HookFileShape.Nested, HookCommandStyle.Cmd,
+            [new("UserPromptSubmit", null, false), new("PreToolUse", "^AskUserQuestion$", false),
+             new("PostToolUse", null, false), new("PostToolUseFailure", null, false), new("Stop", null, false), new("SessionEnd", null, false)],
+            Approvals: false, Questions: false, Async: false, Forms: [new(null, AgentAnswer.None, AgentAnswer.Notice)]),
         WorkBuddy("workbuddy", "WorkBuddy", () => Loc.T("桌面版（内置 CodeBuddy Code）", "Desktop app (with CodeBuddy Code)"), ".workbuddy"),
         WorkBuddy("workbuddy-ai", "WorkBuddy AI", () => Loc.T("桌面版（内置 CodeBuddy Code）", "Desktop app (with CodeBuddy Code)"), ".workbuddy-ai",
             [new(null, AgentAnswer.Choice, AgentAnswer.Notice)]),
+        // CLI 2.191.3 holds approvals. Craft 4.12.2 publishes questions via PostToolUse before
+        // the answer. The CN IDE (2.188.1) reports AskUserQuestion only after the user answers.
+        new("codebuddy", "CodeBuddy", AgentHookFormats.CodeBuddy, () => Loc.T("命令行、国际版 IDE、国内版 IDE", "CLI, IDE, CN IDE"),
+            p => Path.Combine(p.CodeBuddyConfig, "settings.json"),
+            p => [Path.Combine(p.CodeBuddyConfig, "settings.json"), .. p.OnPath("codebuddy.cmd"), .. p.OnPath("cbc.cmd"),
+                p.EditorData("CodeBuddy"), p.EditorData("CodeBuddy CN")],
+            HookFileShape.Nested, HookCommandStyle.Shell, CodeBuddyHooks, Approvals: true, Questions: false, Async: false,
+            Forms: [new(() => Loc.T("命令行", "CLI"), AgentAnswer.Choice, AgentAnswer.Notice),
+                new(() => Loc.T("国际版 IDE", "IDE"), AgentAnswer.None, AgentAnswer.Notice),
+                new(() => Loc.T("国内版 IDE", "CN IDE"), AgentAnswer.None, AgentAnswer.None)]),
         new("opencode", "OpenCode", AgentHookFormats.OpenCode, () => Loc.T("命令行、桌面版", "CLI, desktop app"),
             p => Path.Combine(p.OpenCodeConfig, "plugins", OpenCodePlugin.FileName),
             p => [p.OpenCodeConfig, OpenCodeUsage.Database(OpenCodeUsage.DataFolder(p.Home, p.Variable("XDG_DATA_HOME")), p.Variable("OPENCODE_DB")),
@@ -346,7 +458,9 @@ public static class AgentHarnesses
     // copies its global fields back into the settings (Profiles.Store), so it must carry the mark too.
     public static bool MarkSeen(string id, DeckSettings current, IEnumerable<DeckSettings> cached)
     {
-        bool known = Find(id) is not null || (WslAgentHarnesses.TryParseSeenKey(id, out _, out var wslHarness) && Find(wslHarness) is not null);
+        // The desktop clients (DesktopAgents) count too: their rows say "Connected" by the same list.
+        bool known = Find(id) is not null || DesktopAgents.Find(id) is not null
+            || (WslAgentHarnesses.TryParseSeenKey(id, out _, out var wslHarness) && Find(wslHarness) is not null);
         if (current.AgentHarnessesSeen.Contains(id) || !known) return false;
         current.AgentHarnessesSeen.Add(id);
         foreach (var settings in cached)
@@ -364,6 +478,7 @@ public static class AgentHarnesses
         {
             "trae" => TraeUsage.International.Folders.Any(name => runningData(name) is not null),
             "trae-cn" => TraeUsage.China.Folders.Any(name => runningData(name) is not null),
+            "codebuddy" => runningData("CodeBuddy") is not null || runningData("CodeBuddy CN") is not null,
             "cursor" => runningData("Cursor") is not null,
             _ => false
         };
@@ -395,11 +510,14 @@ public static class AgentHarnesses
 
     // The command line for a tool that runs it through a shell. A path without spaces is written bare, which every shell reads.
     public static string CommandLine(AgentHarness harness, string brim)
+        => FormatCommandLine(Arguments(harness), harness.Style, brim);
+
+    private static string FormatCommandLine(string[] argList, HookCommandStyle style, string brim)
     {
-        string args = string.Join(' ', Arguments(harness).Select(a => a.Contains(' ') ? "\"" + a + "\"" : a));
+        string args = string.Join(' ', argList.Select(a => a.Contains(' ') ? "\"" + a + "\"" : a));
         if (IsPosixPath(brim)) return QuotePosix(brim) + " " + args;
         bool spaces = brim.Contains(' ');
-        return harness.Style switch
+        return style switch
         {
             // PowerShell takes a quoted path as a string, not a program, without the call operator.
             HookCommandStyle.PowerShell => (spaces ? "& '" + brim.Replace("'", "''") + "'" : brim) + " " + args,
@@ -413,7 +531,9 @@ public static class AgentHarnesses
     public static bool Ours(JsonNode? hook)
     {
         if (hook is not JsonObject handler) return false;
-        string command = handler["command"] is JValue value && value.TryGetValue(out string? text) ? text : "";
+        string command = handler["command"] is JValue value && value.TryGetValue(out string? text) ? text
+            : handler["powershell"] is JValue psVal && psVal.TryGetValue(out string? psText) ? psText
+            : handler["bash"] is JValue bashVal && bashVal.TryGetValue(out string? bashText) ? bashText : "";
         if (handler["args"] is JsonArray args)
             return IsBrimExecutable(command) && args.Count > 0 && args[0] is JValue first && first.TryGetValue(out string? word) && word == "hook";
         return Ours(command);
@@ -563,6 +683,15 @@ public static class AgentHarnesses
     private static JsonObject Handler(AgentHarness harness, HookEntry entry, string brim)
     {
         var handler = new JsonObject();
+        if (harness.CopilotFormat)
+        {
+            handler["type"] = "command";
+            string[] copilotArgs = [.. Arguments(harness), "--event", entry.Event];
+            string cmd = FormatCommandLine(copilotArgs, harness.Style, brim);
+            handler[IsPosixPath(brim) ? "bash" : "powershell"] = cmd;
+            handler["timeoutSec"] = entry.Waits ? WaitingTimeoutSeconds : entry.Timeout;
+            return handler;
+        }
         if (harness.Shape != HookFileShape.Flat) handler["type"] = "command";
         if (harness.Style == HookCommandStyle.Process)
         {
@@ -578,9 +707,11 @@ public static class AgentHarnesses
             handler["args"] = new JsonArray([.. Arguments(harness).Select(a => (JsonNode)JValue.Create(a)!)]);
         }
         else handler["command"] = CommandLine(harness, brim);
-        if (entry.Waits) handler["timeout"] = WaitingTimeoutSeconds;
-        else if (harness.Shape == HookFileShape.Nested && harness.Async && !entry.Inline) { handler["async"] = true; handler["timeout"] = entry.Timeout; }
-        else handler["timeout"] = entry.Timeout;
+        int timeoutSeconds = entry.Waits ? WaitingTimeoutSeconds : entry.Timeout;
+        int timeoutValue = harness.TimeoutInMilliseconds ? timeoutSeconds * 1000 : timeoutSeconds;
+        if (entry.Waits) handler["timeout"] = timeoutValue;
+        else if (harness.Shape == HookFileShape.Nested && harness.Async && !entry.Inline) { handler["async"] = true; handler["timeout"] = timeoutValue; }
+        else handler["timeout"] = timeoutValue;
         if (entry.Matcher is not null && harness.Shape == HookFileShape.Flat) handler["matcher"] = entry.Matcher;
         return handler;
     }
@@ -721,8 +852,15 @@ internal static class TomlHooks
             if (lines[i].Trim() != "[[hooks]]") continue;
             int end = i + 1;
             bool ours = false;
-            for (; end < lines.Length && Key(lines[end]) is { } key && Keys.Contains(key); end++)
+            for (; end < lines.Length; end++)
+            {
+                string trimmed = lines[end].Trim();
+                if (trimmed.Length == 0 || trimmed.StartsWith('#')) continue;
+                if (Key(lines[end]) is not { } key || !Keys.Contains(key)) break;
                 if (key == "command" && AgentHarnesses.Ours(Value(lines[end]))) ours = true;
+            }
+            // Blank lines and comments after the table's last key belong to what follows (the user's note before their own table).
+            while (end > i + 1 && (string.IsNullOrWhiteSpace(lines[end - 1]) || lines[end - 1].TrimStart().StartsWith('#'))) end--;
             if (ours) found.Add((i, end));
             i = end - 1;
         }
@@ -764,14 +902,14 @@ public static class AgentHookFiles
         => AgentHarnesses.IsPosixPath(brim) ? brim
             : harness.Style is HookCommandStyle.Shell or HookCommandStyle.Cmd && brim.Contains(' ') && Short(brim) is { } shortened && !shortened.Contains(' ') ? shortened : brim;
 
-    public static HookState State(AgentHarness harness, AgentPaths paths, string brim)
+    public static HookState State(AgentHarness harness, AgentPaths paths, string brim, string? registeredFile = null)
     {
         try
         {
             string file = harness.SettingsFile(paths);
             var state = AgentHarnesses.State(harness, Read(file), Program(harness, brim));
             if (harness.Registration is not { } registration || state == HookState.Unreadable) return state;
-            var named = registration.State(Read(registration.File(paths)), file);
+            var named = registration.State(Read(registration.File(paths)), registeredFile ?? file);
             // Both in place, or neither; a plugin file nothing loads, or a row that loads none, needs installing again.
             return state == named && state is HookState.Missing or HookState.Installed ? state : HookState.Outdated;
         }
@@ -779,11 +917,12 @@ public static class AgentHookFiles
     }
 
     // Null when done; otherwise why not. A plugin is written before the file that names it, and taken out after it.
-    public static string? Install(AgentHarness harness, AgentPaths paths, string brim)
+    public static string? Install(AgentHarness harness, AgentPaths paths, string brim, string? registeredFile = null)
     {
         string file = harness.SettingsFile(paths);
+        string target = registeredFile ?? file;
         return Change(file, text => AgentHarnesses.Installed(harness, text, Program(harness, brim)), plugin: harness.Shape == HookFileShape.PluginFile)
-            ?? (harness.Registration is { } registration ? Change(registration.File(paths), text => registration.Installed(text, file), emptyGoes: true) : null);
+            ?? (harness.Registration is { } registration ? Change(registration.File(paths), text => registration.Installed(text, target), emptyGoes: true) : null);
     }
 
     public static string? Uninstall(AgentHarness harness, AgentPaths paths)

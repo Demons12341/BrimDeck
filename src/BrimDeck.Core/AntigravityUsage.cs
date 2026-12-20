@@ -462,12 +462,15 @@ public sealed partial class AntigravityUsage
     // "gemini-flash-worker-agy"); its display name says which model ran, and that model prices it:
     //   "Gemini 4 Hydrogen (Orchestrator)" → "gemini-4-hydrogen";
     //   "Orchestrator (Carbon)" → "carbon", the family alone, which Pricing reads as the newest Gemini of that name.
-    // Other records keep their response model as the price name. No model is listed here, so a new model needs no change.
+    // A normal display name can omit the version ("Gemini Carbon (High)" for "gemini-4-carbon").
+    // Keep the response ID for pricing unless it only describes the role.
     private static ModelName? Name(string response, string display)
     {
         display = display.Trim();
         if (display.Length == 0) return response.Length > 0 ? new(response, null) : null;
         var price = response.Length > 0 && response != display ? response : null;
+        if (price is not null && !price.EndsWith("-orchestrator", StringComparison.OrdinalIgnoreCase)
+            && !price.EndsWith("-worker-agy", StringComparison.OrdinalIgnoreCase)) return new(display, price);
         if (ParenNameRegex().Match(display) is { Success: true } named)
         {
             string outer = named.Groups["outer"].Value.Trim(), inner = named.Groups["inner"].Value.Trim();
@@ -480,7 +483,7 @@ public sealed partial class AntigravityUsage
     private static string Slug(string name) => WhitespaceRegex().Replace(name.Trim().ToLowerInvariant(), "-");
 
     // Zero-allocation single-pass protobuf readers over ReadOnlySpan<byte>; malformed input ends scanning instead of throwing.
-    private static bool TryNextField(ReadOnlySpan<byte> data, ref int i, out int number, out int wire, out ulong varint, out int byteStart, out int byteLen)
+    internal static bool TryNextField(ReadOnlySpan<byte> data, ref int i, out int number, out int wire, out ulong varint, out int byteStart, out int byteLen)
     {
         number = 0; wire = 0; varint = 0; byteStart = 0; byteLen = 0;
         if (i >= data.Length || !TryVarint(data, ref i, out var key)) return false;
@@ -497,7 +500,7 @@ public sealed partial class AntigravityUsage
         }
     }
 
-    private static ReadOnlySpan<byte> ReadLengthDelimited(ReadOnlySpan<byte> data, int target)
+    internal static ReadOnlySpan<byte> ReadLengthDelimited(ReadOnlySpan<byte> data, int target)
     {
         int i = 0;
         while (TryNextField(data, ref i, out int number, out int wire, out _, out int start, out int len))
@@ -577,7 +580,7 @@ public sealed partial class AntigravityUsage
         }
     }
 
-    private static bool TryVarint(ReadOnlySpan<byte> data, ref int i, out ulong value)
+    internal static bool TryVarint(ReadOnlySpan<byte> data, ref int i, out ulong value)
     {
         value = 0;
         for (int shift = 0; shift < 64 && i < data.Length; shift += 7)

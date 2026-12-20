@@ -62,7 +62,9 @@ static class KimiUsageTests
             """));
         var usdBooster = KimiUsage.Usages(Parse("""{"usages":{"limit_5h":{"used_ratio":0.1}},"boosterWallet":{"balance":{"type":"BOOSTER","amount":"5000000000"},"monthlyChargeLimitEnabled":false}}"""), "USD");
         check("Kimi parses current/7d/legacy quotas, booster wallets, and rejects empty or non-object payloads",
-            current.Count == 2 && Math.Abs(current[0].Percent!.Value - 30.6) < 1e-9 && current[1].Window == 43200
+            current.Count == 2 && Math.Abs(current[0].Percent!.Value - 30.6) < 1e-9
+            && current[1] is { Window: 43200 } && current[1].Start == DateTimeOffset.Parse("2026-10-24T00:00:00Z")
+            && current[0].Start is null
             && weekly.Count == 2 && weekly[0].Percent == 100 && weekly[1] is { Window: 10080, Percent: 50 }
             && legacy.Count == 3 && legacy[0] is { Window: 120, Percent: 50 } && Math.Abs(legacy[1].Percent!.Value - 31) < 1e-9 && legacy[2].Percent == 25
             && KimiUsage.Usages(Parse("{}")).Count == 0 && nonObjRejected
@@ -211,12 +213,16 @@ static class KimiUsageTests
         await Refresh();
         bool meCached = handler.Calls.Count(c => c.Uri.EndsWith("/me", StringComparison.Ordinal)) == meCalls;
         var stored = File.ReadAllText(cache);
+        var cachedReading = KimiQuotaCache.Parse(stored, now, KimiQuotaCache.AccountHash(KimiUsage.DefaultBaseUrl, "user-1"));
+        var legacyCached = KimiQuotaCache.Parse(stored.Replace("\"Start\":\"2026-10-24T00:00:00+00:00\",", "").Replace(",\"Start\":\"2026-10-24T00:00:00+00:00\"", ""), now, KimiQuotaCache.AccountHash(KimiUsage.DefaultBaseUrl, "user-1"));
         check("Kimi service reads live quota/membership, caches /me, hides secrets on disk and snapshot, and skips requests when unsigned/expired",
             KimiUsage.Account(token) == "user-1" && KimiUsage.Account("not-a-jwt") == ""
             && unsigned.Entries.Count == 1 && !expiredCold.LiveQuota
             && live.LiveQuota && live.Plan == "Plus" && live.Metrics.Count == 3 && meCached
+            && live.Metrics[1].Start == DateTimeOffset.Parse("2026-10-24T00:00:00Z")
             && !live.Status.Contains("fixture") && !stored.Contains("fixture") && !stored.Contains("user-1") && !stored.Contains("someone")
-            && KimiQuotaCache.Parse(stored, now, KimiQuotaCache.AccountHash(KimiUsage.DefaultBaseUrl, "user-1")) is { Plan: "Plus", Metrics.Count: 3 });
+            && cachedReading is { Plan: "Plus", Metrics.Count: 3 } && cachedReading.Metrics[1].Start == DateTimeOffset.Parse("2026-10-24T00:00:00Z")
+            && legacyCached is { Plan: "Plus", Metrics.Count: 3 } && legacyCached.Metrics[1].Start is null);
 
         var readAt = now; now = now.AddMinutes(30); Sign(now.AddMinutes(-5)); int callsBefore = handler.Calls.Count;
         var staleExpired = await Refresh();

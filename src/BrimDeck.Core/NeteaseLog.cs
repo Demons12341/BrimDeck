@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace BrimDeck.Core;
 
-public enum NeteaseLogKind { Track, Loaded, Play, Pause, Position, Restore, Buffering, Buffered, Mode, End, Exit }
+public enum NeteaseLogKind { Track, Loaded, Play, Pause, Position, Restore, Buffering, Buffered, End, Exit }
 public sealed record NeteaseLogEvent(NeteaseLogKind Kind, long Tick)
 {
     public string SongId { get; init; } = "";
@@ -16,7 +16,6 @@ public sealed record NeteaseLogEvent(NeteaseLogKind Kind, long Tick)
     public double? Seconds { get; init; }
     public double DurationSeconds { get; init; }
     public bool Paused { get; init; }
-    public string Mode { get; init; } = "";
 }
 
 // Only selected music fields survive parsing. Neither the raw log nor resource URLs
@@ -69,7 +68,7 @@ public static partial class NeteaseLog
             if (name is not ("playOneTrackInPlayingList" or "nativePlay" or "setPlaying" or
                 "native播放资源load完成，开始播放" or "native播放state" or "resume" or "pause" or
                 "setPlayingPosition" or "loadingSeek" or "appRestore，播放信息恢复" or "PlayerBuffering" or
-                "PlayerBufferingEnd" or "播放模式切换" or "onPlayEnd handle reason" or "stop playId=")) return null;
+                "PlayerBufferingEnd" or "onPlayEnd handle reason" or "stop playId=")) return null;
             using var json = JsonDocument.Parse("[" + payload + "]", new JsonDocumentOptions { MaxDepth = 32 });
             var values = json.RootElement;
             JsonElement Arg(int index) => index < values.GetArrayLength() ? values[index] : default;
@@ -103,10 +102,6 @@ public static partial class NeteaseLog
                         Paused = first.ValueKind == JsonValueKind.Object && first.TryGetProperty("pause", out var pause) && pause.ValueKind == JsonValueKind.True };
                 case "PlayerBuffering": return Event(NeteaseLogKind.Buffering, Value(first));
                 case "PlayerBufferingEnd": return Event(NeteaseLogKind.Buffered, Value(first));
-                case "播放模式切换":
-                    string mode = Value(Arg(2));
-                    return mode is "playCycle" or "playOneCycle" or "playOrder" or "playRandom" or "playFm"
-                        ? new(NeteaseLogKind.Mode, tick) { Mode = mode } : null;
                 case "stop playId=": return Event(NeteaseLogKind.End, Value(first));
                 case "onPlayEnd handle reason":
                     // An unlabelled 'call' completion commonly belongs to the previous song.
@@ -159,7 +154,6 @@ public sealed record NeteaseLogState
     public string? CoverUrl { get; init; }
     public string PlayId { get; init; } = "";
     public string RetiredPlayId { get; init; } = "";
-    public string Mode { get; init; } = "";
     public bool Buffering { get; init; }
     public bool Exited { get; init; }
     public long LastTick { get; init; } = -1;
@@ -174,9 +168,6 @@ public sealed record NeteaseLogState
         var state = this with { LastTick = e.Tick };
         var track = Track;
         if (e.Kind == NeteaseLogKind.Exit) return state with { Track = null, CoverUrl = null, PlayId = "", Exited = true };
-        // Shuffle and repeat are not offered in log mode; only private FM is read.
-        if (e.Kind == NeteaseLogKind.Mode)
-            return state with { Mode = e.Mode, Track = track is null ? null : track with { PreviousRestricted = e.Mode == "playFm" } };
         if (e.Kind == NeteaseLogKind.Track)
         {
             bool restored = RestoredId == e.SongId && RestoredPosition is >= 0;
@@ -229,6 +220,6 @@ public sealed record NeteaseLogState
         State = position is null ? MediaState.Unknown : paused ? MediaState.Paused : MediaState.Playing,
         PositionKnown = position is not null, TimelinePending = position is null,
         ReportedPosition = TimeSpan.FromSeconds(e.DurationSeconds > 0 ? Math.Min(position ?? 0, e.DurationSeconds) : position ?? 0),
-        PositionAt = at, IsNeteaseLog = true, PreviousRestricted = Mode == "playFm"
+        PositionAt = at, IsNeteaseLog = true
     };
 }

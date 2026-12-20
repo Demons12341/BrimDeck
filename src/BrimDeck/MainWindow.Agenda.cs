@@ -70,10 +70,13 @@ public partial class MainWindow
     partial void TraceTyping(Control box, IntPtr foregroundBefore);
     partial void TraceSettings();
 
+    private bool _agendaStale;
     // RenderUsage on the planner page.
     private void RenderAgendaPage()
     {
         if (_app.Agenda is null) return;
+        if (!_expanded && !_preview) { _agendaStale = true; ShowPageContent(DeckPage.Agenda); return; }
+        _agendaStale = false;
         RefreshStatus();
         ShowPageContent(DeckPage.Agenda);
         ModelToolbar.Visibility = Visibility.Collapsed; ApplicationPages.Visibility = Visibility.Collapsed; ClockLabel.Visibility = Visibility.Visible;
@@ -131,8 +134,10 @@ public partial class MainWindow
             case AgendaReminders.OpenAction:
                 center.Hub.MarkViewed(notice.Id);
                 center.Withdraw(notice.Id);
-                if (_app.Agenda.RevealFor(notice, this) is not { } reveal || !DeckPages.Shown(Settings, DeckPage.Agenda)) { OpenNoticesPage(byKey: false, focus: notice.Id); return true; }
-                OpenPlanner(reveal);
+                // The notice's own button: the panel opens for it even where a full-screen rule keeps it hidden. The notice is
+                // withdrawn first, so the peek may already have ended; the open does not depend on it (MainWindow.Hotkeys: Open).
+                if (_app.Agenda.RevealFor(notice, this) is not { } reveal || !DeckPages.Shown(Settings, DeckPage.Agenda)) { OpenNoticesPage(byKey: false, focus: notice.Id, fromNotice: true); return true; }
+                OpenPlanner(reveal, fromNotice: true);
                 return true;
             case AgendaReminders.SnoozeAction:
                 return _app.Agenda.Snooze(notice, delay ?? AgendaCenter.SnoozeDelay, at);
@@ -140,15 +145,16 @@ public partial class MainWindow
         }
     }
 
-    // Opens the panel on the planner page at what reveal names; an open panel switches to it.
-    private void OpenPlanner(AgendaReveal reveal)
+    // Opens the panel on the planner page at what reveal names; an open panel switches to it. fromNotice: a reminder's own button,
+    // which opens the page even where a full-screen rule keeps the panel hidden.
+    private void OpenPlanner(AgendaReveal reveal, bool fromNotice = false)
     {
         if (_expanded) { _app.Agenda.Reveal(reveal.Day, reveal.View, reveal.ItemId, this); return; }
         // Taken by the page as the opening draws it (RenderAgendaPage).
         _app.Agenda.Reveal(reveal.Day, reveal.View, reveal.ItemId, this);
         SelectPage(DeckPage.Agenda, remember: false);
         _keepPageOnOpen = true;
-        try { OpenFromHotkey(byKey: false); } finally { _keepPageOnOpen = false; }
+        try { OpenFromHotkey(byKey: false, fromNotice: fromNotice); } finally { _keepPageOnOpen = false; }
     }
 
     private void AgendaIconLoaded(string iconRef)

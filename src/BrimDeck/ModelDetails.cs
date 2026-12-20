@@ -345,7 +345,7 @@ public partial class MainWindow
         bool shared = listed is null && source?.WeeklyShares == true && record.Entries.All(t => t.FittedCost || t.ReportedCostUsd is null);
         var recovery = listed is null && !shared && record.Entries.All(t => t.ReportedCostUsd is not null) ? Pricing.FromReported(record.Entries) : null;
         var derived = shared ? source!.WeeklyPrices : recovery?.Prices;
-        var model = listed ?? (recovery is null && !shared ? _app.Prices.Match(record.Entries[0]) : null);
+        var model = listed ?? (recovery is null && !shared ? _app.Prices.PriceFor(record.Entries[0]) : null);
         var tiers = model?.Tiers.Where(t => t.MinimumPromptTokens > 0).ToArray() ?? [];
         var columns = derived is not null ? [derived] : model is null ? [] : tiers.Select(t => t.Prices).Prepend(model.Tiers.LastOrDefault(t => t.MinimumPromptTokens <= 0)?.Prices ?? model.Prices)
             .Select(prices => _app.Prices.Effective(model, prices)).ToArray();
@@ -353,7 +353,7 @@ public partial class MainWindow
         if (peak) columns = [.. columns, _app.Prices.Effective(model!, model!.OffPeakPrices!)];
         for (int i = 0; i <= columns.Length; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         int span = columns.Length + 1, line = 0;
-        Cell($"{AppPresets.Name(record.Provider)} · {record.Model}", line++, 0, span: span, margin: new Thickness(0, 0, 0, 3));
+        Cell($"{AppPresets.Name(record.Provider)} · {record.Name}", line++, 0, span: span, margin: new Thickness(0, 0, 0, 3));
         string[] headings = tiers.Length > 0 ? [.. Enumerable.Range(0, columns.Length).Select(i => i == 0 ? $"< {UI.Number(tiers[0].MinimumPromptTokens)}"
                 : i < tiers.Length ? $"{UI.Number(tiers[i - 1].MinimumPromptTokens)}–{UI.Number(tiers[i].MinimumPromptTokens)}" : $"≥ {UI.Number(tiers[i - 1].MinimumPromptTokens)}")]
             : peak ? [Loc.T("高峰", "Peak"), Loc.T("低峰", "Off-peak")] : [];
@@ -383,7 +383,8 @@ public partial class MainWindow
             { Status: RecoveryStatus.Inconsistent } => Loc.T("各条记录的金额不符合固定单价，无法推算单价", "The amounts of the records do not fit fixed prices, so the prices cannot be worked out"),
             _ => model is null ? Loc.T("未找到该模型的单价", "No unit price was found for this model")
                 : Loc.T("USD / 百万 Token", "USD per million tokens") + (listed is null ? "" : Loc.T($" · {AppPresets.Name(record.Provider)} 标价", $" · {AppPresets.Name(record.Provider)} list prices"))
-                    + (tiers.Length > 0 ? Loc.T(" · 按单次请求的输入量分档", " · tiered by the input of each request") : peak ? Loc.T(" · DeepSeek 官方价", " · DeepSeek list prices") : ""),
+                    + (tiers.Length > 0 ? Loc.T(" · 按单次请求的输入量分档", " · tiered by the input of each request") : peak ? Loc.T(" · DeepSeek 官方价", " · DeepSeek list prices") : "")
+                    + (record.Fast && !model.Model.EndsWith(Pricing.FastSuffix, StringComparison.OrdinalIgnoreCase) ? Loc.T(" · 未找到 Fast 单价，按普通单价计算", " · No Fast price was found; standard prices are used") : ""),
         };
         Cell(note, line++, 0, Look.Secondary, span: span, margin: new Thickness(0, columns.Length == 0 ? 0 : 3, 0, 0));
         if (peak) Cell(Pricing.PeakHours, line, 0, Look.Secondary, span: span);
@@ -530,7 +531,7 @@ public partial class MainWindow
             var record = result.Rows[i];
             var rowTotal = rowTotals[i];
             var sourceSnapshot = snapshotByProvider.GetValueOrDefault(record.Provider);
-            var (row, cells) = Row(AppPresets.Name(record.Provider), record.Model, values[i], false, false, record.Provider);
+            var (row, cells) = Row(AppPresets.Name(record.Provider), record.Name, values[i], false, false, record.Provider);
             // The model name shows the unit prices lazily on hover; the app name, inside its dot cell, shows its full name only when cut off (Row).
             AttachLazyTip(cells[1], () => PriceBreakdown(record, sourceSnapshot));
             if (expanded)

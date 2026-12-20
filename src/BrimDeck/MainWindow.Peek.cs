@@ -17,7 +17,7 @@ public partial class MainWindow
     // The monitor's top-left corner in device pixels (UpdateCollapsedGeometry).
     private Point _monitorOriginPx;
 
-    // The style shown without the capsule or the notch: the line where a window rule asks for it, else the chosen style.
+    // The resting style stays independent of a temporary notice and the pointer's preview.
     private CompactStyle RestStyle => !_preview && Settings.Behavior(_context, _host.App.Name, _host.App.Path, _host.BackgroundKind) == WindowBehavior.Line ? CompactStyle.Line : Settings.Style;
     // The style the line shown opens into; null when it opens the panel.
     private CompactStyle? LineIsland => _preview || RestStyle != CompactStyle.Line ? null
@@ -25,8 +25,19 @@ public partial class MainWindow
     private bool LineOpensIsland => LineIsland is not null;
     // The capsule or the notch shows in the line's place, or the panel opened from it.
     private bool IslandFromLine => _peek.Active && LineOpensIsland;
-    private bool CapsuleFromLine => _peek.Active && LineIsland == CompactStyle.Capsule;
-    private bool NotchFromLine => _peek.Active && LineIsland == CompactStyle.Notch;
+    // Notifications use the indicator's position without changing its hover/click state.
+    private bool PositionedAtLine => IslandFromLine || NoticePeeking && RestStyle == CompactStyle.Line;
+    private bool CapsuleFromLine => PositionedAtLine && EffectiveStyle == CompactStyle.Capsule;
+    private bool NotchFromLine => PositionedAtLine && EffectiveStyle == CompactStyle.Notch;
+
+    // A temporary rebound starts and ends at the indicator, not at the width
+    // requested by other widgets in the (invisible) compact row.
+    internal double NoticeRestWidth => PositionedAtLine
+        ? _frame.FromScreen(LineOnScreen().Surface).Width : Collapsed.Surface.Height;
+
+    // The line can be offset from the popup, or vertical beside a horizontal capsule.
+    internal DipRect? NoticeReturnLine => TemporaryNotice && !HiddenByRules && PositionedAtLine
+        ? _frame.FromScreen(LineOnScreen().Surface) : null;
 
     // The open delay ran out on the line, or the line was clicked: it turns into the capsule or the notch.
     private void BeginPeek()

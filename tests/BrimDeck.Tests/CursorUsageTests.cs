@@ -44,7 +44,8 @@ static class CursorUsageTests
             first.Quotas.Count > 0 && first.UsageAvailable && !first.UsageComplete && first.Entries.Count == 1003
             && resumedMissing && steadyTodayOnly
             && switched.UsageComplete && switched.Entries.Single().Key == "cursor:b-1025-0"
-            && switched.Quotas.Select(q => q.UsedPercent).Order().SequenceEqual([3, 10, 20]) && switched.Plan == "ultra");
+            && switched.Quotas.Select(q => q.UsedPercent).Order().SequenceEqual([3, 10, 20])
+            && switched.Quotas.Single(q => q.Label == "Grok Bot") is { Minutes: null, Start: { } grokStart, ResetAt: { } grokReset } && grokReset - grokStart == TimeSpan.FromDays(7) && switched.Plan == "ultra");
 
         // Merged plan: single weekly quota + range-paged billing items + partial recovery + out-of-order day-by-day fallback.
         handler.Unified = true; handler.Calls.Clear();

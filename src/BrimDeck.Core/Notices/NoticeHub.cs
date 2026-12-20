@@ -85,19 +85,32 @@ public sealed class NoticeHub
     // keys with what the distribution's agent delivered (S3).
     private static bool SameLink(Notice notice, NoticeInput input) => NoticeIntake.ViaPipe(notice.InstanceKey) == NoticeIntake.ViaPipe(input.InstanceKey);
 
+    private static bool SameSessionScope(Notice notice, NoticeInput input)
+        => string.IsNullOrEmpty(notice.AgentSessionKey) || string.IsNullOrEmpty(input.AgentSessionKey)
+            || string.Equals(notice.AgentSessionKey, input.AgentSessionKey, StringComparison.Ordinal);
+
     // The notice -r or stop names: one from the same link first. The distribution's agent also reaches what came over the pipe
     // under its name, which is where WSL's brim-notify turns while the agent is down (M2); never the other way round, since a
     // pipe sender cannot be told from any Windows process naming the distribution (S3).
     private Notice? Replacing(NoticeInput input, string key)
-        => _notices.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == key && SameLink(n, input))
+        => _notices.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == key && SameLink(n, input) && SameSessionScope(n, input))
             ?? (input.Distro is null || NoticeIntake.ViaPipe(input.InstanceKey) ? null
-                : _notices.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == key && NoticeIntake.ViaPipe(n.InstanceKey)));
+                : _notices.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == key && NoticeIntake.ViaPipe(n.InstanceKey) && SameSessionScope(n, input)));
 
     // The listed notice a removal names (brim notify remove): by BrimDeck's id, or by the sender's key as -k and close find it.
     // Whether the sender may reach it is the caller's to decide (NoticeEntries.Reachable).
     public Notice? Target(NoticeInput input)
         => input.TargetId is { Length: > 0 } id ? _notices.FirstOrDefault(n => n.Id == id)
             : input.ReplaceKey is { Length: > 0 } key ? Replacing(input, key) : null;
+
+    // The notice a new Windows toast continues when nothing names it: an application that closes its toast and sends a new one
+    // with a new tag for each step of a task's progress. Its toast from moments ago, with the same title and the same words but
+    // for their numbers, is the same task; the full reading that pairs them by title comes only later, after the new toast has
+    // shown as a notice of its own.
+    private Notice? Progressing(NoticeInput input, string title, string body, DateTimeOffset now)
+        => input.Origin != NoticeOrigin.Windows || input.Redelivery ? null
+            : _notices.FirstOrDefault(n => n.Origin == NoticeOrigin.Windows && n.AppKey == input.AppKey && n.Title == title
+                && now - n.UpdatedAt <= NoticeReplacements.ProgressWindow && NoticeReplacements.OnlyNumbersDiffer(title, n.Body, body));
 
     // A sender can lower its own notice, never raise it.
     public static NoticePriority EffectivePriority(NoticePriority hint) => hint == NoticePriority.Low ? NoticePriority.Low : NoticePriority.Normal;
@@ -134,7 +147,7 @@ public sealed class NoticeHub
         if (input.Unlisted)
         {
             // Kept apart from the list: the same key updates the one that shows, and nothing about the list changes.
-            var shown = input.ReplaceKey is { Length: > 0 } unlistedKey ? _unlisted.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == unlistedKey) : null;
+            var shown = input.ReplaceKey is { Length: > 0 } unlistedKey ? _unlisted.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == unlistedKey && SameSessionScope(n, input)) : null;
             bool fresh = shown is null;
             shown ??= new Notice { Unlisted = true, Viewed = true, AppKey = input.AppKey, Origin = input.Origin, Distro = input.Distro, ReplaceKey = input.ReplaceKey, CreatedAt = input.CreatedAt ?? now, ReceivedAt = now };
             bool differs = fresh || shown.Title != title || shown.Body != body || shown.Category != input.Category || !shown.SourcePresent;
@@ -169,18 +182,26 @@ public sealed class NoticeHub
             existing = sameInstance;
         }
         else existing = sameInstance ?? replaced
-            ?? (input.ReplaceKey is { Length: > 0 } replace ? Replacing(input, replace) : null);
+            ?? (input.ReplaceKey is { Length: > 0 } replace ? Replacing(input, replace) : null)
+            ?? Progressing(input, title, body, now);
         if (existing is not null)
         {
+            // A Windows toast that only counts on (a download's "194.91 MB / 4.00 GB", sent again every second or two) is the
+            // task's progress: it changes the notice in place, as a progress bar's value does.
+            bool counting = input.Origin == NoticeOrigin.Windows && existing.Origin == NoticeOrigin.Windows && now - existing.UpdatedAt <= NoticeReplacements.ProgressWindow
+                && NoticeReplacements.OnlyNumbersDiffer(title, existing.Body, body);
             // Asked to stay until handled from now on, it shows again even with the same words.
             bool significant = existing.Title != title || existing.Category != input.Category || existing.Call != input.Call || existing.TimeKind != (input.Timing?.Kind ?? NoticeTimeKind.None)
-                || existing.Progress is not null && (input.Progress is null || input.Progress >= 1) || existing.Body != body && input.Progress is null
+                // A task that finishes shows once: a full bar read again, or taken away after it filled, is not news.
+                || existing.Progress is < 1 && (input.Progress is null || input.Progress >= 1) || existing.Body != body && input.Progress is null && !counting
                 || input.Level == NoticeLevel.Persistent && (existing.Level != NoticeLevel.Persistent || !existing.SourcePresent)
                 // Severity/tone change (e.g. weather warning escalating from moderate to severe with unchanged wording) re-presents.
                 || input.Progress is null && (existing.Glow != input.Glow || existing.Ink != input.Ink)
                 // Sent again to be answered: it shows again, as a new question would.
                 || input.Awaited;
             existing.InstanceKey = input.InstanceKey;
+            // A toast is named by the Tag and Group of the one that now shows, which the next one may take the place of.
+            if (input.Origin == NoticeOrigin.Windows && existing.Origin == NoticeOrigin.Windows) existing.ReplaceKey = input.ReplaceKey;
             existing.AppName = input.AppName; existing.Title = title; existing.Body = body;
             existing.IconRef = input.IconRef ?? existing.IconRef; existing.Picture = input.Picture ?? existing.Picture; existing.Category = input.Category; existing.Priority = priority;
             existing.Progress = input.Progress; existing.Actions = [.. input.Actions]; existing.Capabilities = input.Capabilities;
@@ -246,7 +267,7 @@ public sealed class NoticeHub
     private NoticeOutcome StopByKey(NoticeInput input, DateTimeOffset now)
     {
         // One shown on the island only is simply gone: it was never listed.
-        if (input.ReplaceKey is { Length: > 0 } unlistedKey && _unlisted.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == unlistedKey) is { } shown)
+        if (input.ReplaceKey is { Length: > 0 } unlistedKey && _unlisted.FirstOrDefault(n => n.AppKey == input.AppKey && n.ReplaceKey == unlistedKey && SameSessionScope(n, input)) is { } shown)
         {
             _unlisted.Remove(shown); _byId.Remove(shown.Id);
             shown.SourcePresent = false; shown.Awaited = false;
@@ -332,6 +353,7 @@ public sealed class NoticeHub
         notice.Slot = input.Slot; notice.Glow = input.Glow; notice.Ink = input.Ink; notice.Context = input.Context; notice.HideIcon = input.HideIcon;
         notice.Awaited = input.Awaited; notice.Timeout = input.Timeout;
         notice.Questions = input.Questions; notice.Code = input.Code;
+        notice.AgentSessionKey = input.AgentSessionKey ?? notice.AgentSessionKey;
         // An update whose toast could not be read keeps the link it had.
         notice.Launch = input.Launch ?? notice.Launch;
     }

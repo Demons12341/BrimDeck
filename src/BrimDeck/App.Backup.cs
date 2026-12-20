@@ -115,10 +115,16 @@ public partial class App
         }
         if (package.Prices.Count > 0 && Prices.MergeManual(package.Prices) < 0)
             notes.Add(ConfigBackup.PricesNotWritten);
-        // Starting with Windows is the registry's to say (StartupRegistration); the file's choice is made there too.
-        try { if (prepared.LaunchAtStartup != StartupRegistration.IsEnabled()) StartupRegistration.SetEnabled(prepared.LaunchAtStartup); }
+        // Starting with Windows is Windows' to say (StartupRegistration); the file's choice between off and on is made there too. High
+        // priority, on either side, needs an administrator's approval and is left to the settings page.
+        try
+        {
+            var current = StartupRegistration.Mode();
+            if (prepared.StartupMode != current && prepared.StartupMode != StartupMode.HighPriority && current != StartupMode.HighPriority)
+                StartupRegistration.SetEnabled(prepared.StartupMode == StartupMode.On);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
-        try { prepared.LaunchAtStartup = StartupRegistration.IsEnabled(); }
+        try { prepared.StartupMode = StartupRegistration.Mode(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
 
         // A mailbox's code is in place before the settings start its connection (Mail.ApplySettings in UpdateSettings), which reads
@@ -168,10 +174,10 @@ public partial class App
             absent = prepared.DeviceChoices.Where(c => !connected.Contains(c.Key)).Select(c => string.IsNullOrWhiteSpace(c.Label) ? c.Name : c.Label!).Where(n => n.Length > 0).Distinct().ToList();
         }
         var signIns = new List<string>();
-        foreach (var edition in new[] { WorkBuddyUsage.China, WorkBuddyUsage.International })
-            if (prepared.Apps.Any(a => a.Enabled && a.QuotaSource == edition.Id) && ReadKey(edition.SessionKey) is not { Length: > 0 })
+        foreach (var edition in new[] { WorkBuddyUsage.China, WorkBuddyUsage.International, WorkBuddyUsage.CodeBuddy, WorkBuddyUsage.CodeBuddyCn })
+            if (prepared.Apps.Any(a => a.Enabled && a.QuotaSource == edition.Id && !Usage.WorkBuddyConnected(edition.Id, a.LoginKey)))
                 signIns.Add(AppPresets.Name(edition.Id));
-        if (prepared.Apps.Any(a => a.Enabled && a.QuotaSource == ProviderId.MiMo) && !MiMo.SignedIn) signIns.Add(AppPresets.Name(ProviderId.MiMo));
+        if (prepared.Apps.Any(a => a.Enabled && a.QuotaSource == ProviderId.MiMo && !MiMo.SignedIn(a.LoginKey))) signIns.Add(AppPresets.Name(ProviderId.MiMo));
         var keys = ConfigBackup.KeysToEnter(package, prepared).Select(a => prepared.Entry(a.InstanceId)?.Name ?? a.Name).Distinct().ToList();
         var sync = new List<string>();
         if (prepared.WeTypeClipboardSync && !ClipboardSync.Connected(false)) sync.Add(Loc.T("微信输入法", "WeType"));

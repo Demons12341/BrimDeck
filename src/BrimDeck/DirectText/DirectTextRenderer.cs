@@ -29,7 +29,7 @@ internal readonly record struct PixelGrid(double X, double Y, double PhaseX, dou
             if (root is FrameworkElement { Parent: System.Windows.Controls.Primitives.Popup,
                 LayoutTransform.Value.IsIdentity: true, RenderTransform: TranslateTransform { HasAnimatedProperties: true } }) break;
             var placement = VisualTreeHelper.GetTransform(root);
-            if (placement is { HasAnimatedProperties: true })
+            if (IsAnimated(placement))
             {
                 if (retained is { X: > 0 } previous) return previous;
                 animating = true;
@@ -40,6 +40,21 @@ internal readonly record struct PixelGrid(double X, double Y, double PhaseX, dou
         return FromRoot(visual, root, VisualTreeHelper.GetDpi(root), dpi, translated, location, animating);
     }
 
+    // TransformGroup.HasAnimatedProperties stays false while a child ScaleTransform or TranslateTransform animates.
+    // Inspect child transforms recursively so animated ancestor groups never bake scaled-down bitmaps.
+    internal static bool IsAnimated(Transform? transform)
+    {
+        if (transform is null) return false;
+        if (transform.HasAnimatedProperties) return true;
+        if (transform is TransformGroup group)
+        {
+            var children = group.Children;
+            for (int i = 0; i < children.Count; i++)
+                if (IsAnimated(children[i])) return true;
+        }
+        return false;
+    }
+
     // Whether Of would now give the grid of a moving ancestor, which leaves out the scale of the transforms above the visual.
     public static bool Animating(Visual visual)
     {
@@ -47,7 +62,7 @@ internal readonly record struct PixelGrid(double X, double Y, double PhaseX, dou
         {
             if (root is FrameworkElement { Parent: System.Windows.Controls.Primitives.Popup,
                 LayoutTransform.Value.IsIdentity: true, RenderTransform: TranslateTransform { HasAnimatedProperties: true } }) return false;
-            if (VisualTreeHelper.GetTransform(root) is { HasAnimatedProperties: true }) return true;
+            if (IsAnimated(VisualTreeHelper.GetTransform(root))) return true;
         }
         return false;
     }
@@ -63,7 +78,7 @@ internal readonly record struct PixelGrid(double X, double Y, double PhaseX, dou
             if (m.M11 != 1 || m.M22 != 1 || m.M12 != 0 || m.M21 != 0) return false;
             location += new Vector(m.OffsetX, m.OffsetY);
         }
-        location += VisualTreeHelper.GetOffset(visual);
+        location += PixelClip.Offset(visual);
         return true;
     }
 
@@ -81,7 +96,7 @@ internal readonly record struct PixelGrid(double X, double Y, double PhaseX, dou
         if (translated) return new(rootDpi.DpiScaleX, rootDpi.DpiScaleY,
             Phase(location.X * rootDpi.DpiScaleX), Phase(location.Y * rootDpi.DpiScaleY));
         var matrix = new Matrix(rootDpi.DpiScaleX, 0, 0, rootDpi.DpiScaleY, 0, 0);
-        var transform = visual.TransformToAncestor(root);
+        var transform = PixelClip.ToAncestor(visual, root);
         Point Device(double x, double y) => matrix.Transform(transform.Transform(new Point(x, y)));
         var origin = Device(0, 0);
         double sx = Device(1, 0).X - origin.X, sy = Device(0, 1).Y - origin.Y;
@@ -192,9 +207,7 @@ internal sealed class DirectTextRenderer
         renderer._layoutOrder.Clear(); renderer._layoutOrder.TrimExcess();
         Clear(renderer._formats); renderer._formats.TrimExcess(0);
         Clear(renderer._fallbacks); renderer._fallbacks.TrimExcess(0);
-        renderer._rasters.Clear(); renderer._rasters.TrimExcess(0);
-        renderer._rasterOrder.Clear(); renderer._rasterOrder.TrimExcess();
-        renderer._bytes = 0;
+        renderer._rasters.Clear();
     }
 
     internal static void ReleaseImages()
@@ -203,9 +216,7 @@ internal sealed class DirectTextRenderer
         BrowserRaster.ReleaseScratchTarget();
         if (!Shared.IsValueCreated) return;
         var renderer = Shared.Value;
-        renderer._rasters.Clear(); renderer._rasters.TrimExcess(0);
-        renderer._rasterOrder.Clear(); renderer._rasterOrder.TrimExcess();
-        renderer._bytes = 0;
+        renderer._rasters.Clear();
         Clear(renderer._layouts); renderer._layouts.TrimExcess(0);
         renderer._layoutOrder.Clear(); renderer._layoutOrder.TrimExcess();
     }
@@ -254,7 +265,7 @@ internal sealed class DirectTextRenderer
     {
         if (!Shared.IsValueCreated) return new { created = false };
         var r = Shared.Value;
-        return new { layouts = r._layouts.Count, formats = r._formats.Count, rasters = r._rasters.Count, rasterBytes = r._bytes };
+        return new { layouts = r._layouts.Count, formats = r._formats.Count, rasters = r._rasters.Count, rasterBytes = r._rasters.Bytes };
     }
 #endif
 
@@ -264,27 +275,13 @@ internal sealed class DirectTextRenderer
     internal readonly record struct RasterKey(LayoutRequest Request, int Width, int Height, double ScaleX, double ScaleY,
         double OriginX, double OriginY, Color Color, Color TailColor, bool Aliased, int FontVersion, bool Compact, Color? Background = null);
 
-    private readonly Dictionary<RasterKey, BitmapSource> _rasters = [];
-    private readonly Queue<RasterKey> _rasterOrder = [];
-    private long _bytes;
+    private readonly LruCache<RasterKey, BitmapSource> _rasters = new(capacity: 512, budget: 1024 * 1024);
 
     public BitmapSource Raster(RasterKey key, DirectLayout layout)
     {
-        if (_rasters.TryGetValue(key, out var image)) return image;
-        image = BrowserRaster.Render(key, layout, key.Color, key.Background);
-        long bytes = (long)key.Width * key.Height * 4;
-        const long limit = 512 * 1024;
-        if (bytes <= limit)
-        {
-            while (_bytes + bytes > limit || _rasterOrder.Count >= 256)
-            {
-                var oldest = _rasterOrder.Dequeue();
-                if (_rasters.Remove(oldest)) _bytes -= (long)oldest.Width * oldest.Height * 4;
-            }
-            _bytes += bytes;
-            _rasters.Add(key, image);
-            _rasterOrder.Enqueue(key);
-        }
+        if (_rasters.TryGetValue(key, out var cached)) return cached;
+        var image = BrowserRaster.Render(key, layout, key.Color, key.Background);
+        _rasters.Add(key, image, (long)key.Width * key.Height * 4);
         return image;
     }
 }

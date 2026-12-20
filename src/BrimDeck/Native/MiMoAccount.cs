@@ -16,29 +16,29 @@ namespace BrimDeck.Native;
 // started with a profile of its own in a new folder and its DevTools port open on this PC only: BrimDeck reads the cookies through
 // that port (Storage.getCookies), then ends that browser and deletes the folder. The browser the user normally runs, and its
 // profile, are never touched. Only Chromium browsers open that port; another default browser is replaced by Edge, then Chrome.
-// The session (MiMoUsage.MiMoSession) is kept in mimo-session.dat, encrypted with DPAPI for the current user.
+// Each session has its own DPAPI-protected file. Existing rows keep using the original mimo-session.dat until they switch.
 public sealed class MiMoAccount(string folder)
 {
     private readonly object _gate = new();
-    private string FilePath => Path.Combine(folder, "mimo-session.dat");
+    private string FilePath(Guid login) => Path.Combine(folder, login == Guid.Empty ? "mimo-session.dat" : $"mimo-session-{login:N}.dat");
     public event Action? Changed;
 
-    public bool SignedIn => File.Exists(FilePath);
+    public bool SignedIn(Guid login) => File.Exists(FilePath(login));
 
-    public string? Read()
+    public string? Read(Guid login)
     {
-        lock (_gate) return ProtectedFile.ReadText(FilePath);
+        lock (_gate) return ProtectedFile.ReadText(FilePath(login));
     }
 
-    public void Save(string session)
+    public void Renew(Guid login, string session)
     {
-        lock (_gate) ProtectedFile.WriteText(FilePath, session);
+        lock (_gate) if (SignedIn(login)) ProtectedFile.WriteText(FilePath(login), session);
         Changed?.Invoke();
     }
 
-    public void SignOut()
+    public void SignOut(Guid login)
     {
-        lock (_gate) { try { File.Delete(FilePath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
+        lock (_gate) { try { File.Delete(FilePath(login)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
         Changed?.Invoke();
     }
 
@@ -64,7 +64,7 @@ public sealed class MiMoAccount(string folder)
 
     // Opens the sign-in page and waits up to ten minutes for a sign-in the MiMo server accepts; the session is saved and returned.
     // Closing the browser window ends the wait.
-    public async Task SignInAsync(CancellationToken cancellation)
+    public async Task SignInAsync(Guid login, CancellationToken cancellation)
     {
         var browser = FindBrowser() ?? throw new SignInException(Loc.T("未找到 Chrome 或 Edge，无法打开登录页", "Chrome or Edge was not found, so the sign-in page cannot be opened."));
         var profile = Path.Combine(folder, "mimo-sign-in", Convert.ToHexString(RandomNumberGenerator.GetBytes(8)));
@@ -79,7 +79,9 @@ public sealed class MiMoAccount(string folder)
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             deadline.CancelAfter(TimeSpan.FromMinutes(10));
             var session = await WaitAsync(process, profile, deadline.Token);
-            Save(session.Serialize());
+            cancellation.ThrowIfCancellationRequested();
+            lock (_gate) ProtectedFile.WriteText(FilePath(login), session.Serialize());
+            Changed?.Invoke();
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         { throw new SignInException(Loc.T("登录等待超时，请重新登录", "Signing in took too long. Sign in again.")); }

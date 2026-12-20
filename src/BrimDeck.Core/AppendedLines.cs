@@ -34,9 +34,10 @@ internal static class AppendedLines
         int keyTail = 0;
         foreach (var key in keys) if (key.Length > keyTail) keyTail = key.Length;
         keyTail = Math.Max(0, keyTail - 1);
-        long remaining = stream.Length - offset;
+        // A stream that cannot seek (a decompressed file) is read whole from its start; offset still counts the bytes read.
+        long remaining = stream.CanSeek ? stream.Length - offset : long.MaxValue;
         if (remaining <= 0) return;
-        stream.Seek(offset, SeekOrigin.Begin);
+        if (stream.CanSeek) stream.Seek(offset, SeekOrigin.Begin);
         // capacity is how much of the buffer is used: the pool may hand out a larger array than asked for, and a line is measured
         // against maxLine, not against the array. Keep pooled buffers in SOH (<= 64 KB) and sized to remaining bytes; longer lines grow below.
         int maxChunk = Math.Min(Math.Min(chunk, maxLine), 64 << 10);

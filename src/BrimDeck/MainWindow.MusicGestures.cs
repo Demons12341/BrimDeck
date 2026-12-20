@@ -54,7 +54,7 @@ public partial class MainWindow
     {
         _dragPress = null;
         if (!GesturesAllowed || !MusicGestures.AnyDrag(Settings) || OnControl(e.OriginalSource as DependencyObject)) return;
-        _dragPress = e.GetPosition(GestureLayer);
+        _dragPress = PixelClip.Position(e, GestureLayer);
     }
     private bool OnControl(DependencyObject? node)
     {
@@ -71,7 +71,7 @@ public partial class MainWindow
     {
         if (_dragPress is not { } start) return;
         if (e.LeftButton != MouseButtonState.Pressed) { _dragPress = null; if (_dragging) { MusicContent.ReleaseMouseCapture(); EndTrail(); } return; }
-        var point = e.GetPosition(GestureLayer);
+        var point = PixelClip.Position(e, GestureLayer);
         if (!_dragging)
         {
             if ((point - start).Length < MusicGestures.DragStart) return;
@@ -133,7 +133,7 @@ public partial class MainWindow
         if (_dragPress is not { } start) return;
         _dragPress = null;
         if (!_dragging) return;
-        var direction = DragDirection(e.GetPosition(GestureLayer));
+        var direction = DragDirection(PixelClip.Position(e, GestureLayer));
         bool adjusted = _volumeDrag is not null;
         // Released after the trail is put away, so LostMouseCapture finds nothing left to do.
         EndTrail();
@@ -228,6 +228,7 @@ public partial class MainWindow
         _dragTrail.Points.Add(start);
         _dragLabel = NewGestureLabel();
         GestureLayer.Children.Add(_dragTrail); GestureLayer.Children.Add(_dragLabel);
+        RefreshIslandClip();
     }
     private Border NewGestureLabel() => new()
     {
@@ -249,6 +250,7 @@ public partial class MainWindow
         Canvas.SetLeft(label, Math.Max(4, (GestureLayer.ActualWidth - label.DesiredSize.Width) / 2));
         Canvas.SetTop(label, Math.Max(4, (GestureLayer.ActualHeight - label.DesiredSize.Height) / 2));
         GestureLayer.Children.Add(label);
+        RefreshIslandClip();
         if (_volumeFlash is null)
         {
             _volumeFlash = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
@@ -287,9 +289,9 @@ public partial class MainWindow
     private void FadeGestureLayer()
     {
         if (GestureLayer.Children.Count == 0) return;
-        if (!Animates) { GestureLayer.Children.Clear(); return; }
+        if (!Animates) { GestureLayer.Children.Clear(); RefreshIslandClip(); return; }
         var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(180)) { EasingFunction = Soft.Out };
-        fade.Completed += (_, _) => { if (!_dragging) { GestureLayer.Children.Clear(); GestureLayer.BeginAnimation(OpacityProperty, null); GestureLayer.Opacity = 1; } };
+        fade.Completed += (_, _) => { if (!_dragging) { GestureLayer.Children.Clear(); GestureLayer.BeginAnimation(OpacityProperty, null); GestureLayer.Opacity = 1; RefreshIslandClip(); } };
         GestureLayer.BeginAnimation(OpacityProperty, fade);
     }
 }

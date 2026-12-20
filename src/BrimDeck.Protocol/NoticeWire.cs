@@ -118,7 +118,55 @@ public sealed class NoticeMessage
     // With Wait, from a coding agent's hook: the tool shows no prompt of its own while the hook waits. BrimDeck then waits
     // only when the user chose to answer that tool on the island; otherwise the notice only tells, and the hook returns at once.
     public bool? Holds { get; set; }
+    // Extended agent identity, host attribution, subagent hierarchy, concurrency, telemetry and read-only source fields (v1 compatible).
+    public string? Env { get; set; }
+    public string? HostApp { get; set; }
+    public int? HostPid { get; set; }
+    public long? HostHwnd { get; set; }
+    public string? Workspace { get; set; }
+    public string? RemoteHost { get; set; }
+    public string? ParentSession { get; set; }
+    public string? SubagentId { get; set; }
+    public string? SubagentType { get; set; }
+    public string? ActiveTool { get; set; }
+    public string? ToolSummary { get; set; }
+    public string? RequestId { get; set; }
+    public string? TurnId { get; set; }
+    public long? Seq { get; set; }
+    public string? SourceKind { get; set; }
+    public bool? ReadOnly { get; set; }
+    public string? Model { get; set; }
+    public long? TokenInput { get; set; }
+    public long? TokenOutput { get; set; }
+    public double? CostUsd { get; set; }
+    public double? ContextPercent { get; set; }
+    public string? ErrorDetail { get; set; }
+    // Type "agent": how fast the model wrote in a turn of the session (NoticeTurnSpeed): the turn named by TurnId, else the
+    // session's last. A report that carries it may leave out State, and then changes nothing but that turn's speed.
+    public NoticeTurnSpeed? TurnSpeed { get; set; }
 }
+
+// How fast the model wrote in one turn, as the sender counted it so far: its responses' output tokens over the time the model
+// spent writing them (from each request to the end of its response; tools running and waits for the user not included). Each
+// report gives the turn's whole count again, never what was added, so that a report lost or sent twice counts nothing wrong.
+// Output and Ms are needed; the rest may be left out.
+public sealed class NoticeTurnSpeed
+{
+    // For a single request only. The Windows price catalog distinguishes fast mode, hour-long
+    // cache writes and off-peak requests. Older senders omit these details.
+    public RequestPricing? Request { get; set; }
+    public AgentTiming? Timing { get; set; }
+    public string? Model { get; set; }
+    public decimal? CostUsd { get; set; }
+    public long Output { get; set; }
+    public long Ms { get; set; }
+    public int? Responses { get; set; }
+    public long? Input { get; set; }
+    public long? CacheWrite { get; set; }
+    public long? CacheRead { get; set; }
+}
+
+public sealed record RequestPricing(DateTimeOffset End, long CacheWriteHour, bool Fast);
 
 // One question of NoticeMessage.Questions.
 public sealed class NoticeQuestion
@@ -152,9 +200,56 @@ public sealed class NoticeAnswer
 public static class AgentSessionStates
 {
     // Started: the session began. Working: it works on a prompt. Approval: it waits for a permission. Question: it asks the
-    // user a question. Done: it finished its turn. Idle: it waits for the next prompt. Ended: the session closed.
-    public const string Started = "started", Working = "working", Approval = "approval", Question = "question", Done = "done", Idle = "idle", Ended = "ended";
-    public static readonly IReadOnlySet<string> All = new HashSet<string> { Started, Working, Approval, Question, Done, Idle, Ended };
+    // user a question. Paused: explicitly paused. Done: it finished its turn. Failed: ended with an error. Interrupted: user
+    // cancelled the turn. Idle: it waits for the next prompt. Disconnected: connection lost / awaiting revalidation. Ended: closed.
+    public const string Started = "started", Working = "working", Approval = "approval", Question = "question",
+        Paused = "paused", Done = "done", Failed = "failed", Interrupted = "interrupted", Idle = "idle",
+        Disconnected = "disconnected", Ended = "ended";
+    public static readonly IReadOnlySet<string> All = new HashSet<string>
+    {
+        Started, Working, Approval, Question, Paused, Done, Failed, Interrupted, Idle, Disconnected, Ended
+    };
+}
+
+// Execution environment of a coding agent session (NoticeMessage.Env).
+public static class AgentEnvironments
+{
+    public const string Windows = "windows", Wsl = "wsl", Ssh = "ssh", Container = "container";
+
+    public static bool TryNormalize(string? env, string? distro, out string normalized)
+    {
+        if (string.IsNullOrWhiteSpace(env))
+        {
+            normalized = string.IsNullOrWhiteSpace(distro) ? Windows : Wsl;
+            return true;
+        }
+        switch (env.Trim().ToLowerInvariant())
+        {
+            case Windows or "win" or "local": normalized = Windows; return true;
+            case Wsl: normalized = Wsl; return true;
+            case Ssh or "ssh-remote" or "remote-ssh": normalized = Ssh; return true;
+            case Container or "dev-container" or "attached-container" or "devcontainer": normalized = Container; return true;
+            default: normalized = ""; return false;
+        }
+    }
+
+    public static string Normalize(string? env, string? distro)
+        => TryNormalize(env, distro, out var normalized) ? normalized : Windows;
+}
+
+// Reporting channel kind for multi-source field authority (NoticeMessage.SourceKind).
+public static class AgentSourceKinds
+{
+    public const string Hook = "hook", Extension = "extension", Transcript = "transcript", LocalState = "local-state", System = "system";
+    public static string Normalize(string? kind)
+        => string.IsNullOrWhiteSpace(kind) ? Hook : kind.Trim().ToLowerInvariant() switch
+        {
+            Extension => Extension,
+            Transcript => Transcript,
+            LocalState => LocalState,
+            System => System,
+            _ => Hook
+        };
 }
 
 // One notice as "list" gives it: what a script needs to find it and to close or remove it by Id.
@@ -369,8 +464,12 @@ public static class NoticeProtocol
         if (message.Type is not (NoticeTypes.Notify or NoticeTypes.Close or NoticeTypes.Status or NoticeTypes.Action or NoticeTypes.Dismissed or NoticeTypes.Reply or NoticeTypes.Result
             or NoticeTypes.List or NoticeTypes.Remove or NoticeTypes.Agent))
             return "unknown-type";
-        if (message.Type == NoticeTypes.Agent && (string.IsNullOrWhiteSpace(message.AppId) || string.IsNullOrWhiteSpace(message.Session) || message.State is null || !AgentSessionStates.All.Contains(message.State)))
+        if (message.Type == NoticeTypes.Agent && (string.IsNullOrWhiteSpace(message.AppId) || string.IsNullOrWhiteSpace(message.Session)
+            || (message.State is null ? message.TurnSpeed is null : !AgentSessionStates.All.Contains(message.State))))
             return "bad-agent";
+        if (message.TurnSpeed is { } speed && (message.Type != NoticeTypes.Agent || !TurnSpeedValid(speed))) return "bad-speed";
+        if (!string.IsNullOrWhiteSpace(message.Env) && !AgentEnvironments.TryNormalize(message.Env, message.Distro, out _))
+            return "bad-env";
         if (message.Type == NoticeTypes.Remove && string.IsNullOrWhiteSpace(message.NoticeId) && string.IsNullOrWhiteSpace(message.ReplaceId)) return "no-target";
         // A time-kind notice may come without text: BrimDeck names it by its kind ("Timer", "Stopwatch").
         if (message.Type == NoticeTypes.Notify && string.IsNullOrWhiteSpace(message.Title) && string.IsNullOrWhiteSpace(message.Body) && message.ExitCode is null
@@ -380,11 +479,27 @@ public static class NoticeProtocol
             return "bad-time";
         if (NoticeTimes.Check(message, DateTimeOffset.UtcNow, TimeZoneInfo.Local) is { } timeProblem) return timeProblem;
         if (message.Progress is { } progress && !(double.IsFinite(progress) && progress >= 0 && progress <= 1)) return "bad-progress";
+        if (message.CostUsd is { } cost && !(double.IsFinite(cost) && cost >= 0 && cost <= 1_000_000)) return "bad-cost";
+        if (message.ContextPercent is { } ctx && !(double.IsFinite(ctx) && ctx >= 0 && ctx <= 100)) return "bad-context";
+        if (message.TokenInput is < 0 || message.TokenOutput is < 0) return "bad-tokens";
         if (message.DurationMs is < 0 or > MaxDurationMs) return "bad-duration";
         if (message.AgeMs is < 0 or > MaxDurationMs) return "bad-age";
         if (message.TimeoutMs is < MinTimeoutMs or > MaxTimeoutMs) return "bad-timeout";
         ClipTexts(message);
         return null;
+    }
+
+    // Counts at most a trillion tokens and a million responses; a time above 0 and at most MaxDurationMs.
+    public static bool TurnSpeedValid(NoticeTurnSpeed speed)
+    {
+        const long MaxTokens = 1_000_000_000_000;
+        static bool Tokens(long? n) => n is null or (>= 0 and <= MaxTokens);
+        return speed.Output is >= 0 and <= MaxTokens && speed.Ms is > 0 and <= MaxDurationMs && speed.Responses is null or (>= 1 and <= 1_000_000)
+            && (speed.Timing is null || speed.Timing.ValidFor(speed.Responses, speed.Ms))
+            && (speed.Request is not { } request || speed.Responses == 1 && request.CacheWriteHour >= 0
+                && request.CacheWriteHour <= (speed.CacheWrite ?? 0) && request.End.UtcDateTime.Year is >= 1970 and < 9999)
+            && Tokens(speed.Input) && Tokens(speed.CacheWrite) && Tokens(speed.CacheRead)
+            && speed.CostUsd is not < 0 && speed.Model is not { Length: > 256 };
     }
 
     // Cuts a message's texts to the limits, as BrimDeck does with each message it receives. brim-notify cuts them before it
@@ -415,6 +530,20 @@ public static class NoticeProtocol
         message.Code = Clip(message.Code, MaxCode);
         message.Call = Clip(message.Call, 64);
         message.Transcript = Clip(message.Transcript, 1024);
+        message.Env = Clip(message.Env, 32);
+        message.HostApp = Clip(message.HostApp, 64);
+        message.Workspace = Clip(message.Workspace, 1024);
+        message.RemoteHost = Clip(message.RemoteHost, MaxField);
+        message.ParentSession = Clip(message.ParentSession, MaxField);
+        message.SubagentId = Clip(message.SubagentId, MaxField);
+        message.SubagentType = Clip(message.SubagentType, 64);
+        message.ActiveTool = Clip(message.ActiveTool, 64);
+        message.ToolSummary = Clip(message.ToolSummary, MaxField);
+        message.RequestId = Clip(message.RequestId, AgentKeysWire.RequestLimit);
+        message.TurnId = Clip(message.TurnId, 64);
+        message.SourceKind = Clip(message.SourceKind, 32);
+        message.Model = Clip(message.Model, 128);
+        message.ErrorDetail = Clip(message.ErrorDetail, MaxBody);
         if (message.Questions is { } questions)
             message.Questions = questions.Where(q => q is not null && !string.IsNullOrWhiteSpace(q.Question)).Take(MaxQuestions).Select((q, i) => new NoticeQuestion
             {

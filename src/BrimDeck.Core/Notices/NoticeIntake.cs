@@ -23,6 +23,11 @@ public static class NoticeIntake
 
     private const string PipePrefix = "pipe:";
 
+    // The environment of a message from a distribution's agent: what runs there may say SSH or a container it reaches, never
+    // Windows, whose sessions it could then change (or close their asks).
+    public static string FromDistro(string? env, string distro)
+        => AgentEnvironments.Normalize(env, distro) == AgentEnvironments.Windows ? AgentEnvironments.Wsl : env!;
+
     // Whether a command-line notice naming a distribution came over the pipe rather than from that distribution's agent.
     public static bool ViaPipe(string instanceKey) => instanceKey.StartsWith(PipePrefix, StringComparison.Ordinal);
 
@@ -30,6 +35,7 @@ public static class NoticeIntake
     // the application only while the agent is the session's notification service.
     public static NoticeInput FromAgent(NoticeMessage message, string distro, bool agentIsServer, DateTimeOffset? now = null, TimeZoneInfo? zone = null)
     {
+        message.Env = FromDistro(message.Env, distro);
         if (message.Origin == "dbus")
         {
             string name = Name(message.AppName, Loc.T("Linux 应用", "Linux app"));
@@ -60,6 +66,7 @@ public static class NoticeIntake
         if (report is null) return Task.FromResult(NoticeProtocol.Reply(NoticeResults.Rejected, "unknown-type", message.EventId));
         if (!admitted) return Task.FromResult(NoticeProtocol.Reply(NoticeResults.Rejected, "rate-limited", message.EventId));
         message.Distro = distro;
+        message.Env = FromDistro(message.Env, distro);
         return report(message);
     }
 
@@ -146,8 +153,26 @@ public static class NoticeIntake
         // Questions can only be answered while their sender waits.
         Questions = Waits(message) && origin == NoticeOrigin.Cli ? Questions(message) : [],
         Code = message.Code is { Length: > 0 } code ? NoticeText.Clean(code).Trim() : "",
-        Timeout = message.TimeoutMs is { } limit ? TimeSpan.FromMilliseconds(Math.Clamp(limit, NoticeProtocol.MinTimeoutMs, NoticeProtocol.MaxTimeoutMs)) : null
+        Timeout = message.TimeoutMs is { } limit ? TimeSpan.FromMilliseconds(Math.Clamp(limit, NoticeProtocol.MinTimeoutMs, NoticeProtocol.MaxTimeoutMs)) : null,
+        AgentSessionKey = ResolveAgentSessionKey(message, distro)
     };
+
+    private static string? ResolveAgentSessionKey(NoticeMessage message, string? distro)
+    {
+        string? replace = Blank(message.ReplaceId);
+        var parsed = AgentKeys.Ask(replace) ?? AgentKeys.Done(replace) ?? AgentKeys.Started(replace);
+        if (parsed is null) return null;
+        string harness = Blank(message.AppId) ?? parsed.Value.Harness;
+        string session = Blank(message.Session) ?? parsed.Value.Session;
+        // A notice that names a distribution is that distribution's, whatever environment it says (FromDistro).
+        string env = AgentEnvironments.Normalize(string.IsNullOrWhiteSpace(distro) ? message.Env : FromDistro(message.Env, distro), distro);
+        string ns = env == AgentEnvironments.Wsl
+            ? (distro ?? "").Trim()
+            : env is AgentEnvironments.Ssh or AgentEnvironments.Container
+                ? (message.RemoteHost ?? distro ?? "").Trim()
+                : "";
+        return AgentIdentity.FormatKey(harness, env, ns, session);
+    }
 
     // Whether the sender waits for how its notice ends. Only a plain notice can be waited for: a timer, a stopwatch, an event
     // or a stop are answered at once.

@@ -5,6 +5,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using BrimDeck;
 using BrimDeck.Core;
+using BrimDeck.Core.Notices;
 using BrimDeck.Native;
 
 // The notice window's warm-up on the real IslandNotice (IslandNotice.Prepare shows the window once, far off screen and transparent,
@@ -17,20 +18,40 @@ internal static class Checks
     [STAThread]
     private static int Main(string[] args)
     {
+        PixelClip.Register();
         // "line [folder]": the collapsed row's midline and baseline, measured on its parts drawn offscreen (CompactLineChecks).
-        if (args is ["line", ..]) return CompactLineChecks.Run(args.Length > 1 ? args[1] : null);
+        // "--share k/n" takes every n-th combination of language, scale and size from the k-th on, so several processes can share
+        // the work.
+        if (args is ["line", .. var lineArgs])
+        {
+            int at = Array.IndexOf(lineArgs, "--share");
+            var share = at >= 0 && at + 1 < lineArgs.Length && lineArgs[at + 1].Split('/') is [var index, var of] ? (int.Parse(index), int.Parse(of)) : (0, 1);
+            return CompactLineChecks.Run(lineArgs.Where((_, i) => at < 0 || i != at && i != at + 1).FirstOrDefault(), share);
+        }
         if (args is ["toasts"]) { WindowsToastChecks.Run(); return 0; }
         if (args is ["clipboard"]) return ClipboardChecks.Run();
         if (args is ["picker"]) return PickerMarkChecks.Run();
         // "rings": the round marks' circles and faces at their middles (RoundMarkChecks).
         if (args is ["rings", ..]) return RoundMarkChecks.Run(args.Length > 1 ? args[1] : null);
         if (args is ["weather-preview", ..]) return WeatherPreviewChecks.Run(args.Length > 1 ? args[1] : null);
+        if (args is ["theme-interaction"]) return ThemeInteractionChecks.Run();
+        if (args is ["theme-interaction-editor"]) return ThemeInteractionChecks.Editor();
         // "placement": a DirectWrite text is drawn again when a parent moves it to a new device-pixel phase (TextPlacementChecks).
         if (args is ["placement"]) return TextPlacementChecks.Run();
-        if (args is ["settings-lines"]) return SettingsLineChecks.Run();
+        if (args is ["monitor-grid", ..]) return MonitorGridChecks.Run(args.ElementAtOrDefault(1));
+        // "clips": compare layout and pixel clips off screen, including scroll viewports.
+        if (args is ["clips"]) return PixelClipChecks.Run();
+        // "handover": frame-by-frame live page handover, staged BrowserLabel painting, glow continuity and compact shadow/clock checks.
+        if (args is ["handover"]) return HandoverAndTextChecks.Run();
+        // "outline": off-screen pixel comparison of IslandBorder with AlwaysOutlineClip = true vs false.
+        if (args is ["outline"]) return IslandOutlineChecks.Run();
+        if (args is ["settings-lines", ..]) return SettingsLineChecks.Run(args.Length > 1 ? args[1] : null);
+        if (args is ["settings-switches"]) return SettingsSwitchChecks.Run();
         // "agent-icons": the copies of the icons coding agents' reports name (AgentIconChecks).
         if (args is ["agent-icons"]) return AgentIconChecks.Run();
         if (args is ["music-launchers"]) return MusicLauncherChecks.Run();
+        // "wheel": a list that glides with the wheel and follows a touchpad (WheelGlideChecks).
+        if (args is ["wheel"]) return WheelGlideChecks.Run();
         try
         {
             CheckMoveContext();
@@ -81,6 +102,23 @@ internal static class Checks
             if (window.IsVisible) return Fail("warm-up left the notice window shown");
             if (window.Covering) return Fail("warm-up left the notice window covering the island");
             Console.WriteLine("PASS: the notice window warms up without throwing and ends hidden");
+            // Present stores the item before the initial fade finishes. An icon or a replacement message
+            // can arrive during that fade, while Begin has not yet supplied the island's shape.
+            var pendingItem = typeof(IslandNotice).GetField("_item", instance)!;
+            AttentionItem Pending(string title) => new()
+            {
+                Lane = "test", Kind = AttentionKind.Notice, Key = "pending",
+                Payload = new Notice { Title = title, IconRef = "test-icon", Picture = "test-picture" }
+            };
+            pendingItem.SetValue(window, Pending("first"));
+            var iconLoaded = typeof(IslandNotice).GetMethod("IconLoaded", instance)!;
+            iconLoaded.Invoke(window, ["test-icon"]);
+            iconLoaded.Invoke(window, ["test-picture"]);
+            var updated = Pending("updated");
+            window.Update(updated);
+            if (!ReferenceEquals(window.Item, updated) || window.IsVisible) return Fail("an early update must wait for the first notice layout");
+            pendingItem.SetValue(window, null);
+            Console.WriteLine("PASS: icons, pictures and updates before the first notice layout");
             // Prepare skips effects until the first layout has supplied a shape.
             var monitor = new DipRect(0, 0, 1920, 1080);
             var shape = CollapsedGeometry.Resolve(app.Settings, CompactStyle.Capsule, monitor, monitor);
@@ -113,16 +151,17 @@ internal static class Checks
             row.Opacity = 0;
             var clip = typeof(IslandNotice).GetMethod("UpdateReboundClips", instance)!;
             clip.Invoke(window, [rest.Width / 2]);
-            if (row.Clip is not RectangleGeometry cut || cut.Rect.Width > rest.Width / 2 || cut.Rect.Width <= 0
+            if (PixelClip.GetWindow(row) is not RectangleGeometry cut || cut.Rect.Width > rest.Width / 2 || cut.Rect.Width <= 0
                 || Math.Abs(cut.Rect.Left + cut.Rect.Right - rest.Width) > .001 || row.Width != rest.Width)
                 return Fail("the first visible return frame must clip the centred row without scaling it");
             row.Opacity = 1;
             clip.Invoke(window, [rest.Width]);
-            if (row.Clip is not null || row.Width != rest.Width) return Fail("the settled row must be fully visible");
+            if (PixelClip.GetWindow(row) is not null || row.Width != rest.Width) return Fail("the settled row must be fully visible");
             Console.WriteLine("PASS: the returning row keeps its width and is clipped from the first fade frame until it fits");
             CheckNoticeGap(window, deck, shape);
             NoticeRenderingChecks.CheckBackdrop(window, deck, shape);
             window.Close();
+            CheckLyricResize();
             CheckMotionHandoff();
             WindowsToastChecks.Run();
             NoticeRenderingChecks.Run();
@@ -200,6 +239,46 @@ internal static class Checks
         Place(CollapsedHover.BridgeMaxGap + 1);
         if (Inside(220, 4)) throw new InvalidOperationException("a lowered notice should leave the gap alone");
         Console.WriteLine("PASS: the notice bridges the capsule gap only across its current width");
+    }
+
+    private static void CheckLyricResize()
+    {
+        var duration = TimeSpan.FromMilliseconds(200);
+        // At the display's pace (Balanced, Smooth) the parts are ordinary animations.
+        var free = new TranslateTransform();
+        new CompactResize(200, 0).Add(free, TranslateTransform.XProperty, new DoubleAnimation(40, 0, duration));
+        if (!free.HasAnimatedProperties)
+            throw new InvalidOperationException("a resize at the display's pace should run as a plain animation");
+        free.BeginAnimation(TranslateTransform.XProperty, null);
+
+        // On the row clock (Saver) the parts take their first step together, with the new line.
+        var move = new CompactResize(200, 30);
+        var shift = new TranslateTransform();
+        var clip = new RectangleGeometry(new System.Windows.Rect(0, 0, 80, 20));
+        var open = new RectAnimation(clip.Rect, new System.Windows.Rect(0, 0, 160, 20), duration);
+        bool completed = false;
+        DispatcherFrame? wait = null;
+        // Hooked before the clock is made, as SlideCompactRow does.
+        open.Completed += (_, _) => { completed = true; if (wait is not null) wait.Continue = false; };
+        move.Add(shift, TranslateTransform.XProperty, new DoubleAnimation(40, 0, duration));
+        move.Add(clip, RectangleGeometry.RectProperty, open);
+        move.Start();
+        if (shift.X is <= 0 or >= 40 || Math.Abs(clip.Rect.Width + 2 * shift.X - 160) > .001)
+            throw new InvalidOperationException("the parts and lyric clip should take their first step together");
+
+        // A new move replaces one target while the other finishes on the original clock, and the clip's Completed (which
+        // takes the clip away, SlideCompactRow) still comes when the clock is sought to the end.
+        shift.BeginAnimation(TranslateTransform.XProperty, null);
+        shift.X = 17;
+        wait = new DispatcherFrame { Continue = !completed };
+        var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        timeout.Tick += (_, _) => wait.Continue = false;
+        timeout.Start();
+        try { Dispatcher.PushFrame(wait); }
+        finally { timeout.Stop(); }
+        if (shift.X != 17 || clip.Rect.Width != 160 || !completed)
+            throw new InvalidOperationException("a lyric resize on the row clock should settle, finish and leave a replaced target alone");
+        Console.WriteLine("PASS: lyric resize follows the display, or on the row clock starts in sync, finishes and respects replacement");
     }
 
     private static void CheckMotionHandoff()

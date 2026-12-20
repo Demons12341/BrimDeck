@@ -20,8 +20,12 @@ internal sealed partial class Renderer
 
         // states: each tool's hooks (missing where not named); seen: connected; flyout: the card open; problem: a failed install.
         async Task Shot(string name, string[] found, Dictionary<string, HookState> states, string[] seen, double height,
-            bool brim = true, bool looked = false, string? flyout = null, (string Id, string Reason)? problem = null, string[]? approvals = null, string[]? questions = null, bool tips = false, double width = 960)
+            bool brim = true, bool looked = false, string? flyout = null, (string Id, string Reason)? problem = null, string[]? approvals = null, string[]? questions = null, bool tips = false, double width = 960,
+            string[]? desktopOn = null, bool plugin = false, bool findable = true, string install = "None")
         {
+            _settings.AgentDesktopOn = [.. desktopOn ?? []];
+            var installs = typeof(SettingsWindow).GetNestedType("DoubaoInstall", Program.Any)!;
+            typeof(SettingsWindow).GetField("s_doubaoInstall", Program.Any)!.SetValue(null, Enum.Parse(installs, install));
             _settings.AgentHarnessesFound = [.. found];
             _settings.AgentHarnessesSeen = [.. seen];
             _settings.AgentApprovalsHeld = [.. approvals ?? []];
@@ -34,6 +38,8 @@ internal sealed partial class Renderer
                     Program.SetField(window, "AgentHookChange", (Func<AgentHarness, bool, string?>)((_, _) => null));
                     Program.SetField(window, "_agentsLooked", looked);
                     Program.SetField(window, "_agentFlyout", flyout);
+                    Program.SetField(window, "DoubaoPluginState", (Func<HookState>)(() => plugin ? HookState.Installed : HookState.Missing));
+                    Program.SetField(window, "BrimFindable", (Func<bool>)(() => findable));
                     if (problem is { } p) ((Dictionary<string, (bool, string)>)Program.Field(window, "_agentProblems")!)[p.Id] = (true, p.Reason);
                 });
         }
@@ -56,6 +62,18 @@ internal sealed partial class Renderer
         await Shot("agent-tools-none", [], none, [], 600, looked: true);
         await Shot("agent-tools-nobrim", ["claude", "codex"], none, [], 600, brim: false);
         await Shot("agent-tools-narrow-mixed", all, mixed, ["claude", "antigravity"], 1500, approvals: ["qoder"], width: 840);
+        // The desktop clients after the tools with hooks: off; on in each state; Doubao's cards (one step left, the upload by hand,
+        // brim not found, turned off with its plugin still in the account) and while it installs.
+        string[] desktop = ["claude", "codex", "doubao", "dola", "grokbot", "mimo-desktop"];
+        await Shot("agent-desktop-off", desktop, On("claude"), ["claude"], 760);
+        await Shot("agent-desktop-on", desktop, On("claude"), ["claude", "dola"], 760, desktopOn: ["doubao", "dola", "grokbot", "mimo-desktop"], plugin: true, flyout: "doubao");
+        await Shot("agent-desktop-installing", desktop, On("claude"), ["claude"], 760, desktopOn: ["doubao"], install: "Installing");
+        await Shot("agent-desktop-manual", desktop, On("claude"), ["claude"], 900, desktopOn: ["doubao"], install: "Failed", flyout: "doubao");
+        await Shot("agent-desktop-new", desktop, On("claude"), ["claude"], 900, desktopOn: ["doubao"], flyout: "doubao");
+        await Shot("agent-desktop-nobrim", desktop, On("claude"), ["claude"], 760, desktopOn: ["doubao"], findable: false, flyout: "doubao");
+        await Shot("agent-desktop-off-plugin", desktop, On("claude"), ["claude"], 900, plugin: true, flyout: "doubao");
+        await Shot("agent-desktop-connected", desktop, On("claude"), ["claude", "doubao", "dola", "mimo-desktop"], 760, desktopOn: ["doubao", "dola", "grokbot", "mimo-desktop"], plugin: true);
+        _settings.AgentDesktopOn = [];
         _settings.AgentApprovalsHeld = ["qoder", "commandcode"]; _settings.AgentQuestionsHeld = ["commandcode"];
         foreach (double width in new[] { 960.0, 840 }) Centers(all.ToDictionary(id => id, id => mixed.GetValueOrDefault(id, HookState.Missing)), width);
         // Cells and statuses laid out and drawn at each display scale, to measure where the dots and arrows stand against the
@@ -72,9 +90,9 @@ internal sealed partial class Renderer
         _settings.AgentHarnessesSeen = ["claude"];
         var window = new SettingsWindow(app);
         var codex = AgentHarnesses.Find("codex")!; var command = AgentHarnesses.Find("commandcode")!; var claude = AgentHarnesses.Find("claude")!;
-        Type[] cell = [typeof(AgentHarness), typeof(AgentAnswer), typeof(bool), typeof(bool), typeof(string), typeof(Func<string>)];
+        Type[] cell = [typeof(string), typeof(AgentAnswer), typeof(bool), typeof(bool), typeof(string), typeof(Func<string>)];
         System.Windows.FrameworkElement Cell(AgentHarness h, AgentAnswer answer, bool question)
-            => (System.Windows.FrameworkElement)Program.Call(window, "AnswerCell", cell, h, answer, question, true, h.Name, null)!;
+            => (System.Windows.FrameworkElement)Program.Call(window, "AnswerCell", cell, h.Id, answer, question, true, h.Name, null)!;
         System.Windows.FrameworkElement Status(AgentHarness h, HookState state)
             => (System.Windows.FrameworkElement)((System.Runtime.CompilerServices.ITuple)Program.Call(window, "AgentStatus", [typeof(AgentHarness), typeof(HookState)], h, state)!)[0]!;
         var parts = new System.Windows.FrameworkElement[]

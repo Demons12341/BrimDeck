@@ -22,7 +22,6 @@ public sealed record MediaTrack
     public bool IsSodaMusic => Source == LyricsService.SodaSource;
     public MediaState State { get; init; }
     public bool IsNeteaseLog { get; init; }
-    public bool PreviousRestricted { get; init; }
     public bool PositionKnown { get; init; } = true;
     public bool TimelinePending { get; init; }
     public bool HasTimeline => PositionKnown && Duration > TimeSpan.Zero;
@@ -36,6 +35,8 @@ public sealed record MediaTrack
     public MediaRepeat Repeat { get; init; }
     // Shuffle and repeat are independent switches with a button each (Apple Music), not one cycling playback mode.
     public bool SeparateModes { get; init; }
+    // NetEase's heart mode: none of the four playback modes, and left for them by the mode button.
+    public bool Heartbeat { get; init; }
     // Only a player connection that both reports and changes the liked state offers it; Liked is meaningful only with CanLike.
     public bool CanLike { get; init; }
     public bool Liked { get; init; }

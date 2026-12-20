@@ -21,11 +21,13 @@ internal sealed class NoticePipeServer : IDisposable
     // the sender goes away first.
     internal sealed record Answer(NoticeMessage Reply, Task<NoticeMessage>? Result = null, Action? Abandoned = null);
 
-    private const int Instances = 4;
+    private const int Instances = 8;
     // Connections that may wait for a result at once; a further one is told so and not kept (dev-docs/brim-cli.md).
-    internal const int Waiters = 16;
+    internal const int Waiters = 64;
     // A result is waited for at most this long past the longest time a notice may stay.
     private static readonly TimeSpan WaitLimit = TimeSpan.FromMilliseconds(NoticeProtocol.MaxTimeoutMs) + TimeSpan.FromMinutes(1);
+    // First frame must arrive promptly so idle/stalled clients cannot starve all listener slots (Critical #3).
+    private static readonly TimeSpan FirstFrameIdle = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan Idle = TimeSpan.FromSeconds(60);
     // A sender that does not read its reply lets go of the instance after this (life-L11, sec-L2).
     private static readonly TimeSpan ReplyLimit = TimeSpan.FromSeconds(10);
@@ -178,10 +180,11 @@ internal sealed class NoticePipeServer : IDisposable
     // True when the connection was handed on to wait for a result (WaitAsync), which then owns it.
     private async Task<bool> ServeAsync(NamedPipeServerStream pipe)
     {
+        bool receivedAny = false;
         while (!_stop.IsCancellationRequested)
         {
             using var idle = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-            idle.CancelAfter(Idle);
+            idle.CancelAfter(receivedAny ? Idle : FirstFrameIdle);
             NoticeMessage? message;
             try { message = await NoticeFrames.ReadMessageAsync(pipe, idle.Token); }
             catch (InvalidDataException)
@@ -192,6 +195,7 @@ internal sealed class NoticePipeServer : IDisposable
                 return false;
             }
             if (message is null) return false;
+            receivedAny = true;
             Answer answer;
             if (!_intake.Admit(Environment.TickCount64)) answer = new(NoticeProtocol.Reply(NoticeResults.Rejected, "rate-limited", message.EventId));
             else

@@ -157,6 +157,13 @@ internal sealed partial class Renderer(App app, string output, string language, 
         _deck.LocationChanged += (_, _) => { if (_deck.Left > -10000) _deck.Left = -20000; };
         // The one-minute read would overwrite the invented state. The timer itself still runs for the countdown ring.
         Program.SetField(Program.Field(_deck, "_refresh")!, "Tick", null);
+        if (scenes.Contains("compact-perf"))
+        {
+            // Before ApplySettings, which shows the window. This scene only arranges the detached stage.
+            try { await CompactPerf(); }
+            finally { Directory.Delete(folder, true); }
+            return;
+        }
         _deck.ApplySettings();
         await Settle();
         _stage = (FrameworkElement)_deck.Content;
@@ -172,6 +179,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
         try
         {
             if (scenes.Contains("text-checks")) { await TextPages(folder, check: true); return; }
+            if (scenes.Contains("notice-open-check")) { await CheckNoticeOpening(); return; }
             if (scenes.Contains("text-pages")) await TextPages(folder);
             if (scenes.Contains("text-frames") || scenes.Contains("text-settings-frames") || scenes.Contains("text-grid-frames") || scenes.Contains("text-calendar")) await TextFrames(folder);
             if (scenes.Contains("text-perf")) await TextPerf();
@@ -229,16 +237,23 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("agent-icons")) await AgentIconsScene();
             // The agents' settings page in each state: the tools' table, the notice styles, and the dialog for other tools; for checking.
             if (scenes.Contains("agent-tools")) await AgentToolsScene();
+            // The off-peak week of an expanded application row in each of its states; for checking.
+            if (scenes.Contains("offpeak")) await OffPeakScene();
+            // The local lyrics page (音乐 › 本地歌词) in each of its states; for checking.
+            if (scenes.Contains("local-lyrics")) await LocalLyricsScene();
             if (scenes.Contains("agent-styles")) await AgentStylesScene();
             if (scenes.Contains("agent-connect")) await AgentConnectScene();
             // The same page with WSL distributions: those left out of the search, tools found in them, a stopped one; for checking.
             if (scenes.Contains("agent-wsl")) await AgentWslScene();
             // The mailboxes' settings page in each state and the window that adds a mailbox; for checking.
             if (scenes.Contains("mail")) await MailScene();
+            if (scenes.Contains("mail-rich")) await MailRichScene();
             // The island's light when a notice arrives, in every theme on a light and a dark desktop, and a long island's motion; for checking.
             if (scenes.Contains("notice-glow")) await NoticeGlowScene();
             // The notices page with conversations of several messages, and the notices settings page; for checking.
             if (scenes.Contains("notices-page")) await NoticesPageScene();
+            // The rain alert as a listed notice: rain, snow and sleet in the focus, a long place, the narrowest page; for checking.
+            if (scenes.Contains("rain-notice")) await RainNoticeScene();
             // The notices page's source filter and search at each width and in each state; for checking.
             if (scenes.Contains("notices-filter")) await NoticeFilterScene();
             // The tools of the notices list's head (unread, all read, the more button's menu) in each state, and "未读" measured at each
@@ -247,6 +262,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("notice-sessions")) await NoticeSessionsScene();
             // The notices page's two columns: the focus's head, the list's share and its line, and the wheel; for checking.
             if (scenes.Contains("notice-columns")) await NoticeColumnsScene();
+            // The notices list unfolded and folded into its strip, with the focus's glow; for checking.
+            if (scenes.Contains("notice-fold")) await NoticeFoldScene();
             // The menu of a row of the notices list for each kind of source and state, and a conversation marked unread; for checking.
             if (scenes.Contains("notice-row-menu")) await NoticeRowMenuScene();
             // The notices page with a ringing call and its buttons that answer and decline it; for checking.
@@ -266,14 +283,17 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("chat-read")) await ChatReadScene();
             // What one frame of dragging the panel's edges costs on the notices page, beside the system monitor; for checking.
             if (scenes.Contains("notice-resize")) await NoticeResizeScene();
+            if (scenes.Contains("resize-check")) await CheckPageResize();
             if (scenes.Contains("notice-perf")) await NoticePerfScene();
             // What switching to each page of the open panel costs; for checking.
             if (scenes.Contains("page-switch-perf")) await PageSwitchPerfScene();
+            if (scenes.Contains("fluid-pages-perf")) await FluidPagesPerfScene();
             // The clipboard and file transfer page built with few and with many entries, in each way of showing them; for checking.
             if (scenes.Contains("shelf-many-perf")) await ShelfManyPerfScene();
             // The clipboard page's "表情" and "符号" in their sizes and states; for checking.
             if (scenes.Contains("picker")) await PickerScene();
             if (scenes.Contains("page-toolbar")) await PageToolbarScene();
+            if (scenes.Contains("notice-row-motion")) await NoticeRowMotionScene();
             // The notices page refreshed while its list is at the top: the scroll bar keeps its length; for checking.
             if (scenes.Contains("notice-refresh")) await NoticeRefreshScene();
             // The collapsed count of unread notices on each form, and where it is set; for checking.
@@ -306,6 +326,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("monitor-free")) { await MonitorFree(); await SettingsPage("monitor-free-settings", 9, 1100, tips: true); }
             // The drives' boxes in the collapsed row and their lines on the expanded page, in each choice and at extremes; for checking.
             if (scenes.Contains("drives")) await DrivesScene();
+            // The even-pace line on each quota bar and its hover tooltip; for checking.
+            if (scenes.Contains("pace")) await PaceScene();
             // The backup section of the displays and profiles page, and the export and import windows in each state; for checking.
             if (scenes.Contains("config-backup")) { await ConfigBackupScene(); await SettingsPage("backup-settings", 16, 1500); }
             // The indicator that opens into the capsule or the notch on each edge: the line, that style in its place, the panel opened from it, and

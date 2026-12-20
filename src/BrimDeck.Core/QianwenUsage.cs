@@ -101,11 +101,11 @@ public static class QianwenUsage
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.Host.Equals(edition.AccountHost, StringComparison.OrdinalIgnoreCase);
 
     // Waits until the user has allowed the sign-in in the browser. Null when the request ran out before that.
-    public static async Task<Session?> WaitForLoginAsync(HttpClient http, Edition edition, Login login, Func<DateTimeOffset> clock, CancellationToken ct)
+    public static async Task<Session?> WaitForLoginAsync(HttpClient http, Edition edition, Login login, Func<DateTimeOffset> clock, CancellationToken ct, Func<TimeSpan, CancellationToken, Task>? pause = null)
     {
         while (clock() < login.Until)
         {
-            await Task.Delay(login.Interval, ct);
+            await (pause ?? Task.Delay)(login.Interval, ct);
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{edition.Auth}/cli/device/token?client_id={login.ClientId}&token={Uri.EscapeDataString(login.Token)}&code_verifier={login.Verifier}");
             JsonDocument doc;
             try { doc = await SendAsync(http, request, ct); }
@@ -139,6 +139,7 @@ public static class QianwenUsage
     // Cached cs-data console tokens keyed by (edition, access token) to avoid a GenerateCLIAccessToken round-trip on every refresh.
     private static readonly ConcurrentDictionary<(ProviderId Edition, string AccessToken), string> ConsoleTokens = new();
     internal static void ClearConsoleTokens() => ConsoleTokens.Clear();
+    internal static void ClearConsoleToken(ProviderId edition, string token) => ConsoleTokens.TryRemove((edition, token), out _);
     internal static void ClearConsoleToken(ProviderId edition)
     {
         foreach (var key in ConsoleTokens.Keys)
@@ -261,9 +262,11 @@ public static class QianwenUsage
         var credits = config.Get(spec);
         decimal? total = Amount(label == "每周额度" ? credits.Get("weekly") : credits.Get("monthly")) ?? Amount(credits.Get("weekly")) ?? Amount(credits.Get("monthly"));
         var full = "个人版 · " + label;
+        // The period's start rather than its length: a Window would rename the quota in the collapsed rings.
+        DateTimeOffset? start = label == "每周额度" ? reset?.AddDays(-7) : label == "每月额度" ? reset?.AddMonths(-1) : null;
         var metric = total is > 0
-            ? new UsageMetric(MetricKind.Count, full) { Id = "personal", Unit = "积分", Total = total, Used = Math.Round(total.Value * (decimal)ratio, 0), ResetAt = reset, ExpiresAt = expires }
-            : new UsageMetric(MetricKind.Percent, full) { Id = "personal", Percent = ratio * 100, ResetAt = reset, ExpiresAt = expires };
+            ? new UsageMetric(MetricKind.Count, full) { Id = "personal", Unit = "积分", Total = total, Used = Math.Round(total.Value * (decimal)ratio, 0), Start = start, ResetAt = reset, ExpiresAt = expires }
+            : new UsageMetric(MetricKind.Percent, full) { Id = "personal", Percent = ratio * 100, Start = start, ResetAt = reset, ExpiresAt = expires };
         return new(name, metric);
     }
 
@@ -299,7 +302,7 @@ public static class QianwenUsage
         // The credits renew only while the plan lasts; a renewal after its end is not shown as a reset.
         if (reset is { } r && end is { } e && r > e) reset = null;
         var name = Loc.T("团队版", "Team") + (tiers.Count > 0 ? " " + string.Join(Loc.T("、", ", "), tiers) : root.Get("PlanName").Text() is { Length: > 0 } plan ? " " + plan : "");
-        return new(name, new UsageMetric(MetricKind.Count, "团队版 · 每月额度") { Id = "team", Unit = "积分", Total = total, Used = Math.Max(0, total - left), ResetAt = reset, ExpiresAt = end });
+        return new(name, new UsageMetric(MetricKind.Count, "团队版 · 每月额度") { Id = "team", Unit = "积分", Total = total, Used = Math.Max(0, total - left), Start = reset?.AddMonths(-1), ResetAt = reset, ExpiresAt = end });
     }
 
     // The seat tiers the team overview names: standard, advanced and premium seats.
@@ -361,7 +364,7 @@ public static class QianwenUsage
     public static UsageMetric MonthCharge(decimal amount, string currency, DateTimeOffset now)
     {
         var month = new DateTimeOffset(now.UtcDateTime.Year, now.UtcDateTime.Month, 1, 0, 0, 0, TimeSpan.Zero);
-        return new(MetricKind.Spend, "本月扣费") { Id = "month", Amount = amount, Currency = currency, ResetAt = month.AddMonths(1) };
+        return new(MetricKind.Spend, "本月扣费") { Id = "month", Amount = amount, Currency = currency, Start = month, ResetAt = month.AddMonths(1) };
     }
 
     public static Dictionary<string, string> CostAnalysisQuery(DateTimeOffset now)

@@ -13,7 +13,7 @@ namespace BrimDeck;
 // The clipboard page's "表情" and "符号", under "常用": emoji (with kaomoji last) and symbols to type into the window being typed
 // in, as Windows' own panel (Win + .) does. A click types the one clicked there (ShelfService.Type) and the panel stays open, so
 // several can be typed in a row; with no window to type into it is copied. Above the list a bar of the page's groups, the one in
-// view lit; the list is a recent row (the last used first), then the groups under their headings (PickerSheet). The toolbar's
+// view lit; the list shows favorites, a recent row, then the groups under their headings (PickerSheet). The toolbar's
 // search looks through the page shown.
 public partial class MainWindow
 {
@@ -66,12 +66,13 @@ public partial class MainWindow
         _pickerFound = (page, _shelfQuery, list);
         return list;
     }
-    private List<PickerItem> PickerRecent(PickerPage page) => [.. ShelfData.Recent(page).Select(text => PickerCatalog.Find(page, text)).OfType<PickerItem>()
+    private static List<PickerItem> PickerItems(PickerPage page, IEnumerable<string> texts) => [.. texts.Select(text => PickerCatalog.Find(page, text)).OfType<PickerItem>()
         .Where(item => item.Kind != PickerKind.Emoji || PickerGlyphs.Drawable(item.Text))];
 
     // The page's icons for the groups: Lucide's (ISC), drawn on a 24 grid. The symbols' groups show a symbol of each instead.
     private static readonly Dictionary<string, string> PickerIcons = new()
     {
+        [PickerSheet.FavoritesId] = "M12 21L4 13C-2 7 6 -1 12 5C18 -1 26 7 20 13Z",
         ["clock"] = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 6v6l4 2",
         ["smileys"] = "M15 10V9M16.472 15a6 6 0 0 1 -8.943 0M9 10V9M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0",
         ["people"] = "M19 21v-2a4 4 0 0 0 -4 -4H9a4 4 0 0 0 -4 4v2M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0",
@@ -108,7 +109,8 @@ public partial class MainWindow
         var palette = new PickerSheet.Palette(Look.ColorOf("textPrimary"), Look.ColorOf("textTertiary"), Look.ColorOf("hairline"), Look.ColorOf("fill"),
             Look.ColorOf("hover"), Look.ColorOf("pressed"), Look.Corner(6), UI.PanelFont);
         var sheet = new PickerSheet(new PickerSheet.Sizes(sizes.Cell, sizes.Emoji, sizes.Symbol, sizes.Head, layout.Body), palette,
-            [.. groups.Select(group => new PickerSheet.Section(group.Id, group.Name, group.Items))], searching ? [] : PickerRecent(page), results, () => PickerPixels);
+            [.. groups.Select(group => new PickerSheet.Section(group.Id, group.Name, group.Items))],
+            searching ? [] : PickerItems(page, ShelfData.PickerFavorites(page)), searching ? [] : PickerItems(page, ShelfData.Recent(page)), results, () => PickerPixels);
         var viewer = new ScrollViewer { Content = sheet, Focusable = false, UseLayoutRounding = true };
         var glide = new WheelGlide(viewer, WheelStep(sizes.Cell));
         // Built again as it was (a copy arrived), the list stays where it was; for another page or another search, at its top.
@@ -273,19 +275,19 @@ public partial class MainWindow
         {
             strip.Children.Add(new Border { Width = 1, Height = 14, Margin = new Thickness(6, 0, 6, 0),
                 VerticalAlignment = VerticalAlignment.Center, Background = UI.Brush(Look.Hairline) });
-            strip.Children.Add(new Border { Child = groups, ClipToBounds = true });
+            strip.Children.Add(new ClipBorder { Child = groups, ClipToBounds = true });
         }
         return body;
     }
 
     // ---- The group bar ----
-    // Every group of the page, with a clock first while there is a recent row; the group in view is lit, and a click goes to a group.
+    // The heart stays at the left while the clock and catalog groups scroll.
     // Where they do not all fit, the one lit stands in the middle, the side with more fades out, and the wheel over the bar moves it.
     private FrameworkElement PickerNav(PickerPage page, PickerSizes sizes, PickerSheet sheet, ScrollViewer viewer, WheelGlide glide)
     {
         // Move one intact strip behind the clip. Replacing its children on every wheel step
         // would lose both the outgoing icons and the current position during a quick reversal.
-        var host = new Canvas { Height = sizes.Nav, ClipToBounds = true, Background = Brushes.Transparent };
+        var host = new ClipCanvas { Height = sizes.Nav, ClipToBounds = true, Background = Brushes.Transparent };
         var pan = new TranslateTransform();
         var slide = new TranslateTransform();
         var band = new Grid { Height = sizes.Nav, UseLayoutRounding = false, RenderTransform = pan };
@@ -300,10 +302,34 @@ public partial class MainWindow
         int Slots(double width) => Math.Max(1, (int)Math.Floor(width / sizes.MinNavWidth));
         int? browsed = null;
         (string Current, int Start, double Width, int Count)? shown = null;
+        var strip = new DockPanel();
+        var heart = new Border { Width = sizes.MinNavWidth, Height = sizes.Nav, CornerRadius = selection.CornerRadius,
+            Cursor = Cursors.Hand, Background = Brushes.Transparent };
+        strip.Children.Add(heart);
+        strip.Children.Add(host);
+        AutomationProperties.SetName(heart, page == PickerPage.Emoji ? Loc.T("收藏的表情", "Favorite emoji") : Loc.T("收藏的符号", "Favorite symbols"));
+        HoverTip(heart, Loc.T("收藏", "Favorites"));
+        void HeartBackground() => heart.Background = shown?.Current == PickerSheet.FavoritesId ? UI.Brush(Look.FillSelected)
+            : heart.IsMouseOver ? UI.Brush(Look.Hex("hover")) : Brushes.Transparent;
+        heart.MouseEnter += (_, _) => HeartBackground();
+        heart.MouseLeave += (_, _) => HeartBackground();
+        heart.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            if (sheet.Anchors.FirstOrDefault().Id != PickerSheet.FavoritesId)
+            {
+                PickerNote(Loc.T("暂无收藏", "No favorites"));
+                return;
+            }
+            browsed = null;
+            glide.To(0);
+            Refresh();
+        };
+        heart.MouseRightButtonUp += (_, e) => e.Handled = true;
         List<(string Id, string Name)> Entries()
         {
             var list = new List<(string, string)>();
-            if (sheet.Anchors.FirstOrDefault().Id == PickerSheet.RecentId) list.Add((PickerSheet.RecentId, Loc.T("最近使用", "Recently used")));
+            if (sheet.Anchors.Any(a => a.Id == PickerSheet.RecentId)) list.Add((PickerSheet.RecentId, Loc.T("最近使用", "Recently used")));
             list.AddRange(PickerGroups(page).Select(group => (group.Id, group.Name)));
             return list;
         }
@@ -375,16 +401,24 @@ public partial class MainWindow
             }
             // Keep auto-centring in step with the highlight. Wheel browsing keeps its usual glide.
             bool changed = shown?.Current != current;
+            bool favorites = current == PickerSheet.FavoritesId;
+            if (rebuild || changed)
+            {
+                heart.Child = PickerNavMark(page, PickerSheet.FavoritesId, Look.ColorOf(favorites ? "textPrimary" : "textSecondary"), PickerPixels);
+                AutomationProperties.SetItemStatus(heart, favorites ? Loc.T("当前分组", "Current group") : "");
+                selection.Visibility = favorites ? Visibility.Hidden : Visibility.Visible;
+            }
             if (resize || shown?.Start != start) Soft.Glide(pan, TranslateTransform.XProperty, -start * step, animate, changed ? Soft.Quick : Soft.Choose);
             if (resize || changed) Soft.Glide(slide, TranslateTransform.XProperty, at * step, animate, Soft.Quick);
             shown = (current, start, width, entries.Count);
+            HeartBackground();
             bool left = !fits && start > 0, right = !fits && start + slots < entries.Count;
-            host.OpacityMask = left || right ? EdgeFade(width, width / slots, left, right) : null;
+            host.OpacityMask = slots > 1 && (left || right) ? EdgeFade(width, width / slots, left, right) : null;
         }
         viewer.ScrollChanged += (_, e) => { if (e.VerticalChange != 0) browsed = null; Refresh(); };
         host.SizeChanged += (_, _) => { browsed = null; Refresh(); };
         sheet.LaidOut += () => Refresh(force: true);
-        host.PreviewMouseWheel += (_, e) =>
+        strip.PreviewMouseWheel += (_, e) =>
         {
             if (shown is not { } visible || visible.Count <= Slots(host.ActualWidth) || e.Delta == 0) return;
             e.Handled = true;
@@ -393,7 +427,7 @@ public partial class MainWindow
             browsed = visible.Start - Math.Sign(e.Delta);
             Refresh();
         };
-        return host;
+        return strip;
     }
     private static LinearGradientBrush EdgeFade(double width, double edge, bool left, bool right)
     {
@@ -460,23 +494,42 @@ public partial class MainWindow
         });
         ShelfData.SetRecent(page, PickerCatalog.Used(ShelfData.Recent(page), text));
         _app.Shelf.QueueSave();
-        if (!Searching) sheet.SetRecent(PickerRecent(page));
+        if (!Searching) sheet.SetRecent(PickerItems(page, ShelfData.Recent(page)));
     }
     private void PickerMenu(PickerPage page, PickerSheet.Cell cell, PickerSheet sheet)
     {
+        var menu = BuildPickerMenu(page, cell, sheet);
+        sheet.Hold(cell);
+        menu.Closed += (_, _) => sheet.Hold(null);
+        OpenMenu(menu, sheet, atPointer: true);
+    }
+    private ContextMenu BuildPickerMenu(PickerPage page, PickerSheet.Cell cell, PickerSheet sheet)
+    {
         string text = cell.Item.Text;
         var menu = NewMenu();
+        bool favorite = ShelfData.PickerFavorites(page).Contains(text);
+        var heart = PickerNavMark(page, PickerSheet.FavoritesId, Look.ColorOf("textSecondary"), PickerPixels);
+        heart.Width = heart.Height = 14;
+        heart.Margin = new Thickness(0, 0, 8, 0);
+        menu.Items.Add(Item(favorite ? Loc.T("取消收藏", "Remove from favorites") : Loc.T("加入收藏", "Add to favorites"), () =>
+        {
+            ShelfData.SetPickerFavorite(page, text, !favorite);
+            _app.Shelf.QueueSave();
+            if (!Searching)
+            {
+                sheet.SetFavorites(PickerItems(page, ShelfData.PickerFavorites(page)));
+                PickerNote(favorite ? Loc.T("已取消收藏", "Removed") : Loc.T("已收藏", "Added"));
+            }
+        }, glyph: heart));
         menu.Items.Add(Item(Loc.T("复制", "Copy"), () => PickerNote(_app.Shelf.Put(ShelfService.TextData(text)) ? Loc.T("已复制", "Copied") : ClipboardBusyWord), MenuIcons.Copy));
         if (cell.Recent)
             menu.Items.Add(Item(Loc.T("从最近使用中移除", "Remove from recently used"), () =>
             {
                 ShelfData.SetRecent(page, [.. ShelfData.Recent(page).Where(t => t != text)]);
                 _app.Shelf.QueueSave();
-                sheet.SetRecent(PickerRecent(page));
+                sheet.SetRecent(PickerItems(page, ShelfData.Recent(page)));
             }, MenuIcons.Remove));
-        sheet.Hold(cell);
-        menu.Closed += (_, _) => sheet.Hold(null);
-        OpenMenu(menu, sheet, atPointer: true);
+        return menu;
     }
     // The name of the one under the pointer, under it; a kaomoji has none.
     private static void PickerTip(PickerSheet sheet)

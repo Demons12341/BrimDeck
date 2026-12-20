@@ -14,7 +14,7 @@ namespace BrimDeck;
 // The rests are waited out on a timer, and the part moves only while it glides, on the shared row clock (RowFrames, at the
 // mode's MemoryPlan.GlideFrames), so a resting part draws no frames. A WPF animation clock for the glide made the layered windows compose at the display's
 // refresh rate (2026-12-08).
-internal sealed class CompactScroll : Canvas, IRowLayerMask
+internal sealed class CompactScroll : ClipCanvas, IRowLayerMask
 {
     private readonly FrameworkElement _part;
     private readonly TranslateTransform _shift = new();

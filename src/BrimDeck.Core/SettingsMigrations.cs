@@ -32,6 +32,7 @@ public static class SettingsMigrations
         foreach (var (version, apply) in Steps)
             if (version > saved && version <= running) { apply(root); foreach (var values in profiles) apply(values); }
         MemoryModeFromSwitch(root);
+        StartupModeFromSwitch(root);
         DateFromTwoLineClock(root);
         NoticeSwitchesPerProfile(root);
         NoticesWithoutIslandSwitch(root);
@@ -132,6 +133,14 @@ public static class SettingsMigrations
     {
         if (root.ContainsKey("MemoryMode") || root["TrimMemoryWhenIdle"] is not NodeValue trim || !trim.TryGetValue(out bool on)) return;
         root["MemoryMode"] = (int)(on ? MemoryMode.Saver : MemoryMode.Balanced);
+    }
+
+    // 开机自启动 was a switch before it had the high-priority choice: on stays on (the startup entry), off stays off. Not a step: it
+    // reads the old switch wherever the mode is missing, which is also what an older version writes.
+    private static void StartupModeFromSwitch(JsonObject root)
+    {
+        if (root.ContainsKey(nameof(DeckSettings.StartupMode)) || root["LaunchAtStartup"] is not NodeValue launch || !launch.TryGetValue(out bool on)) return;
+        root[nameof(DeckSettings.StartupMode)] = (int)(on ? StartupMode.On : StartupMode.Off);
     }
 
     // The two-line clock style (1), the time over the date and weekday, became the minimal style with the date below the time

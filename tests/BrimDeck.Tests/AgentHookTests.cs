@@ -101,6 +101,31 @@ internal static partial class AgentHookTests
     {
         var paths = new AgentPaths(@"C:\Users\me", @"C:\Users\me\AppData\Roaming", @"C:\Users\me\AppData\Local", _ => null);
         const string brim = @"C:\B\brim.exe";
+        var cb = AgentHarnesses.Find("codebuddy")!;
+        var installed = JsonNode.Parse(AgentHarnesses.Installed(cb, null, brim)!)!;
+        AgentHookPlan CodeBuddy(string json) => AgentHook.Plan(cb.Format, cb.Id, cb.Name, Input(json), true);
+        check("CodeBuddy shares one settings file across CLI and IDEs with distinct answers",
+            cb.SettingsFile(paths) == @"C:\Users\me\.codebuddy\settings.json" && cb.Rows.Count == 3
+            && cb.Rows[0] is { Approvals: AgentAnswer.Choice, Questions: AgentAnswer.Notice }
+            && cb.Rows[1] is { Approvals: AgentAnswer.None, Questions: AgentAnswer.Notice }
+            && cb.Rows[2] is { Approvals: AgentAnswer.None, Questions: AgentAnswer.None }
+            && AgentHarnesses.Detected(cb, paths, p => p == Path.Combine(paths.Roaming, "CodeBuddy CN"))
+            && !AgentHarnesses.Detected(cb, paths, _ => false)
+            && (string?)installed["hooks"]!["PermissionRequest"]![0]!["hooks"]![0]!["command"] == "C:/B/brim.exe hook codebuddy --name CodeBuddy --id codebuddy"
+            && AgentHarnesses.State(cb, installed.ToJsonString(), brim) == HookState.Installed);
+        check("CodeBuddy holds CLI approvals, reports questions, silences cancelled turns and subagent stops",
+            CodeBuddy("""{"session_id":"s","hook_event_name":"PermissionRequest","tool_name":"Read","tool_input":{"file_path":"ok.txt"}}""").Ask is { Holds: true, Title: "请求读取文件" }
+            && CodeBuddy("""{"session_id":"s","hook_event_name":"Notification","notification_type":"permission_prompt","message":"needs your permission to use AskUserQuestion"}""") is { Notice.AppName: "CodeBuddy", Report.State: "question", Ask: null }
+            && CodeBuddy("""{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"ask_followup_question","tool_input":{"questions":[{"question":"A?"}]}}""") is { Report.State: "question", Ask: null }
+            && CodeBuddy("""{"session_id":"s","hook_event_name":"Stop","stop_reason":"cancelled"}""") is { Report.State: "idle", Notice: null }
+            && CodeBuddy("""{"session_id":"s","hook_event_name":"SubagentStop","agent_id":"agent-1"}""") is { Notice: null });
+        // A subagent that ends after its session's turn did leaves the turn finished.
+        var buddyTurn = new AgentSessions();
+        buddyTurn.Apply(CodeBuddy("""{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"go"}""").Report!, T0);
+        buddyTurn.Apply(CodeBuddy("""{"session_id":"s","hook_event_name":"Stop","last_assistant_message":"done"}""").Report!, T0.AddSeconds(5));
+        buddyTurn.Apply(CodeBuddy("""{"session_id":"s","hook_event_name":"SubagentStop","agent_id":"agent-1"}""").Report!, T0.AddSeconds(30));
+        check("CodeBuddy: a subagent stop after the turn finished does not start it again",
+            buddyTurn.Find("codebuddy", "s") is { State: AgentState.Done });
         var buddy = AgentHarnesses.Find("workbuddy")!;
         var buddyAi = AgentHarnesses.Find("workbuddy-ai")!;
         var buddyHooks = JsonNode.Parse(AgentHarnesses.Installed(buddy, null, brim)!)!["hooks"]!;
@@ -171,6 +196,7 @@ internal static partial class AgentHookTests
             && dsh.SettingsFile(new AgentPaths(@"C:\Users\me", "", "", name => name == "DSH_HOME" ? @"D:\dsh" : null)) == @"D:\dsh\brimdeck.mjs"
             && plugin.Contains("[\"hook\", \"claude\", \"--name\", \"DeepSeek Harness\", \"--id\", \"dsh\"]", StringComparison.Ordinal)
             && plugin.Contains("const BRIM = " + JsonSerializer.Serialize(brim), StringComparison.Ordinal)
+            && plugin.Contains("const reportSpeed = false", StringComparison.Ordinal)
             && AgentHarnesses.State(dsh, plugin, brim) == HookState.Installed && AgentHarnesses.State(dsh, plugin, @"D:\B\brim.exe") == HookState.Outdated
             && AgentHook.ApprovalHolds(AgentHookFormats.Claude, "dsh") && dsh.HoldsApprovals && dsh.HoldsQuestions);
         check("DeepSeek Harness: its row is added after the user's rows, replaces an empty list, and comes out whole",
@@ -302,7 +328,7 @@ internal static partial class AgentHookTests
             Claude("""{"hook_event_name":"SessionStart","session_id":"s1","cwd":"D:\\Projects\\BrimDeck","source":"startup"}""").Report is { Type: NoticeTypes.Agent, State: "started", Session: "s1", AppId: "claude", Context: "BrimDeck" }
             && Claude("""{"hook_event_name":"UserPromptSubmit","session_id":"s1","prompt":"fix\nthe build"}""").Report is { State: "working", Title: "fix the build" }
             && stop is { Report: { State: "done", Body: "All tests pass.", Context: "app" }, Notice: { Category: "success", ReplaceId: "agent-done:claude:s1" }, Ask: null }
-            && Claude("""{"hook_event_name":"StopFailure","session_id":"s","error":"rate_limit","last_assistant_message":"Rate limit"}""") is { Report.State: "done", Notice: { Category: "error", Body: "Rate limit" } }
+            && Claude("""{"hook_event_name":"StopFailure","session_id":"s","error":"rate_limit","last_assistant_message":"Rate limit"}""") is { Report.State: "failed", Notice: { Category: "error", Body: "Rate limit" } }
             && Claude("""{"hook_event_name":"Notification","session_id":"s","notification_type":"idle_prompt"}""").Report?.State == "idle"
             && Claude("""{"hook_event_name":"Notification","session_id":"s","notification_type":"permission_prompt"}""").Report is null
             && Claude("""{"hook_event_name":"SessionEnd","session_id":"s1"}""").Report?.State == "ended"
@@ -470,6 +496,32 @@ internal static partial class AgentHookTests
             && Antigravity("""{"hookEventName":"PreToolUse","conversationId":"c1","toolCall":{"args":{"CommandLine":"ls"},"name":"run_command"}}""") is { Report: null, Notice: null, Quiet: null }
             && Antigravity("""{"hookEventName":"PostInvocation","conversationId":"c1"}""") is { Report: null, Ask: null, Quiet: "{}" }
             && Antigravity("""{"x":1}""").Quiet == "{}" && AgentHook.Quiet(AgentHookFormats.Claude, "stop") is null);
+
+        var sessions = new AgentSessions();
+        AgentSession Current() => sessions.Find("antigravity", "c1")!;
+        var prompt = Antigravity("""{"hookEventName":"PreInvocation","conversationId":"c1","lastUserInput":"fix it","invocationNum":0}""").Report!;
+        var again = Antigravity("""{"hookEventName":"PreInvocation","conversationId":"c1","lastUserInput":"fix it","invocationNum":2}""").Report!;
+        sessions.Apply(start.Report!, T0);
+        sessions.Apply(prompt, T0.AddSeconds(1));
+        string id = Current().Turns.Single().Id!;
+        var speed = new AgentSpeed(10, 0, 0, 200, 2000, 1);
+        sessions.Apply(AgentSessions.SpeedReport(Current(), id, speed), T0.AddSeconds(3));
+        sessions.Apply(asking.Report!, T0.AddSeconds(4));
+        sessions.Apply(again, T0.AddSeconds(5));
+        check("Antigravity: answering a question resumes the same prompt, timer and speed",
+            Current() is { State: AgentState.Working, Prompt: "fix it", PendingAskCount: 0, Turns: [var resumed] }
+            && resumed.Id == id && resumed.Speed == speed && Current().Since == T0.AddSeconds(1));
+        sessions.Apply(Antigravity("""{"hookEventName":"Stop","conversationId":"c1","fullyIdle":false}""").Report!, T0.AddSeconds(6));
+        for (int i = 0; i < 70; i++) sessions.Apply(again, T0.AddSeconds(7 + i));
+        sessions.Apply(done.Report!, T0.AddSeconds(80));
+        check("Antigravity: model calls across a continuation count as one turn and retain late speed samples",
+            Current().Turns is [{ End: AgentTurnEnd.Done } turn] && turn.Id == id && turn.StartedAt == T0.AddSeconds(1)
+            && sessions.Speed(AgentSessions.SpeedReport(Current(), id, new AgentSpeed(20, 0, 0, 500, 5000, 2))) == TurnSpeedResult.Changed);
+        sessions.Apply(prompt, T0.AddSeconds(81));
+        check("Antigravity: sending identical words after Stop starts a new turn with its own speed",
+            Current().Turns is [{ Speed.Output: 500 }, { Speed: null } next] && next.Id != id);
+        sessions.Apply(Antigravity("""{"hookEventName":"PreInvocation","conversationId":"c1","lastUserInput":"change it"}""").Report!, T0.AddSeconds(82));
+        check("Antigravity: different input while busy starts a new turn", Current().Turns is [_, _, { Prompt: "change it" }]);
     }
 
     private static void Settings(Action<string, bool> check)

@@ -62,11 +62,8 @@ internal static class NeteaseLogTests
         check("Stale song/playId events are ignored and same-song repeat retires old playId for the new one",
             oldSongIgnored && oldGenIgnored && retired && repeated.PlayId == "42_repeat" && repeated.Track?.State == MediaState.Playing);
 
-        state = Apply(state, 15000, "\"播放模式切换\",\"playCycle\",\"playFm\"");
-        bool inFm = state.Track is { PreviousRestricted: true, Shuffle: false, CanShuffle: false, CanRepeat: false };
-        state = Apply(state, 16000, "\"播放模式切换\",\"playFm\",\"playOneCycle\"");
-        check("FM mode restricts previous and leaving restores it while modes stay read-only",
-            inFm && state.Track is { PreviousRestricted: false, Shuffle: false, Repeat: MediaRepeat.None, CanShuffle: false, CanRepeat: false });
+        // Private FM goes back through the session like any list (the client's previous moves within the FM), so a mode change is not read.
+        check("A playback mode change is not read from the log", Parse(15000, "\"播放模式切换\",\"playCycle\",\"playFm\"") is null);
 
         state = Apply(state, 17000, track.Replace("\"42\"", "\"43\"").Replace("曲目甲", "曲目乙"));
         state = Apply(state, 18000, "\"stop playId=\",\"42_first\"");

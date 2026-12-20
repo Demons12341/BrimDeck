@@ -55,6 +55,32 @@ public sealed record MusicLayout(MusicMetrics Metrics, double Density, double Bo
     double ProgressY, double ProgressHeight, double TimesY, double ControlsY, double ControlGap, double TripletX, double TripletWidth,
     double ModeX, bool ShowFullControl, double FullControlRoom)
 {
+    // The heart or separate repeat switch moves the speaker to the outer slot. Without either,
+    // its mirror is the mode button's usual position, so the mode moves out when a translation is available.
+    public (double Volume, double Size, double Translation, double Mode, double IconSize) SideButtons(bool rightSlot, bool translation)
+    {
+        double mode = Metrics.Mode, likeX = TripletX + TripletWidth + (TripletX - ModeX - mode);
+        double size = rightSlot ? Math.Round(mode * .88) : Math.Round(mode * 1.25);
+        double volume = rightSlot
+            ? likeX + mode + Math.Round((BodyWidth - likeX - mode - size) * .6)
+            : likeX + Math.Round((mode - size) / 2);
+        volume = Math.Min(volume, BodyWidth - size / 2 - 8);
+        double mirror = BodyWidth - volume - size;
+        // Both icons fill the second slot. In the third slot, keep the smaller glyph inside the same hit area.
+        double iconSize = rightSlot ? mode * .75 : size;
+        return (volume, size, mirror, translation && !rightSlot ? Math.Round((mirror - mode) * .4) : ModeX, iconSize);
+    }
+
+    // In a short stacked view, put artist and title on one line before giving up the translation row.
+    public MusicLayout WithTranslationRoom()
+    {
+        double rows = CurrentLyricMetrics(Metrics, Cover, true).Line + Metrics.LyricLine;
+        if (MiddleHeight >= rows + Metrics.MiddleGap) return this;
+        double room = Cover - Metrics.TitleLine;
+        return this with { MergeTitle = true, HeaderHeight = Metrics.TitleLine, MiddleHeight = room,
+            LyricLines = Math.Max(1, (int)(room / Metrics.LyricLine)) };
+    }
+
     // The entry label shortens step by step to the room right of the transport.
     // In English the second step keeps the meaning in two words; "En…" in Segoe UI is narrower than "启…".
     public static string[] FullControlLabels => Loc.IsEnglish ? ["Enable full control", "Full control", "Enable…", "En…"] : ["启用完整控制", "启用完整…", "启用…", "启…"];
@@ -277,26 +303,29 @@ public static class KaraokeColors
         highContrast ? tertiary : new((byte)(255 * FadedShare), ink.R, ink.G, ink.B);
 }
 
-public enum MusicPlaybackMode { List, Track, Shuffle, Order }
+// Heartbeat is NetEase's heart mode: shown while the player is in it, never chosen from here.
+public enum MusicPlaybackMode { List, Track, Shuffle, Order, Heartbeat }
 
 public static class MusicPlaybackModes
 {
-    public static MusicPlaybackMode Current(MediaTrack track) => track.Shuffle ? MusicPlaybackMode.Shuffle : FromRepeat(track.Repeat);
+    public static MusicPlaybackMode Current(MediaTrack track) => track.Heartbeat ? MusicPlaybackMode.Heartbeat : track.Shuffle ? MusicPlaybackMode.Shuffle : FromRepeat(track.Repeat);
     private static MusicPlaybackMode FromRepeat(MediaRepeat repeat) => repeat switch
     { MediaRepeat.List => MusicPlaybackMode.List, MediaRepeat.Track => MusicPlaybackMode.Track, _ => MusicPlaybackMode.Order };
     public static IReadOnlyList<MusicPlaybackMode> Supported(MediaTrack track)
     {
         if (!track.CanRepeat && !track.CanShuffle) return [];
-        return Enum.GetValues<MusicPlaybackMode>().Where(mode => mode == MusicPlaybackMode.Shuffle ? track.CanShuffle
+        return Enum.GetValues<MusicPlaybackMode>().Where(mode => mode != MusicPlaybackMode.Heartbeat).Where(mode => mode == MusicPlaybackMode.Shuffle ? track.CanShuffle
             : track.CanRepeat && (!track.Shuffle || track.CanShuffle) || track.CanShuffle && mode == FromRepeat(track.Repeat)).ToArray();
     }
+    // From heart mode the button goes to repeat all, as NetEase's own mode button does.
     public static MusicPlaybackMode Next(MediaTrack track)
     {
         var modes = Supported(track).ToList();
         return modes.Count == 0 ? Current(track) : modes[(modes.IndexOf(Current(track)) + 1) % modes.Count];
     }
     public static string Label(MusicPlaybackMode mode) => mode switch
-    { MusicPlaybackMode.List => Loc.T("列表循环", "Repeat all"), MusicPlaybackMode.Track => Loc.T("单曲循环", "Repeat one"), MusicPlaybackMode.Shuffle => Loc.T("随机播放", "Shuffle"), _ => Loc.T("顺序播放", "In order") };
+    { MusicPlaybackMode.List => Loc.T("列表循环", "Repeat all"), MusicPlaybackMode.Track => Loc.T("单曲循环", "Repeat one"), MusicPlaybackMode.Shuffle => Loc.T("随机播放", "Shuffle"),
+      MusicPlaybackMode.Heartbeat => Loc.T("心动模式", "Heart mode"), _ => Loc.T("顺序播放", "In order") };
 }
 
 // Music backdrop visibility and opacity rules shared by MainWindow.MusicWash and unit tests.

@@ -260,5 +260,37 @@ internal static class WslAgentHarnessesTests
             && WslAgentHarnesses.InstalledStatus(aliceHasRuntime, distroSeen) == WslInstalledState.Connected
             && WslAgentHarnesses.InstalledStatus(rootHasRuntime, distroSeen) == WslInstalledState.MissingRuntime
             && WslAgentHarnesses.InstalledStatus(aliceHasRuntime, seen: false) == WslInstalledState.Ready);
+
+        // WSL DeepSeek Harness (dsh) must register its POSIX plugin path in cordis.patch.yml (never \\wsl.localhost UNC),
+        // and the generated plugin must report in-process turn_speed.
+        string dshRoot = Path.Combine(Path.GetTempPath(), "bd-wsl-dsh-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dsh = AgentHarnesses.Find("dsh")!;
+            var dshEntry = new WslAgentEntry("dsh", "Ubuntu-26.04", "/home/alice");
+            Directory.CreateDirectory(Path.Combine(dshEntry.UncHome(dshRoot), ".dsh"));
+            string? dshInstallErr = WslAgentHarnesses.Install(dshEntry, dsh, dshRoot);
+            string patchFile = Path.Combine(dshEntry.UncHome(dshRoot), ".dsh", DshPlugin.PatchFile);
+            string pluginFile = Path.Combine(dshEntry.UncHome(dshRoot), ".dsh", DshPlugin.FileName);
+            string patchText = File.Exists(patchFile) ? File.ReadAllText(patchFile) : "";
+            string pluginText = File.Exists(pluginFile) ? File.ReadAllText(pluginFile) : "";
+            var dshState = WslAgentHarnesses.State(dshEntry, dsh, dshRoot);
+            string? dshUninstallErr = WslAgentHarnesses.Uninstall(dshEntry, dsh, dshRoot);
+            var dshAfterUninstall = WslAgentHarnesses.State(dshEntry, dsh, dshRoot);
+            check("WSL hooks: dsh registers POSIX path in cordis.patch.yml (no UNC) and reports turn_speed",
+                dshInstallErr is null && dshState == HookState.Installed
+                && patchText.Contains("name: '/home/alice/.dsh/brimdeck.mjs'", StringComparison.Ordinal)
+                && !patchText.Contains("wsl.localhost", StringComparison.OrdinalIgnoreCase)
+                && !patchText.Contains('\\')
+                && pluginText.Contains("step/start", StringComparison.Ordinal)
+                && pluginText.Contains("const reportSpeed = true", StringComparison.Ordinal)
+                && pluginText.Contains("d.message.source.model", StringComparison.Ordinal)
+                && pluginText.Contains("turn_speed", StringComparison.Ordinal)
+                && dshUninstallErr is null && dshAfterUninstall == HookState.Missing);
+        }
+        finally
+        {
+            if (Directory.Exists(dshRoot)) Directory.Delete(dshRoot, true);
+        }
     }
 }

@@ -68,9 +68,23 @@ public static class MailNotices
     public static readonly TimeSpan Late = TimeSpan.FromMinutes(10);
     // The most of a message's text a notice keeps; the notices are saved, up to 500 of them.
     public const int MaxText = 20_000;
-    // Ends the InstanceKey of a notice that holds its message's whole text: opening it reads nothing from the inbox (MailCenter.BodyReader).
-    // A notice without it (a preview only, a cut text, or one saved by an earlier version) reads the text when it is opened.
+    // Older keys can have no suffix or only :whole. Neither excludes an HTML alternative.
     public const string WholeMark = ":whole";
+    public const string RichMark = ":rich";
+
+    public readonly record struct MessageKey(Guid Account, uint Validity, uint Uid, bool Whole, bool Rich);
+
+    public static MessageKey? ParseKey(string key, string appKey)
+    {
+        var fields = key.Split(':', 5);
+        if (fields.Length < 4 || fields[0] != "mail" || !Guid.TryParseExact(fields[1], "N", out var account)
+            || appKey != NoticeKeys.Internal("mail:" + fields[1])
+            || !uint.TryParse(fields[2], out uint validity) || validity == 0
+            || !uint.TryParse(fields[3], out uint uid) || uid == 0) return null;
+        string suffix = fields.Length == 5 ? ":" + fields[4] : "";
+        if (suffix is not ("" or WholeMark or RichMark or WholeMark + RichMark)) return null;
+        return new(account, validity, uid, suffix.StartsWith(WholeMark, StringComparison.Ordinal), suffix.EndsWith(RichMark, StringComparison.Ordinal));
+    }
 
     public static NoticeInput Notice(MailAccount account, MailMessage message, DateTimeOffset now)
     {
@@ -84,7 +98,7 @@ public static class MailNotices
         {
             Origin = NoticeOrigin.Internal, AppKey = account.AppKey, AppName = MailProviders.SourceName(provider, account.Address), Context = account.Address,
             IconRef = MailProviders.IconRef(provider),
-            InstanceKey = $"mail:{account.Id:N}:{message.UidValidity}:{message.Uid}" + (whole ? WholeMark : ""),
+            InstanceKey = $"mail:{account.Id:N}:{message.UidValidity}:{message.Uid}" + (whole ? WholeMark : "") + (message.HasHtml ? RichMark : ""),
             Title = from, Body = words.Length > 0 ? subject + "\n" + words : subject,
             CreatedAt = message.Date, Timing = new NoticeTiming { Kind = NoticeTimeKind.Mail },
             Missed = now - message.Date > Late,

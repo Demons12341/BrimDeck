@@ -11,7 +11,7 @@ namespace BrimDeck;
 // control's visible shape (FxMark), never around its layout box and never following the pointer, on one layer above the
 // content that takes no input. The mark is off unless a theme turns it on (no built-in theme does), and a control that already
 // shows its own hover never wears a mark over it (HoverOwners): only a control that shows nothing of its own is marked.
-// With animations off (BrimDeck's or Windows'), or in high contrast, nothing is drawn.
+// BrimDeck's animation setting and high contrast govern these effects. The Windows animation switch is ignored.
 internal static class InteractionFx
 {
     // The panel's layer lies inside the island's content, above it, so the island's outline clips it like the content.
@@ -19,6 +19,7 @@ internal static class InteractionFx
     {
         var surface = new FxSurface(input, content, interactive, animates, look);
         content.Children.Add(surface);
+        window.Deactivated += (_, _) => surface.ClearActionMarks();
         window.Closed += (_, _) => surface.Detach();
         return surface;
     }
@@ -41,8 +42,16 @@ internal sealed partial class FxSurface : FrameworkElement
     private ThemeMotion _motion = ThemeMotion.Default;
     private MotionTiming _timing = MotionTiming.For(1);
     private int _generation = -1;
-    private bool _detached, _hooked;
+    private bool _detached, _hooked, _hadMarks;
     private int _stillFrames;
+    internal bool HasActiveMarks => _hover is not null || _pressed is not null || _focused is not null || AnyLeaving();
+    private void NotifyMarks()
+    {
+        bool active = HasActiveMarks;
+        if (active == _hadMarks) return;
+        _hadMarks = active;
+        _input.InvalidateArrange();
+    }
     private Rect _lastBox = Rect.Empty;
 
     private FxMark? _hover;
@@ -51,6 +60,7 @@ internal sealed partial class FxSurface : FrameworkElement
     private readonly FxMark?[] _leaving = new FxMark?[3];
     private DependencyObject? _lastSource;
     private FrameworkElement? _lastTarget;
+    private bool _lastTargetWasForHover;
 
     public FxSurface(UIElement input, UIElement scope, Func<bool> interactive, Func<bool> animates, Func<PanelLook> look)
     {
@@ -59,6 +69,7 @@ internal sealed partial class FxSurface : FrameworkElement
         AddVisualChild(_visual);
         input.PreviewMouseMove += Moved;
         input.MouseLeave += Left;
+        AttachActionInput();
     }
 
     protected override int VisualChildrenCount => 1;
@@ -71,10 +82,11 @@ internal sealed partial class FxSurface : FrameworkElement
         _detached = true;
         _input.PreviewMouseMove -= Moved;
         _input.MouseLeave -= Left;
+        DetachActionInput();
         Reset();
     }
 
-    // Motion allowed at all (the panel's BrimDeck and Windows animation settings, high contrast) and the theme drawing something.
+    // The panel's animation rule (Soft.For) and a theme with at least one effect.
     private bool Allowed => !_detached && MotionGate.Interaction(_animates(), _motion);
     private bool Active => Allowed && _interactive();
 
@@ -111,6 +123,8 @@ internal sealed partial class FxSurface : FrameworkElement
         if (_detached) return;
         EnsureDressed();
         if (!Active) { Release(); return; }
+        UpdatePointerPress(e);
+        if (!_motion.HasHover) return;
         // Touch and a pen stand in for the pointer only while they press: they leave no hover mark (as Feedback).
         var target = e.StylusDevice is not null ? null : TargetOf(e.OriginalSource as DependencyObject);
         if (ReferenceEquals(target, _hover?.Control))
@@ -122,10 +136,20 @@ internal sealed partial class FxSurface : FrameworkElement
         HoverOn(target);
     }
 
-    private void Left(object sender, MouseEventArgs e) => HoverOn(null);
+    private void Left(object sender, MouseEventArgs e)
+    {
+        HoverOn(null);
+        if (!_keyPress && _pressed is { } mark && !mark.Control.IsMouseCaptureWithin) EndPress(Eased.Now, released: false);
+    }
 
-    // What is shown fades out: the pointer left, or the panel closed. Clear cached control refs so released pages can be collected.
-    public void Release() { _lastSource = null; _lastTarget = null; HoverOn(null); }
+    // What is shown fades out. Clear the hit-test references so a released page can be collected.
+    public void Release()
+    {
+        _lastSource = null;
+        _lastTarget = null;
+        HoverOn(null);
+        ClearActionMarks();
+    }
 
     // The panel opened or moved under a pointer that has not moved: the control under it is marked as if it had.
     public void Refresh()
@@ -141,7 +165,7 @@ internal sealed partial class FxSurface : FrameworkElement
     // arrives on its own while the previous one fades.
     internal void HoverOn(FrameworkElement? target)
     {
-        if (!_motion.AnyInteraction) target = null;
+        if (!_motion.HasHover) target = null;
         if (ReferenceEquals(target, _hover?.Control)) return;
         double now = Eased.Now;
         FxMark? next = null;
@@ -181,6 +205,7 @@ internal sealed partial class FxSurface : FrameworkElement
         }
         next?.Timeline.Arrive(now, from);
         _hover = next;
+        NotifyMarks();
         if (next is not null || AnyLeaving()) Wake();
     }
 
@@ -230,7 +255,7 @@ internal sealed partial class FxSurface : FrameworkElement
         _stillFrames = 0;
         if (_hooked || _detached) return;
         _hooked = true;
-        Motion.Start(this, _ => { if (!_hooked) return false; Frame(Eased.Now); return _hooked; });
+        Motion.Start(this, now => { if (!_hooked) return false; Frame(now); return _hooked; });
     }
 
     private void Sleep() => _hooked = false;
@@ -241,23 +266,25 @@ internal sealed partial class FxSurface : FrameworkElement
     {
         if (_detached) return;
         EnsureDressed();
-        // Animations turned off or high contrast: nothing decorative, at once.
-        if (!Allowed) { Reset(); return; }
+        // Motion removes a hidden surface after this tick. Reset _hooked so the next input can register it again.
+        if (!IsVisible || !Allowed) { Reset(); return; }
         // The panel closing: what is shown fades with it.
-        if (!_interactive() && _hover is not null) Release();
+        if (!_interactive()) Release();
         var dpi = Dpi;
         _hover?.Update(_scope, dpi);
         foreach (var mark in _leaving) mark?.Update(_scope, dpi);
+        bool actionMoving = UpdateActionMarks(now, dpi);
 
         // A control that has gone (a page swapped, the panel closed) takes its mark with it at once; one disabled or hidden
         // while hovered fades.
         if (_hover is { Valid: false }) { if (!_hover.Control.IsVisible || PresentationSource.FromVisual(_hover.Control) is null) _hover = null; else HoverOn(null); }
         for (int i = 0; i < _leaving.Length; i++)
             if (_leaving[i] is { } mark && (!mark.Valid || mark.Timeline.Presence(now, _timing) <= 0)) _leaving[i] = null;
+        NotifyMarks();
 
         using (var dc = _visual.RenderOpen()) Draw(dc, now);
 
-        bool moving = AnyLeaving()
+        bool moving = actionMoving || AnyLeaving()
             || _hover is not null && (_hover.Timeline.Moving(now, _timing) || !double.IsNaN(_hover.GlideAt) && now - _hover.GlideAt < _timing.Glide / 1000.0);
         var box = _hover?.Box ?? Rect.Empty;
         if (moving || box != _lastBox) _stillFrames = 0; else _stillFrames++;
@@ -270,6 +297,9 @@ internal sealed partial class FxSurface : FrameworkElement
     {
         _hover = null;
         Array.Clear(_leaving);
+        _pressed = _focused = null;
+        _keyPress = false;
+        NotifyMarks();
         _lastSource = null; _lastTarget = null;
         Sleep();
         _stillFrames = 0; _lastBox = Rect.Empty;
@@ -279,11 +309,12 @@ internal sealed partial class FxSurface : FrameworkElement
     // ----- Targets -----
 
     // Something that can be clicked: a button of any kind, a list or combo box item or a tab. Scroll bars, sliders, text fields
-    // and whole surfaces are not; neither is a disabled control, nor one that shows its own hover (HoverOwners.DrawsOwn).
-    private FrameworkElement? TargetOf(DependencyObject? source)
+    // and whole surfaces are not; neither is a disabled control. A control that draws its own hover is excluded only from hover.
+    private FrameworkElement? TargetOf(DependencyObject? source, bool forHover = true)
     {
         if (source is null) return null;
-        if (ReferenceEquals(source, _lastSource)) return _lastTarget is { IsEnabled: true, IsVisible: true } ? _lastTarget : null;
+        if (ReferenceEquals(source, _lastSource) && forHover == _lastTargetWasForHover)
+            return _lastTarget is { IsEnabled: true, IsVisible: true } ? _lastTarget : null;
         FrameworkElement? found = null;
         for (var node = source; node is not null && !ReferenceEquals(node, _scope); node = Up(node))
         {
@@ -291,8 +322,8 @@ internal sealed partial class FxSurface : FrameworkElement
             if (node is IslandBorder) break;
             if (found is null && node is ButtonBase or ListBoxItem or ComboBox or TabItem) found = (FrameworkElement)node;
         }
-        if (found is not null && (!found.IsEnabled || !found.IsVisible || HoverOwners.DrawsOwn(found))) found = null;
-        _lastSource = source; _lastTarget = found;
+        if (found is not null && (!found.IsEnabled || !found.IsVisible || forHover && HoverOwners.DrawsOwn(found))) found = null;
+        _lastSource = source; _lastTarget = found; _lastTargetWasForHover = forHover;
         return found;
     }
 

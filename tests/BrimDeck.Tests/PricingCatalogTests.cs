@@ -2,6 +2,8 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using BrimDeck.Core;
+using BrimDeck.Core.Agents;
+using BrimDeck.Protocol;
 
 internal static class PricingCatalogTests
 {
@@ -77,6 +79,7 @@ internal static class PricingCatalogTests
         using var manualHttp = new HttpClient(manualHandler);
         using var editable = new Pricing(manualDirectory, manualHttp, () => priceTime);
         await editable.RefreshAsync();
+        var original = editable.Models;
         var ownPrice = new TokenPrices(.000002m, .000009m, .0000002m, .0000025m, .000004m);
         check("Manual model add/edit works and rejects case-insensitive duplicates, remote aliases, and invalid values",
             editable.TrySetManual("local/new-model", ownPrice, false, out _)
@@ -87,6 +90,12 @@ internal static class PricingCatalogTests
             && !editable.TrySetManual("bad model id", ownPrice, false, out _)
             && editable.TrySetManual("openai/gpt-6-astra", ownPrice, true, out _)
             && editable.TrySetManual("future-model", ownPrice, false, out _));
+        var edited = editable.Models;
+        check("Price list reads reuse a sorted snapshot and manual edits leave earlier snapshots intact",
+            ReferenceEquals(edited, editable.Models) && edited.Count == original.Count + 2
+            && edited.SequenceEqual(edited.OrderBy(m => m.Model, StringComparer.OrdinalIgnoreCase))
+            && original.Single(m => m.Model == "openai/gpt-6-astra").Prices != ownPrice
+            && edited.Single(m => m.Model == "openai/gpt-6-astra").Prices == ownPrice);
         var cacheUse = (string model) => new TokenEntry("manual", priceTime, model, 0, 1_000_000, 1_000_000, 1_000_000, 0, null);
         check("Blank manual cache prices fall back to input/write prices while explicit zeros charge nothing",
             editable.TrySetManual("local/blank-cache", new(.000002m, .000008m, null, null, null), false, out _)
@@ -205,7 +214,7 @@ internal static class PricingCatalogTests
         var folder = Path.Combine(root, "official-prices"); Directory.CreateDirectory(folder);
         static TokenPrices Price(int n) => new(n * 1e-6m, n * 5e-6m, n * 1e-7m, null, null);
         static string JsonPrice(TokenPrices p) => $$"""{"prompt":"{{p.Input}}","completion":"{{p.Output}}","input_cache_read":"{{p.CacheRead}}"}""";
-        var catalog = new (string Id, int Price)[] { ("z-ai/glm-5.3", 1), ("x-ai/grok-4.7", 2), ("deepseek/deepseek-v3.2", 3), ("google/gemini-4-argon", 1) };
+        var catalog = new (string Id, int Price)[] { ("z-ai/glm-5.3", 1), ("x-ai/grok-4.7", 2), ("deepseek/deepseek-v3.2", 3), ("google/gemini-4-argon", 1), ("anthropic/claude-opus-9", 3) };
         string catalogJson = "{\"data\":[" + string.Join(",", catalog.Select(x => $$"""{"id":"{{x.Id}}","pricing":{{JsonPrice(Price(x.Price))}}}""")) + "]}";
         static string Endpoint(string tag, int price) => $$"""{"provider_name":"x","tag":"{{tag}}","pricing":{{JsonPrice(Price(price))}}}""";
         static string Endpoints(params string[] items) => "{\"data\":{\"endpoints\":[" + string.Join(",", items) + "]}}";
@@ -215,6 +224,7 @@ internal static class PricingCatalogTests
             ["x-ai/grok-4.7"] = Endpoints(Endpoint("xai/zdr", 9), Endpoint("xai", 6), Endpoint("xai/priority", 12)),
             ["google/gemini-4-argon"] = Endpoints(Endpoint("google-ai-studio/flex", 1), Endpoint("google-vertex/global", 8), Endpoint("google-ai-studio", 7)),
             ["deepseek/deepseek-v3.2"] = Endpoints(Endpoint("streamlake/fp8", 2), Endpoint("azure/us", 4)),
+            ["anthropic/claude-opus-9"] = Endpoints(Endpoint("google-vertex/fast", 30), Endpoint("anthropic/fast", 8), Endpoint("anthropic", 4)),
         };
         var now = DateTimeOffset.Parse("2026-10-26T12:00:00Z");
         bool fail = false; var asked = new List<string>();
@@ -234,14 +244,20 @@ internal static class PricingCatalogTests
         {
             await pricing.RefreshAsync();
             bool catalogFirst = pricing.Estimate(Record("glm-5.3")) == Cost(Price(1)) && pricing.Estimate(Record("grok-4.7")) == Cost(Price(2))
-                && pricing.Estimate(Record("gemini-4-argon")) == Cost(Price(1)) && pricing.Estimate(Record("deepseek-v3.2")) == Cost(Price(3));
+                && pricing.Estimate(Record("gemini-4-argon")) == Cost(Price(1)) && pricing.Estimate(Record("deepseek-v3.2")) == Cost(Price(3))
+                && pricing.Estimate(Record("claude-opus-9") with { Fast = true }) == Cost(Price(3));
             asked.Clear();
             await pricing.RefreshAsync();
             check("Maker official endpoint prices replace cheapest host, match alternate slugs, exclude zdr/priority, and keep catalog when absent",
-                catalogFirst && asked.Order().SequenceEqual(["deepseek/deepseek-v3.2", "google/gemini-4-argon", "x-ai/grok-4.7", "z-ai/glm-5.3"])
+                catalogFirst && asked.Order().SequenceEqual(["anthropic/claude-opus-9", "deepseek/deepseek-v3.2", "google/gemini-4-argon", "x-ai/grok-4.7", "z-ai/glm-5.3"])
                 && pricing.Estimate(Record("glm-5.3")) == Cost(Price(5))
                 && pricing.Estimate(Record("grok-4.7")) == Cost(Price(6)) && pricing.Estimate(Record("gemini-4-argon")) == Cost(Price(7))
                 && pricing.Estimate(Record("deepseek-v3.2")) == Cost(Price(3)));
+            check("Fast requests take the maker's fast endpoint price; a model without one keeps its standard price",
+                pricing.Estimate(Record("claude-opus-9")) == Cost(Price(4)) && pricing.Estimate(Record("claude-opus-9") with { Fast = true }) == Cost(Price(8))
+                && pricing.Estimate(Record("glm-5.3") with { Fast = true }) == Cost(Price(5)));
+            var fast = new NoticeTurnSpeed { Model = "claude-opus-9", Input = 1000, Output = 100, Responses = 1, Ms = 500, Request = new(now, 0, true) };
+            check("WSL single-response reports use the fast endpoint price", AgentTurnUsage.ReportCost(fast, now, pricing, "claude") == Cost(Price(8)));
             asked.Clear();
             now = now.AddDays(1);
             endpoints["z-ai/glm-5.3"] = Endpoints(Endpoint("wafer/us", 1));
@@ -254,7 +270,25 @@ internal static class PricingCatalogTests
         {
             await restarted.RefreshAsync();
             check("Saved official prices apply after an offline restart",
-                restarted.Estimate(Record("glm-5.3")) == Cost(Price(5)) && restarted.Estimate(Record("grok-4.7")) == Cost(Price(6)));
+                restarted.Estimate(Record("glm-5.3")) == Cost(Price(5)) && restarted.Estimate(Record("grok-4.7")) == Cost(Price(6))
+                && restarted.Estimate(Record("claude-opus-9") with { Fast = true }) == Cost(Price(8)));
+        }
+        fail = false;
+        var officialFile = Path.Combine(folder, Pricing.OfficialFile);
+        bool sameVersionWaits;
+        // Records priced with a model put it on the list of models whose official prices are due.
+        using (var again = new Pricing(folder, http, () => now))
+        {
+            again.Estimate(Record("glm-5.3")); again.Estimate(Record("claude-opus-9"));
+            asked.Clear(); await again.RefreshAsync(); sameVersionWaits = !asked.Contains("z-ai/glm-5.3");
+        }
+        File.WriteAllText(officialFile, File.ReadAllText(officialFile).Replace("\"stamp\":", "\"oldStamp\":", StringComparison.Ordinal));
+        using (var updated = new Pricing(folder, http, () => now))
+        {
+            updated.Estimate(Record("glm-5.3")); updated.Estimate(Record("claude-opus-9"));
+            asked.Clear(); await updated.RefreshAsync();
+            check("Official prices saved by another version of the program are asked for again at launch",
+                sameVersionWaits && asked.Contains("z-ai/glm-5.3") && asked.Contains("anthropic/claude-opus-9"));
         }
         var legacyFolder = Path.Combine(root, "official-prices-legacy"); Directory.CreateDirectory(legacyFolder);
         File.WriteAllText(Path.Combine(legacyFolder, Pricing.LegacyOfficialFile),

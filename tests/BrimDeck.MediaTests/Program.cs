@@ -21,6 +21,17 @@ async Task Until(string name, Func<bool> test, int milliseconds = 15000)
     Check(name, test());
 }
 NeteaseBridgeTests.Run(Check);
+{
+    DesktopMediaSnapshot? Parse(string json) { using var doc = JsonDocument.Parse(json); return NeteaseCdpConnection.ParseSnapshot(doc.RootElement, DateTimeOffset.UtcNow); }
+    Check("CDP preserves a waiting clock and playback speed, with normal speed for older snapshots",
+        Parse("""{"title":"Song","rate":0}""")?.Rate == 0 && Parse("""{"title":"Song","rate":0.75}""")?.Rate == .75
+        && Parse("""{"title":"Song"}""")?.Rate == 1 && Parse("""{"title":"Song","rate":-1}""")?.Rate == 1);
+    var heart = Parse("{\"title\":\"Song\",\"state\":\"paused\",\"mode\":\"playAi\",\"canMode\":true,\"canControl\":true}");
+    var list = Parse("{\"title\":\"Song\",\"state\":\"paused\",\"mode\":\"playCycle\",\"canMode\":true,\"canControl\":true,\"previousRestricted\":true}");
+    Check("CDP heart mode is read apart from the list modes, and the first FM song has no previous",
+        heart is { Heartbeat: true, CanShuffle: true, CanRepeat: true, Shuffle: false, Repeat: MediaRepeat.None, CanPrevious: true, State: MediaState.Paused }
+        && list is { Heartbeat: false, Repeat: MediaRepeat.List, CanPrevious: false });
+}
 await CloudyConnectionTests.RunAsync(Check);
 KugouConnectionTests.Run(Check);
 using var self = Process.GetCurrentProcess();

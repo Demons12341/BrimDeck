@@ -58,6 +58,8 @@
     <Compile Include="..\..\src\BrimDeck\Native\BluetoothBatteries.cs" Link="BluetoothBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\GamingBatteries.cs" Link="GamingBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\AppleBatteries.cs" Link="AppleBatteries.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\BudsAdvertBatteries.cs" Link="BudsAdvertBatteries.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\BudsLinkBatteries.cs" Link="BudsLinkBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\DeviceBatteries.cs" Link="DeviceBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\DeviceUse.cs" Link="DeviceUse.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\EncoDeckBatteries.cs" Link="EncoDeckBatteries.cs" />
@@ -70,6 +72,7 @@
     <Compile Include="..\..\src\BrimDeck\Native\AudioLevelMeter.cs" Link="AudioLevelMeter.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\ProcessLoopbackCapture.cs" Link="ProcessLoopbackCapture.cs" />
     <Compile Include="..\..\src\BrimDeck\MainWindow.Shadow.cs" Link="MainWindow.Shadow.cs" />
+    <Compile Include="..\..\src\BrimDeck\LruCache.cs" Link="LruCache.cs" />
     <Compile Include="..\..\src\BrimDeck\ReboundSlices.cs" Link="ReboundSlices.cs" />
     <Compile Include="..\..\src\BrimDeck\HeapPages.cs" Link="HeapPages.cs" />
     <Compile Include="..\..\src\BrimDeck\LayoutRetry.cs" Link="LayoutRetry.cs" />
@@ -90,6 +93,7 @@
     <Compile Include="..\..\src\BrimDeck\Fonts.cs" Link="Fonts.cs" />
     <!-- The island itself: the shadow observes its properties, and the settled clip is checked on its drawing. -->
     <Compile Include="..\..\src\BrimDeck\IslandBorder.cs" Link="IslandBorder.cs" />
+    <Compile Include="..\..\src\BrimDeck\PixelClip.cs" Link="PixelClip.cs" />
     <!-- Outlines and clips kept as stream geometry: checked to draw exactly as the geometry they were made from. -->
     <Compile Include="..\..\src\BrimDeck\StreamedGeometry.cs" Link="StreamedGeometry.cs" />
     <Compile Include="..\..\src\BrimDeck\IslandDecor.cs" Link="IslandDecor.cs" />

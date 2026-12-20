@@ -30,7 +30,9 @@ public static class DshPlugin
     public static readonly PluginRegistration Registration = new(
         p => Path.Combine(p.Under("DSH_HOME", ".dsh"), PatchFile), Registered, Unregistered, RegistrationState);
 
-    public static string Text(string brim) => Marker + "\n" + Template.Replace("__BRIM__", JsonSerializer.Serialize(brim)).ReplaceLineEndings("\n");
+    public static string Text(string brim) => Marker + "\n" + Template
+        .Replace("__WSL__", AgentHarnesses.IsPosixPath(brim) ? "true" : "false")
+        .Replace("__BRIM__", JsonSerializer.Serialize(brim)).ReplaceLineEndings("\n");
 
     // ----- The home patch layer: a top-level YAML list of patch rows -----
 
@@ -112,6 +114,8 @@ public static class DshPlugin
         import { spawn } from "node:child_process"
 
         const BRIM = __BRIM__
+        // Windows reads the stream timings from the session log. A hook report would override those measurements.
+        const reportSpeed = __WSL__
         const ARGS = ["hook", "claude", "--name", "DeepSeek Harness", "--id", "dsh"]
 
         // Hands one event to brim and gives back what it prints. An aborted signal stops brim, which closes the notice.
@@ -168,9 +172,20 @@ public static class DshPlugin
           const calls = new Map()
           // Sessions in a turn: whether the turn was told.
           const turns = new Map()
-          // The model's last words in each session's turn, and each session's working directory once it changed.
+          // The model's last words in each session's turn, each session's working directory, and per-turn model speed.
           const last = new Map()
           const folders = new Map()
+          const stepStarts = new Map()
+          const speeds = new Map()
+          const tok = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
+          const stepKey = (id, d) => d && d.turn != null && d.step != null ? `${id}:${d.turn}:${d.step}` : `${id}:latest`
+          const speedOf = (id) => {
+            const s = speeds.get(id)
+            if (!s || s.responses <= 0 || s.gen_ms <= 0) return undefined
+            const out = { output_tokens: s.output_tokens, gen_ms: s.gen_ms, responses: s.responses, input_tokens: s.input_tokens, cache_write: s.cache_write, cache_read: s.cache_read }
+            if (s.models.length > 0) out.model = s.models.join(" / ").slice(0, 256)
+            return out
+          }
 
           const header = (session) => (session && session.header) || {}
           const child = (session) => header(session).origin === "subagent"
@@ -213,7 +228,15 @@ public static class DshPlugin
                 case "turn/start":
                   remember(turns, id, false)
                   last.delete(id)
+                  speeds.delete(id)
                   break
+                case "step/start": {
+                  if (!reportSpeed) break
+                  const t = typeof event.time === "number" && Number.isFinite(event.time) ? event.time : Date.now()
+                  remember(stepStarts, stepKey(id, d), t)
+                  remember(stepStarts, `${id}:latest`, t)
+                  break
+                }
                 case "user/message":
                   if (!d.source || d.source.kind !== "user" || !turns.has(id)) break
                   turns.set(id, true)
@@ -225,13 +248,40 @@ public static class DshPlugin
                   break
                 case "tool/result": {
                   const call = d.message && calls.get(d.message.toolCallId)
-                  if (call) void report({ ...base(id, session), hook_event_name: "PostToolUse", tool_name: call.name, tool_input: call.input })
+                  if (call) {
+                    const ts = speedOf(id)
+                    void report({ ...base(id, session), hook_event_name: "PostToolUse", tool_name: call.name, tool_input: call.input, ...(ts ? { turn_speed: ts } : {}) })
+                  }
                   break
                 }
                 case "assistant/message": {
                   begun(id, session)
                   const said = words(d.message && d.message.content)
                   if (said) remember(last, id, said)
+                  if (!reportSpeed) break
+                  const u = d.usage
+                  if (u && typeof u === "object") {
+                    const end = typeof event.time === "number" && Number.isFinite(event.time) ? event.time : Date.now()
+                    const sk = stepKey(id, d)
+                    const start = stepStarts.get(sk) ?? stepStarts.get(`${id}:latest`)
+                    stepStarts.delete(sk)
+                    stepStarts.delete(`${id}:latest`)
+                    const outTok = tok(u.outputTokens)
+                    if (typeof start === "number" && end >= start && end - start <= 1800000 && outTok > 0) {
+                      let s = speeds.get(id)
+                      if (!s) { s = { output_tokens: 0, gen_ms: 0, responses: 0, input_tokens: 0, cache_write: 0, cache_read: 0, models: [] }; remember(speeds, id, s) }
+                      s.output_tokens += outTok
+                      s.input_tokens += tok(u.inputTokens)
+                      s.cache_write += tok(u.cacheWriteTokens)
+                      s.cache_read += tok(u.cacheReadTokens)
+                      s.gen_ms += Math.max(1, Math.round(end - start))
+                      s.responses += 1
+                      const m = typeof (d.message && d.message.source && d.message.source.model) === "string" ? d.message.source.model.trim()
+                        : typeof (d.message && d.message.model) === "string" ? d.message.model.trim()
+                        : typeof d.model === "string" ? d.model.trim() : ""
+                      if (m && m.length <= 128 && !s.models.includes(m)) s.models.push(m)
+                    }
+                  }
                   break
                 }
                 case "turn/end": {
@@ -239,11 +289,14 @@ public static class DshPlugin
                   turns.delete(id)
                   const said = last.get(id)
                   last.delete(id)
+                  const ts = speedOf(id)
+                  speeds.delete(id)
                   if (!told) break
                   const reason = (d.reason && d.reason.kind) || ""
-                  if (reason === "aborted" || reason === "blocked") void report({ ...base(id, session), hook_event_name: "Stop", status: "aborted" })
-                  else if (reason === "error") void report({ ...base(id, session), hook_event_name: "Stop", status: "error", last_assistant_message: (d.reason.error && d.reason.error.message) || said })
-                  else void report({ ...base(id, session), hook_event_name: "Stop", last_assistant_message: said })
+                  const extra = ts ? { turn_speed: ts } : {}
+                  if (reason === "aborted" || reason === "blocked") void report({ ...base(id, session), hook_event_name: "Stop", status: "aborted", ...extra })
+                  else if (reason === "error") void report({ ...base(id, session), hook_event_name: "Stop", status: "error", last_assistant_message: (d.reason.error && d.reason.error.message) || said, ...extra })
+                  else void report({ ...base(id, session), hook_event_name: "Stop", last_assistant_message: said, ...extra })
                   break
                 }
               }
@@ -305,9 +358,18 @@ public static class DshPlugin
               const labels = (q.options || []).map((o) => o.label)
               if (labels.includes(given)) return { id: q.id, selected: [given] }
               if (q.multiSelect !== true) return { id: q.id, selected: [], custom: given }
-              const parts = given.split(", ")
-              const typed = parts.filter((part) => !labels.includes(part)).join(", ")
-              return { id: q.id, selected: parts.filter((part) => labels.includes(part)), ...(typed ? { custom: typed } : {}) }
+              // Match known labels longest-first so option labels containing ", " are never split apart (Minor #15).
+              const selected = []
+              let rest = given
+              const byLength = [...labels].filter(Boolean).sort((a, b) => b.length - a.length)
+              for (const label of byLength) {
+                if (rest === label) { selected.push(label); rest = ""; break }
+                if (rest.startsWith(label + ", ")) { selected.push(label); rest = rest.slice(label.length + 2) }
+                else if (rest.endsWith(", " + label)) { selected.push(label); rest = rest.slice(0, -(label.length + 2)) }
+                else if (rest.includes(", " + label + ", ")) { selected.push(label); rest = rest.replace(", " + label + ", ", ", ") }
+              }
+              const typed = rest.trim()
+              return { id: q.id, selected, ...(typed ? { custom: typed } : {}) }
             }) : []
             if (batch.length > 0 && batch.every(Boolean)) return { answers: batch }
             try {

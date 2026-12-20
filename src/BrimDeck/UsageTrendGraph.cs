@@ -83,7 +83,7 @@ internal sealed class UsageTrendGraph : RasterTextElement
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        int index = Hit(e.GetPosition(this).X);
+        int index = Hit(PixelClip.Position(e, this).X);
         if (index == _hot) return;
         _hot = index;
         if (index < 0 || index >= _days.Count) { _tip.IsOpen = false; InvalidateVisual(); return; }

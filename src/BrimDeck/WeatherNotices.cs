@@ -3,17 +3,24 @@ using BrimDeck.Core.Notices;
 
 namespace BrimDeck;
 
-// The weather's two alerts, as notices of BrimDeck's own that show once on the island: a new warning for the place the panel shows,
-// and precipitation starting within two hours (from the minutes; a source without them gives no rain alert). Each runs after every
-// fetch of the panel's place, by the page or in the background (WeatherLive), and only for that place.
+// The weather's two alerts, as notices of BrimDeck's own that show once on the island and stay in the notices list: a new warning
+// for the place the panel shows, and precipitation starting within two hours (from the minutes; a source without them gives no rain
+// alert). Each runs after every fetch of the panel's place, by the page or in the background (WeatherLive), and only for that place.
+// Both go through NoticeCenter.Post, so with notices off, paused or held back for focus they neither show nor sound.
 internal static class WeatherNotices
 {
     private static readonly string AppKey = NoticeKeys.Internal("weather");
+    private const string RainPrefix = "weather:rain:";
 
-    // Identifies BrimDeck's own weather warning notices (excluding short-term rain alerts) for deep-linking to WeatherView.
+    // Identifies BrimDeck's own weather warning notices (excluding rain alerts) for deep-linking to WeatherView.
     internal static bool Owns(Notice? notice)
         => notice is { Origin: NoticeOrigin.Internal, Category: NoticeCategory.Warning }
             && string.Equals(notice.AppKey, AppKey, StringComparison.Ordinal);
+
+    // A rain alert (CheckRain), which opens the weather page's two hours of bars.
+    internal static bool OwnsRain(Notice? notice)
+        => notice is { Origin: NoticeOrigin.Internal } && string.Equals(notice.AppKey, AppKey, StringComparison.Ordinal)
+            && notice.InstanceKey.StartsWith(RainPrefix, StringComparison.Ordinal);
 
     // What was alerted, kept in weather/alerted.json so that neither a restart nor a deleted notice brings an alert back: the
     // warnings given (each until it expires; one without an expiry while the source lists it and a day after), their last
@@ -147,7 +154,7 @@ internal static class WeatherNotices
             Origin = NoticeOrigin.Internal, AppKey = AppKey, AppName = Loc.T("天气", "Weather"),
             IconRef = NoticeMarks.WarningRef(tone),
             InstanceKey = key, EventId = $"{key}:{(int)tone}",
-            Title = WeatherText.WarningName(warning), Body = BuildNoticeBody(warning, now), Context = city.Brief,
+            Title = WeatherText.WarningName(warning), Body = BuildNoticeBody(warning, now), Context = City.NoticePlaceOf(city.Name),
             Category = NoticeCategory.Warning, Level = NoticeLevel.Glow, CreatedAt = now,
             Glow = Swatch(tone), Ink = Ink(tone)
         };
@@ -198,17 +205,22 @@ internal static class WeatherNotices
 
         if (jsonToWrite is not null) QueueWrite(path, jsonToWrite);
         if (!shouldPost) return;
+        // One row per place: the next spell's alert takes the place of the last one's (the same instance), at the top, unread.
         var input = new NoticeInput
         {
             Origin = NoticeOrigin.Internal, AppKey = AppKey, AppName = Loc.T("天气", "Weather"),
-            IconRef = "glyph:cloud",
-            InstanceKey = "weather:rain:" + place, Title = WeatherSummary.RainAlert(rain), Context = city.Brief,
-            Category = NoticeCategory.Info, Level = NoticeLevel.Glow, CreatedAt = DateTimeOffset.Now, Unlisted = true,
+            IconRef = RainRef(rain),
+            InstanceKey = RainPrefix + place, Title = WeatherSummary.RainAlert(rain),
+            Body = WeatherSummary.RainAlertBody(rain, now, RainLevels.InChina(snapshot)), Context = City.NoticePlaceOf(city.Name),
+            Category = NoticeCategory.Info, Level = NoticeLevel.Glow, CreatedAt = DateTimeOffset.Now,
             Glow = NoticeStyle.Swatches[0], Ink = "accent"
         };
         if (app.Dispatcher is { } dispatcher && !dispatcher.CheckAccess()) dispatcher.BeginInvoke(() => app.Notices.Post(input));
         else app.Notices.Post(input);
     }
+
+    // The rain alert's mark (NoticeMarks): a cloud with drops, with flakes for snow, with both for sleet.
+    internal static string RainRef(RainOutlook rain) => rain.Sleet ? "glyph:cloud:sleet" : rain.Snow ? "glyph:cloud:snow" : "glyph:cloud";
 
     // The island's backlight for a warning: four distinct severity colors (Blue, Yellow, Orange, Red).
     // Yellow reuses WeatherText.AirColors[1] (#E2BD6E, same pastel family as NoticeStyle.Swatches) so Yellow -> Orange escalations visibly shift glow.

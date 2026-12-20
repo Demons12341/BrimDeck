@@ -27,7 +27,8 @@ public static class AgentConnect
     public static IReadOnlyList<string> States { get; } =
     [
         AgentSessionStates.Started, AgentSessionStates.Working, AgentSessionStates.Approval, AgentSessionStates.Question,
-        AgentSessionStates.Done, AgentSessionStates.Idle, AgentSessionStates.Ended
+        AgentSessionStates.Paused, AgentSessionStates.Done, AgentSessionStates.Failed, AgentSessionStates.Interrupted,
+        AgentSessionStates.Idle, AgentSessionStates.Disconnected, AgentSessionStates.Ended
     ];
 
     // A tool run as one that hands its hooks' command lines to Git Bash, or to PowerShell where Git Bash is missing, as the tools
@@ -79,6 +80,10 @@ public static class AgentConnect
     // brim agent report, as a script runs it: session is what the script fills in (shown as a placeholder).
     public static string ReportCommand(string brim, string name, string session, string state)
         => Argument(brim) + " agent report --tool " + Argument(name) + " --session " + session + " --state " + state;
+
+    // A turn's speed reported alone (NoticeMessage.TurnSpeed), with figures of an example turn.
+    public static string SpeedCommand(string brim, string name, string session)
+        => Argument(brim) + " agent report --tool " + Argument(name) + " --session " + session + " --output-tokens 1840 --gen-ms 19200";
 
     // brim notify send with two buttons, which waits and prints the key of the one chosen. A name that starts with "-" is given
     // as --source=NAME: after -s it would read as a forgotten value (NotifyCommandLine).

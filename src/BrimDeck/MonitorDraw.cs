@@ -12,7 +12,7 @@ namespace BrimDeck;
 // one redraw of the panel and no measuring. The look follows ftop by Nongfsq (https://github.com/Nongfsq/ftop, MIT License;
 // see ThirdPartyNotices.txt). The page and the collapsed strip lead their figures alike: CPU, memory and GPU with a dial
 // carrying the reading's letter (Dial), the rates with an arrow and the temperatures with a thermometer (Arrow), the drives with a
-// box carrying their letter (DriveBox) and their rates with an arrow on a line (DriveRead, DriveWrite).
+// box carrying their letter (DriveBox) and their rates with an eye and a pencil (DriveRead, DriveWrite).
 internal enum MonitorGlyph { Down, Up, Thermometer, Screen, DownTotal, UpTotal, DriveRead, DriveWrite }
 // What is drawn of a dial (MonitorDraw.Dial): its track and letter, the arc of its share, or both.
 [Flags] internal enum DialParts { Face = 1, Share = 2, All = Face | Share }
@@ -32,17 +32,25 @@ internal static class MonitorDraw
         // pair spans 4 to 12 about the box's centre.
         [MonitorGlyph.DownTotal] = Frozen("M4.67,4 L8,7.33 L11.33,4 M4.67,8.67 L8,12 L11.33,8.67"),
         [MonitorGlyph.UpTotal] = Frozen("M4.67,12 L8,8.67 L11.33,12 M4.67,7.33 L8,4 L11.33,7.33"),
-        // A drive's rates: an arrow leaving a line (read) and one coming down onto it (written), so they are not taken for the network's
-        // arrows; after Lucide's arrow-up-from-line and arrow-down-to-line (ISC License), scaled from 24 to 16.
-        [MonitorGlyph.DriveRead] = Frozen("M8,11.33 V2 M4,6 L8,2 L12,6 M3.33,14 H12.67"),
-        [MonitorGlyph.DriveWrite] = Frozen("M8,2 V11.33 M4,7.33 L8,11.33 L12,7.33 M3.33,14 H12.67"),
+        // A drive's rates: an eye (read) and a pencil (written). Arrows on a line, in the network's colors, were taken for the
+        // network's arrows (#612). Lucide's eye and pencil (ISC License) on their 24 unit box, scaled to 16 (Lucide): both are
+        // centred on the box, the eye from 5 to 19 and the pencil from 2 to 22.
+        [MonitorGlyph.DriveRead] = Lucide("M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0 M9,12 A3,3 0 1 1 15,12 A3,3 0 1 1 9,12 Z"),
+        [MonitorGlyph.DriveWrite] = Lucide("M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z M15,5 L19,9"),
     };
+    private static Geometry Lucide(string data)
+    {
+        var geometry = Geometry.Parse(data).Clone();
+        geometry.Transform = new ScaleTransform(2 / 3.0, 2 / 3.0);
+        geometry.Freeze();
+        return geometry;
+    }
     private static Geometry Frozen(string data) { var geometry = Geometry.Parse(data); geometry.Freeze(); return geometry; }
 
     // Text set once per string, size, weight and color: the same figures come back every second, so they are not laid out again.
     private static readonly Dictionary<(string, double, bool, bool, string, double), FormattedText> Texts = [];
-    // Those texts as drawings, each at the height it is drawn at (BaselineKept).
-    private static readonly Dictionary<(FormattedText Text, double Y, PixelGrid Grid), Drawing> Drawn = [];
+    // Those texts as drawings, each at the height, pixel grid and ClearType ground it is drawn at (BaselineKept).
+    private static readonly Dictionary<(FormattedText Text, double Y, PixelGrid Grid, Color? Ground), Drawing> Drawn = [];
     // Looked up per use: the user's font may change (Fonts.Version), and the texts and letters kept here were set in the old one.
     private static Typeface Regular => Fonts.Face(UiFontRole.Panel);
     private static Typeface Strong => Fonts.Face(UiFontRole.Panel, FontWeights.SemiBold);
@@ -88,27 +96,48 @@ internal static class MonitorDraw
         => new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, strong ? Strong : Regular, size, UI.Brush(color), pixelsPerDip)
         { MaxTextWidth = Math.Max(1, width), MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
 
-    // The device pixels of the element being drawn (On, in its OnRender): its place and every scale above it, the panel's among
-    // them (PixelGrid.Of). Text is drawn on them, and kept drawings (DrawingCache) are drawn again when they change. Without them
-    // the text was put as if the element began on a whole pixel: half a pixel off, and blurred, at a panel scale of 150 % (#562).
+    // The device pixels and opaque backdrop color of the element being drawn (On, in its OnRender): its place and every scale
+    // above it, the panel's among them (PixelGrid.Of), and the solid ground behind it (TextSurface.Behind) so DirectWrite text
+    // keeps ClearType over opaque surfaces and falls back to grayscale while transparent or fading. Kept drawings (DrawingCache,
+    // BaselineKept) are drawn again whenever either changes.
     [ThreadStatic] private static PixelGrid? _grid;
+    [ThreadStatic] private static Color? _ground;
     internal static PixelGrid? CurrentGrid => _grid;
-    internal readonly struct GridScope(PixelGrid? previous) : IDisposable { public void Dispose() => _grid = previous; }
+    internal static Color? CurrentGround => _ground;
+    internal readonly struct GridScope(PixelGrid? previousGrid, Color? previousGround, bool active = true) : IDisposable
+    {
+        public void Dispose() { if (!active) return; _grid = previousGrid; _ground = previousGround; }
+    }
     // While an ancestor moves (a page sliding in), PixelGrid.Of leaves out the scales above: the text is then put as before, on
-    // whole pixels at ppd, and on the element's own grid at its next redraw.
+    // whole pixels at ppd in grayscale, and on the element's own grid with ClearType at its next redraw.
     public static GridScope On(Visual owner, double ppd)
     {
-        var scope = new GridScope(_grid);
-        _grid = PixelGrid.Animating(owner) ? new PixelGrid(ppd, ppd, 0, 0) : PixelGrid.Of(owner, VisualTreeHelper.GetDpi(owner).PixelsPerDip);
+        var scope = new GridScope(_grid, _ground);
+        bool animating = PixelGrid.Animating(owner);
+        _grid = animating ? new PixelGrid(ppd, ppd, 0, 0) : PixelGrid.Of(owner, VisualTreeHelper.GetDpi(owner).PixelsPerDip);
+        _ground = animating ? null : TextSurface.Behind(owner);
         return scope;
     }
     // For a part drawn under a translation that puts its origin on grid; null keeps the element's.
-    public static GridScope Within(PixelGrid? grid) { var scope = new GridScope(_grid); _grid = grid ?? _grid; return scope; }
+    public static GridScope Within(PixelGrid? grid) { var scope = new GridScope(_grid, _ground); _grid = grid ?? _grid; return scope; }
+    // For a part drawn over a known composite fill (such as a pill) or fading/scaled (pass null for grayscale).
+    public static GridScope WithGround(Color? ground) { var scope = new GridScope(_grid, _ground); _ground = ground; return scope; }
     private static PixelGrid GridOf(FormattedText text) => _grid ?? new PixelGrid(text.PixelsPerDip, text.PixelsPerDip, 0, 0);
+
+    // Alpha-composites a #AARRGGBB or #RRGGBB fill hex over an opaque backdrop color; returns null if there is no opaque backdrop.
+    internal static Color? Over(Color? under, string hex)
+    {
+        if (under is not { } back) return null;
+        var c = ThemeColor.Parse(hex);
+        if (c.A == 255) return Color.FromRgb(c.R, c.G, c.B);
+        if (c.A == 0) return back;
+        byte Mix(byte front, byte behind) => (byte)((front * c.A + behind * (255 - c.A) + 127) / 255);
+        return Color.FromRgb(Mix(c.R, back.R), Mix(c.G, back.G), Mix(c.B, back.B));
+    }
 
     // The text's baseline placed at y, so figures of different sizes on one line sit on one baseline.
     public static void Baseline(DrawingContext drawing, FormattedText text, double x, double baseline) =>
-        GlyphPaint.Draw(drawing, text, new Point(x, baseline - text.Baseline), GridOf(text), null);
+        GlyphPaint.Draw(drawing, text, new Point(x, baseline - text.Baseline), GridOf(text), _ground);
 
     // The same for a text drawn again and again at one height, as most of the collapsed row's figures are from one reading to
     // the next. DrawText lays a text's glyphs out again on every call, whether the text is kept (Text) or not: drawn this way,
@@ -123,15 +152,16 @@ internal static class MonitorDraw
         // placed on that quarter, at most an eighth of a pixel from x: made at 0 and placed at x alone, it fell between pixels
         // wherever x did and was resampled, blurred even at 100 %. Each text keeps at most four such drawings for a height.
         var grid = GridOf(text);
+        var ground = _ground;
         double across = x * grid.X + grid.PhaseX, into = across - Math.Floor(across), quarter = PixelGrid.Quarter(into);
         var at = grid with { PhaseX = PixelGrid.Phase(quarter) };
-        if (!Drawn.TryGetValue((text, y, at), out var made))
+        if (!Drawn.TryGetValue((text, y, at, ground), out var made))
         {
             var group = new DrawingGroup();
-            using (var context = group.Open()) GlyphPaint.Draw(context, text, new Point(0, y), at, null);
+            using (var context = group.Open()) GlyphPaint.Draw(context, text, new Point(0, y), at, ground);
             group.Freeze();
             if (Drawn.Count > 1024) Drawn.Clear();
-            Drawn[(text, y, at)] = made = group;
+            Drawn[(text, y, at, ground)] = made = group;
         }
         drawing.PushTransform(Placed(new Matrix(1, 0, 0, 1, x + (quarter - into) / grid.X, 0)));
         drawing.DrawDrawing(made);
@@ -430,13 +460,14 @@ internal sealed class DrawingCache<TKey> where TKey : struct, IEquatable<TKey>
     private DrawingGroup? _drawing;
     // The text in it was laid out in the font of its day: another font draws it again.
     private int _font = -1;
-    // Text in it was drawn on the element's pixels (MonitorDraw.On): moved to others, it is drawn again.
+    // Text in it was drawn on the element's pixels and ClearType ground (MonitorDraw.On): moved or changed, it is drawn again.
     private PixelGrid? _grid;
+    private Color? _ground;
 
     public Drawing Get(TKey key, Action<DrawingContext> draw)
     {
-        if (_drawing is not null && key.Equals(_key) && _font == Fonts.Version && _grid == MonitorDraw.CurrentGrid) return _drawing;
-        _font = Fonts.Version; _grid = MonitorDraw.CurrentGrid;
+        if (_drawing is not null && key.Equals(_key) && _font == Fonts.Version && _grid == MonitorDraw.CurrentGrid && _ground == MonitorDraw.CurrentGround) return _drawing;
+        _font = Fonts.Version; _grid = MonitorDraw.CurrentGrid; _ground = MonitorDraw.CurrentGround;
         var group = new DrawingGroup();
         using (var context = group.Open()) draw(context);
         group.Freeze();

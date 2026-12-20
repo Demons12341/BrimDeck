@@ -255,9 +255,9 @@ public partial class MainWindow
         var motion = _usageHandover; _usageHandover = Handover.None;
         string form = _usageForm;
         _handover.Hold(UsageContent);
-        RenderUsagePage(fit);
+        RenderUsagePage(fit, stagger: !shown && _expanded && !_preview && Animates && !Resizing);
         _usageBuilt = build; _usageHeaderBuilt = _header;
-        if (motion == Handover.None && form.Length > 0 && form != _usageForm) motion = Handover.Morph;
+        if (!ResizingPage && motion == Handover.None && form.Length > 0 && form != _usageForm) motion = Handover.Morph;
         if (!shown) motion = Handover.None;
         _handover.Release(UsageContent, motion);
         if (_flippedColumn is { } flipped && shown && motion == Handover.None)
@@ -268,7 +268,7 @@ public partial class MainWindow
         foreach (var part in new UIElement[] { ModelToolbar, PageSwitch, ClockLabel }) PageHandover.Arrive(part, motion);
     }
 
-    private void RenderUsagePage(ColumnFit? fit)
+    private void RenderUsagePage(ColumnFit? fit, bool stagger)
     {
         if (_modelScroll is { IsLoaded: true }) _modelScrollOffset = _modelScroll.VerticalOffset;
         _modelScroll = null;
@@ -297,7 +297,7 @@ public partial class MainWindow
         // Totals of the previous run (UsageLastSeen) are dimmed row by row in the details (RenderModels), never the page itself, whose
         // opacity the page hand-over animates.
         if (_details) { _usageForm = "details"; RenderModels(DashboardUsage.Statistics(Settings, Snapshots)); }
-        else RenderColumns(fit!);
+        else RenderColumns(fit!, stagger);
     }
 
     // A joined switch: one rounded strip, the selected segment filled. Buttons carry accessible names. With a glide key the fill
@@ -385,7 +385,7 @@ public partial class MainWindow
         return new QuotaView(pages[page], pages.Count, page, slots);
     }
 
-    private void RenderColumns(ColumnFit fit)
+    private void RenderColumns(ColumnFit fit, bool stagger)
     {
         var (columns, layout, inline, wide, count, pageSize, columnWidth, views, top) = fit;
         int pages = Math.Max(1, (columns.Count + pageSize - 1) / pageSize);
@@ -414,9 +414,33 @@ public partial class MainWindow
         // instead of pinning them under the title until a threshold is crossed.
         const bool center = true;
         var grid = new UniformGrid { Columns = count, Rows = 1 };
-        for (int i = first; i < Math.Min(first + pageSize, columns.Count); i++)
-            grid.Children.Add(Column(columns[i].Entry, columns[i].Quota, columns[i].Usage, views[i], layout, inline, wide, center, i > first, columnWidth - layout.ColumnPad * 2 - (i > first ? 1 : 0)));
         UsageContent.Children.Add(grid);
+        int end = Math.Min(first + pageSize, columns.Count);
+        void Add(int i)
+        {
+            var column = Column(columns[i].Entry, columns[i].Quota, columns[i].Usage, views[i],
+                columns[i].ShowUsage ? layout : layout with { Footer = false }, inline, wide, center,
+                i > first, columnWidth - layout.ColumnPad * 2 - (i > first ? 1 : 0));
+            if (stagger) PageFrame.Reveal(column);
+            grid.Children.Add(column);
+        }
+        // UniformGrid reserves the final slots even before the last column arrives. A new
+        // build detaches this grid. A hidden partial page must miss the next cache lookup.
+        int next = first;
+        void Continue()
+        {
+            if (grid.Parent != UsageContent) return;
+            if (!_expanded || CurrentPage != DeckPage.Usage)
+            {
+                _usageBuilt = null;
+                _usageDirty = true;
+                return;
+            }
+            Add(next++);
+            if (next < end) PageFrame.Next(Continue);
+        }
+        if (stagger && next < end) PageFrame.Next(Continue);
+        else while (next < end) Add(next++);
     }
 
     // Before its first reading a quota has its defaults: nothing read, no time, and the label and the detail alike.
@@ -450,7 +474,8 @@ public partial class MainWindow
         var name = UI.Centered(entry.Name, layout.Name, off ? Look.Secondary : Look.Primary, FontWeights.SemiBold);
         name.HorizontalAlignment = HorizontalAlignment.Left;
         name.VerticalAlignment = VerticalAlignment.Top; name.Margin = new Thickness(0, nameTop, 0, 0);
-        name.ToolTip = QuotaTooltip(snapshot);
+        var tip = QuotaTooltip(snapshot);
+        name.ToolTip = snapshot.AccountTitle.Length > 0 ? (entry.Name + "\n" + tip).TrimEnd() : tip;
         AutomationProperties.SetAutomationId(name, "quota-title-" + entry.InstanceId.ToString("N"));
         head.Children.Add(name);
         double occupied = 0;
@@ -742,9 +767,40 @@ public partial class MainWindow
             right.Margin = new Thickness(6, 0, 0, 1); Grid.SetColumn(right, 1); numbers.Children.Add(right);
         }
         block.Children.Add(numbers);
-        var track = new QuotaBar($"{entry.InstanceId:N}:{slot}", (left ? 100 - used : used) / 100, color, Animates); Grid.SetRow(track, 4);
+        var now = DateTimeOffset.Now;
+        double? pace = quota.Pace(now);
+        double reach = Math.Min(layout.Track / 2, layout.RowGap - 1);
+        var track = new QuotaBar($"{entry.InstanceId:N}:{slot}", (left ? 100 - used : used) / 100, color, Animates, pace is { } p ? left ? 1 - p : p : null, reach); Grid.SetRow(track, 4);
         block.Children.Add(track);
+        if (pace is { } even)
+        {
+            // The track is only a few DIPs tall, so the hover target covers the row gap above it, the track itself, and up to
+            // 4 DIP below (capped at half the quota gap so adjacent blocks stay separate).
+            var hit = new Border { Background = Brushes.Transparent, ToolTip = PaceTooltip(quota.ResetAt!.Value, used, even, now, resetText, left), Tag = "PaceHit" };
+            ToolTipService.SetInitialShowDelay(hit, 200);
+            Grid.SetRow(hit, 3); Grid.SetRowSpan(hit, 2); hit.Margin = new Thickness(0, 0, 0, -Math.Min(4, layout.QuotaGap / 2));
+            block.Children.Add(hit);
+        }
         return block;
+    }
+
+    // Two-column tooltip over a quota bar with an even-pace line: muted labels on the left, values on the right.
+    internal static FrameworkElement PaceTooltip(DateTimeOffset reset, double used, double pace, DateTimeOffset now, string countdown, bool left)
+    {
+        var rows = UsageMetric.PaceRows(used, pace, reset.LocalDateTime, now.LocalDateTime, countdown.Length > 0 ? countdown : UI.ShortReset(reset), left);
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (int i = 0; i < rows.Length; i++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var label = new BrowserLabel { Text = rows[i].Label, Margin = new Thickness(0, 0, 16, 0), TextWrapping = TextWrapping.NoWrap };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "PanelTertiary");
+            var value = new BrowserLabel { Text = rows[i].Value, TextWrapping = TextWrapping.NoWrap };
+            Grid.SetRow(label, i); Grid.SetRow(value, i); Grid.SetColumn(value, 1);
+            grid.Children.Add(label); grid.Children.Add(value);
+        }
+        return grid;
     }
 
     // The busy and idle hours of CodeAgent credits and when this quota's hours next start or end, for example
@@ -769,9 +825,8 @@ public partial class MainWindow
         return string.Join("\n", busy, idle, next);
     }
 
-    // The row's off-peak periods, written as the settings write them.
-    private static string OffPeakTooltip(AppEntry entry) => Loc.T("低峰时间：", "Off-peak time: ") + string.Join(Loc.T("、", ", "), entry.OffPeak.Select(period =>
-        OffPeakPeriod.Format(period.Start) + " – " + (period.End <= period.Start ? Loc.T("次日 ", "next day ") : "") + OffPeakPeriod.Format(period.End)));
+    // The row's off-peak time in the words the settings write under its week.
+    private static string OffPeakTooltip(AppEntry entry) => Loc.T("低峰时间：", "Off-peak time: ") + OffPeakWeek.From(entry.OffPeak).Describe();
 
     // A rounded share hides small usage of a large grant, so counts show the exact amounts. With what is left chosen the figure
     // that comes first is what is left, as the number and the bar show it.
@@ -779,7 +834,7 @@ public partial class MainWindow
     {
         if (metric is not { Used: { } used, Total: { } total }) return MetricPercentTooltip(metric, left);
         var unit = metric.Unit.Length > 0 ? " " + Loc.Label(metric.Unit) : "";
-        string usedText = $"{used:N0}{unit}", leftText = $"{Math.Max(0, total - used):N0}{unit}", totalText = $"{total:N0}{unit}";
+        string usedText = metric.CountAmount(used) + unit, leftText = metric.CountAmount(metric.CountLeft) + unit, totalText = metric.CountAmount(total) + unit;
         return left
             ? Loc.T($"剩余 {leftText} · 已用 {usedText}\n总额 {totalText}", $"{leftText} left · {usedText} used\n{totalText} total")
             : Loc.T($"已用 {usedText} · 剩余 {leftText}\n总额 {totalText}", $"{usedText} used · {leftText} left\n{totalText} total");
@@ -802,6 +857,7 @@ public partial class MainWindow
     {
         var lines = new List<string>();
         // Quota values, windows and the plan already appear in the column.
+        if (snapshot.Id == ProviderId.Copilot && snapshot.Source.Length > 0) lines.Add(snapshot.Source);
         if (snapshot.QuotaTime is { } time) lines.Add(Loc.T($"更新时间：{time.LocalDateTime:MM-dd HH:mm:ss}", $"Updated: {time.LocalDateTime:MM-dd HH:mm:ss}"));
         if ((!snapshot.LiveQuota || snapshot.IsStale) && snapshot.Status.Length > 0 && snapshot.Status != Loc.T("已连接", "Connected")) lines.Add(snapshot.Status);
         return lines.Count > 0 ? string.Join("\n", lines) : snapshot.LiveQuota || snapshot.Metrics.Count > 0 ? null : Loc.T("尚未获取配额", "Quota not read yet");

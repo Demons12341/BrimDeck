@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace BrimDeck.Core;
 
-public sealed record Quota(string Label, double UsedPercent, DateTimeOffset? ResetAt, int? Minutes = null)
+public sealed record Quota(string Label, double UsedPercent, DateTimeOffset? ResetAt, int? Minutes = null, DateTimeOffset? Start = null)
 {
     public double Remaining => Math.Clamp(100 - UsedPercent, 0, 100);
 }
@@ -17,6 +17,8 @@ public sealed record TokenEntry(string Key, DateTimeOffset Time, string Model,
     // The name to look the price up by when the record names the model its own way; null prices it by Model. WorkBuddy names a
     // model by its channel ("hy4-free") and keeps the model's own name apart ("Hy4", the catalog's tencent/hy4).
     public string? PriceModel { get; init; }
+    // A request in fast mode (Claude's usage.speed "fast", Codex's service tier "priority"), priced at its maker's fast price.
+    public bool Fast { get; init; }
 }
 
 // The most recent account quota values; Local marks values taken from the desktop application's own usage history.
@@ -28,6 +30,13 @@ public sealed class ProviderSnapshot(ProviderId id)
 {
     public ProviderId Id { get; } = id;
     public string Name => AppPresets.Name(Id);
+    // Separate dashboard columns for identities sharing one local usage history.
+    internal List<ProviderSnapshot> AccountQuotas { get; set; } = [];
+    internal string AccountKey { get; set; } = "";
+    public Guid LoginKey { get; internal set; }
+    internal (ProviderId Id, Guid Login) ReadingKey => (Id, LoginKey);
+    internal bool OmitSavedQuota { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public string AccountTitle { get; internal set; } = "";
     public HashSet<string> Configurations { get; set; } = [];
     public string Scope { get; set; } = "";
     public Dictionary<string, string> Details { get; set; } = [];

@@ -32,8 +32,17 @@ internal static class CompactLineChecks
     // How far a middle may lie from its line, in device pixels (CompactText.Tolerance), and how far a line from the midline.
     private const double Allowed = CompactText.Tolerance, Placed = .01;
 
-    public static int Run(string? folder)
+    // share: of the combinations of language, display scale and bar size, only every Of-th, from the Index-th on. The pull
+    // request checks run the shares side by side, one process each (.github/workflows/ci.yml); (0, 1) is all of them.
+    public static int Run(string? folder, (int Index, int Of) share = default)
     {
+        if (share == default) share = (0, 1);
+        if (share.Of < 1 || share.Index < 0 || share.Index >= share.Of)
+        {
+            Console.WriteLine($"FAIL: --share {share.Index}/{share.Of} names no share: the first number runs from 0 to the second less one");
+            return 1;
+        }
+        int combination = 0;
         // The clock's own fonts are read through pack URIs, which an Application registers.
         var app = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var main = new Window();
@@ -54,6 +63,7 @@ internal static class CompactLineChecks
             foreach (double dpi in new[] { 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3 })
                 foreach (double scale in new[] { 1, .875, 1.125, 1.25, 1.5 })
                 {
+                    if (combination++ % share.Of != share.Index) continue;
                     Loc.Use(language);
                     // The rings and the letters in them read the scale from the main window.
                     VisualTreeHelper.SetRootDpi(main, new DpiScale(dpi, dpi));
@@ -304,6 +314,12 @@ internal static class CompactLineChecks
         yield return ("notice summary 2", CompactStacks.Row(Stack(), new CompactWords("产品群", size, look.Primary, FontWeights.SemiBold).Add("  ", size, look.Primary).Add("小林：下午三点的会改到四点", size, look.Secondary), s, dpi));
         yield return ("notice summary 3", CompactStacks.Row(Stack(), new CompactWords("李四", size, look.Primary, FontWeights.SemiBold).Add("  ", size, look.Primary).Add("好，七点见", size, look.Secondary).Add("  3", size, look.Primary, FontWeights.SemiBold), s, dpi));
         yield return ("agents", CompactStacks.Row(Stack(), CompactStacks.Words("3 个运行中", s, look.Secondary).Add("  18", CompactMusicLayout.Half(11.5 * s), look.Primary, FontWeights.SemiBold), s, dpi));
+        // On a notch at a side edge (MainWindow.CompactColumnNotices, ColumnWrap): an agent's words and the newest notice's words,
+        // each wrapped in lines of their own.
+        int columnLine = 0;
+        foreach (var (said, weight, ink) in new[] { ("3 个运行中", FontWeights.SemiBold, look.Primary), ("产品群：下午三点的会改到四点 Dinner at 7pm", FontWeights.Normal, look.Secondary) })
+            foreach (var line in CompactColumnText.Wrap(said, size, weight, ink, 48 * s, 3, CompactMusicLayout.Whole(16 * s)))
+                yield return ($"notice column line {columnLine++}", line);
         yield return ("files", CompactStacks.Tray(18, scale, dpi, look));
         // The title, in Chinese, Latin letters and figures.
         yield return ("title", new MusicMarquee { Text = "晴天 Jay 2003", Width = 120 * scale, Height = layout.TextHeight, FontSize = layout.TextFont, Middle = CompactLine.Middle(layout.TextHeight, dpi) });
@@ -346,6 +362,11 @@ internal static class CompactLineChecks
         yield return ("weather", plainWeather);
         yield return ("weather with warning dot", warnedWeather);
         yield return ("weather with place and condition", Weather(new WeatherSettings { CompactCity = true, CompactCondition = true }));
+        // On a notch at a side edge: the icon and the temperature, then the condition and the place, each a line of its own.
+        int weatherLine = 0;
+        foreach (var line in CompactWeatherBadge.Column("Southampton", 13, 12, 61, true, new WeatherSettings { CompactCity = true, CompactCondition = true }, scale, 120 * scale,
+            look.Primary, look.Secondary, new WeatherInks(look), dpi, look))
+            yield return ($"weather column line {weatherLine++}", line);
         // Every clock style, 24 and 12 hours, with and without seconds; then each place of the date, in digits and in words.
         var time = new DateTime(2026, 12, 2, 21, 44, 38);
         ClockFace Clock(ClockStyle style, bool h24, bool seconds, ClockDate? date)

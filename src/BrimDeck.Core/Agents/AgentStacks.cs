@@ -11,6 +11,8 @@ public enum AgentLabel
     Elapsed,
     // More than one session works; Count says how many.
     Working,
+    // One or more sessions ended in failure; Count says how many.
+    Failed,
     // Only finished sessions are left.
     Done
 }
@@ -35,9 +37,10 @@ public static class AgentStacks
         var front = order[0];
         // Left to right: the least urgent of those shown first, the front at the right.
         var shown = order.Take(MaxShown).Reverse().ToList();
-        int waiting = active.Count(Waits), working = active.Count(s => s.State == AgentState.Working);
+        int waiting = active.Count(Waits), failed = active.Count(s => s.State == AgentState.Failed), working = active.Count(s => s.State == AgentState.Working);
         var (label, count) = waiting > 1 ? (AgentLabel.Waiting, waiting)
             : waiting == 1 ? (front.State == AgentState.Question ? AgentLabel.Question : AgentLabel.Approval, 1)
+            : failed > 0 ? (AgentLabel.Failed, failed)
             : working > 1 ? (AgentLabel.Working, working)
             : working == 1 ? (AgentLabel.Elapsed, 1)
             : (AgentLabel.Done, active.Count);
@@ -47,7 +50,7 @@ public static class AgentStacks
     // Every session, the most urgent first, as Of orders them.
     public static List<AgentSession> Order(IReadOnlyList<AgentSession> active)
     {
-        var urgent = active.OrderBy(s => AgentSessions.Rank(s.State)).ThenBy(s => Waits(s) ? s.UpdatedAt.UtcTicks : -s.UpdatedAt.UtcTicks).ThenBy(s => s.Key, StringComparer.Ordinal);
+        var urgent = active.OrderBy(s => AgentSessions.Rank(s.State)).ThenByDescending(s => s.Pinned).ThenBy(s => Waits(s) ? s.UpdatedAt.UtcTicks : -s.UpdatedAt.UtcTicks).ThenBy(s => s.Key, StringComparer.Ordinal);
         return [.. urgent.GroupBy(s => s.Harness, StringComparer.Ordinal).SelectMany(tool => tool)];
     }
 

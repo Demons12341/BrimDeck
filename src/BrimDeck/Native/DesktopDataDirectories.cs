@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
+using BrimDeck.Core.Agents;
 
 namespace BrimDeck.Native;
 
@@ -14,6 +15,16 @@ internal sealed class DesktopDataDirectories
     private readonly ConcurrentDictionary<string, (int[] Pids, string? Folder)> _cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly int Session = CurrentSession();
 
+    // The desktop agents (DesktopAgents) read their clients' folders while the clients may be closed: the folder a client last
+    // ran with in this run of BrimDeck stands until it runs again. Doubao, Doubao Work and Dola build on Chromium, where only
+    // the crash handler carries --user-data-dir (checked 2026-12-15); a shortcut can give them any folder.
+    private static readonly string[] Remembered = ["Doubao", "DoubaoWork", "Cici", "Xiaomi MiMo"];
+    private static readonly ConcurrentDictionary<string, string> s_last = new(StringComparer.OrdinalIgnoreCase);
+    internal static readonly DesktopDataDirectories Shared = new();
+
+    // The folders of the desktop agents' clients: the running client's own, otherwise the default (AgentPaths.AppData).
+    internal static AgentPaths Paths() => AgentPaths.Current() with { AppData = Shared.Find };
+
     private static int CurrentSession()
     {
         using var process = Process.GetCurrentProcess();
@@ -22,7 +33,16 @@ internal sealed class DesktopDataDirectories
 
     public string? Find(string application)
     {
-        if (application is not ("Trae" or "Trae CN" or "TRAE SOLO" or "TRAE SOLO CN" or "Cursor" or "Grok Bot" or "QwenWork" or "QwenWorkCN")) return null;
+        if (application is not ("Code" or "Code - Insiders" or "Trae" or "Trae CN" or "TRAE SOLO" or "TRAE SOLO CN" or "Cursor" or "Grok Bot" or "QwenWork" or "QwenWorkCN"
+            or "Doubao" or "DoubaoWork" or "Cici" or "Xiaomi MiMo" or "Qoder" or "QoderCN")) return null;
+        var found = Running(application);
+        if (!Remembered.Contains(application)) return found;
+        if (found is not null) s_last[application] = found;
+        return found ?? s_last.GetValueOrDefault(application);
+    }
+
+    private string? Running(string application)
+    {
         try
         {
             var processes = Process.GetProcessesByName(application);
@@ -32,8 +52,10 @@ internal sealed class DesktopDataDirectories
             if (pids.Length == 0) { _cache.TryRemove(application, out _); return null; }
             if (_cache.TryGetValue(application, out var previous) && previous.Pids.SequenceEqual(pids)) return previous.Folder;
 
+            // Qoder IDE 1.44.1 starts its backend with --workDir. The desktop app can have the same executable name.
+            bool qoder = application is "Qoder" or "QoderCN";
             using var query = new ManagementObjectSearcher(
-                $"SELECT ProcessId, CommandLine FROM Win32_Process WHERE SessionId={Session} AND Name='{application}.exe'");
+                $"SELECT ProcessId, ExecutablePath, CommandLine FROM Win32_Process WHERE SessionId={Session} AND Name='{application}.exe'");
             query.Options.Timeout = TimeSpan.FromSeconds(2);
             using var results = query.Get();
             IEnumerable<string> Lines()
@@ -41,10 +63,12 @@ internal sealed class DesktopDataDirectories
                 foreach (ManagementObject row in results)
                 {
                     using (row)
-                        if (row["ProcessId"] is uint pid && pids.Contains((int)pid) && row["CommandLine"] is string line) yield return line;
+                        if (row["ProcessId"] is uint pid && pids.Contains((int)pid) && row["CommandLine"] is string line
+                            && (!qoder || row["ExecutablePath"] is string path && IsQoderBackend(path, application)))
+                            yield return line;
                 }
             }
-            var selected = SelectFolder(Lines());
+            var selected = SelectFolder(Lines(), qoder ? "--workDir" : "--user-data-dir");
             _cache[application] = (pids, selected);
             return selected;
         }
@@ -53,33 +77,37 @@ internal sealed class DesktopDataDirectories
         { return null; }
     }
 
-    internal static string? SelectFolder(IEnumerable<string> lines)
+    internal static bool IsQoderBackend(string path, string application)
+        => AgentSpeedFeeds.IsLocalDrivePath(path) && path.EndsWith(
+            $@"\resources\app\resources\bin\x86_64_windows\{application}.exe", StringComparison.OrdinalIgnoreCase);
+
+    internal static string? SelectFolder(IEnumerable<string> lines, string option = "--user-data-dir")
     {
-        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var renderers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Renderers first (the resolved folder), then the main process, then the crash handler (all a Chromium client shows).
+        var found = new[] { new HashSet<string>(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase) };
         foreach (var line in lines)
-            if (Parse(line, out bool renderer) is { } folder) (renderer ? renderers : folders).Add(folder);
+            if (Parse(line, option, out int rank) is { } folder) found[rank].Add(folder);
         // Never choose an arbitrary account when several profiles are open.
-        var candidates = renderers.Count > 0 ? renderers : folders;
-        return candidates.Count == 1 ? candidates.Single() : null;
+        var candidates = found.FirstOrDefault(set => set.Count > 0);
+        return candidates?.Count == 1 ? candidates.Single() : null;
     }
 
-    private static string? Parse(string line, out bool renderer)
+    private static string? Parse(string line, string option, out int rank)
     {
-        renderer = false;
-        if (!line.Contains("--user-data-dir", StringComparison.Ordinal)) return null;
+        rank = 1;
+        if (!line.Contains(option, StringComparison.Ordinal)) return null;
         nint args = CommandLineToArgvW(line, out int count);
         if (args == 0) return null;
         try
         {
             string Arg(int i) => Marshal.PtrToStringUni(Marshal.ReadIntPtr(args, i * IntPtr.Size)) ?? "";
             string? path = null;
-            const string option = "--user-data-dir";
             for (int i = 1; i < count; i++)
             {
                 string arg = Arg(i);
                 if (arg == "--") break;
-                if (arg == "--type=renderer") renderer = true;
+                if (arg == "--type=renderer") rank = 0;
+                else if (arg == "--type=crashpad-handler") rank = 2;
                 else if (arg.StartsWith("--type=", StringComparison.Ordinal)) return null;
                 else if (arg == option && i + 1 < count) path = Arg(++i);
                 else if (arg.StartsWith(option + "=", StringComparison.Ordinal)) path = arg[(option.Length + 1)..];

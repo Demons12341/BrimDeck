@@ -89,8 +89,10 @@ internal static class TextPlacementChecks
 
             CheckHostSize(window, Check);
             CheckBackdrops(window, Check);
+            CheckAdjacentLabels(window, Check);
             CheckEdges(window, Check);
             CheckGlow(window, Check);
+            CheckMonitorClearType(window, Check);
         }
         finally { window.Close(); }
         return failures == 0 ? 0 : 1;
@@ -171,6 +173,45 @@ internal static class TextPlacementChecks
         check("the last row is clear at the end of the list", Solid(5) && list.Children.Cast<UIElement>().All(row => row.OpacityMask == null));
     }
 
+    private static void CheckAdjacentLabels(Window window, Action<string, bool> check)
+    {
+        var title = new BrowserLabel { Text = "湿度", FontSize = 11, Height = 15 };
+        var value = new BrowserLabel { Text = "58%", FontSize = 13 };
+        var column = new Canvas { Background = Brushes.White, Children = { title, value } };
+        window.Content = column;
+        Rest();
+        check("the heading is painted with known ink bounds", title.TextBounds.HasValue);
+        if (title.TextBounds is not { } ink) return;
+        Canvas.SetTop(value, ink.Bottom);
+        Rest();
+        check("the value below a heading has a solid background", value.OnGround);
+
+        // Recheck the value before the heading's queued paint, as when switching themes.
+        title.InvalidateArrange();
+        title.Arrange(new Rect(title.DesiredSize));
+        DeferPaint(title);
+        BrowserLabel.RefreshBackground(value);
+        check("a pending heading repaint keeps its transparent bitmap padding out of the next row",
+            title.TextBounds == ink && value.OnGround);
+        Settle();
+        Canvas.SetTop(value, ink.Top + ink.Height / 2);
+        Settle();
+        BrowserLabel.RefreshBackground(value);
+        check("a value overlapping the heading's actual ink still uses grayscale", !value.OnGround);
+
+        // WPF has already replaced the bitmap with a longer line. The original bounds no longer apply.
+        value.Arrange(new Rect(new Point(ink.Right + 3, 0), value.DesiredSize));
+        title.Text = "室外相对湿度";
+        title.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        title.Arrange(new Rect(title.DesiredSize));
+        check("new glyphs extending past the old heading still occlude the value",
+            title.TextBounds == null && TextSurface.Behind(value, []) == null);
+
+        [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method,
+            Name = "SuppressNativeWhileDeferred")]
+        static extern void DeferPaint(BrowserLabel label);
+    }
+
     private static void CheckEdges(Window window, Action<string, bool> check)
     {
         var hover = new Border { Background = Brushes.Blue, Opacity = 0 };
@@ -228,6 +269,54 @@ internal static class TextPlacementChecks
         check("the glow is sampled in label coordinates over the real base", ground == Colors.Black && map != null &&
             map.At(50, 30, Colors.Black).R == 64 && map.At(90, 30, Colors.Black).R == 32 && map.At(140, 30, Colors.Black).R == 0);
         check("a renderer without gradient support still declines the glow", TextSurface.Behind(label) == null);
+        // Text over a glow is drawn for the place it has in the glow, so only once the layout rests: new and moving text in
+        // grayscale (or with the bitmap it has), and a glow in a new color has the text over it drawn again.
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var late = new BrowserLabel { Text = "明天", FontSize = 15 };
+        // Moved by what holds it, as a row is by its list: a label given another margin is laid out and drawn again itself.
+        var holder = new Border { Margin = new Thickness(10, 40, 0, 0), Child = late };
+        root.Children.Add(holder);
+        Settle();
+        bool gray = late.IsPainted && !late.OnGround && late.OverGlow == null;
+        bool measured = started.ElapsedMilliseconds < 90;
+        check("new text over a glow is drawn in grayscale while the layout is not at rest" + (measured ? "" : " (not measured: the machine was too slow)"),
+            !measured || gray);
+        Rest();
+        check("text over a glow is drawn for the glow once the layout rests", late.OnGround && late.OverGlow is { Bounds.Y: -50 } &&
+            label.OnGround && label.OverGlow is { Bounds.Y: -20 });
+        started.Restart();
+        holder.Margin = new Thickness(10, 60, 0, 0);
+        Settle();
+        // Either the bitmap it had (nothing asked it to draw again) or grayscale (it was laid out again), not the glow at this place.
+        bool kept = late.IsPainted && late.OverGlow is null or { Bounds.Y: -50 };
+        measured = started.ElapsedMilliseconds < 90;
+        check("text that moves over a glow is not drawn for the glow at each place on the way" + (measured ? "" : " (not measured: the machine was too slow)"), !measured || kept);
+        Rest();
+        check("and is drawn for its new place once the layout rests", late.OnGround && late.OverGlow is { Bounds.Y: -70 });
+        glow.Paint(Color.FromArgb(64, 0, 0, 255), [(0, 1), (1, 0)]);
+        BrowserLabel.Resettle(root);
+        Rest();
+        check("a glow in another color has the text over it drawn again", late.OverGlow is { Glow.Tint.B: 255 } && label.OverGlow is { Glow.Tint.B: 255 });
+        root.Children.Remove(holder);
+        Settle();
+
+        // Words side by side: ink that reaches less than half a pixel into the next box is not artwork behind it.
+        var first = new BrowserLabel { Text = "合计", FontSize = 15 };
+        var second = new BrowserLabel { Text = "本轮", FontSize = 15 };
+        var side = new Canvas { Children = { first, second } };
+        window.Content = new Border { Background = Brushes.Black, Child = side };
+        Canvas.SetLeft(second, 200);
+        Rest();
+        double edge = first.TextBounds is { } ink ? ink.Right : double.NaN;
+        Canvas.SetLeft(second, edge - .3);
+        Settle();
+        bool touching = TextSurface.Behind(second) == Colors.Black;
+        Canvas.SetLeft(second, edge - 3);
+        Settle();
+        check("words whose ink only touches the next box leave it on its ground, words over it do not",
+            !double.IsNaN(edge) && touching && TextSurface.Behind(second) == null);
+        window.Content = root;
+        Settle();
         root.Opacity = .7;
         check("a transparent window or panel cannot use the glow as an opaque backdrop",
             TextSurface.ForLabel(label, null, out var faded) == null && faded == null);
@@ -235,6 +324,71 @@ internal static class TextPlacementChecks
         root.Children.Insert(1, new Border { Background = Brushes.Blue });
         Settle();
         check("artwork above the glow still prevents LCD compositing", TextSurface.ForLabel(label, null, out var art) == null && art == null);
+    }
+
+    private sealed class MonitorTextProbe : RasterTextElement
+    {
+        public Color? SeenGround;
+        public PixelGrid? SeenGrid;
+        public bool DefaultScopeKeepsState;
+        protected override void OnRender(DrawingContext dc)
+        {
+            double ppd = MonitorDraw.PixelsPerDip(this);
+            using var on = MonitorDraw.On(this, ppd);
+            SeenGround = MonitorDraw.CurrentGround;
+            SeenGrid = MonitorDraw.CurrentGrid;
+            using (default(MonitorDraw.GridScope)) { }
+            DefaultScopeKeepsState = MonitorDraw.CurrentGround == SeenGround && MonitorDraw.CurrentGrid == SeenGrid;
+            var text = MonitorDraw.Text("网络 CPU", 12, "#FFFFFF", ppd, strong: true);
+            MonitorDraw.BaselineKept(dc, text, 6, 16);
+        }
+    }
+
+    private static void CheckMonitorClearType(Window window, Action<string, bool> check)
+    {
+        var probe = new MonitorTextProbe { Width = 120, Height = 28, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var root = new Border { Background = Brushes.Black, Child = probe };
+        TextClarity.SetClearType(root, true);
+        window.Content = root;
+        Settle();
+        double dpi = VisualTreeHelper.GetDpi(probe).PixelsPerDip;
+        int w = (int)Math.Ceiling(120 * dpi), h = (int)Math.Ceiling(28 * dpi);
+        var image = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
+        image.Render(root);
+        var pixels = new byte[w * h * 4];
+        image.CopyPixels(pixels, w * 4, 0);
+        int subpixel = 0, lit = 0;
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            if (pixels[i] > 0 || pixels[i + 1] > 0 || pixels[i + 2] > 0) lit++;
+            if (pixels[i] != pixels[i + 1] || pixels[i + 1] != pixels[i + 2]) subpixel++;
+        }
+        check($"MonitorDraw.On captures opaque ground ({probe.SeenGround}), default GridScope preserves state ({probe.DefaultScopeKeepsState}), grid ({probe.SeenGrid}), lit ({lit}), and BaselineKept renders ClearType subpixels ({subpixel})",
+            probe.SeenGround == Colors.Black && probe.SeenGrid is not null && probe.DefaultScopeKeepsState && lit > 0 && subpixel > 0);
+
+        TextOptions.SetTextRenderingMode(root, TextRenderingMode.Grayscale);
+        probe.InvalidateVisual();
+        Settle();
+        image.Clear();
+        image.Render(root);
+        image.CopyPixels(pixels, w * 4, 0);
+        int graySubpixel = 0;
+        for (int i = 0; i < pixels.Length; i += 4)
+            if (pixels[i] != pixels[i + 1] || pixels[i + 1] != pixels[i + 2]) graySubpixel++;
+        check("MonitorDraw falls back to grayscale without ClearType subpixels on translucent surfaces",
+            probe.SeenGround == null && graySubpixel == 0);
+        TextOptions.SetTextRenderingMode(root, TextRenderingMode.Auto);
+    }
+
+    // Long enough for the settled layout's timer (BrowserLabel.SettledLayout: 100 ms without a layout change).
+    private static void Rest()
+    {
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(400) };
+        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+        Settle();
     }
 
     private static void Settle()

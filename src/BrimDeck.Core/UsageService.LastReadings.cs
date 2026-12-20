@@ -10,23 +10,23 @@ namespace BrimDeck.Core;
 // reading of another account is set aside once the sign-in names its account (ReadingFor).
 public sealed partial class UsageService
 {
-    private static bool KeepsLastReading(ProviderId id) => id is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.Qianwen or ProviderId.QwenCloud
+    private static bool KeepsLastReading(ProviderId id) => id is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy or ProviderId.CodeBuddyCn or ProviderId.Qianwen or ProviderId.QwenCloud
         or ProviderId.QwenWorkCn or ProviderId.QwenWork or ProviderId.MiMo;
 
     // Account: the account it was read for; null when that is not known (a reading of the previous run, or a sign-in that names no
     // account), which is shown for any account.
     private sealed record LastReading(DateTimeOffset Time, string? Account, List<UsageMetric> Metrics, string Plan, string PlanSource, string Source, string Scope);
-    private readonly ConcurrentDictionary<ProviderId, LastReading> _lastReadings = new();
+    private readonly ConcurrentDictionary<(ProviderId, Guid), LastReading> _lastReadings = new();
 
     // Keeps a successful reading; a reading without quotas keeps nothing.
     private void KeepReading(ProviderSnapshot snapshot, string? account, DateTimeOffset now)
     {
         var metrics = snapshot.Metrics.ToList();
-        if (metrics.Count == 0) { ForgetReading(snapshot.Id); return; }
-        _lastReadings[snapshot.Id] = new(now, account, metrics, snapshot.Plan, snapshot.PlanSource, snapshot.Source, snapshot.Scope);
+        if (metrics.Count == 0) { ForgetReading(snapshot.ReadingKey); return; }
+        _lastReadings[snapshot.ReadingKey] = new(now, account, metrics, snapshot.Plan, snapshot.PlanSource, snapshot.Source, snapshot.Scope);
     }
 
-    private void ForgetReading(ProviderId id) { _lastReadings.TryRemove(id, out _); _qianwenParts.TryRemove(id, out _); }
+    private void ForgetReading((ProviderId, Guid) id) { _lastReadings.TryRemove(id, out _); _qianwenParts.TryRemove(id, out _); }
 
     // A quota that has reset or expired since it was read says nothing about now.
     private static bool StillHolds(UsageMetric metric, DateTimeOffset now) =>
@@ -34,7 +34,7 @@ public sealed partial class UsageService
     private static bool Recent(DateTimeOffset time, DateTimeOffset now) => time <= now.AddMinutes(5) && now - time <= UsageLastSeen.MaxAge;
 
     // Called once the sign-in is read: a reading of another account is set aside.
-    private void ReadingFor(ProviderId id, string account)
+    private void ReadingFor((ProviderId, Guid) id, string account)
     {
         if (account.Length > 0 && _lastReadings.TryGetValue(id, out var kept) && kept.Account is { Length: > 0 } other && other != account) ForgetReading(id);
     }
@@ -70,10 +70,10 @@ public sealed partial class UsageService
             if (KeepsLastReading(snapshot.Id) && !snapshot.Configurations.Contains(ProviderCatalog.LocalQuota) && snapshot.Metrics.Count > 0 && snapshot.QuotaTime is { } time)
             {
                 var source = ProviderCatalog.Name(snapshot.Id) + Loc.T(" 账户", " account");
-                _lastReadings.TryAdd(snapshot.Id, new(time, null, snapshot.Metrics.ToList(), snapshot.Plan, snapshot.Plan.Length > 0 ? source : "", source, "account"));
+                _lastReadings.TryAdd(snapshot.ReadingKey, new(time, null, snapshot.Metrics.ToList(), snapshot.Plan, snapshot.Plan.Length > 0 ? source : "", source, "account"));
                 // The previous run kept no plan names by part, so a part filled in from it shows its figures without its plan's name.
                 if (snapshot.Id is ProviderId.Qianwen or ProviderId.QwenCloud)
-                    _qianwenParts.TryAdd(snapshot.Id, (null, snapshot.Metrics.GroupBy(QianwenUsage.PartOf).ToDictionary(part => part.Key, part => new QianwenPart(time, [.. part], []))));
+                    _qianwenParts.TryAdd(snapshot.ReadingKey, (null, snapshot.Metrics.GroupBy(QianwenUsage.PartOf).ToDictionary(part => part.Key, part => new QianwenPart(time, [.. part], []))));
             }
         }
     }
@@ -82,11 +82,11 @@ public sealed partial class UsageService
     // was read for (null when not known): a part that cannot be read shows its last reading in its place while the others show their
     // own. A part read again keeps the new reading, even an empty one (the account no longer has it).
     private sealed record QianwenPart(DateTimeOffset Time, List<UsageMetric> Metrics, List<string> Plans);
-    private readonly ConcurrentDictionary<ProviderId, (string? Account, Dictionary<string, QianwenPart> Parts)> _qianwenParts = new();
+    private readonly ConcurrentDictionary<(ProviderId, Guid), (string? Account, Dictionary<string, QianwenPart> Parts)> _qianwenParts = new();
 
     // The quotas and plan to show for a reading, the failed parts filled in from their last reading; Old gives the time of each part
     // that was.
-    private (List<UsageMetric> Metrics, string Plan, Dictionary<string, DateTimeOffset> Old) FillQianwenParts(ProviderId id, string account, QianwenUsage.Reading reading, DateTimeOffset now)
+    private (List<UsageMetric> Metrics, string Plan, Dictionary<string, DateTimeOffset> Old) FillQianwenParts((ProviderId, Guid) id, string account, QianwenUsage.Reading reading, DateTimeOffset now)
     {
         var kept = _qianwenParts.TryGetValue(id, out var last) && (last.Account is null || account.Length == 0 || last.Account == account) ? last.Parts : [];
         var parts = new Dictionary<string, QianwenPart>();
@@ -117,7 +117,7 @@ public sealed partial class UsageService
     // from the future (a clock set back since), or every quota of it has reset or expired since.
     private bool ShowLastReading(ProviderSnapshot snapshot, DateTimeOffset now, bool retrying)
     {
-        if (!_lastReadings.TryGetValue(snapshot.Id, out var kept)) return false;
+        if (!_lastReadings.TryGetValue(snapshot.ReadingKey, out var kept)) return false;
         if (!Recent(kept.Time, now)) return false;
         var metrics = kept.Metrics.Where(metric => StillHolds(metric, now)).ToList();
         if (metrics.Count == 0) return false;

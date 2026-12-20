@@ -70,7 +70,18 @@ public partial class App
     }
 
     // Hides every panel, or shows them again. An open panel closes first.
-    public void ToggleHidden() => SetUserHidden(!UserHidden);
+    public void ToggleHidden()
+    {
+        // A notice that keeps a hidden panel on screen (MainWindow.Notices: NoticePeeking) ends with the hotkey: the panels go back
+        // to hidden, as hiding them would do, rather than coming back because they already count as hidden.
+        if (UserHidden)
+        {
+            bool ended = false;
+            foreach (var deck in Decks.ToList()) ended |= deck.EndNoticePeekForHide();
+            if (ended) return;
+        }
+        SetUserHidden(!UserHidden);
+    }
     public void SetUserHidden(bool hidden)
     {
         if (UserHidden == hidden) return;
@@ -130,6 +141,25 @@ public partial class App
         DeckUnderPointer().OpenFromHotkey();
     }
 
+    // The pin hotkey: opens the panel under the pointer and keeps it open, or closes the open panel. A pinned panel stays open
+    // when the pointer leaves it or a press lands outside it; only this hotkey (or the expand hotkey) closes it.
+    public void TogglePinnedExpand()
+    {
+        if (Decks.FirstOrDefault(deck => deck.IsOpenForHotkey) is { } open) { open.CollapseFromHotkey(); return; }
+        DeckUnderPointer().OpenFromHotkey(pinned: true);
+    }
+
+    // The next and previous page hotkeys: the open panel turns to the neighbouring shown page in the order of the page switch,
+    // from the last back to the first and the other way round. Nothing happens while every panel is closed.
+    public void TurnPageFromHotkey(int step)
+    {
+        if (Decks.FirstOrDefault(deck => deck.IsOpenForHotkey) is not { } open) return;
+        var pages = DeckPages.Visible(open.PanelSettings);
+        if (pages.Count < 2) return;
+        int place = pages.ToList().IndexOf(open.CurrentPage);
+        open.SelectPage(pages[place < 0 ? 0 : ((place + step) % pages.Count + pages.Count) % pages.Count]);
+    }
+
     // The page hotkeys: the shown page at this place in the page switch. An open panel turns to it, or closes when it already
     // shows it; otherwise the panel under the pointer opens on it.
     public void OpenPageFromHotkey(int place)
@@ -141,7 +171,8 @@ public partial class App
         var page = pages[place];
         if (target.IsOpenForHotkey)
         {
-            if (target.CurrentPage == page) target.CollapseFromHotkey(); else target.SelectPage(page);
+            // A pinned panel is closed only by the pin hotkey.
+            if (target.CurrentPage == page && !target.IsExpandPinned) target.CollapseFromHotkey(); else target.SelectPage(page);
             return;
         }
         target.OpenFromHotkey(page);
@@ -222,6 +253,9 @@ public partial class App
             case HotkeyKind.NextProfile: NextProfile(); break;
             case HotkeyKind.Notices: NoticesFromHotkey(); break;
             case HotkeyKind.ReleaseMemory: ReleaseMemoryNow(); break;
+            case HotkeyKind.PinExpand: TogglePinnedExpand(); break;
+            case HotkeyKind.NextPage: TurnPageFromHotkey(1); break;
+            case HotkeyKind.PreviousPage: TurnPageFromHotkey(-1); break;
         }
     }
 }

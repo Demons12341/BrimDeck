@@ -45,7 +45,11 @@ public sealed partial class LyricsService
             string id = Str(candidate, "id"), key = Str(candidate, "accesskey");
             if (!NumericIdRegex().IsMatch(id) || !KugouAccessKeyRegex().IsMatch(key)) continue;
             var lyrics = await DownloadKugou(id, key, track.Duration.TotalSeconds, token);
-            if (lyrics.Lines.Count > 0 || lyrics.Instrumental) return lyrics;
+            if (lyrics.Lines.Count > 0 || lyrics.Instrumental)
+            {
+                double seconds = Num(candidate, "duration") / 1000;
+                return seconds is > 0 and < 86400 ? lyrics with { RecordingSeconds = seconds } : lyrics;
+            }
         }
         return Lyrics.Empty;
     }

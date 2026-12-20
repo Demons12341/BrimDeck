@@ -9,6 +9,7 @@ The music page and the collapsed view show the song that is playing and offer pl
 | Apple Music | Track, cover, progress | Play, pause, previous and next<br>With full control: also seeking, shuffle on or off, and the repeat mode |
 | KuGou Music | Track, cover<br>With full control: also the actual progress | Play, pause, previous and next |
 | Soda Music | The track, cover and progress the player shares with Windows media controls; Soda Music's own word-by-word lyrics come first | Play, pause, previous and next, seeking |
+| Bodian Music | Track, cover, progress (worked out from the time played); Bodian Music's own word-by-word lyrics come first<br>With full control: a seek in Bodian Music also moves the progress in BrimDeck | Play, pause, previous and next<br>With full control: also seeking |
 | Other players | The track, cover and progress the player shares with Windows media controls | The play, pause, previous, next and seeking the player supports |
 | Cloudy | Track, progress and artwork supplied by the system media session | Play, pause, skip and seek through SMTC. Full control adds four playback modes and liking or unliking the current track |
 
@@ -45,9 +46,16 @@ Full control makes KuGou open a local debugging port. Read [Data and privacy](pr
 
 No setup is needed. Soda Music uses Windows media controls itself, and BrimDeck reads the track from them and controls playback through them. While it plays, BrimDeck reads Soda Music's play queue file on this PC to find the number of the song that is playing, asks Soda Music for that song's word-by-word lyrics, and uses them before the other lyrics sources; see [Data and privacy](privacy.md) for what is read.
 
+## Bodian Music
+
+- **By default**: no setup is needed. Bodian Music does not use Windows media controls, so BrimDeck reads the log it writes on this PC to show the track, cover and progress, and asks Kuwo for the song's word-by-word lyrics by its number, using them before the other lyrics sources; see [Data and privacy](privacy.md) for what is read. Play, pause, previous and next go through Bodian Music's own media key shortcuts. Bodian Music does not log seeking, so after you seek in Bodian Music, the progress and lyrics in BrimDeck are off until the next song.
+- **Full control**: turn on the switch in Settings › Players › Bodian Music, or select Enable full control on the music page. BrimDeck then reads the progress bar in Bodian Music's window through the Windows accessibility interface: when you seek in Bodian Music, the progress and lyrics in BrimDeck follow, and you can also seek in BrimDeck, which sends one click to that point of the progress bar. The click does not move the mouse pointer or bring Bodian Music to the front, and it also works while the window is minimized or closed to the tray.
+- Bodian Music running as administrator (for example the copy its installer opens when it finishes) can be shown but not controlled; open it again the normal way.
+- The “波点音乐” that Kuwo publishes in the Microsoft Store is the Android app running through Tencent's app store (应用宝), which is not supported yet.
+
 ## Opening a player while nothing plays
 
-The music page shows icons for installed players above “Nothing is playing”. It supports NetEase Cloud Music, QQ Music, KuGou Music, Soda Music, Apple Music and Cloudy. Select an icon to open the player, even with full control turned off. BrimDeck sends no playback command. The player's own settings determine whether it resumes the last song or starts playing.
+The music page shows icons for installed players above “Nothing is playing”. It supports NetEase Cloud Music, QQ Music, KuGou Music, Soda Music, Bodian Music, Apple Music and Cloudy. Select an icon to open the player, even with full control turned off. BrimDeck sends no playback command. The player's own settings determine whether it resumes the last song or starts playing.
 
 When no player is found, the page shows the plain message as before.
 

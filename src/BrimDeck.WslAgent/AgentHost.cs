@@ -26,8 +26,11 @@ internal sealed class AgentHost
     // Released when a notice with an expire_timeout arrives; ExpireAsync sleeps until then or until the next one is due.
     private readonly SemaphoreSlim _expiring = new(0, 1);
     // Watches active WSL coding-agent transcripts on the Linux side (T1-W5).
-    private readonly WslTranscriptWatcher _transcripts = new();
+    private readonly WslTranscriptWatcher _transcripts = new(Native.IsRegularFile);
     private readonly SemaphoreSlim _transcriptsWake = new(0, 1);
+    // Reads how fast the model writes in those sessions' turns and reports it (WslSpeedWatcher).
+    private readonly WslSpeedWatcher _speeds = new(Native.IsRegularFile);
+    private readonly SemaphoreSlim _speedsWake = new(0, 1);
     private readonly uint _uid = Native.UserId();
     private DBusConnection? _bus, _monitorBus;
     // The address the bus connection was made to; the monitor connection goes to the same bus.
@@ -51,10 +54,11 @@ internal sealed class AgentHost
         var flush = host.FlushMonitorAsync();
         var expire = host.ExpireAsync();
         var transcripts = host.WatchTranscriptsAsync();
+        var speeds = host.WatchSpeedsAsync();
         var idle = host.WatchIdleAsync(idleLimit);
         bool idled = await Task.WhenAny(input, idle) == idle && await idle;
         host._stop.Cancel();
-        await Task.WhenAll(socket, bus, flush, expire, transcripts, input).WaitAsync(TimeSpan.FromSeconds(3)).ContinueWith(_ => { });
+        await Task.WhenAll(socket, bus, flush, expire, transcripts, speeds, input).WaitAsync(TimeSpan.FromSeconds(3)).ContinueWith(_ => { });
         return idled ? WslLink.IdleExitCode : 0;
     }
 
@@ -96,23 +100,40 @@ internal sealed class AgentHost
     }
 
     // Observes a valid coding-agent report and writes it to BrimDeck under _outputLock so WatchTranscriptsAsync
-    // cannot interleave a stale turn's Idle frame after a newer turn's Working frame.
-    private async Task<WslTranscriptWatcher.Observed?> SendAgentObservedAsync(NoticeMessage message)
+    // and WatchSpeedsAsync cannot interleave stale frames after a newer turn's Working frame.
+    private async Task<(WslTranscriptWatcher.Observed? Transcript, WslSpeedWatcher.Observed? Speed)> SendAgentObservedAsync(NoticeMessage message)
     {
         WslTranscriptWatcher.Observed? observed = null;
+        WslSpeedWatcher.Observed? speedObserved = null;
         await _outputLock.WaitAsync();
         try
         {
-            if (NoticeProtocol.Validate(message) is null)
-                observed = _transcripts.ObserveTracked(message, DateTimeOffset.UtcNow);
+            bool valid = NoticeProtocol.Validate(message) is null;
+            var now = DateTimeOffset.UtcNow;
+            if (valid)
+            {
+                observed = _transcripts.ObserveTracked(message, now);
+                speedObserved = _speeds.ObserveTracked(message, now);
+            }
             await NoticeFrames.WriteAsync(_output, message);
+            if (speedObserved is not null && _speeds.HasWanted(now)) { try { _speedsWake.Release(); } catch (SemaphoreFullException) { } }
         }
         // A report that never went is taken back at once: BrimDeck knows nothing of it.
-        catch (IOException) { if (observed is { } unsent) _transcripts.Rollback(unsent); observed = null; _stop.Cancel(); }
-        catch (InvalidDataException ex) { if (observed is { } unsent) _transcripts.Rollback(unsent); observed = null; Console.Error.WriteLine("send: " + ex.Message); }
+        catch (IOException)
+        {
+            if (observed is { } unsent) _transcripts.Rollback(unsent);
+            if (speedObserved is { } unsentSpeed) _speeds.Rollback(unsentSpeed);
+            observed = null; speedObserved = null; _stop.Cancel();
+        }
+        catch (InvalidDataException ex)
+        {
+            if (observed is { } unsent) _transcripts.Rollback(unsent);
+            if (speedObserved is { } unsentSpeed) _speeds.Rollback(unsentSpeed);
+            observed = null; speedObserved = null; Console.Error.WriteLine("send: " + ex.Message);
+        }
         finally { _outputLock.Release(); }
         if (observed is not null && _transcripts.HasActive) { try { _transcriptsWake.Release(); } catch (SemaphoreFullException) { } }
-        return observed;
+        return (observed, speedObserved);
     }
 
     // Sends a transcript-detected Idle frame only if no newer report for the same session has superseded its generation.
@@ -123,6 +144,29 @@ internal sealed class AgentHost
         {
             if (!_transcripts.IsCurrent(interrupt.Key, interrupt.Generation)) return;
             await NoticeFrames.WriteAsync(_output, interrupt.Message);
+            Observed(interrupt.Message);
+        }
+        catch (IOException) { _stop.Cancel(); }
+        catch (InvalidDataException ex) { Console.Error.WriteLine("send: " + ex.Message); }
+        finally { _outputLock.Release(); }
+    }
+
+    // A report BrimDeck was sent tells the speed watcher where the session's turns start and end; one that starts a turn wakes it.
+    private void Observed(NoticeMessage message)
+    {
+        var now = DateTimeOffset.UtcNow;
+        _speeds.Observe(message, now);
+        if (_speeds.HasWanted(now)) { try { _speedsWake.Release(); } catch (SemaphoreFullException) { } }
+    }
+
+    // Sends a turn's speed only while that turn is still the session's last: a speed read before a new prompt was sent is dropped.
+    private async Task SendSpeedIfCurrentAsync(WslSpeedWatcher.SpeedNotice speed)
+    {
+        await _outputLock.WaitAsync();
+        try
+        {
+            if (!speed.CatchUp && !_speeds.IsCurrent(speed.Key, speed.Generation)) return;
+            await NoticeFrames.WriteAsync(_output, speed.Message);
         }
         catch (IOException) { _stop.Cancel(); }
         catch (InvalidDataException ex) { Console.Error.WriteLine("send: " + ex.Message); }
@@ -149,9 +193,10 @@ internal sealed class AgentHost
             {
                 case NoticeTypes.Reply when message.EventId is { } id && _replies.TryRemove(id, out var waiter):
                     waiter.TrySetResult(message); break;
-                // How a notice ended whose sender waits on the socket (ServeClientAsync).
-                case NoticeTypes.Result when message.EventId is { } answered && _results.TryRemove(answered, out var result):
-                    result.TrySetResult(message); break;
+                // How a notice ended whose sender waits on the socket (ServeClientAsync). Keep entry until WaitResultAsync finishes
+                // or removes it so a fast Result frame arriving before WaitResultAsync enters never gets dropped (Critical #1).
+                case NoticeTypes.Result when message.EventId is { } answered && _results.TryGetValue(answered, out var pending):
+                    pending.TryComplete(message); break;
                 case NoticeTypes.Action when ForThisRun(message) && uint.TryParse(message.NativeId, NumberStyles.None, CultureInfo.InvariantCulture, out var actionId) && message.ActionKey is { } key:
                     await EmitAsync(() => _server.ActionInvoked(actionId, key)); break;
                 case NoticeTypes.Dismissed when ForThisRun(message) && uint.TryParse(message.NativeId, NumberStyles.None, CultureInfo.InvariantCulture, out var dismissedId):
@@ -487,7 +532,15 @@ internal sealed class AgentHost
         using (client)
         await using (var stream = new NetworkStream(client))
             // brim notify list and remove go to BrimDeck and are answered by their id, as a notice is (WslCliSocket.Relays).
-            await WslCliSocket.ServeAsync(stream, RelayAsync, Status, (id, timeoutMs) => WaitResultAsync(stream, id, timeoutMs), _stop.Token);
+            await WslCliSocket.ServeAsync(stream, RelayAsync, Status, (id, timeoutMs) => WaitResultAsync(stream, id, timeoutMs), _stop.Token, CancelWaitAsync);
+    }
+
+    // Cleans up _results and notifies BrimDeck if the client disconnects before reply write finishes (Critical #15).
+    private async Task CancelWaitAsync(string id)
+    {
+        _results.TryRemove(id, out _);
+        if (!_stop.IsCancellationRequested)
+            await SendAsync(new NoticeMessage { Type = NoticeTypes.Close, Origin = "cli", EventId = id });
     }
 
     private string Status()
@@ -497,26 +550,44 @@ internal sealed class AgentHost
         return "agent " + state + (detail.Length > 0 ? " (" + detail + ")" : "");
     }
 
+    // Bound concurrent waiting relays in WSL symmetrically with NoticePipeServer.Waiters (64).
+    private const int MaxWaitingResults = 64;
+
+    private sealed class PendingResult
+    {
+        private readonly TaskCompletionSource<NoticeMessage> _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<NoticeMessage> Task => _tcs.Task;
+        public void TryComplete(NoticeMessage message) => _tcs.TrySetResult(message);
+    }
+
     // The results still to come for senders that wait, by their message's id.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource<NoticeMessage>> _results = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, PendingResult> _results = new(StringComparer.Ordinal);
 
     // The result of a notice that is waited for goes to its sender as one more frame. A sender that closes the connection
     // first (it ended, Ctrl+C), or a result that does not come in the notice's time, ends the wait; BrimDeck is told, so the
     // notice does not stay for an answer nobody takes.
     private async Task WaitResultAsync(NetworkStream stream, string id, long? timeoutMs)
     {
-        if (!_results.TryGetValue(id, out var result)) return;
+        if (!_results.TryGetValue(id, out var pending)) return;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         limit.CancelAfter(TimeSpan.FromMilliseconds(timeoutMs ?? NoticeProtocol.MaxTimeoutMs) + WslLink.ResultSlack);
         bool told = false;
         try
         {
-            var gone = stream.ReadAsync(new byte[1], limit.Token).AsTask();
-            _ = gone.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
-            if (await Task.WhenAny(result.Task, gone) == result.Task)
+            if (pending.Task.IsCompletedSuccessfully)
             {
-                await NoticeFrames.WriteAsync(stream, await result.Task, limit.Token);
+                await NoticeFrames.WriteAsync(stream, await pending.Task, limit.Token);
                 told = true;
+            }
+            else
+            {
+                var gone = stream.ReadAsync(new byte[1], limit.Token).AsTask();
+                _ = gone.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                if (await Task.WhenAny(pending.Task, gone) == pending.Task)
+                {
+                    await NoticeFrames.WriteAsync(stream, await pending.Task, limit.Token);
+                    told = true;
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException or ObjectDisposedException) { }
@@ -539,9 +610,19 @@ internal sealed class AgentHost
         // A retry with the same id while the first is still on its way is the same notice; it must not take the first's reply.
         if (!_replies.TryAdd(message.EventId, waiter)) return NoticeProtocol.Reply(NoticeResults.Duplicate, null, message.EventId);
         // Before the message goes: the result of a notice that is answered at once must find its place.
-        bool waits = message.Wait == true && _results.TryAdd(message.EventId, new TaskCompletionSource<NoticeMessage>(TaskCreationOptions.RunContinuationsAsynchronously));
+        bool waits = false;
+        if (message.Wait == true)
+        {
+            if (_results.Count >= MaxWaitingResults)
+            {
+                _replies.TryRemove(message.EventId, out _);
+                return NoticeProtocol.Reply(NoticeResults.Rejected, "too-many-waiting", message.EventId);
+            }
+            waits = _results.TryAdd(message.EventId, new PendingResult());
+        }
         WslTranscriptWatcher.Observed? observed = null;
-        if (message.Type == NoticeTypes.Agent) observed = await SendAgentObservedAsync(message);
+        WslSpeedWatcher.Observed? speedObserved = null;
+        if (message.Type == NoticeTypes.Agent) (observed, speedObserved) = await SendAgentObservedAsync(message);
         else await SendAsync(message);
         NoticeMessage reply;
         // Shorter than brim-notify's own wait, so that it hears "no-reply" instead of sending the notice again (W3).
@@ -553,8 +634,11 @@ internal sealed class AgentHost
         if (!waits) reply.Waiting = null;
         // Taken back only when BrimDeck refused the report. No reply in time is no refusal: BrimDeck may have taken it (its UI
         // thread busy), and a turn it shows as working must still be watched for the user's Esc.
-        if (observed is { } obs && reply.Result == NoticeResults.Rejected && reply.Detail != "no-reply")
-            _transcripts.Rollback(obs);
+        if (reply.Result == NoticeResults.Rejected && reply.Detail != "no-reply")
+        {
+            if (observed is { } obs) _transcripts.Rollback(obs);
+            if (speedObserved is { } speedObs) _speeds.Rollback(speedObs);
+        }
         return reply;
     }
 
@@ -573,6 +657,24 @@ internal sealed class AgentHost
             }
             catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
             catch (Exception ex) { Console.Error.WriteLine("transcripts: " + ex.GetType().Name + ": " + ex.Message); }
+        }
+    }
+
+    // Reads the records of the sessions whose turn runs or just ended every PollInterval and sends the speeds that changed.
+    // Sleeps completely while no turn is timed.
+    private async Task WatchSpeedsAsync()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            try
+            {
+                if (!_speeds.HasWanted(DateTimeOffset.UtcNow)) { await _speedsWake.WaitAsync(_stop.Token); continue; }
+                await Task.Delay(WslSpeedWatcher.PollInterval, _stop.Token);
+                foreach (var speed in _speeds.Poll(DateTimeOffset.UtcNow))
+                    await SendSpeedIfCurrentAsync(speed);
+            }
+            catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
+            catch (Exception ex) { Console.Error.WriteLine("speeds: " + ex.GetType().Name + ": " + ex.Message); }
         }
     }
 }

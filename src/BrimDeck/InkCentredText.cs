@@ -38,6 +38,55 @@ internal sealed class InkCentredText : FrameworkElement
 
     public TextBlock Text => _text;
 
+    // When set, the first line's letters are centred in a band this tall at the top, and text that wraps goes on below it: for
+    // a line of words beside a heading or a button of this height. Unset, the letters are centred in the height given. In a
+    // band the letters are measured as BrowserLabel draws them (MarkedLine.LetterMiddle), not from a TextBlock drawn by WPF,
+    // whose Chinese at 11.5 lay 1 DIP lower than BrowserLabel's: the words in a band all go by that one measure.
+    public double Band { get; init; } = double.NaN;
+
+    // In a band: another text in a band whose letters these line up with, a heading beside them. Each text alone lands on
+    // whole device pixels, and two texts of different sizes centred apart came out up to a pixel from each other; so after
+    // layout these letters are moved to the whole pixel nearest the partner's middle as drawn, at most two pixels either way.
+    public InkCentredText? Partner
+    {
+        get => _partner;
+        set
+        {
+            if (_partner is null && value is not null)
+            {
+                Loaded += (_, _) => { LayoutUpdated -= Follow; LayoutUpdated += Follow; };
+                Unloaded += (_, _) => LayoutUpdated -= Follow;
+            }
+            _partner = value;
+        }
+    }
+    private InkCentredText? _partner;
+    private double _nudge;
+    private (string Text, string Font, double Size, double Pixels, double Middle) _middle;
+
+    // The middle of the first line's letters as drawn, below the text's top (MarkedLine.LetterMiddle), kept for the layout passes.
+    private double LetterMiddle(double pixels)
+    {
+        if (_middle.Text != _text.Text || _middle.Font != _text.FontFamily.Source || _middle.Size != _text.FontSize || _middle.Pixels != pixels)
+            _middle = (_text.Text, _text.FontFamily.Source, _text.FontSize, pixels, MarkedLine.LetterMiddle(_text, pixels));
+        return _middle.Middle;
+    }
+
+    // Where the middle of these letters lies in another element's space, for a mark set beside them.
+    internal double LetterMiddleIn(Visual other) => _text.TransformToVisual(other).Transform(new Point(0, LetterMiddle(UI.PixelsPerDip(this)))).Y;
+
+    private void Follow(object? sender, EventArgs e)
+    {
+        if (_partner is not { IsVisible: true } || !IsVisible || !double.IsFinite(Band)) return;
+        double pixels = UI.PixelsPerDip(this);
+        double want = _partner._text.TransformToVisual(_text).Transform(new Point(0, _partner.LetterMiddle(pixels))).Y;
+        int shift = (int)Math.Floor((want - LetterMiddle(pixels)) * pixels + .5);
+        double nudge = Math.Clamp((int)Math.Round(_nudge * pixels) + shift, -2, 2) / pixels;
+        if (Math.Abs(nudge - _nudge) < 1e-6) return;
+        _nudge = nudge;
+        InvalidateMeasure();
+    }
+
     // box, the label these words are centred in, is height tall, or one device pixel taller where that leaves the letters nearer
     // the middle. words are everything the label may show (in this font), these words among them, and they all decide its
     // height; words laid out but hidden leave it alone.
@@ -58,7 +107,16 @@ internal sealed class InkCentredText : FrameworkElement
         // ArrangeOverride shifts the line box to center its ink; keep the full
         // natural line height so WPF does not clip descenders at the slot height.
         _text.Measure(new Size(available.Width, double.PositiveInfinity));
+        if (double.IsFinite(Band)) return new Size(_text.DesiredSize.Width, Math.Max(Band, BandTop() + _text.DesiredSize.Height));
         return new Size(_text.DesiredSize.Width, Math.Min(available.Height, _text.DesiredSize.Height));
+    }
+
+    private double BandTop()
+    {
+        double pixels = UI.PixelsPerDip(this);
+        // Halves round down the page alike for every text in the band; rounding them to even put words whose middles lie a
+        // whole pixel apart on different pixels.
+        return Math.Floor((Band / 2 - LetterMiddle(pixels)) * pixels + .5) / pixels + _nudge;
     }
 
     protected override Size ArrangeOverride(Size size)
@@ -66,7 +124,7 @@ internal sealed class InkCentredText : FrameworkElement
         FitBox();
         double pixels = UI.PixelsPerDip(this), height = _text.DesiredSize.Height;
         var (inkTop, inkBottom) = InkSpan(_text, pixels);
-        double top = Math.Round((size.Height - inkTop - inkBottom) / 2 * pixels) / pixels;
+        double top = double.IsFinite(Band) ? BandTop() : Math.Round((size.Height - inkTop - inkBottom) / 2 * pixels) / pixels;
         _text.Arrange(new Rect(0, top, size.Width, height));
         return size;
     }

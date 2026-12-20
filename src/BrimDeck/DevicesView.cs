@@ -62,12 +62,29 @@ internal sealed class DevicesView : RasterTextElement
         _layout = layout; _inks = inks; _pace = pace;
         SnapsToDevicePixels = true;
         ClipToBounds = true;
-        MouseMove += (_, e) => Hover(e.GetPosition(this));
+        MouseMove += (_, e) => Hover(PixelClip.Position(e, this));
         MouseLeave += (_, _) => Hover(null);
         _tip.PlacementTarget = this;
         _tipDelay.Tick += (_, _) => { _tipDelay.Stop(); OpenToolTip(); };
         Unloaded += (_, _) => { _tipDelay.Stop(); _tip.IsOpen = false; };
         SizeChanged += (_, _) => Place(motion: false);
+        // A page that comes into view shows where its moves end. A move started while the page was out of view (its device
+        // switched on or off in the settings while the panel was collapsed) is ended there by Motion, but the page had last drawn
+        // its first frame, the layout from before the change, and nothing would draw it again.
+        IsVisibleChanged += (_, _) => { if (IsVisible) Settle(); };
+    }
+
+    // Every move at its end: the cards at their places and readings, a leaving card gone.
+    private void Settle()
+    {
+        foreach (var card in _cards)
+        {
+            card.Presence.Set(card.Presence.Target, false); card.X.Set(card.X.Target, false); card.Y.Set(card.Y.Target, false);
+            card.Fill.Set(card.Fill.Target, false); card.Faded.Set(card.Faded.Target, false);
+        }
+        _cards.RemoveAll(card => card.Leaving);
+        _empty.Set(_empty.Target, false); _looking.Set(_looking.Target, false);
+        InvalidateVisual();
     }
 
     private IEnumerable<Card> Shown => _cards.Where(card => !card.Leaving);
@@ -81,7 +98,8 @@ internal sealed class DevicesView : RasterTextElement
         // Asked again with what it shows (a resize within the step, a settings change elsewhere): nothing to do.
         if (_updated && settled == _settled && current.Count == devices.Count && devices.Select((device, i) => current[i].Device.Same(device)).All(same => same))
             return;
-        bool animate = motion && _updated;
+        // Out of view (a settings change while the panel is collapsed), there is no one to see a move: the page changes at once.
+        bool animate = motion && _updated && IsVisible;
         _updated = true; _settled = settled;
         double now = Eased.Now;
         var keys = devices.Select(device => device.Key).ToHashSet();
@@ -147,7 +165,7 @@ internal sealed class DevicesView : RasterTextElement
         if (MaxScroll <= 0) return;
         _scroll = Math.Clamp(_scroll - e.Delta / 120.0 * DevicesLayout.ListRow, 0, MaxScroll);
         e.Handled = true;
-        Hover(e.GetPosition(this));
+        Hover(PixelClip.Position(e, this));
         InvalidateVisual();
     }
 

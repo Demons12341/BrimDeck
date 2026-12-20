@@ -14,7 +14,7 @@ namespace BrimDeck;
 // The notices page's answers to a sender's questions (a coding agent's multiple-choice question): each question with its options,
 // picked by a click, and a box for words of the user's own where the question allows them; "提交" sends every answer to the
 // sender that waits. The form for a notice is built once and kept while its sender waits, so what was picked and typed stays when
-// the page is drawn again; while the box has the keyboard the page is not drawn again at all (QuestionFormKeepsPage).
+// the page is drawn again; while the box has the keyboard the focus column stays in place.
 public partial class MainWindow
 {
     private readonly Dictionary<string, QuestionForm> _questionForms = new(StringComparer.Ordinal);
@@ -28,14 +28,12 @@ public partial class MainWindow
             _questionForms[notice.Id] = form = new QuestionForm(notice, Look, AgendaKeyboard, answers => SubmitAnswers(notice, answers));
         if (form.Parent is Panel panel) panel.Children.Remove(form);
         else if (form.Parent is ContentControl holder) holder.Content = null;
-        return PassWheel(new ScrollViewer { Content = form, Margin = new Thickness(0, 12, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Focusable = false, PanningMode = PanningMode.VerticalOnly, Background = Brushes.Transparent });
+        return PassWheel(Glide(new ScrollViewer { Content = form, Margin = new Thickness(0, 12, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false, PanningMode = PanningMode.VerticalOnly, Background = Brushes.Transparent }));
     }
 
-    // While the user types an answer for the notice in front, the page is not drawn again for a tick or a change of data: a rebuild
-    // would take the keyboard and the input method's words from the box.
-    private bool QuestionFormKeepsPage(NoticeCenter center)
-        => FocusedNotice(center) is { Awaited: true } notice && _questionForms.TryGetValue(notice.Id, out var form) && form.IsKeyboardFocusWithin;
+    private bool EditingQuestion(Notice notice)
+        => notice.Awaited && _questionForms.TryGetValue(notice.Id, out var form) && form.IsKeyboardFocusWithin;
 
     private void SubmitAnswers(Notice notice, List<NoticeAnswer> answers)
     {

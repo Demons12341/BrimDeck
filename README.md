@@ -113,7 +113,7 @@ You can choose the quota providers and set the quota and usage source of each co
 - The collapsed and expanded views each have their own background: none, the blurred cover or a glow in the cover's colors.
 - Drag with the mouse or swipe with two fingers on the music page to change the song, switch players or adjust the volume.
 
-Works with players that use Windows media controls, with extra support for NetEase Cloud Music, QQ Music, Apple Music, KuGou Music and Soda Music. See [Supported players](docs/en-US/music-players.md).
+Works with players that use Windows media controls, with extra support for NetEase Cloud Music, QQ Music, Apple Music, KuGou Music, Soda Music and Bodian Music. See [Supported players](docs/en-US/music-players.md).
 
 ### System monitor
 

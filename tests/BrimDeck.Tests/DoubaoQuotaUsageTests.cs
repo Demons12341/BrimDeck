@@ -44,13 +44,15 @@ internal static class DoubaoQuotaUsageTests
             DoubaoQuotaUsage.Reading Parse(string json) { using var d = JsonDocument.Parse(json); return DoubaoQuotaUsage.ParseSummary(d.RootElement); }
             bool ThrowsRejected(string json) { try { Parse(json); return false; } catch (DoubaoQuotaUsage.RejectedException) { return true; } }
             var combined = Parse(CombinedSummaryJson);
+            var monthlyOnly = Parse("""{"code":0,"data":{"member_info":{"hasActiveSubscription":true,"plan_name":"Pro"},"window_limit_section":{"window_limit_groups":[{"feature_group":"chat","feature_group_name":"对话与深度思考","window_limits":[{"window_type":4,"used_percent":30,"end_time":1798000000}]}]}}}""");
             var exempt = Parse(ExemptionSummaryJson);
             var free = Parse(FreeSummaryJson);
             check("Doubao ParseSummary parses combined windows/drill-down/packs/rewards, unlimited exemption, free tier, and auth-error codes",
-                combined.Metrics[0] is { Percent: 0.5, Window: 300 }
-                && combined.Metrics.Any(m => m is { Kind: MetricKind.Count, Used: 120, Total: 500 })
-                && combined.Metrics.Any(m => m is { Kind: MetricKind.Count, Used: 30, Total: 100 })
-                && combined.Metrics.Any(m => m.Percent == 15)
+                combined.Metrics[0] is { Percent: 0.5, Window: 300, Start: null }
+                && combined.Metrics.Single(m => m is { Kind: MetricKind.Count, Used: 120, Total: 500 }).Start is null
+                && combined.Metrics.Single(m => m is { Kind: MetricKind.Count, Used: 30, Total: 100 }).Start is null
+                && combined.Metrics.Single(m => m.Percent == 15).Start is null
+                && monthlyOnly.Metrics.Single() is { Percent: 30, Window: null } m1 && m1.ResetAt == DateTimeOffset.FromUnixTimeSeconds(1798000000) && m1.Start == m1.ResetAt!.Value.AddMonths(-1)
                 && exempt.Metrics.Single() is { Unlimited: true, Percent: 0 }
                 && free is { FreeWithoutQuota: true, Metrics.Count: 0 }
                 && ThrowsRejected("""{"data":null,"code":710012001,"msg":"Session expired."}""")
@@ -67,6 +69,43 @@ internal static class DoubaoQuotaUsageTests
             var initial = await service.RefreshAsync(settings);
             bool unsignedZeroNet = lastHost == "" && initial.Where(s => s.Id is ProviderId.Doubao or ProviderId.Dola).Count(s => !s.LiveQuota && s.Metrics.Count == 0) == 2;
             desktop.Sessions[ProviderId.Doubao] = parsed!.Serialize();
+            var old = new DeckSettings { Apps = [new() { Id = ProviderId.Doubao }, new() { Id = ProviderId.Doubao }] };
+            var oldReadings = await service.RefreshAsync(old);
+            check("All duplicate Doubao rows retain the previous login on upgrade with one refresh",
+                oldReadings.Count(s => s.Id == ProviderId.Doubao) == 1 && old.Apps.All(a => DashboardUsage.Quota(a, oldReadings).LiveQuota));
+            var split = old.Copy();
+            var row = split.Apps[1];
+            row.LoginRevision = Guid.NewGuid();
+            var signedOut = await service.RefreshAsync(split);
+            check("Signing out one duplicate does not remove the other row's legacy session",
+                !old.UnusedLogins(split).Any() && DashboardUsage.Quota(split.Apps[0], signedOut).LiveQuota
+                && !DashboardUsage.Quota(row, signedOut).LiveQuota && DashboardUsage.Quota(row, oldReadings).Metrics.Count == 0);
+            desktop.Rows[row.LoginKey] = new DoubaoQuotaUsage.Session(new() { ["sessionid"] = "second-account" }, "second").Serialize();
+            bool expiredSecond = false;
+            using var twoHttp = new HttpClient(new StubHandler(req =>
+            {
+                bool other = req.Headers.GetValues("Cookie").Single().Contains("second-account");
+                return new HttpResponseMessage(other && expiredSecond ? HttpStatusCode.Unauthorized : HttpStatusCode.OK)
+                { Content = new StringContent(other ? CombinedSummaryJson.Replace("42.5", "81.5") : CombinedSummaryJson) };
+            }));
+            using var two = new UsageService(desktop, DataLocations.Resolve(root, root, root, null, null), twoHttp, () => now);
+            var pair = await two.RefreshAsync(split);
+            bool Correct(IReadOnlyList<ProviderSnapshot> snapshots) =>
+                DashboardUsage.Quota(row, snapshots).Metrics.Any(m => m.Percent == 81.5)
+                && DashboardUsage.Quota(split.Apps[0], snapshots).Metrics.Any(m => m.Percent == 42.5);
+            var last = new UsageLastSeen(Path.Combine(root, "doubao-last.json"), () => now);
+            last.Save(pair, split);
+            var reloaded = last.Load(split);
+            expiredSecond = true;
+            var stale = await two.RefreshAsync(split);
+            check("Doubao row cookies, stale readings, restart cache and partial refresh stay isolated",
+                Correct(pair) && Correct(reloaded) && Correct(stale)
+                && DashboardUsage.Quota(row, stale).IsStale && !DashboardUsage.Quota(split.Apps[0], stale).IsStale
+                && Correct(UsageLastSeen.Overlay([DashboardUsage.Quota(row, stale)], reloaded)));
+            var removed = split.Copy();
+            removed.Apps.RemoveAt(0);
+            check("Only the last user of an upgraded login releases it and the remaining cache is independent",
+                split.UnusedLogins(removed).Single().LoginKey == Guid.Empty && last.Load(removed).Single().LoginKey == row.LoginKey);
             desktop.Sessions[ProviderId.Dola] = parsed!.Serialize();
             var doubaoLive = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.Doubao);
             status = HttpStatusCode.Unauthorized;
@@ -83,10 +122,11 @@ internal static class DoubaoQuotaUsageTests
 
     private sealed class FakeDesktop : IDesktopSources
     {
+        public Dictionary<Guid, string> Rows { get; } = [];
         public Dictionary<ProviderId, string> Sessions { get; } = [];
         public string? ReadCursorToken(string database) => null;
         public Task<IReadOnlyList<LocalEndpoint>> FindAntigravityAsync(CancellationToken cancellation) => Task.FromResult<IReadOnlyList<LocalEndpoint>>([]);
-        public string? ReadDoubaoQuotaSession(ProviderId id) => Sessions.GetValueOrDefault(id);
+        public string? ReadDoubaoQuotaSession(ProviderId id, Guid login) => login == Guid.Empty ? Sessions.GetValueOrDefault(id) : Rows.GetValueOrDefault(login);
     }
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {

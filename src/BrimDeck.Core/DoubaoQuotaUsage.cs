@@ -300,18 +300,19 @@ public static class DoubaoQuotaUsage
 
     private static UsageMetric ToMetric(WindowItem w, string id, string label)
     {
+        DateTimeOffset? start = w.WindowType == WindowM1 ? w.ResetAt?.AddMonths(-1) : null;
         if (w.Unlimited)
-            return new UsageMetric(MetricKind.Percent, label) { Id = id, Percent = 0, Unlimited = true, ResetAt = w.ResetAt, Window = WindowMinutes(w.WindowType) };
+            return new UsageMetric(MetricKind.Percent, label) { Id = id, Percent = 0, Unlimited = true, Start = start, ResetAt = w.ResetAt, Window = WindowMinutes(w.WindowType) };
         if (w.TotalAmount is > 0 and var total && w.UsedAmount is { } used)
         {
             var spent = Math.Max(0m, used);
             return new UsageMetric(MetricKind.Count, label)
             {
-                Id = id, Total = Math.Max(total, spent), Used = spent, ResetAt = w.ResetAt, Window = WindowMinutes(w.WindowType)
+                Id = id, Total = Math.Max(total, spent), Used = spent, Start = start, ResetAt = w.ResetAt, Window = WindowMinutes(w.WindowType)
             };
         }
         double pct = w.LessThanOnePercent && w.UsedPercent <= 0 ? 0.5 : w.UsedPercent;
-        return new UsageMetric(MetricKind.Percent, label) { Id = id, Percent = pct, ResetAt = w.ResetAt, Window = WindowMinutes(w.WindowType) };
+        return new UsageMetric(MetricKind.Percent, label) { Id = id, Percent = pct, Start = start, ResetAt = w.ResetAt, Window = WindowMinutes(w.WindowType) };
     }
 
     private static int? WindowMinutes(int windowType) => windowType switch

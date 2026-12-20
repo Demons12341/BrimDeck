@@ -116,7 +116,7 @@ public static class QwenWorkUsage
             // One kind alone is the same number as the credits left.
             if (kinds.Count > 1)
                 foreach (var (id, label, reset, amount) in kinds)
-                    metrics.Add(new UsageMetric(MetricKind.Balance, label) { Id = id, Amount = amount, Unit = "积分", ResetAt = reset });
+                    metrics.Add(new UsageMetric(MetricKind.Balance, label) { Id = id, Amount = amount, Unit = "积分", Start = id == "monthly" ? reset?.AddMonths(-1) : null, ResetAt = reset });
             var soon = wallets.Get("expiring_soon");
             if (Decimal(soon.Get("total_balance")) is > 0 and var expiring)
                 metrics.Add(new UsageMetric(MetricKind.Balance, "即将到期积分")

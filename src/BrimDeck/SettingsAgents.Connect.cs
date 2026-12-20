@@ -75,7 +75,8 @@ public sealed partial class SettingsWindow
                     ConnectHint(Loc.T($"文件中已有 {{\"hooks\"}} 时，将这些事件逐项并入。最后两项的超时须保持 {AgentHarnesses.WaitingTimeoutSeconds} 秒，否则工具会提前结束等待。要显示自己的图标，在每条命令末尾加上 {{--icon}} 和图片文件的完整路径。",
                         $"Where the file already has {{\"hooks\"}}, merge these events into it. Keep {AgentHarnesses.WaitingTimeoutSeconds} seconds for the last two, so the island has time to wait for you. For an icon of its own, add {{--icon}} and the full path of a picture file to each command."))));
                 steps.Children.Add(ConnectStep(3, Loc.T("在工具中开始一轮对话", "Start a turn in the tool"), ConnectLive(Name, Arrived, parts),
-                    ConnectHint(Loc.T("审批和提问能否在岛上回答，取决于工具是否接受 Hooks 返回的结果。", "Whether approvals and questions can be answered on the island depends on the tool taking what the hook returns."))));
+                    ConnectHint(Loc.T("审批和提问能否在岛上回答，取决于工具是否接受 Hooks 返回的结果。事件输入中带有 {turn_speed}（{output_tokens} 与 {gen_ms}）时，还会显示输出速度。",
+                        "Whether approvals and questions can be answered on the island depends on the tool taking what the hook returns. When the event input has {turn_speed} ({output_tokens} and {gen_ms}), the output speed shows too."))));
             }
             else
             {
@@ -84,12 +85,16 @@ public sealed partial class SettingsWindow
                     ConnectStates(() => state, value => { state = value; refresh(); }, parts),
                     ConnectHint(Loc.T("{--session} 填写工具自身的会话编号，同一个会话每次填写相同的值。还可以添加 {--project} 项目名、{--title} 当前任务、{--message} 最后一条回复、{--icon} 图标文件（本机的 PNG、ICO、JPEG 或 BMP 文件的完整路径）。",
                         "Give {--session} the tool’s own session id, the same value each time for one session. {--project}, {--title} (the task), {--message} (the last reply) and {--icon} (the full path of a local PNG, ICO, JPEG or BMP file) may be added."))));
+                var speed = ConnectCode(() => AgentConnect.SpeedCommand(brim, Name(), Loc.T("会话编号", "SESSION")), parts, Loc.T("报告速度的命令", "The speed command"), wrap: true);
+                steps.Children.Add(ConnectStep(3, Loc.T("需要显示输出速度时，报告这一轮的 Token 数与用时（可选）", "To show the output speed, report the turn’s tokens and time (optional)"), speed,
+                    ConnectHint(Loc.T("{--output-tokens} 填这一轮到目前为止的输出 Token 数，{--gen-ms} 填模型生成这些输出所用的毫秒数，每次都填累计值。只报告速度时可省略 {--state}，也可以把这两项加在 {done} 的命令后面。",
+                        "Give {--output-tokens} the turn’s output tokens so far and {--gen-ms} the milliseconds the model spent writing them, the whole count each time. {--state} may be left out, or the two added to the {done} command."))));
                 var ask = ConnectCode(() => AgentConnect.AskCommand(brim, Name(), Loc.T("请求运行命令", "Wants to run a command"), "npm test", Loc.T("允许", "Allow"), Loc.T("拒绝", "Deny")),
                     parts, Loc.T("发送通知的命令", "The notice command"), wrap: true);
-                steps.Children.Add(ConnectStep(3, Loc.T("需要在岛上审批时，发送带按钮的通知（可选）", "To approve on the island, send a notice with buttons (optional)"), ask,
+                steps.Children.Add(ConnectStep(4, Loc.T("需要在岛上审批时，发送带按钮的通知（可选）", "To approve on the island, send a notice with buttons (optional)"), ask,
                     ConnectHint(Loc.T("命令结束时输出所选按钮的键（allow 或 deny）。退出码为 4（通知被关闭）或 5（超时）时，由工具按原有方式询问。",
                         "The command prints the button you chose (allow or deny) when it ends. On exit code 4 (you closed the notice) or 5 (timed out), let the tool ask as it always does."))));
-                steps.Children.Add(ConnectStep(4, Loc.T("运行一次命令", "Run it once"), ConnectLive(Name, Arrived, parts)));
+                steps.Children.Add(ConnectStep(5, Loc.T("运行一次命令", "Run it once"), ConnectLive(Name, Arrived, parts)));
             }
             for (int i = 1; i < steps.Children.Count; i++) ((FrameworkElement)steps.Children[i]).Margin = new Thickness(0, 16, 0, 0);
             host.Child = steps;
@@ -225,8 +230,9 @@ public sealed partial class SettingsWindow
         string[] words =
         [
             Loc.T("会话开始", "The session starts"), Loc.T("开始处理一条指令", "It starts on a prompt"), Loc.T("等待审批", "It waits for your approval"),
-            Loc.T("等待回答", "It waits for your answer"), Loc.T("本轮完成", "The turn is finished"), Loc.T("空闲，等待下一条指令", "Idle, waiting for the next prompt"),
-            Loc.T("会话结束", "The session ends")
+            Loc.T("等待回答", "It waits for your answer"), Loc.T("会话已暂停", "The session is paused"), Loc.T("本轮完成", "The turn is finished"),
+            Loc.T("执行出错", "The turn failed"), Loc.T("用户中断本轮", "The turn was interrupted"), Loc.T("空闲，等待下一条指令", "Idle, waiting for the next prompt"),
+            Loc.T("连接已断开", "The connection was lost"), Loc.T("会话结束", "The session ends")
         ];
         for (int i = 0; i < AgentConnect.States.Count; i++)
         {

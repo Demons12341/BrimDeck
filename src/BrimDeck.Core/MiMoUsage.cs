@@ -291,7 +291,7 @@ public static class MiMoUsage
         var spent = root.Get("data").Items().Where(day => day.Get("currency").Text().Equals(currency, StringComparison.OrdinalIgnoreCase))
             .Sum(day => Money(day.Get("consumed_amount")) ?? 0);
         var month = new DateTimeOffset(now.UtcDateTime.Year, now.UtcDateTime.Month, 1, 0, 0, 0, TimeSpan.Zero);
-        return new(MetricKind.Spend, "本月扣费") { Id = "month", Amount = spent, Currency = currency, ResetAt = month.AddMonths(1) };
+        return new(MetricKind.Spend, "本月扣费") { Id = "month", Amount = spent, Currency = currency, Start = month, ResetAt = month.AddMonths(1) };
     }
 
     public static string UsageQuery(DateTimeOffset now) => $"start_date={now.UtcDateTime:yyyy-MM}-01&end_date={now.UtcDateTime:yyyy-MM-dd}";
@@ -304,7 +304,8 @@ public static class MiMoUsage
         var quota = root.Get("quota");
         if (Money(quota.Get("total_credits")) is not { } total || total <= 0 || Money(quota.Get("used_credits")) is not { } used) throw new InvalidDataException();
         var plan = string.Join(" ", code.Split(['-', '_', ' '], StringSplitOptions.RemoveEmptyEntries).Select(word => char.ToUpperInvariant(word[0]) + word[1..]));
-        return (plan, new(MetricKind.Count, "套餐额度") { Id = "token-plan", Total = total, Used = used, Unit = "Credits", ResetAt = root.Get("period").Get("end_at").Date() });
+        var period = root.Get("period");
+        return (plan, new(MetricKind.Count, "套餐额度") { Id = "token-plan", Total = total, Used = used, Unit = "Credits", Start = period.Get("start_at").Date(), ResetAt = period.Get("end_at").Date() });
     }
 
     private static decimal? Money(JsonElement value) =>

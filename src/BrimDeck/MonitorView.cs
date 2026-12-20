@@ -74,7 +74,7 @@ internal static class MonitorThemeColors
 // adapter's engines), the other gauge small beside it (a click on either swaps them), memory and network below, and the
 // busiest apps beside or under the readings. Every part draws itself; Update hands each its new reading. With more than one
 // graphics adapter the large GPU gauge names the shown adapter's kind and a click on it shows the next adapter.
-internal sealed partial class MonitorView : Grid
+internal sealed partial class MonitorView : ClipGrid
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);
@@ -129,7 +129,7 @@ internal sealed partial class MonitorView : Grid
     // network); smallTemperature: the gauge shown small may have a temperature, so its line is widened for one.
     public MonitorView(ExpandedPlan plan, MonitorColors colors, MonitorMain main, ProcessSort sort,
         Action<MonitorMain> mainChanged, Action<ProcessSort> sortChanged, Action<bool> hold, Action<GpuSample> gpuChanged, bool temperatures, bool smallTemperature,
-        PowerOptions power, FrameworkElement? message = null, CoreDisplay coreDisplay = CoreDisplay.Auto, bool free = false, int matrixColumns = 0)
+        PowerOptions power, FrameworkElement? message = null, CoreDisplay coreDisplay = CoreDisplay.Auto, bool free = false, int matrixColumns = 0, Action? grantNetwork = null)
     {
         var layout = plan.Steps;
         _layout = layout; _colors = colors; _temperatures = temperatures;
@@ -247,7 +247,7 @@ internal sealed partial class MonitorView : Grid
                 else continue;
                 // A two-line memory card adds room below the shared text baseline.
                 reading.VerticalAlignment = VerticalAlignment.Top;
-                var frame = new Border { Child = reading, ClipToBounds = true,
+                var frame = new ClipBorder { Child = reading, ClipToBounds = true,
                     Padding = new Thickness(6, ExpandedCards.VerticalPadding, 6, ExpandedCards.VerticalPadding),
                     Margin = new Thickness(column == 1 ? 3 : 0, 0, span == 1 && column == 0 ? 3 : 0, ExpandedCards.RowGap) };
                 SetRow(frame, row); SetColumn(frame, column); SetColumnSpan(frame, span);
@@ -349,13 +349,13 @@ internal sealed partial class MonitorView : Grid
         if (plan.List == ExpandedList.Full)
         {
             // The list alone: it fills the page.
-            _list = new ProcessListView(layout, sort, sortChanged, hold, Open);
+            _list = new ProcessListView(layout, sort, sortChanged, hold, Open, colors, grantNetwork);
             Children.Add(_list);
         }
         else if (layout.List == ListPlacement.None) { if (bands.Count > 0) Children.Add(readings); }
         else
         {
-            _list = new ProcessListView(layout, sort, sortChanged, hold, Open);
+            _list = new ProcessListView(layout, sort, sortChanged, hold, Open, colors, grantNetwork);
             if (layout.List == ListPlacement.Side)
             {
                 // The list keeps its share of the width within its bounds; the readings keep at least 260 DIP.
@@ -398,7 +398,7 @@ internal sealed partial class MonitorView : Grid
         void Restore(object sender, RoutedEventArgs e)
         {
             scroll.Loaded -= Restore;
-            double rowTop = card.TranslatePoint(new Point(), grid).Y;
+            double rowTop = PixelClip.ToAncestor(card, grid).Transform(new Point()).Y;
             double withinRow = Math.Min(anchor.WithinRow, Math.Max(0, card.ActualHeight - 1));
             scroll.ScrollToVerticalOffset(rowTop + withinRow);
             Dispatcher.InvokeAsync(() => { _pendingCardScroll = null; }, System.Windows.Threading.DispatcherPriority.Background);
@@ -413,7 +413,7 @@ internal sealed partial class MonitorView : Grid
         for (int i = 0; i < _cards.Count; i++)
         {
             if (grid.Children[i] is not FrameworkElement card) continue;
-            double top = card.TranslatePoint(new Point(), grid).Y;
+            double top = PixelClip.ToAncestor(card, grid).Transform(new Point()).Y;
             if (top + card.ActualHeight > offset) return (_cards[i], Math.Max(0, offset - top));
         }
         return null;
@@ -527,7 +527,8 @@ internal sealed partial class MonitorView : Grid
             var memoryShare = (_gridMode ? _gpuBlock is null : !cpuMain) && !idle ? gpu.DedicatedFraction : null;
             string memoryText = memoryShare is { } m ? Loc.T("显存 ", "VRAM ") + MonitorFormat.Percent(m) + "%" : "";
             _gpuGauge.Set(idle ? null : gpu.Usage, idle ? "—" : MonitorFormat.Percent(gpu.Usage), idle ? "" : "%", detail, switchTo.Length > 0 ? tip + "\n" + switchTo : tip, motion,
-                heat is { } c ? Hot(Temperatures.OfGpu(c)) : null, memoryText, memoryShare is { } level ? Hot(ReadingLevels.OfShare(level)) : null);
+                heat is { } c ? Hot(Temperatures.OfGpu(c)) : null, memoryText, memoryShare is { } level ? Hot(ReadingLevels.OfShare(level)) : null,
+                compactDetail: kind.Length > 0 && heatText.Length > 0 ? heatText : null);
             _gpuBlock?.Set(idle ? null : gpu.Usage, idle ? null : gpu.DedicatedFraction, tip, motion);
             if (_gpuGraph is not null)
             {
@@ -613,7 +614,7 @@ internal sealed partial class MonitorView : Grid
         card.MouseLeftButtonUp += (_, e) => { e.Handled = true; CloseCard(animate: true); };
         card.Switched += () => CloseCard(animate: true);
         card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        var origin = _list.TranslatePoint(new Point(row.X, row.Y), this);
+        var origin = PixelClip.ToAncestor(_list, this).Transform(new Point(row.X, row.Y));
         double width = card.DesiredSize.Width, height = card.DesiredSize.Height;
         double x = _layout.List == ListPlacement.Side ? origin.X - width - 12 : Math.Min(origin.X + 36, ActualWidth - width);
         double y = Math.Clamp(origin.Y + row.Height / 2 - height / 2, 0, Math.Max(0, ActualHeight - height));
@@ -626,6 +627,7 @@ internal sealed partial class MonitorView : Grid
     // Asked by the user (or when the app leaves the list) the card fades away; when the page goes, it simply goes.
     public void CloseCard(bool animate = false)
     {
+        if (!animate) _list?.CloseSortMenu();
         if (_card is not { } card) return;
         _overlay.IsHitTestVisible = false; _card = null;
         if (animate && _motion) card.Leave(() => _overlay.Children.Remove(card));
@@ -633,6 +635,7 @@ internal sealed partial class MonitorView : Grid
     }
 
     public void SetSort(ProcessSort sort) => _list?.SetSort(sort, _motion);
+    public void SetNetworkGrantState(bool granting, string? error) => _list?.SetNetworkGrantState(granting, error);
 }
 
 // The monitor page giving way to a new build of itself (a resize across a layout step, a sensor found or missing, a new main
@@ -662,6 +665,7 @@ internal static class MonitorCrossfade
             if (fade.Moving(now)) return true;
             next.Opacity = 1;
             foreach (var (element, _) in leaving) host.Children.Remove(element);
+            BrowserLabel.InvalidateRasterText(next);
             return false;
         });
     }

@@ -84,7 +84,7 @@ internal sealed class InkCentredLabel : FrameworkElement
         double Off(int box) { double side = (box - ink) / 2; return Math.Abs(side - Math.Round(side)); }
         int natural = height - pad, want = !_noPad && Off(natural + 1) < Off(natural) - .05 ? 1 : 0;
         if (want != pad) { _padFrom = want > 0 ? natural : null; SetPad(want, pixels); return; }
-        double top = TransformToAncestor(button).Transform(new Point(0, 0)).Y;
+        double top = PixelClip.ToAncestor(this, button).Transform(new Point(0, 0)).Y;
         double shift = Math.Round(((button.ActualHeight - (inkBottom - inkTop)) / 2 - inkTop - top) * pixels) / pixels;
         if (Math.Abs(shift - _shift) < 1e-6) return;
         _shift = shift;

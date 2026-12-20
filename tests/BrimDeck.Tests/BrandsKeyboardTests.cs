@@ -42,7 +42,74 @@ static class BrandsKeyboardTests
         Rongyuan(check);
         SonixAndHuafenda(check);
         LofreeRkAndFa09(check);
+        RkFamily(check);
         RapooAndOthers(check);
+        DareuFamily(check);
+    }
+
+    // DAREU's Togran firmware: the collection and report chosen, the requests, the battery and link answers (the replies
+    // myfinder-device-battery recorded on the A98 behind 260D:0037), and the collections nothing is sent to.
+    private static void DareuFamily(Action<string, bool> check)
+    {
+        var a98Receiver = Shape(0x260D, 0x0037, 0x000C, 0x0001, 3, input: 0, output: 0, feature: 65, featureIds: [0x00]);
+        var ek75Receiver = Shape(0x260D, 0x0042, 0x000C, 0x0001, 3, input: 0, output: 0, feature: 65);
+        var flexReceiver = Shape(0x260D, 0x0211, 0x000C, 0x0001, 1, input: 0, output: 0, feature: 65, featureIds: [0x0A]);
+        var a980Receiver = Shape(0x260D, 0x1131, 0x000C, 0x0001, 1, input: 0, output: 0, feature: 65, featureIds: [0x0A]);
+        var ek75ProCable = Shape(0x260D, 0x0046, 0x000C, 0x0001, 2, input: 0, output: 0, feature: 65, featureIds: [0x0A]);
+        var a98Cable = Shape(0x260D, 0x0051, 0x000C, 0x0001, 2, input: 0, output: 0, feature: 65, featureIds: [0x00]);
+        check("DAREU: the receivers' and cables' 65-byte consumer collections take the report they number (report 0 also where none is numbered)",
+            Names(BrandFamilies.Find(a98Receiver)).SequenceEqual(["dareu.tg.slot1"])
+            && Names(BrandFamilies.Find(ek75Receiver)).SequenceEqual(["dareu.tg.slot1"])
+            && Names(BrandFamilies.Find(flexReceiver)).SequenceEqual(["dareu.hs.slot1"])
+            && Names(BrandFamilies.Find(a980Receiver)).SequenceEqual(["dareu.hs.slot1"])
+            && Names(BrandFamilies.Find(ek75ProCable)).SequenceEqual(["dareu.hs"]) && Names(BrandFamilies.Find(a98Cable)).SequenceEqual(["dareu.tg"])
+            && BrandFamilies.Find(a98Receiver) is { Family.Brand: "DAREU" } f
+            && f.Family.Kind(a98Receiver) == DeviceKind.Keyboard && f.Family.Kind(a980Receiver) == DeviceKind.Mouse && f.Family.Kind(a98Cable) == DeviceKind.Keyboard
+            && f.Family.DisplayName(a98Cable) == "DAREU A98" && f.Family.DisplayName(a98Receiver) == "DAREU " + Devices.KindName(DeviceKind.Keyboard) && f.Family.Prefix == "dareu");
+        check("DAREU: nothing is sent to other collections, other products, a numbered report 0 elsewhere, or the A75 PRO's own cable",
+            BrandFamilies.Find(a98Receiver with { FeatureLength = 64 }) is null && BrandFamilies.Find(a98Receiver with { UsagePage = 0xFF00 }) is null
+            && BrandFamilies.Find(a98Receiver with { Usage = 0x0002 }) is null && BrandFamilies.Find(a98Receiver with { Product = 0x1074 }) is not { Family.Brand: "DAREU" }
+            && BrandFamilies.Find(a98Receiver with { Product = 0x0022 }) is null && BrandFamilies.Find(a98Receiver with { Product = 0x0078 }) is null
+            && BrandFamilies.Find(a98Receiver with { Vendor = 0x258A }) is null
+            && new[] { a98Receiver, ek75Receiver, flexReceiver, a980Receiver, ek75ProCable, a98Cable }.All(s => Dongles.Find(s.Vendor, s.Product, s.UsagePage, s.Name,
+                s.FeatureLength, s.Interface, s.Usage, s.InputLength, s.OutputLength, -1, s.OutputIds) is null)
+            && Names(BrandFamilies.Find(a98Receiver with { FeatureIds = new HashSet<byte> { 0x05 } })).Length == 0
+            && Names(BrandFamilies.Find(ek75Receiver with { FeatureIds = new HashSet<byte> { 0x0A } })).SequenceEqual(["dareu.hs.slot1"]));
+
+        var slot1 = BrandFamilies.Find(a98Receiver)!.Value.Ways[0];
+        var a75 = BrandFamilies.Find(a98Receiver with { Product = 0x0112 })!.Value.Ways[0];
+        var hsCable = BrandFamilies.Find(ek75ProCable)!.Value.Ways[0];
+        check("DAREU: the battery question (GET battery status), the A75 PRO's length 4, and the link question, 65 bytes each",
+            slot1.Request.Length == 65 && slot1.Request[..5].SequenceEqual(Hex("00 10 03 07 80")) && slot1.Request[5..].All(b => b == 0)
+            && a75.Request.Length == 65 && a75.Request[..5].SequenceEqual(Hex("00 10 04 07 80"))
+            && hsCable.Request.Length == 65 && hsCable.Request[..5].SequenceEqual(Hex("0A 00 03 07 80")) && hsCable.Gate is null && hsCable.RetryRefused
+            && slot1.Gate is { Length: 65 } gate && gate[..5].SequenceEqual(Hex("00 00 07 00 A0")) && slot1.Identify!.SequenceEqual(gate)
+            && slot1.Transport == WayTransport.Feature && slot1.FeatureLength == 65 && slot1.UnlistedFeature && slot1.RetryRefused
+            && slot1.Request.SequenceEqual(BrandFamilies.Find(a98Receiver)!.Value.Ways[0].Request));
+
+        check("DAREU: battery answers (myfinder's 12 04 07 80 .. 85 64 reply), charging, a maximum of 0, and what is not an answer",
+            Dareu.Battery(Padded(65, "00 12 04 07 80 00 00 00 55 64"), 0x00, 0x10) == new BatteryRead(85)
+            && Dareu.Battery(Padded(65, "0A 12 04 07 80 00 00 01 5F 64"), 0x0A, 0x10) == new BatteryRead(95, true)
+            && Dareu.Battery(Padded(65, "0A 02 04 07 80 00 00 02 64 00"), 0x0A, 0x00) == new BatteryRead(100, true)
+            && Dareu.Battery(Padded(65, "00 12 04 07 80 00 00 00 05 0A"), 0x00, 0x10) == new BatteryRead(50)
+            && Dareu.Battery(Padded(65, "00 11 03 07 80"), 0x00, 0x10) is null
+            && Dareu.Battery(slot1.Request, 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "00 22 04 07 80 00 00 00 55 64"), 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "00 12 04 00 A0 00 00 00 55 64"), 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "0A 12 04 07 80 00 00 00 55 64"), 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "00 12 04 07 80 00 00 00 65 64"), 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "00 12 04 07 80 00 00 00 00 00"), 0x00, 0x10) is null
+            && Dareu.Battery(Padded(65, "00 12 04 07 80 00 00 00 50 C8"), 0x00, 0x10) is null);
+
+        var links = Padded(65, "00 02 07 00 A0 00 00 02 01 00 51 00 10 46");
+        check("DAREU: the link answer gates the slot (linked, off, no device listed) and names the model in it",
+            Dareu.Linked(links, 0x00, 1) == true && Dareu.Linked(links, 0x00, 2) == false
+            && Dareu.Linked(Padded(65, "00 02 07 00 A0 00 00 00"), 0x00, 1) == false && Dareu.Linked(Padded(65, "00 02 07 00 A0 00 00 01 00 00 51"), 0x00, 1) == false
+            && Dareu.Linked(Padded(65, "00 01 07 00 A0 00 00 01 01 00 51"), 0x00, 1) is null
+            && Dareu.Linked(Padded(65, "00 02 04 07 80 00 00 01 01 00 51"), 0x00, 1) is null
+            && Dareu.SlotModel(links, 0x00, 1) == "DAREU A98" && Dareu.SlotModel(links, 0x00, 2) == ""
+            && Dareu.SlotModel(Padded(65, "00 02 07 00 A0 00 00 01 01 12 34"), 0x00, 1) == ""
+            && slot1.Gated!(links) == true && slot1.Identity!(links) == "DAREU A98");
     }
 
     private static void NuPhy(Action<string, bool> check)
@@ -50,7 +117,9 @@ static class BrandsKeyboardTests
         var u1 = Shape(0x19F5, 0x2620, 0x0001, 0x0000, 1, input: 65, output: 65, outputIds: [0x00], name: "NuPhy U1 Dongle");
         // Safety guard: all wired-only HE PIDs, upgraders and DFU/Boot names must remain excluded.
         int[] excluded = [0x1021, 0x1025, 0x103D, 0x103E, 0x1041, 0x1045, 0x32F5, 0x6112, 0x1020, 0x072C, 0x6F01, 0x8A04, 0xAF0F, 0xFE00,
-            0x6100, 0x6113, 0x6120, 0x6130, 0x6131, 0x6132, 0x6135, 0x6136, 0x6138, 0xFE70, 0xFE71, 0xFEE0, 0xFF02, 0xFF20, 0xFF5A];
+            0x6100, 0x6113, 0x6120, 0x6130, 0x6131, 0x6132, 0x6135, 0x6136, 0x6138, 0xFE70, 0xFE71, 0xFEE0, 0xFF02, 0xFF20, 0xFF5A,
+            // Darmoshark's G-COME magnetic keyboards (its drivers read no battery there).
+            0x904D, 0x9042, 0x9052, 0x904A, 0xFEBD, 0x9041, 0x9040, 0xFD70, 0xFD20, 0xFB89];
         check("NuPhy collections & exclusions: unified 0x19F5 + WH80 converse (8F01/A011/6139); all wired-only HE, upgraders and Boot/DFU excluded",
             BrandFamilies.Find(u1) is { Family.Brand: "NuPhy" } fu1 && Names(fu1).SequenceEqual(["nuphy.func1", "nuphy.func0"])
             && BrandFamilies.Find(u1 with { Product = 0x1026, Name = "NuPhy Kick75" })?.Family.DisplayName(u1 with { Product = 0x1026 }) == "NuPhy Kick75"
@@ -213,16 +282,84 @@ static class BrandsKeyboardTests
             && BrimDeck.Core.Lofree.Battery(LofreeReply(0x04, 57, 1)) == new BatteryRead(57, true)
             && BrimDeck.Core.Lofree.Battery(LofreeReply(0x04, 0, 0)) is null
             && BrimDeck.Core.Lofree.Online(LofreeReply(0x03, 1, 0)) == true && BrimDeck.Core.Lofree.Online(LofreeReply(0x03, 0, 0)) == false
-            && BrandFamilies.Find(rk) is { Family.Brand: "RK", Ways: [{ Name: "rk.r98pro", Gate: not null }] }
-            && RkKeyboard.IsR98ProV2(Summed(20, "13 05 01 00 06 0A 00 00 00 00 46")) == true
-            && RkKeyboard.IsR98ProV2(Summed(20, "13 05 01 00 06 0B 00 00 00 00 46")) is null
+            && BrandFamilies.Find(rk) is { Family.Brand: "RK", Ways: [{ Name: "rk.13", Gate: not null, Identify: not null }] }
+            && RkKeyboard.IsRk(Summed(20, "13 05 01 00 06 0A 00 00 00 00 46")) == true
+            && RkKeyboard.IsRk(Summed(20, "13 05 01 00 06 0B 00 00 00 00 46")) is null
             && RkKeyboard.Level(Summed(20, "13 4A 01 00 02 55")) == new BatteryRead(85) && RkKeyboard.Level(RkKeyboard.Request(0x4A)) is null
             && Dongles.Find(0x3554, 0xFA09, 0xFF02, "", 0, 1, 2, 20, 20, -1, new HashSet<byte> { 0x13 }) == Dongles.Protocol.Aula
             && Dongles.Find(0x3554, 0xFA09, 0xFF02, "", 0, 1, 2, 20, 20, -1, new HashSet<byte> { 0x08 }) is null
             && Dongles.AulaModel(Fa09(0x13, 0x05, 0x01, 0x00, 0x0A, 0x03, 0x00, 0x00, 0x00, 0x02, 0x12, 0x01)) == "LINGBAO K98"
             && Dongles.AulaModel(Fa09(0x13, 0x05, 0x01, 0x00, 0x0A, 0x03, 0x00, 0x00, 0x00, 0x09, 0x99)) is null
+            && Dongles.AulaModel(Fa09(0x13, 0x05, 0x01, 0x00, 0x0A, 0x03, 0x00, 0x00, 0x00, 0x03, 0xBE)) == "Darmoshark SK88"
+            && Dongles.AulaModel(Fa09(0x13, 0x05, 0x01, 0x00, 0x0A, 0x03, 0x00, 0x00, 0x00, 0x00, 0x06)) == "Darmoshark TOP87 / K6"
+            && Dongles.AulaModel(Fa09(0x13, 0x05, 0x01, 0x00, 0x0A, 0x03, 0x00, 0x00, 0x00, 0x00, 0x11)) == "RK R87RGB"
+            && Dongles.AulaLevelRequest().SequenceEqual(Fa09(0x13, 0x4A)) && Dongles.AulaLevelRequest()[2] == 0x00
+            && Dongles.AulaBattery(Fa09(0x13, 0x4A, 0x01, 0x00, 0x02, 0x3C, 0x00), "Darmoshark SK88") == new BatteryRead(60)
+            && Dongles.Find(0x25A7, 0x2420, 0x0001, "2.4G Wireless Keyboard", 65, 0, 0x0006, 8, 0) == Dongles.Protocol.Yzw
+            && Dongles.Find(0x25A7, 0x2420, 0x0001, "", 65, 1, 0x0006, 8, 0) is null && Dongles.Find(0x25A7, 0x2420, 0xFFFF, "", 65, 0, 0x0001) is null
+            && Dongles.Find(0x25A7, 0x2420, 0x0001, "", 0, 0, 0x0006, 8, 0) is null
+            && Dongles.YzwRequest(0xFB).Length == 65 && Dongles.YzwRequest(0xFB)[1] == 0xFB && Dongles.YzwRequest(0xFD).Skip(2).All(b => b == 0)
+            && Dongles.YzwOn24G(Fa09(0x00, 0xAA, 0x55)) && !Dongles.YzwOn24G(Dongles.YzwRequest(0xFD))
+            && Dongles.YzwBattery(Fa09(0x00, 0x01, 0x4B, 0x00, 0x01)) == new BatteryRead(75)
+            && Dongles.YzwBattery(Fa09(0x00, 0x00, 0x4B, 0x01, 0x00)) == new BatteryRead(null, Asleep: true)
+            && Dongles.YzwBattery(Dongles.YzwRequest(0xFB)) is null && Dongles.YzwBattery(Fa09(0x00, 0x01, 0x00, 0x00, 0x01)) is null
             && Dongles.AulaBattery(Fa09(0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x64, 0x01), "MCHOSE G75 Pro") == new BatteryRead(100)
             && Dongles.AulaBattery(Fa09(0x13, 0x4A, 0x01, 0x00, 0x02, 0x65, 0x00), "MCHOSE G75 Pro") is null);
+    }
+
+    // RK: the identities RK's driver lists (the R98Pro and the M100 on 01BB, an M70 on 3554:FA09, an A70 on 258A:0150), the
+    // receivers and cables taken, the charging flags, and what is left alone.
+    private static void RkFamily(Action<string, bool> check)
+    {
+        static byte[] Identity(string code) => Summed(20, "13 05 01 00 06 " + code);
+        var fa09 = Summed(20, "13 05 01 00 0A 03 00 00 00 03 52");
+        var rkReceiver = Shape(0x258A, 0x01BB, 0xFF02, 2, 1, 20, 20, outputIds: [0x13]);
+        check("RK: every model's identity, its name, the receivers and cables",
+            RkKeyboard.Model(Identity("0A 00 00 00 00 22")) == "RK R98Pro" && RkKeyboard.Model(Identity("0A 00 00 00 00 46")) == "RK R98Pro V2"
+            && RkKeyboard.Model(Identity("06 00 00 00 00 60")) == "RK M100" && RkKeyboard.Model(Identity("03 00 00 00 00 53")) == "RK R98 RGB"
+            && RkKeyboard.Model(Identity("03 00 00 00 03 52 01")) == "RK M70"
+            // A wired-only model's code (Wired=1) and one no model lists are not RK's; the request read back and a frame
+            // whose sum is wrong are no answer.
+            && RkKeyboard.Model(Identity("03 00 00 00 04 04")) is null && RkKeyboard.Model(Identity("0A 00 00 00 00 99")) is null
+            && RkKeyboard.Model(RkKeyboard.Request(RkKeyboard.Identity)) is null
+            && RkKeyboard.Model(Summed(20, "13 05 01 00 04 0A 00 00 00 00 22")) is null
+            && RkKeyboard.Model(Padded(20, "13 05 01 00 06 0A 00 00 00 00 22 00 00 00 00 00 00 00 00 00")) is null
+            && RkKeyboard.Identities.Select(i => (i.Family, i.Number)).Distinct().Count() == RkKeyboard.Identities.Length
+            && !RkKeyboard.Identities.Any(i => Dongles.AulaModels.Any(a => a.Code.AsSpan().SequenceEqual(new byte[] { i.Family, 0, 0, 0, (byte)(i.Number >> 8), (byte)i.Number })))
+            && RkKeyboard.Level(Summed(20, "13 4A 01 00 02 40 10")) == new BatteryRead(64, true)
+            && RkKeyboard.Level(Summed(20, "13 4A 01 00 02 00 00")) is null && RkKeyboard.Level(Summed(20, "13 4A 01 00 02 65 00")) is null
+            && Dongles.AulaModel(fa09) == "RK M70"
+            && BrandFamilies.Find(Shape(0x258A, 0x0233, 0xFF02, 2, 1, 20, 20, outputIds: [0x13])) is { Family.Brand: "RK", Ways: [{ Name: "rk.13" }] }
+            && BrandFamilies.Find(Shape(0x258A, 0x0148, 0xFF02, 2, 1, 20, 20, outputIds: [0x13])) is { Family.Brand: "RK", Ways: [{ Name: "rk.13" }] }
+            && BrandFamilies.Find(Shape(0x258A, 0x0208, 0xFF02, 2, 1, 20, 20, outputIds: [0x13])) is { Family.Brand: "RK", Ways: [{ Name: "rk.13" }] }
+            && BrandFamilies.Find(Shape(0x05AC, 0x024F, 0xFF02, 2, 1, 20, 20, outputIds: [0x13])) is { Family.Brand: "RK", Ways: [{ Name: "rk.13" }] }
+            && BrandFamilies.Find(Shape(0x258A, 0x01BB, 0xFF02, 2, 1, 20, 20, outputIds: [0x08])) is not { Family.Brand: "RK" }
+            && BrandFamilies.Find(rkReceiver) is { Ways: [{ Identity: { } rkName }] } && rkName(Identity("0A 00 00 00 00 46")) == "RK R98Pro V2"
+            && rkName(RkKeyboard.Request(RkKeyboard.Identity)) is null && rkName(Identity("0A 00 00 00 00 99")) is null
+            && BrandFamilies.Find(Shape(0x05AC, 0x024F, 0xFF02, 2, 1, 20, 20, outputIds: [0x08])) is not { Family.Brand: "RK" }
+            && BrandFamilies.Find(Shape(0x258A, 0x0150, 0xFF02, 2, 1, 20, 20, outputIds: [0x13])) is { Family.Brand: "Bytech 916 receiver", Ways: [{ Identify: not null, Identity: { } oneKName }] }
+            // The receiver's request read back and other reports are not the answer; an answer from another maker's keyboard names none.
+            && oneKName(RkKeyboard.Request(RkKeyboard.Identity)) is null && oneKName(Summed(20, "13 4A 01 00 02 55")) is null
+            && oneKName(Identity("0A 00 00 00 00 99")) == "" && oneKName(Identity("06 00 00 00 00 56")) == "RK A70"
+            && BrandFamilies.Find(Shape(0x258A, 0x02B8, 0xFF02, 1, 2, 64, 64, feature: 520, featureIds: [0x06])) is { Family.Brand: "RK cable", Ways: [{ Name: "rk.cable", Request: [0x06, 0x87, ..] }] }
+            && BrandFamilies.Find(Shape(0x258A, 0x020C, 0xFF00, 1, 2, 64, 64, feature: 520, featureIds: [0x06])) is { Family.Brand: "RK cable" }
+            && RkKeyboard.CableName(0x020C) == "RK R98Pro"
+            // The 84 2.0 (02A6) is wired-only; a short feature report is not the 916 one.
+            && BrandFamilies.Find(Shape(0x258A, 0x02A6, 0xFF00, 1, 2, 64, 64, feature: 520, featureIds: [0x06])) is not { Family.Brand: "RK cable" }
+            && BrandFamilies.Find(Shape(0x258A, 0x020C, 0xFF00, 1, 2, 64, 64, feature: 64, featureIds: [0x06])) is not { Family.Brand: "RK cable" }
+            && BrandFamilies.Find(Shape(0x258A, 0x020C, 0xFF00, 1, 2, 64, 64, feature: 520, featureIds: [0x05, 0x06])) is not { Family.Brand: "RK cable" });
+        // RK's G-COME keyboards: taken from NuPhy's reader, asked only the first function table's level (0x20).
+        var gcome = Shape(0x19F5, 0x8F0B, 0x0001, 0x0000, 1, input: 65, output: 65, outputIds: [0x00], name: "2.4G Receiver");
+        check("RK G-COME: receivers and cables read at 0x20 only, NuPhy leaves them, upgraders untouched",
+            BrandFamilies.Find(gcome) is { Family.Brand: "RK G-COME", Ways: [{ Name: "rk.gcome" } way] }
+            && way.Request.AsSpan(1, 7).SequenceEqual(new byte[] { 0x55, 0x05, 0x00, 0x21, 0x01, 0x20, 0x00 })
+            && way.Parse(GcomeReply(0x05, 0x01, 0x0020, 0x3C)) == new BatteryRead(60)
+            && way.Parse(GcomeReply(0x05, 0x01, 0x0020, 0xBC)) == new BatteryRead(60, true)
+            && way.Parse(GcomeReply(0x05, 0x01, 0x0060, 0x3C)) is null
+            && BrandFamilies.Find(gcome with { Product = 0xA042 }) is { Family: var gt } && gt.Brand == "RK G-COME" && gt.DisplayName(gcome with { Product = 0xA042 }) == "RK R98Pro GT"
+            && BrimDeck.Core.NuPhy.IsExcluded(0x8F0B) && BrimDeck.Core.NuPhy.IsExcluded(0xA042) && !BrimDeck.Core.NuPhy.IsExcluded(0x8F01)
+            && BrandFamilies.Find(gcome with { Product = 0x8A3D, UsagePage = 0xFF00, Usage = 0x0001 }) is null
+            && BrandFamilies.Find(gcome with { Product = 0xFE00 }) is null);
     }
 
     private static void RapooAndOthers(Action<string, bool> check)

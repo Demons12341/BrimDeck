@@ -33,6 +33,8 @@ public sealed partial class Pricing : IDisposable
     [GeneratedRegex(@"-\d{8}$")] private static partial Regex Dated8Regex();
     [GeneratedRegex(@"-(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")] private static partial Regex Dated4Regex();
     [GeneratedRegex(@"^(google/)?gemini-\d[\d.]*-pro$")] private static partial Regex GeminiProRegex();
+    [GeneratedRegex(@"^(?<vendor>google/)?gemini[ -](?<family>[a-z]+)(?: \((?:low|medium|high|xhigh)\)|-(?:low|medium|high|xhigh))?$")]
+    private static partial Regex GeminiAliasRegex();
     [GeneratedRegex("^[a-z]+$")] private static partial Regex LowerLettersRegex();
     [GeneratedRegex(@"^(?<base>[a-z0-9.\-]+?)-auto\(.*\)$")] private static partial Regex MaasAutoRegex();
     [GeneratedRegex(@"(-ga)?-(\d{4}|\d{6}|\d{8})$")] private static partial Regex MaasReleaseRegex();
@@ -106,15 +108,14 @@ public sealed partial class Pricing : IDisposable
     private System.Collections.Concurrent.ConcurrentDictionary<string, ModelPrice?> _maas = new(StringComparer.Ordinal);
     // Full Match results keyed by (Model, PriceModel, EntryPrefixKind) so hot pricing loops avoid repeated Normalize/regex/fallback work.
     private System.Collections.Concurrent.ConcurrentDictionary<(string Model, string? PriceModel, byte Kind), MatchedPrice> _matched = new();
-    public int ModelCount { get; private set; }
+    public int ModelCount => Models.Count;
     public DateTimeOffset? UpdatedAt { get; private set; }
     public string? LastError { get; private set; }
     public string? ManualLoadWarning { get; private set; }
     public event Action? Changed;
-    public IReadOnlyList<ModelPrice> Models
-    {
-        get { lock (_sync) return MergedModels().Values.OrderBy(x => x.Model, StringComparer.OrdinalIgnoreCase).ToArray(); }
-    }
+    // Opening settings can read the last complete catalog while a refresh holds _sync.
+    private volatile IReadOnlyList<ModelPrice> _models = [];
+    public IReadOnlyList<ModelPrice> Models => _models;
     public bool IsManual(string model) { lock (_sync) return _manual.ContainsKey(Normalize(model)); }
     // The prices added by hand, for a settings backup (ConfigBackup).
     public IReadOnlyList<ModelPrice> ManualModels { get { lock (_sync) return [.. _manual.Values.OrderBy(m => m.Model, StringComparer.OrdinalIgnoreCase)]; } }
@@ -178,8 +179,9 @@ public sealed partial class Pricing : IDisposable
                 {
                     foreach (var model in models) _official[Normalize(model.Model)] = model;
                     // The models whose own prices are in the file, read in the last interval, are not asked for again at launch;
-                    // one the file holds no price for (a failed read) is asked for again.
-                    if (savedAt is { } asked && asked <= _now())
+                    // one the file holds no price for (a failed read) is asked for again. A file written by another version of the
+                    // program is asked for again too, so endpoints that version did not keep (such as fast mode) are read at once.
+                    if (savedAt is { } asked && asked <= _now() && doc.RootElement.Get("stamp").Text() == CacheStamp)
                         foreach (var model in models.Select(m => m.Model).SelectMany(m => new[] { m, OfficialBase(m) })) _officialAsked[model] = asked;
                 }
             }
@@ -243,7 +245,8 @@ public sealed partial class Pricing : IDisposable
     // https://openrouter.ai/api/v1/models/{id}/endpoints, asked for once a day per model. The maker's endpoint is the one whose
     // tag starts with the maker's slug in the catalog ID ("z-ai/fp8" for "z-ai/glm-5.3"), or with the slug the maker's
     // endpoints use where it differs (OfficialSlugs). Of those, one whose tag names nothing but a quantization prices the model;
-    // one tagged "highspeed" prices "<model>-highspeed" (Kimi K3.1 Pro Highspeed); other tags (flex, priority, batch, a region,
+    // one tagged "highspeed" prices "<model>-highspeed" (Kimi K3.1 Pro Highspeed); one tagged "fast" prices "<model>:fast", the
+    // fast mode of Claude and Codex ("anthropic/fast", "openai/fast", read 2026-12-18); other tags (flex, priority, batch, a region,
     // zero data retention) are left out, and the first left wins. These prices replace the catalog entry, are added when the
     // catalog has no entry, and are kept on disk. A model without such an endpoint keeps the catalog price; a failed or empty
     // answer keeps the official price saved before. Prices added by hand still win.
@@ -252,7 +255,7 @@ public sealed partial class Pricing : IDisposable
     // The version of the program that wrote the catalog: after an update the saved catalog is read, but fetched again at launch.
     // The application's version, prerelease label included, so one alpha or beta to the next counts as an update too.
     private static readonly string CacheStamp = ApplicationVersion.Current;
-    public const string OfficialFile = "official-prices.json", LegacyOfficialFile = "moonshot-prices.json";
+    public const string OfficialFile = "official-prices.json", LegacyOfficialFile = "moonshot-prices.json", FastSuffix = ":fast";
     public static readonly IReadOnlyList<string> OfficialModels = ["moonshotai/kimi-k3", "moonshotai/kimi-k3.1-pro"];
     private static readonly HashSet<string> OfficialIds = OfficialModels.SelectMany(m => new[] { m, m + "-highspeed" }).ToHashSet(StringComparer.OrdinalIgnoreCase);
     // Makers whose endpoints are tagged with another slug than their catalog IDs (checked on OpenRouter, 2026-10-26).
@@ -301,7 +304,7 @@ public sealed partial class Pricing : IDisposable
                 foreach (var model in group) _official[Normalize(model.Model)] = model;
             }
             RebuildLookup();
-            payload = JsonSerializer.Serialize(new { updatedAt = _now(), models = _official.Values.ToArray() });
+            payload = JsonSerializer.Serialize(new { updatedAt = _now(), stamp = CacheStamp, models = _official.Values.ToArray() });
         }
         try
         {
@@ -315,7 +318,8 @@ public sealed partial class Pricing : IDisposable
     private static string OfficialBase(string model)
     {
         var key = Normalize(model);
-        return key.EndsWith("-highspeed", StringComparison.Ordinal) ? key[..^"-highspeed".Length] : key;
+        return key.EndsWith("-highspeed", StringComparison.Ordinal) ? key[..^"-highspeed".Length]
+            : key.EndsWith(FastSuffix, StringComparison.Ordinal) ? key[..^FastSuffix.Length] : key;
     }
 
     // The endpoints of one model run by its maker (see the official prices above).
@@ -332,6 +336,7 @@ public sealed partial class Pricing : IDisposable
             if (!slugs.Contains(tag.Contains('/') ? tag[..tag.IndexOf('/')] : tag, StringComparer.OrdinalIgnoreCase)) continue;
             var words = tag.Contains('/') ? tag[(tag.IndexOf('/') + 1)..].Split('/', StringSplitOptions.RemoveEmptyEntries) : [];
             string? id = words.Contains("highspeed") ? model + "-highspeed"
+                : words.Contains("fast") && words.All(word => word == "fast" || QuantTagRegex().IsMatch(word)) ? model + FastSuffix
                 : words.All(word => QuantTagRegex().IsMatch(word)) ? model : null;
             if (id is null || prices.ContainsKey(id) || ReadModel(id, endpoint.Get("pricing")) is not { } price) continue;
             prices[id] = price;
@@ -423,7 +428,10 @@ public sealed partial class Pricing : IDisposable
             if (OfficialIds.Contains(Normalize(model.Model)) && _remote.TryGetValue(Normalize(model.Model), out var remote) && ReferenceEquals(remote, model)) unofficial.Add(model);
         _unofficial = unofficial;
         Interlocked.Increment(ref _version);
-        _lookup = lookup; _tiers = tiers; _found = new(StringComparer.Ordinal); _maas = new(StringComparer.Ordinal); _matched = new(); ModelCount = models.Length;
+        _lookup = lookup; _tiers = tiers; _found = new(StringComparer.Ordinal); _maas = new(StringComparer.Ordinal); _matched = new();
+        // Keep the original order for alias resolution above. Only the displayed list is sorted.
+        Array.Sort(models, static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Model, b.Model));
+        _models = Array.AsReadOnly(models);
         Changed?.Invoke();
     }
     private Dictionary<string, ModelPrice> MergedModels()
@@ -528,6 +536,19 @@ public sealed partial class Pricing : IDisposable
     }
     // The catalog or manual model whose prices apply to a record.
     public ModelPrice? Match(TokenEntry entry) => MatchCached(entry).Model;
+    // The model whose prices a record is charged at: Match, or for a fast request its fast price ("<model>:fast") when one is known.
+    public ModelPrice? PriceFor(TokenEntry entry) => Priced(entry).Model;
+
+    // A fast request takes the price of its maker's fast endpoint. A model without one (none read yet, or a price added by hand)
+    // keeps its standard price, as T3 Code does.
+    private MatchedPrice Priced(TokenEntry entry)
+    {
+        var matched = MatchCached(entry);
+        if (!entry.Fast || matched.Model is not { } model || matched.IsManual || !model.Model.Contains('/') || Find(model.Model + FastSuffix) is not { } fast)
+            return matched;
+        bool manualFast = _manual.TryGetValue(Normalize(fast.Model), out var manual) && ReferenceEquals(manual, fast);
+        return new MatchedPrice(fast, manualFast, manualFast ? ApplyManualDefaults(fast.Prices) : fast.Prices);
+    }
 
     private MatchedPrice MatchCached(TokenEntry entry)
     {
@@ -539,6 +560,7 @@ public sealed partial class Pricing : IDisposable
 
         // A record's own price name (TokenEntry.PriceModel) is tried first, then the name it shows.
         var model = Find(entry.PriceModel ?? entry.Model) ?? (entry.PriceModel is null ? null : Find(entry.Model));
+        model ??= FindGeminiAlias(entry.PriceModel ?? entry.Model);
         if (model is null && MaasName(Normalize(entry.Model)) is { } maas) model = FindMaas(maas);
         else if (model is null && kind == 1)
             model = FindAntigravityBase(entry.PriceModel ?? entry.Model) ?? (entry.PriceModel is { } family ? FindGeminiFamily(family) : null);
@@ -576,7 +598,7 @@ public sealed partial class Pricing : IDisposable
     public decimal? Estimate(TokenEntry entry)
     {
         if (entry.ReportedCostUsd is { } reported) return reported;
-        var matched = MatchCached(entry);
+        var matched = Priced(entry);
         if (matched.Model is not { } model) return null;
         TokenPrices prices;
         if (model.OffPeakPrices is { } off && !IsPeak(entry.Time))
@@ -697,8 +719,21 @@ public sealed partial class Pricing : IDisposable
         }
         return null;
     }
-    // An Antigravity orchestrator names only the family of the model it runs ("Orchestrator (Carbon)" → "carbon", see
-    // AntigravityUsage). It takes the price of the newest Gemini of that family in the catalog: "google/gemini-4-carbon", or
+    // Any source can record the short ID or menu name, e.g. "gemini-carbon" or "Gemini Carbon (High)".
+    // Never substitute a different version for an explicit ID. Helium's catalog ID omits the 4.
+    private ModelPrice? FindGeminiAlias(string model)
+    {
+        var key = Normalize(model);
+        if (key is "gemini-4-helium" or "google/gemini-4-helium")
+            return Find("google/gemini-helium") ?? Find("gemini-helium");
+        if (GeminiAliasRegex().Match(key) is not { Success: true } alias) return null;
+        var family = alias.Groups["family"].Value;
+        var direct = Find(alias.Groups["vendor"].Value + "gemini-" + family);
+        // Generic tiers span several unrelated releases.
+        return direct ?? (family is "flash" or "pro" ? null : FindGeminiFamily(family));
+    }
+    // Short names and Antigravity's "Orchestrator (Carbon)" take the price of the newest Gemini
+    // of that family in the catalog: "google/gemini-4-carbon", or
     // "google/gemini-5-carbon" once that is listed. Variants such as ":batch" or "-preview" do not count.
     private ModelPrice? FindGeminiFamily(string family)
     {

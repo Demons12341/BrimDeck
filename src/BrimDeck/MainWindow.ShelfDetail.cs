@@ -777,9 +777,6 @@ public partial class MainWindow
     // alignRight: the menu's right edge under the button's (a button at the panel's right edge).
     private void OpenMenu(ContextMenu menu, FrameworkElement target, bool atPointer = false, bool alignRight = false)
     {
-        CloseMenu();
-        _shelfMenu = menu;
-        menu.PlacementTarget = target;
         menu.Placement = atPointer ? PlacementMode.MousePoint : PlacementMode.Bottom;
         double scale = atPointer ? _scale : 1;
         menu.HorizontalOffset = -12 * scale;
@@ -796,6 +793,14 @@ public partial class MainWindow
                 return [new CustomPopupPlacement(new Point(button.Width - popup.Width + 12 * k, button.Height + (4 - 12) * k), PopupPrimaryAxis.Horizontal)];
             };
         }
+        ShowPositionedMenu(menu, target);
+    }
+
+    internal void ShowPositionedMenu(ContextMenu menu, FrameworkElement target)
+    {
+        CloseMenu();
+        _shelfMenu = menu;
+        menu.PlacementTarget = target;
         UI.Scale(menu, _scale);
         // The panel does not take the foreground, so a press in another app goes to that app and the menu never learns of it:
         // the menu would stay open, and hold the panel open with it. A press outside this app's windows closes it.

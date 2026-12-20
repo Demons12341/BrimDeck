@@ -40,7 +40,9 @@ static class QwenWorkUsageTests
         check("QwenWork parses free/paid/expiring/counted personal wallets, team quotas, and rejects non-ok responses",
             free.Metrics.Single() is { Kind: MetricKind.Balance, Amount: 400m }
             && paid.Metrics.Select(m => (m.Id, m.Amount)).SequenceEqual([("credits", 880.9101m), ("monthly", 580.9101m), ("longterm", 300m)])
+            && paid.Metrics[0].Start is null && paid.Metrics[2].Start is null
             && paid.Metrics[1].ResetAt == DateTimeOffset.Parse("2026-12-18T16:19:54+08:00")
+            && paid.Metrics[1].Start == DateTimeOffset.Parse("2026-11-18T16:19:54+08:00")
             && single.Metrics.Count == 1
             && soon.Metrics[^1] is { Id: "expiring", Amount: 50m } && soon.Metrics[^1].ExpiresAt == DateTimeOffset.Parse("2026-11-20T00:00:00+08:00")
             && counted.Metrics.Single() is { Kind: MetricKind.Count, Total: 1000m, Used: 250m } && badThrows

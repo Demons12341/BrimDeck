@@ -16,6 +16,7 @@ internal static class NoticeCoreTests
         NoticeAttentionTests.Run(check);
         History(root, check);
         Switches(check);
+        Breakthrough(check);
         SwitchesRestart(root, check);
         AgentSources(check);
         Intake(check);
@@ -228,6 +229,40 @@ internal static class NoticeCoreTests
         check("Migration: NoticesWithoutIslandSwitch turns on NoticesPage where NoticeIsland was on and drops the old member",
             island.NoticesPage && Profiles.For(island, b) is { NoticesPage: false } && Profiles.For(island, c) is { NoticesPage: true }
             && island.Profiles.All(profile => profile.Values?.ContainsKey("NoticeIsland") != true));
+    }
+
+    private static void Breakthrough(Action<string, bool> check)
+    {
+        var s = new DeckSettings();
+        check("Popup: off by default and per profile", !s.NoticePopupsEnabled && NoticeBreakthrough.Style(s, false) is null
+            && Profiles.IsProfileKey(nameof(s.NoticePopupsEnabled)) && Profiles.IsProfileKey(nameof(s.IndicatorNoticeStyle))
+            && Profiles.IsProfileKey(nameof(s.HiddenNoticeStyle)));
+        s.NoticePopupsEnabled = true;
+        check("Popup: both styles default to auto", s.IndicatorNoticeStyle == NoticePopupStyle.Auto && s.HiddenNoticeStyle == NoticePopupStyle.Auto);
+        check("Popup: only Flash and Stay by default", !NoticeBreakthrough.Allows(s, NoticeLevel.Plain)
+            && NoticeBreakthrough.Allows(s, NoticeLevel.Glow) && NoticeBreakthrough.Allows(s, NoticeLevel.Lively)
+            && NoticeBreakthrough.Allows(s, NoticeLevel.Persistent) && Profiles.IsProfileKey(nameof(s.NoticePopupsIncludePlain)));
+        s.NoticePopupsIncludePlain = true;
+        check("Popup: All includes subtle but not silent notices", NoticeBreakthrough.Allows(s, NoticeLevel.Plain)
+            && !NoticeBreakthrough.Allows(s, NoticeLevel.Silent));
+        foreach (bool hidden in new[] { false, true })
+        {
+            CompactStyle? Auto(CompactStyle style, IndicatorOpens opens, CompactStyle last = CompactStyle.Notch)
+            {
+                s.Style = style; s.LineOpens = opens; s.ShapeStyle = last;
+                return NoticeBreakthrough.Style(s, hidden);
+            }
+            check($"Popup: automatic style (hidden={hidden})",
+                Auto(CompactStyle.Notch, IndicatorOpens.Capsule) == CompactStyle.Notch
+                && Auto(CompactStyle.Capsule, IndicatorOpens.Notch) == CompactStyle.Capsule
+                && Auto(CompactStyle.Line, IndicatorOpens.Capsule) == CompactStyle.Capsule
+                && Auto(CompactStyle.Line, IndicatorOpens.Notch, CompactStyle.Capsule) == CompactStyle.Notch
+                && Auto(CompactStyle.Line, IndicatorOpens.Panel, CompactStyle.Capsule) == CompactStyle.Capsule
+                && Auto(CompactStyle.Line, IndicatorOpens.Panel) == CompactStyle.Notch);
+        }
+        s.IndicatorNoticeStyle = NoticePopupStyle.Off;
+        s.HiddenNoticeStyle = NoticePopupStyle.Capsule;
+        check("Popup: independent choices", NoticeBreakthrough.Style(s, false) is null && NoticeBreakthrough.Style(s, true) == CompactStyle.Capsule);
     }
 
     private static void SwitchesRestart(string root, Action<string, bool> check)

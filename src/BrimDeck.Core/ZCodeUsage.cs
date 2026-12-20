@@ -191,7 +191,7 @@ public static class ZCodeUsage
         var data = root.Get("data"); var usage = data.Get("total_usage");
         if (usage.Get("limit").Number() is not > 0 || usage.Get("used").Number() is not { } used) return null;
         return new(MetricKind.Count, "ZCode MCP")
-        { Id = "zcode-mcp", Used = (decimal)Math.Max(0, used), Total = (decimal)usage.Get("limit").Number()!.Value, Unit = "次", ResetAt = data.Get("next_refresh_at").Date() };
+        { Id = "zcode-mcp", Used = (decimal)Math.Max(0, used), Total = (decimal)usage.Get("limit").Number()!.Value, Unit = "次", Start = data.Get("next_refresh_at").Date()?.AddDays(-1), ResetAt = data.Get("next_refresh_at").Date() };
     }
 
     private sealed record CachedZCode(List<TokenEntry> Entries, DateTimeOffset? NextFuture);

@@ -101,9 +101,12 @@ public static class AgentTranscripts
 // A subagent's events are then told as its parent's, as Claude Code tells them (one session, its approvals in the parent's turn).
 public static class QoderTranscripts
 {
-    // How far back a parent is looked for: transcripts written in the last day, the latest first, read from the end.
+    // How far back a parent is looked for: transcripts written in the last day, the latest first. Each is read from its end, a
+    // block at a time, only until an Agent call with no result or its turn's prompt (Working), and never further back than Furthest. The hook waits for
+    // this, so the files looked at are bounded too: at most Looked of the latest, of which Candidates sessions.
     private static readonly TimeSpan Recent = TimeSpan.FromDays(1);
-    private const int Candidates = 16, Head = 64 << 10, Tail = 8 << 20;
+    private const int Candidates = 8, Looked = 64, Head = 64 << 10, Block = 256 << 10;
+    private const long Furthest = 8L << 20;
 
     // The parent of the subagent whose transcript this is: its session id and transcript; null when the transcript is a
     // session's own, cannot be read, or no session in its folder has a subagent at work.
@@ -117,9 +120,21 @@ public static class QoderTranscripts
             DateTime since = DateTime.UtcNow - Recent;
             var files = folder.EnumerateFiles("*.jsonl")
                 .Where(f => f.LastWriteTimeUtc >= since && !string.Equals(f.FullName, Path.GetFullPath(transcript), StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(f => f.LastWriteTimeUtc).Take(Candidates);
+                .OrderByDescending(f => f.LastWriteTimeUtc).Take(Looked);
+            (string Session, string Transcript)? matched = null;
+            int sessions = 0;
+            // Subagents write their transcripts while their parent waits, so the parent is often not among the latest files: only
+            // sessions' own transcripts count toward Candidates.
             foreach (var file in files)
-                if (Begins(file.FullName) == Start.Session && Working(file.FullName)) return (Path.GetFileNameWithoutExtension(file.Name), file.FullName);
+            {
+                if (Begins(file.FullName) != Start.Session) continue;
+                if (++sessions > Candidates) break;
+                if (!Working(file.FullName)) continue;
+                // Ambiguous: multiple concurrent parent sessions in the same folder have open Agent calls; preserve uncertainty.
+                if (matched is not null) return null;
+                matched = (Path.GetFileNameWithoutExtension(file.Name), file.FullName);
+            }
+            return matched;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException) { }
         return null;
@@ -151,38 +166,85 @@ public static class QoderTranscripts
         return Start.Unknown;
     }
 
-    // True when the file's last Agent call has no result yet.
+    // True when an Agent call of the file's latest turn has no result yet. The file is read back from its end, a block at a time,
+    // until such a call, the prompt that began the turn (calls before it ended with their turn, or were stopped), or Furthest.
     private static bool Working(string file)
     {
-        byte[] bytes;
-        using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        long position = stream.Length, stop = Math.Max(0, position - Furthest);
+        // A line that begins right at the limit is whole.
+        bool wholeAtStop = stop == 0;
+        if (!wholeAtStop) { stream.Seek(stop - 1, SeekOrigin.Begin); wholeAtStop = stream.ReadByte() == '\n'; }
+        var block = new byte[Block];
+        var results = new HashSet<string>(StringComparer.Ordinal);
+        // The start of a line that went on past the block read last.
+        byte[] rest = [];
+        while (position > stop)
         {
-            long from = Math.Max(0, stream.Length - Tail);
-            stream.Seek(from, SeekOrigin.Begin);
-            bytes = new byte[(int)(stream.Length - from)];
-            stream.ReadExactly(bytes, 0, bytes.Length);
-        }
-        var open = new HashSet<string>();
-        foreach (var line in Encoding.UTF8.GetString(bytes).Split('\n'))
-        {
-            if (!line.Contains("\"tool_use") && !line.Contains("\"tool_result")) continue;
-            try
+            int size = (int)Math.Min(Block, position - stop);
+            position -= size;
+            stream.Seek(position, SeekOrigin.Begin);
+            stream.ReadExactly(block, 0, size);
+            byte[] text = [.. block.AsSpan(0, size), .. rest];
+            // Before the first line break: the end of a line that began further back (whole at the start of what is read).
+            bool whole = position == stop && wholeAtStop;
+            int first = whole ? -1 : Array.IndexOf(text, (byte)'\n');
+            if (first >= 0 || whole)
             {
-                using var record = JsonDocument.Parse(line);
-                if (!record.RootElement.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object
-                    || !message.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array) continue;
-                foreach (var part in content.EnumerateArray())
+                var lines = Encoding.UTF8.GetString(text, first + 1, text.Length - first - 1).Split('\n');
+                for (int i = lines.Length - 1; i >= 0; i--)
                 {
-                    if (part.ValueKind != JsonValueKind.Object || !part.TryGetProperty("type", out var kind)) continue;
-                    if (kind.ValueEquals("tool_use") && part.TryGetProperty("name", out var name) && name.ValueEquals("Agent")
-                        && part.TryGetProperty("id", out var id) && id.GetString() is { Length: > 0 } called) open.Add(called);
-                    else if (kind.ValueEquals("tool_result") && part.TryGetProperty("tool_use_id", out var of) && of.GetString() is { } done) open.Remove(done);
+                    if (Calls(lines[i], results) is { } open) { if (open) return true; }
+                    else if (Prompt(lines[i])) return false;
                 }
             }
-            // The first line read may be the end of a longer one.
-            catch (JsonException) { }
+            rest = first >= 0 ? text[..first] : text;
         }
-        return open.Count > 0;
+        return false;
+    }
+
+    // Whether the record is the user's prompt (words, not a tool's result), which begins a turn.
+    private static bool Prompt(string line)
+    {
+        if (!line.Contains("\"user\"") || line.Contains("\"tool_result")) return false;
+        try
+        {
+            using var record = JsonDocument.Parse(line);
+            var root = record.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type) || !type.ValueEquals("user")
+                || !root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object || !message.TryGetProperty("content", out var content)) return false;
+            if (content.ValueKind == JsonValueKind.String) return true;
+            return content.ValueKind == JsonValueKind.Array && content.EnumerateArray().Any(part => part.ValueKind == JsonValueKind.Object
+                && part.TryGetProperty("type", out var kind) && kind.ValueEquals("text"));
+        }
+        catch (JsonException) { return false; }
+    }
+
+    // A record's Agent calls: null when it has none (its results are added to results); else whether one of them has no result yet.
+    private static bool? Calls(string line, HashSet<string> results)
+    {
+        if (!line.Contains("\"tool_use") && !line.Contains("\"tool_result")) return null;
+        try
+        {
+            using var record = JsonDocument.Parse(line);
+            if (record.RootElement.ValueKind != JsonValueKind.Object || !record.RootElement.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object
+                || !message.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array) return null;
+            bool any = false, open = false;
+            foreach (var part in content.EnumerateArray())
+            {
+                if (part.ValueKind != JsonValueKind.Object || !part.TryGetProperty("type", out var kind)) continue;
+                if (kind.ValueEquals("tool_use") && part.TryGetProperty("name", out var name) && name.ValueEquals("Agent")
+                    && part.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String && id.GetString() is { Length: > 0 } called)
+                {
+                    any = true;
+                    open |= !results.Contains(called);
+                }
+                else if (kind.ValueEquals("tool_result") && part.TryGetProperty("tool_use_id", out var of) && of.ValueKind == JsonValueKind.String && of.GetString() is { } done)
+                    results.Add(done);
+            }
+            return any ? open : null;
+        }
+        catch (JsonException) { return null; }
     }
 }
 

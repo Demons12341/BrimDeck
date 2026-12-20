@@ -28,8 +28,8 @@ namespace BrimDeck;
 internal sealed partial class IslandNotice
 {
     private readonly ReboundBackdrop _reboundBackdrop = new();
-    private readonly Canvas _reboundContentSlot = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
-    private readonly Image _returnImage = new() { IsHitTestVisible = false, Opacity = 0, Stretch = Stretch.Fill, Visibility = Visibility.Collapsed, RenderTransformOrigin = new Point(.5, .5) };
+    private readonly ClipCanvas _reboundContentSlot = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly ClipImage _returnImage = new() { IsHitTestVisible = false, Opacity = 0, Stretch = Stretch.None, Visibility = Visibility.Collapsed };
     private readonly RectangleGeometry _contentClip = new();
     private readonly RectangleGeometry _returnClip = new();
 
@@ -123,6 +123,7 @@ internal sealed partial class IslandNotice
             _springT += dt > 500 ? _springEnd : dt;
             bool done = _springT >= _springEnd;
             SetReboundWidth(done ? _spring.To : _spring.At(_springT).Width, deferPaint: true);
+            if (_popupEntering) OpenPopupFrame(done ? 1 : _springT / NoticeRebound.GlowDelay);
             if (done && gen == _widthGen)
             {
                 _springMoving = false;
@@ -262,11 +263,11 @@ internal sealed partial class IslandNotice
                 double clipW = Math.Max(0, w - 2 * safeInset);
                 double clipX = (_targetWidth - clipW) * 0.5;
                 _contentClip.Rect = new Rect(clipX, 0, clipW, _restIsland.Height);
-                if (!ReferenceEquals(_reboundContentSlot.Clip, _contentClip)) _reboundContentSlot.Clip = _contentClip;
+                if (!ReferenceEquals(PixelClip.GetWindow(_reboundContentSlot), _contentClip)) PixelClip.SetWindow(_reboundContentSlot, _contentClip);
             }
-            else if (_reboundContentSlot.Clip is not null)
+            else if (PixelClip.GetWindow(_reboundContentSlot) is not null)
             {
-                _reboundContentSlot.Clip = null;
+                PixelClip.SetWindow(_reboundContentSlot, null);
             }
         }
         if (_returnImage.Visibility == Visibility.Visible && _restIsland.Width > 0)
@@ -277,11 +278,11 @@ internal sealed partial class IslandNotice
                 double clipW = Math.Max(0, w - 2 * safeInset);
                 double clipX = (_restIsland.Width - clipW) * 0.5;
                 _returnClip.Rect = new Rect(clipX, 0, clipW, _restIsland.Height);
-                if (!ReferenceEquals(_returnImage.Clip, _returnClip)) _returnImage.Clip = _returnClip;
+                if (!ReferenceEquals(PixelClip.GetWindow(_returnImage), _returnClip)) PixelClip.SetWindow(_returnImage, _returnClip);
             }
-            else if (_returnImage.Clip is not null)
+            else if (PixelClip.GetWindow(_returnImage) is not null)
             {
-                _returnImage.Clip = null;
+                PixelClip.SetWindow(_returnImage, null);
             }
         }
     }
@@ -374,8 +375,9 @@ internal sealed partial class IslandNotice
     {
         StopFades(_returnImage);
         _returnImage.Source = null;
+        _returnImage.CacheMode = null;
         _returnImage.Opacity = 0;
-        _returnImage.Clip = null;
+        PixelClip.SetWindow(_returnImage, null);
         _returnImage.Visibility = Visibility.Collapsed;
     }
 
@@ -409,17 +411,20 @@ internal sealed partial class IslandNotice
 
     internal double? CoveringWidth => IsVisible && _reboundUsed && _part is null && _deck.IslandCovered && (_item is not null || _leaving) ? LiveReboundWidth() : null;
 
-    private void ShowIslandPicture(BitmapSource picture)
+    private void ShowIslandPicture(ImageSource picture)
     {
         if (!(_restIsland.Width > 0 && _restIsland.Height > 0)) return;
         StopFades(_returnImage);
+        _returnImage.CacheMode = MainWindow.CompactPictureCache(_dpi);
         _returnImage.Source = picture;
-        _returnImage.Clip = null;
+        PixelClip.SetWindow(_returnImage, null);
         Canvas.SetLeft(_returnImage, _cx - _restIsland.Width * 0.5);
         Canvas.SetTop(_returnImage, _restIsland.Y);
         _returnImage.Width = _restIsland.Width;
         _returnImage.Height = _restIsland.Height;
-        _returnImage.RenderTransform = Mirrors(_frame) ? FlipY : Transform.Identity;
+        // Not mirrored back with the words on the bottom edge (Mirrors): the picture holds the row turned as the panel's content
+        // is (MainWindow.CaptureCompactSnapshot), which the stage's own mirroring sets upright. Turned again, the row showed upside
+        // down as the notice came and went (issue 616).
         _returnImage.Opacity = 1;
         _returnImage.Visibility = Visibility.Visible;
     }
@@ -502,14 +507,14 @@ internal sealed partial class IslandNotice
     {
         if (_shape is null || !(_restIsland.Height > 0)) return;
         var corners = new CornerRadius(_shape.TopRadius, _shape.TopRadius, _shape.BottomRadius, _shape.BottomRadius);
-        var palette = PanelTheme.Current;
+        var palette = _deck.Look.Current;
         bool pixel = !_look.HighContrast && palette.Effects.Pixel > 0;
         _reboundPixelTheme = pixel;
         double pixelDip = pixel ? palette.Effects.Pixel : 0;
-        var bevelBrush = pixel ? PanelTheme.BevelBrush(palette) : null;
+        var bevelBrush = pixel ? _deck.Look.BevelBrush(palette) : null;
         double topRimOpacity = Form == IslandForm.Notch && IslandBorder.IsTopDocked(_shape.Shoulder, corners) ? 0 : 1;
 
-        if (pixel && PanelTheme.Texture(palette, _dpi > 0 ? _dpi : 1) is { } grain)
+        if (pixel && _deck.Look.Texture(palette, _dpi > 0 ? _dpi : 1) is { } grain)
         {
             var shifted = grain.Clone();
             shifted.Transform = _grainShift;
@@ -763,7 +768,7 @@ internal sealed partial class IslandNotice
         ClearReboundFades();
 
         _buttons.IsHitTestVisible = false;
-        _deck.HoldIslandContent();
+        if (!_deck.TemporaryNotice) _deck.HoldIslandContent();
 
         _reboundPhase = ReboundPhase.Exit;
         // Keep the outgoing words clipped in their own coordinates. Only the backdrop changes width.
@@ -772,7 +777,7 @@ internal sealed partial class IslandNotice
         // on the way in, continue from the opacity already on screen.
         double back = _returnImage.Opacity;
         // A queued replacement takes this window in the same dispatch, without revealing the row.
-        var picture = Center.Attention.Current(_deck.NoticeLane) is null ? _deck.CaptureCompactSnapshot(_dpi) : null;
+        var picture = !_deck.TemporaryNotice && Center.Attention.Current(_deck.NoticeLane) is null ? _deck.CaptureCompactSnapshot(_dpi) : null;
         if (picture is not null)
         {
             ShowIslandPicture(picture);

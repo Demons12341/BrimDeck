@@ -26,6 +26,24 @@ internal static class BrimCommand
         catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return false; }
     }
 
+    // Doubao invokes brim.exe explicitly. A script with the same base name cannot satisfy that command.
+    public static bool Findable()
+    {
+        if (OnPath()) return true;
+        try
+        {
+            foreach (var list in new[] { Read(Registry.CurrentUser, UserKey), Read(Registry.LocalMachine, MachineKey) })
+                foreach (var entry in (list ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    string folder = Environment.ExpandEnvironmentVariables(entry.Trim('"'));
+                    if (folder.Length == 0 || !Path.IsPathFullyQualified(folder) || folder.StartsWith(@"\\", StringComparison.Ordinal)) continue;
+                    if (System.IO.File.Exists(Path.Combine(folder, "brim.exe"))) return true;
+                }
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException or ArgumentException) { }
+        return false;
+    }
+
     // Adds BrimDeck's folder to the current user's PATH and tells running programs (Explorer, so new terminals) to read their
     // environment again. Null when it worked, else why not.
     public static string? AddForUser()

@@ -15,9 +15,15 @@ internal static class AgentHookPresence
     public static bool Present => s_present;
     public static event Action? Changed;
 
-    public static void Refresh(IReadOnlyList<string> found, Dispatcher dispatcher)
+    public static void Refresh(IReadOnlyList<string> found, Dispatcher dispatcher, IReadOnlyList<WslAgentEntry>? wslFound = null, IReadOnlyList<string>? seen = null)
     {
         if (s_checking) return;
+        // If any WSL tool has already been discovered/seen, show the Agent filter immediately without waking stopped WSL distros.
+        if (wslFound is { Count: > 0 } && seen is { Count: > 0 } && wslFound.Any(e => seen.Contains(WslAgentHarnesses.SeenKey(e.Distro, e.HarnessId), StringComparer.Ordinal)))
+        {
+            Set(true);
+            return;
+        }
         var harnesses = found.Select(AgentHarnesses.Find).OfType<AgentHarness>().ToList();
         if (harnesses.Count == 0) { Set(false); return; }
         s_checking = true;

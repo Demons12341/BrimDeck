@@ -40,6 +40,17 @@ static class DevicesTests
             && Devices.HardwareIn(@"BTHLEDevice\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02045e_PID&0b13_REV&0517_0c3526eaff88\8&1") == "045E:0B13"
             && Devices.HardwareIn(@"BTHENUM\{0000111e}_VID&0002054c_PID&0d58\7&8") == "054C:0D58"
             && Devices.HardwareIn(@"HID\VID_046D&PID_C52B&MI_02&Col01\8&1") == "046D:C52B" && Devices.Hardware(0x45E, 0xB13) == "045E:0B13");
+        // #523: a WH-1000XM6 connected over classic keeps a stale 100 on its LE node; the hands-free node's 49 is its level.
+        (string, int?)[] xm6 = [(@"BTHLE\DEV_581862000000\7&20D9F79&0&581862000000", 100),
+            (@"BTHENUM\{0000110B-0000-1000-8000-00805F9B34FB}_VID&0002054C_PID&0F8A\7&41FF04E&0&581862000000_C00000000", null),
+            (@"BTHENUM\{0000111E-0000-1000-8000-00805F9B34FB}_VID&0002054C_PID&0F8A\7&41FF04E&0&581862000000_C00000000", 49)];
+        check("Devices: a dual-mode Bluetooth device's level comes from the link that is connected, not a stale level on the other",
+            Devices.BluetoothLevel(xm6, classic: true, lowEnergy: false) == 49
+            && Devices.BluetoothLevel(xm6, classic: false, lowEnergy: true) == 100
+            && Devices.BluetoothLevel(xm6, classic: true, lowEnergy: null) == 49
+            && Devices.BluetoothLevel([xm6[0]], classic: true, lowEnergy: false) is null
+            && Devices.BluetoothLevel([xm6[0]], classic: true, lowEnergy: null) == 100
+            && Devices.BluetoothLevel([(@"BTHLEDevice\{0000180F-0000-1000-8000-00805F9B34FB}_Dev_VID&02045e_PID&0b13\8&1", 80)], classic: null, lowEnergy: true) == 80);
     }
 
     private static DeviceBattery Bt(string address, int? percent, string name = "Mouse", DeviceKind kind = DeviceKind.Mouse) =>

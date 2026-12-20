@@ -29,9 +29,6 @@ public sealed partial class SettingsWindow
     // The moments' names take a column of their own, the words after them lining up; the "发送示例" button takes the last one.
     private static double MomentNameWidth => Loc.IsEnglish ? 120 : 88;
     private const double MomentGap = 14, MomentSampleWidth = 28, LookSliderWidth = 220;
-    // The effect's segments, as wide as on the notices' "General" page, where "Glow + liquid" needs a little more to stay on one line.
-    private static double EffectWidth => Loc.IsEnglish ? 312 : 280;
-
     private static string MomentName(AgentMoment moment) => moment switch
     {
         AgentMoment.Start => Loc.T("开始处理指令", "New prompt"),
@@ -71,7 +68,7 @@ public sealed partial class SettingsWindow
         : Loc.T($"{seconds / 60:0} 分钟", $"{seconds / 60:0} min");
 
     // on: the tools found and turned on, in the catalog's order.
-    private void AgentStylesSection(IReadOnlyList<AgentHarness> on)
+    private void AgentStylesSection(IReadOnlyList<IAgentTool> on)
     {
         var styles = S.AgentStyles is { Count: > 0 } kept ? kept : [AgentStyle.Default()];
         var style = styles.FirstOrDefault(known => known.Id == _agentStyleShown) ?? styles[0];
@@ -115,12 +112,17 @@ public sealed partial class SettingsWindow
 
     // The rows of a style: with styles of the user's, the tools that use it, then one row for each moment, with the dividers
     // that Group draws between rows. refresh builds them again in place, for a tool added or taken away.
-    private StackPanel StyleBody(AgentStyle style, IReadOnlyList<AgentHarness> on, Action refresh)
+    private StackPanel StyleBody(AgentStyle style, IReadOnlyList<IAgentTool> on, Action refresh)
     {
         var users = on.Where(harness => S.AgentStyleFor(harness.Id).Id == style.Id).ToList();
         var rows = new List<FrameworkElement>();
-        if ((S.AgentStyles?.Count ?? 1) > 1) rows.Add(StyleUsers(style, on, users, refresh));
-        foreach (var moment in AgentMoments) rows.Add(MomentRow(style, moment, users.FirstOrDefault()));
+        if ((S.AgentStyles?.Count ?? 1) > 1)
+        {
+            var holder = new Border { Child = StyleUsers(style, on, users, refresh) };
+            _refreshStyleUsers = () => holder.Child = StyleUsers(style, on, [.. on.Where(tool => S.AgentStyleFor(tool.Id).Id == style.Id)], refresh);
+            rows.Add(holder);
+        }
+        foreach (var moment in AgentMoments) rows.Add(MomentRow(style, moment, on));
         var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
         foreach (var row in rows)
         {
@@ -190,7 +192,7 @@ public sealed partial class SettingsWindow
     // only hidden, for the default). The tabs are built once: choosing one moves the selection (chosen says whether it took), and
     // each tab is as wide as its name in the selected weight, so that nothing moves when the selection does. Renaming turns the
     // selected tab into a text field: Enter or leaving it keeps the name, Escape leaves it as it was.
-    private FrameworkElement StyleTabs(IReadOnlyList<AgentStyle> styles, AgentStyle shown, IReadOnlyList<AgentHarness> on, Func<string, bool> chosen)
+    private FrameworkElement StyleTabs(IReadOnlyList<AgentStyle> styles, AgentStyle shown, IReadOnlyList<IAgentTool> on, Func<string, bool> chosen)
     {
         var row = new DockPanel { MinHeight = 40 };
         var strip = new WrapPanel { VerticalAlignment = VerticalAlignment.Bottom };
@@ -306,7 +308,7 @@ public sealed partial class SettingsWindow
 
     // Removes a style of the user's after asking, as the window asks before it deletes a profile or a theme; the tools that used
     // it use the default again.
-    private void DeleteStyle(AgentStyle style, IReadOnlyList<AgentHarness> users)
+    private void DeleteStyle(AgentStyle style, IReadOnlyList<IAgentTool> users)
     {
         string text = Loc.T($"确定删除“{style.Name}”吗？", $"Delete “{style.Name}”?");
         if (users.Count > 0)
@@ -328,7 +330,7 @@ public sealed partial class SettingsWindow
     // "使用此样式的工具" with each tool of on that uses the style under it (its icon and name, and in a style of the user's a ✕
     // that puts it back on the default), and "＋ 添加工具" at the right while some tool of on uses another style. Only the tools
     // turned on are listed: one turned off or taken off this PC keeps its style, and is listed again once it is on.
-    private FrameworkElement StyleUsers(AgentStyle style, IReadOnlyList<AgentHarness> on, IReadOnlyList<AgentHarness> users, Action refresh)
+    private FrameworkElement StyleUsers(AgentStyle style, IReadOnlyList<IAgentTool> on, IReadOnlyList<IAgentTool> users, Action refresh)
     {
         var row = new DockPanel { Margin = new Thickness(0, 12, 0, 12) };
         var others = on.Where(harness => !users.Contains(harness)).ToList();
@@ -383,7 +385,7 @@ public sealed partial class SettingsWindow
     private static Thickness IconBesideWords(double gap) => new(0, 1.5, gap, 0);
 
     // "＋ 添加工具": opens the menu of the tools that use another style, its right edge under the button's.
-    private Button AddToolButton(AgentStyle style, IReadOnlyList<AgentHarness> others, Action refresh)
+    private Button AddToolButton(AgentStyle style, IReadOnlyList<IAgentTool> others, Action refresh)
     {
         Button? add = null;
         add = TextAction(Loc.T("＋ 添加工具", "＋ Add a tool"), () =>
@@ -408,7 +410,7 @@ public sealed partial class SettingsWindow
 
     // The menu of "＋ 添加工具": each tool with its icon, its name and the style it uses now. Apart from its popup, so that the
     // rendering of this page for checking can draw it.
-    private Border AgentStyleMenu(IReadOnlyList<AgentHarness> others, Action<AgentHarness> chosen)
+    private Border AgentStyleMenu(IReadOnlyList<IAgentTool> others, Action<IAgentTool> chosen)
     {
         var items = new StackPanel();
         foreach (var tool in others)
@@ -435,17 +437,17 @@ public sealed partial class SettingsWindow
     // ----- The moments -----
 
     // One moment on one line: its name, what it is, the list of how it shows, and "发送示例" (a play mark) while it shows. A look of
-    // its own opens its form under the line. sample: the tool the example names, or none. A choice in the list builds this moment
+    // its own opens its form under the line. The example uses the first enabled tool with this style. A choice in the list builds this moment
     // again in its place, not the page.
-    private FrameworkElement MomentRow(AgentStyle style, AgentMoment moment, AgentHarness? sample)
+    private FrameworkElement MomentRow(AgentStyle style, AgentMoment moment, IReadOnlyList<IAgentTool> on)
     {
         var holder = new Border();
-        holder.Child = MomentBody(holder, style, moment, sample, false);
+        holder.Child = MomentBody(holder, style, moment, on, false);
         return holder;
     }
 
     // What MomentRow holds. focus: give the list the keyboard focus once it shows (it had it when a choice built it again).
-    private FrameworkElement MomentBody(Border holder, AgentStyle style, AgentMoment moment, AgentHarness? sample, bool focus)
+    private FrameworkElement MomentBody(Border holder, AgentStyle style, AgentMoment moment, IReadOnlyList<IAgentTool> on, bool focus)
     {
         var look = style.Of(moment);
         string name = MomentName(moment), id = style.Id;
@@ -467,7 +469,7 @@ public sealed partial class SettingsWindow
             bool focused = combo!.IsKeyboardFocusWithin;
             if (S.AgentStyles?.FirstOrDefault(known => known.Id == id) is not { } now) return;
             // After the list has closed and handed its choice over.
-            Dispatcher.BeginInvoke(() => holder.Child = MomentBody(holder, now, moment, sample, focused));
+            Dispatcher.BeginInvoke(() => holder.Child = MomentBody(holder, now, moment, on, focused));
         }, 160);
         combo.VerticalAlignment = VerticalAlignment.Center;
         if (focus) combo.Loaded += (_, _) => combo.Focus();
@@ -475,7 +477,7 @@ public sealed partial class SettingsWindow
 
         var send = SampleButton(name, () =>
         {
-            if (S.AgentStyles?.FirstOrDefault(known => known.Id == id) is { } now) _app.Notices.SendAgentSample(now, moment, sample);
+            if (S.AgentStyles?.FirstOrDefault(known => known.Id == id) is { } now) _app.Notices.SendAgentSample(now, moment, on.FirstOrDefault(tool => S.AgentStyleFor(tool.Id).Id == id));
         });
         // The column stays while the moment does not show, so that every list keeps its place.
         send.Visibility = look.Show == AgentShow.None ? Visibility.Hidden : Visibility.Visible;

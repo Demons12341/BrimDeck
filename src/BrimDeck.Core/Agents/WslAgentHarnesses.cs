@@ -18,6 +18,17 @@ public sealed record WslAgentEntry(string HarnessId, string Distro, string Home)
 
     public AgentPaths Paths(string? wslRoot = null) => new(UncHome(wslRoot), "", "", _ => null);
 
+    // Translates a path under UncHome(wslRoot) back into its POSIX path inside this WSL distribution (for files read by Linux tools such as cordis.patch.yml).
+    public string ToPosix(string file, string? wslRoot = null)
+    {
+        string uncHome = UncHome(wslRoot).TrimEnd('\\', '/');
+        string norm = file.TrimEnd('\\', '/');
+        if (norm.StartsWith(uncHome + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || norm.StartsWith(uncHome + '/', StringComparison.OrdinalIgnoreCase))
+            return Home.TrimEnd('/') + "/" + norm[(uncHome.Length + 1)..].Replace('\\', '/');
+        return file;
+    }
+
     // Both ~/.local/bin/brim and ~/.local/share/brimdeck/brimdeck-agent must exist in this user's own home,
     // because the brim wrapper executes "$HOME/.local/share/brimdeck/brimdeck-agent".
     public bool HasBrimRuntime(string? wslRoot = null, Func<string, bool>? fileExists = null)
@@ -108,10 +119,17 @@ public static class WslAgentHarnesses
         "commandcode" => [P(uncHome, ".commandcode", "auth.json"), P(uncHome, ".commandcode", "projects")],
         "mimo" => [P(uncHome, ".mimocode", "bin", "mimo"), P(uncHome, ".config", "mimocode")],
         "workbuddy" => [P(uncHome, ".workbuddy", "settings.json"), P(uncHome, ".workbuddy", "projects")],
+        "codebuddy" => [P(uncHome, ".codebuddy", "settings.json"), P(uncHome, ".local", "bin", "codebuddy")],
         "workbuddy-ai" => [P(uncHome, ".workbuddy-ai", "settings.json"), P(uncHome, ".workbuddy-ai", "projects")],
         "trae" => [P(uncHome, ".trae", "hooks.json"), P(uncHome, ".trae", "argv.json")],
         "trae-cn" => [P(uncHome, ".trae-cn", "hooks.json"), P(uncHome, ".trae-cn", "argv.json")],
         "zcode" => [P(uncHome, ".zcode", "cli", "config.json")],
+        "dsh" => [P(uncHome, ".dsh", "profiles"), P(uncHome, ".dsh", "sessions"), P(uncHome, ".dsh", DshPlugin.FileName), P(uncHome, ".local", "bin", "dsh")],
+        "copilot" => [P(uncHome, ".copilot"), P(uncHome, ".copilot", "hooks"), P(uncHome, ".local", "bin", "copilot")],
+        "windsurf" => [P(uncHome, ".codeium", "windsurf"), P(uncHome, ".codeium", "windsurf", "hooks.json")],
+        "gemini-cli" => [P(uncHome, ".gemini", "settings.json"), P(uncHome, ".local", "bin", "gemini")],
+        "augment" => [P(uncHome, ".augment"), P(uncHome, ".augment", "settings.json")],
+        "kiro" => [P(uncHome, ".kiro"), P(uncHome, ".kiro", "hooks")],
         _ => []
     };
 
@@ -150,10 +168,18 @@ public static class WslAgentHarnesses
     }
 
     public static HookState State(WslAgentEntry entry, AgentHarness harness, string? wslRoot = null)
-        => AgentHookFiles.State(harness, entry.Paths(wslRoot), entry.BrimPath);
+    {
+        var paths = entry.Paths(wslRoot);
+        string? registered = harness.Registration is null ? null : entry.ToPosix(harness.SettingsFile(paths), wslRoot);
+        return AgentHookFiles.State(harness, paths, entry.BrimPath, registered);
+    }
 
     public static string? Install(WslAgentEntry entry, AgentHarness harness, string? wslRoot = null)
-        => AgentHookFiles.Install(harness, entry.Paths(wslRoot), entry.BrimPath);
+    {
+        var paths = entry.Paths(wslRoot);
+        string? registered = harness.Registration is null ? null : entry.ToPosix(harness.SettingsFile(paths), wslRoot);
+        return AgentHookFiles.Install(harness, paths, entry.BrimPath, registered);
+    }
 
     public static string? Uninstall(WslAgentEntry entry, AgentHarness harness, string? wslRoot = null)
         => AgentHookFiles.Uninstall(harness, entry.Paths(wslRoot));

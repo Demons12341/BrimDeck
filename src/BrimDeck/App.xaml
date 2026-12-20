@@ -157,7 +157,7 @@
       <Setter Property="Template"><Setter.Value>
         <ControlTemplate TargetType="ScrollViewer">
           <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" CanContentScroll="{TemplateBinding CanContentScroll}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Margin="{TemplateBinding Padding}"/>
+            <ScrollContentPresenter local:PixelClip.Viewport="True" x:Name="PART_ScrollContentPresenter" CanContentScroll="{TemplateBinding CanContentScroll}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Margin="{TemplateBinding Padding}"/>
             <ScrollBar x:Name="PART_VerticalScrollBar" Grid.Column="1" Width="6" Margin="3,0,0,0" Orientation="Vertical" Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" Maximum="{TemplateBinding ScrollableHeight}" ViewportSize="{TemplateBinding ViewportHeight}" Value="{Binding VerticalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}"/>
           </Grid>
         </ControlTemplate>
@@ -176,7 +176,7 @@
                  strengthens. The bar keeps its width, so nothing moves when the handle changes. -->
             <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
               <Border Background="Transparent">
-                <Border x:Name="Handle" Width="3" HorizontalAlignment="Right" Background="{DynamicResource PanelScrollThumb}" CornerRadius="{DynamicResource PanelR3}" Margin="0,2,1,2" Opacity="{DynamicResource PanelScrollThumbRest}"/>
+                <Border x:Name="Handle" Width="3" HorizontalAlignment="Right" Background="{DynamicResource PanelScrollThumb}" CornerRadius="{DynamicResource PanelR3}" Margin="0,2,0,2" Opacity="{DynamicResource PanelScrollThumbRest}"/>
               </Border>
               <ControlTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ScrollViewer}}" Value="True">

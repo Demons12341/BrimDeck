@@ -159,12 +159,12 @@ public static class VolcengineArkUsage
         return new(deviceCode, userCode, url, interval, now + lifetime);
     }
 
-    public static async Task<Session?> WaitForLoginAsync(HttpClient http, Edition edition, Login login, Func<DateTimeOffset> clock, CancellationToken ct)
+    public static async Task<Session?> WaitForLoginAsync(HttpClient http, Edition edition, Login login, Func<DateTimeOffset> clock, CancellationToken ct, Func<TimeSpan, CancellationToken, Task>? pause = null)
     {
         var interval = login.Interval;
         while (clock() < login.Until)
         {
-            await Task.Delay(interval, ct);
+            await (pause ?? Task.Delay)(interval, ct);
             using var request = new HttpRequestMessage(HttpMethod.Post, edition.SignInOrigin + TokenPath)
             {
                 Content = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -589,7 +589,7 @@ public static class VolcengineArkUsage
             var reset = Epoch(bucket.Get("ResetTime"));
             metrics.Add(new UsageMetric(MetricKind.Count, label)
             {
-                Id = $"{idPrefix}-{id}", Unit = "AFP", Total = Math.Max(quota.Value, used), Used = used, ResetAt = reset, Window = window
+                Id = $"{idPrefix}-{id}", Unit = "AFP", Total = Math.Max(quota.Value, used), Used = used, Start = id == "monthly" ? reset?.AddMonths(-1) : null, ResetAt = reset, Window = window
             });
         }
         return (metrics, plan);
@@ -610,9 +610,10 @@ public static class VolcengineArkUsage
                 "monthly" => ("monthly", "每月额度", (int?)null),
                 _ => (level, level.Length > 0 ? level : "套餐额度", (int?)null)
             };
+            var reset = Epoch(item.Get("ResetTimestamp"));
             metrics.Add(new UsageMetric(MetricKind.Percent, label)
             {
-                Id = $"{idPrefix}-{id}", Percent = Math.Clamp(pct, 0, 100), ResetAt = Epoch(item.Get("ResetTimestamp")), Window = window
+                Id = $"{idPrefix}-{id}", Percent = Math.Clamp(pct, 0, 100), Start = level == "monthly" ? reset?.AddMonths(-1) : null, ResetAt = reset, Window = window
             });
         }
         return metrics;
@@ -641,7 +642,10 @@ public static class VolcengineArkUsage
         if (Double(item.Get("WeeklyUsage")) is { } wk)
             metrics.Add(new UsageMetric(MetricKind.Percent, "每周额度") { Id = "coding-seat-weekly", Percent = Math.Clamp(wk, 0, 100), Window = 10080 });
         if (Double(item.Get("MonthlyUsage")) is { } mo)
-            metrics.Add(new UsageMetric(MetricKind.Percent, "每月额度") { Id = "coding-seat-monthly", Percent = Math.Clamp(mo, 0, 100), ResetAt = Epoch(item.Get("MonthlyResetMilestone")) });
+        {
+            var reset = Epoch(item.Get("MonthlyResetMilestone"));
+            metrics.Add(new UsageMetric(MetricKind.Percent, "每月额度") { Id = "coding-seat-monthly", Percent = Math.Clamp(mo, 0, 100), Start = reset?.AddMonths(-1), ResetAt = reset });
+        }
         return metrics;
     }
 
@@ -665,7 +669,10 @@ public static class VolcengineArkUsage
         if (Avg("WeeklyUsage") is { } wk)
             metrics.Add(new UsageMetric(MetricKind.Percent, "每周额度") { Id = "coding-seat-weekly", Percent = Math.Clamp(wk, 0, 100), Window = 10080 });
         if (Avg("MonthlyUsage") is { } mo)
-            metrics.Add(new UsageMetric(MetricKind.Percent, "每月额度") { Id = "coding-seat-monthly", Percent = Math.Clamp(mo, 0, 100), ResetAt = Earliest("MonthlyResetMilestone") });
+        {
+            var reset = Earliest("MonthlyResetMilestone");
+            metrics.Add(new UsageMetric(MetricKind.Percent, "每月额度") { Id = "coding-seat-monthly", Percent = Math.Clamp(mo, 0, 100), Start = reset?.AddMonths(-1), ResetAt = reset });
+        }
         return (metrics, items.Count);
     }
 
@@ -703,7 +710,7 @@ public static class VolcengineArkUsage
             if (totalQuota > 0)
                 metrics.Add(new UsageMetric(MetricKind.Count, label)
                 {
-                    Id = $"afp-seat-{id}", Unit = "AFP", Total = Math.Max(totalQuota, totalUsed), Used = totalUsed, ResetAt = earliestReset, Window = window
+                    Id = $"afp-seat-{id}", Unit = "AFP", Total = Math.Max(totalQuota, totalUsed), Used = totalUsed, Start = id == "monthly" ? earliestReset?.AddMonths(-1) : null, ResetAt = earliestReset, Window = window
                 });
         }
         return (metrics, plan, items.Count);
