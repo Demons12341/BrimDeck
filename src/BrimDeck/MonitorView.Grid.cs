@@ -154,7 +154,7 @@ internal sealed partial class MonitorView
                 return _power = new PowerBlock(colors, power, layout.Body, layout.Caption, layout.StorageRow)
                 { VerticalAlignment = VerticalAlignment.Top };
             case ExpandedItem.Processes:
-                _list = new ProcessListView(layout, sort, sortChanged, hold, Open, colors, grantNetwork);
+                _list = new ProcessListView(layout, sort, sortChanged, hold, Open, colors, grantNetwork, grid: true);
                 return _list!;
             default:
                 return new BrowserLabel { Text = Loc.T("暂无读数", "No reading"), Foreground = UI.Brush(Look.Tertiary),
@@ -180,7 +180,7 @@ internal sealed partial class MonitorView
 
         if (cpu)
         {
-            var gauge = _cpuGauge = new FigureGauge("C", colors.Performance, layout.Figure, layout.Caption);
+            var gauge = _cpuGauge = new FigureGauge("C", colors.Performance, layout.Figure, layout.Caption, grid: true);
             gauge.VerticalAlignment = VerticalAlignment.Top;
             content.Children.Add(gauge);
             if (graph)
@@ -194,7 +194,7 @@ internal sealed partial class MonitorView
         }
         else
         {
-            var gauge = _gpuGauge = new FigureGauge("G", colors.Gpu, layout.Figure, layout.Caption);
+            var gauge = _gpuGauge = new FigureGauge("G", colors.Gpu, layout.Figure, layout.Caption, grid: true);
             gauge.VerticalAlignment = VerticalAlignment.Top;
             gauge.Clicked += () => { if (_nextGpu is { } next) gpuChanged(next); };
             content.Children.Add(gauge);

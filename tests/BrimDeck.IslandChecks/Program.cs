@@ -31,6 +31,7 @@ internal static class Checks
         if (args is ["theme-interaction-editor"]) return ThemeInteractionChecks.Editor();
         // "placement": a DirectWrite text is drawn again when a parent moves it to a new device-pixel phase (TextPlacementChecks).
         if (args is ["placement"]) return TextPlacementChecks.Run();
+        if (args is ["monitor-grid", ..]) return MonitorGridChecks.Run(args.ElementAtOrDefault(1));
         // "clips": compare layout and pixel clips off screen, including scroll viewports.
         if (args is ["clips"]) return PixelClipChecks.Run();
         // "handover": frame-by-frame live page handover, staged BrowserLabel painting, glow continuity and compact shadow/clock checks.

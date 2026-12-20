@@ -125,7 +125,7 @@ internal sealed class FigureGauge : RasterTextElement
     private PanelLook Look => PanelLook.Of(this);
     private readonly string _letter, _color;
     private readonly double _figure, _small;
-    private readonly bool _right;
+    private readonly bool _right, _grid;
     private bool _button;
     private string? _buttonName;
     private Eased _share, _hover = new(0, Eased.Hover);
@@ -133,8 +133,10 @@ internal sealed class FigureGauge : RasterTextElement
     private string _number = "—", _unit = "", _detail = "", _tip = "", _detailColor = PanelTheme.Main.Tertiary;
     // The graphics memory's share after the detail ("显存 26%"), in its own level's color, apart from the temperature's.
     private string _memory = "", _memoryColor = PanelTheme.Main.Tertiary;
-    private readonly DrawingCache<(string, string, string, string, string, string, string, double, double, double)> _text = new();
-    private (string, string, string, string, string, string, string, double, double, double) _layoutKey;
+    private string? _compactDetail;
+    private readonly DrawingCache<(string, string, string, string, string, string, string, double, double, double, string?)> _text = new();
+    private (string, string, string, string, string, string, string, double, double, double, string?) _layoutKey;
+    private int _layoutFont = -1;
     private PixelGrid? _layoutGrid;
     private Color? _layoutGround;
     private (double X, double Start, double End, double Baseline, double TailWidth, double NumberW, double UnitW) _layoutCache;
@@ -145,9 +147,9 @@ internal sealed class FigureGauge : RasterTextElement
     public IReadOnlyList<double> Trend { set { if (!ReferenceEquals(value, _history)) { _history = value; InvalidateVisual(); } } }
     public event Action? Clicked;
 
-    public FigureGauge(string letter, string color, double figure, double small, bool right = false, string? button = null)
+    public FigureGauge(string letter, string color, double figure, double small, bool right = false, string? button = null, bool grid = false)
     {
-        _letter = letter; _color = color; _figure = figure; _small = small; _right = right; _button = button is not null;
+        _letter = letter; _color = color; _figure = figure; _small = small; _right = right; _grid = grid; _button = button is not null;
         Height = Math.Ceiling(figure * 1.4); Focusable = false;
         Button = button;
     }
@@ -180,11 +182,12 @@ internal sealed class FigureGauge : RasterTextElement
     // detailColor: the detail's color, the tertiary text color by default (a temperature takes its level's). memory: the graphics
     // memory's share after the detail, in memoryColor (the tertiary text color by default, its own level's when high).
     public void Set(double? share, string number, string unit, string detail, string tip, bool motion, string? detailColor = null,
-        string memory = "", string? memoryColor = null)
+        string memory = "", string? memoryColor = null, string? compactDetail = null)
     {
         detailColor ??= Look.Tertiary; memoryColor ??= Look.Tertiary;
         bool changed = number != _number || unit != _unit || detail != _detail || detailColor != _detailColor || memory != _memory || memoryColor != _memoryColor
-            || (share is not null) != _hasShare;
+            || (share is not null) != _hasShare || compactDetail != _compactDetail;
+        _compactDetail = compactDetail;
         _number = number; _unit = unit; _detail = detail; _detailColor = detailColor; _memory = memory; _memoryColor = memoryColor; _hasShare = share is not null;
         if (tip != _tip) { _tip = tip; ToolTip = tip.Length > 0 ? tip : null; }
         if (share is { } value && _share.Set(value, motion)) Motion.Start(this, Step);
@@ -206,23 +209,48 @@ internal sealed class FigureGauge : RasterTextElement
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
         double badge = Math.Round(_figure + 3), gap = Math.Round(_figure * .4);
         string tertiary = Look.Tertiary;
-        var textKey = (_number, _unit, _detail, _detailColor, _memory, _memoryColor, tertiary, w, h, ppd);
+        var textKey = (_number, _unit, _detail, _detailColor, _memory, _memoryColor, tertiary, w, h, ppd, _compactDetail);
         Drawing textDrawing;
         // The kept text is drawn again on other pixels too (DrawingCache), never left empty by the branch below.
-        if (textKey != _layoutKey || _layoutGrid != MonitorDraw.CurrentGrid || _layoutGround != MonitorDraw.CurrentGround)
+        if (textKey != _layoutKey || _layoutGrid != MonitorDraw.CurrentGrid || _layoutGround != MonitorDraw.CurrentGround || _layoutFont != Fonts.Version)
         {
+            _layoutFont = Fonts.Version;
             _layoutGrid = MonitorDraw.CurrentGrid;
             _layoutGround = MonitorDraw.CurrentGround;
             var number = MonitorDraw.Text(_number, _figure, Look.Primary, ppd, display: true);
             var unit = MonitorDraw.Text(_unit, _small, Look.Secondary, ppd);
-            var detail = MonitorDraw.Text(_detail, _small, _detailColor, ppd);
-            string joiner = _detail.Length > 0 && _memory.Length > 0 ? " · " : "";
-            var join = MonitorDraw.Text(joiner, _small, tertiary, ppd);
-            var memory = MonitorDraw.Text(_memory, _small, _memoryColor, ppd);
-            bool tail = _detail.Length > 0 || _memory.Length > 0;
-            double tailWidth = tail ? gap + detail.WidthIncludingTrailingWhitespace + join.WidthIncludingTrailingWhitespace + memory.WidthIncludingTrailingWhitespace : 0;
             double numberW = number.WidthIncludingTrailingWhitespace;
             double unitW = _unit.Length > 0 ? 2 + unit.WidthIncludingTrailingWhitespace : 0;
+            string detailText = _detail, memoryText = _memory;
+            var detail = MonitorDraw.Text(detailText, _small, _detailColor, ppd);
+            var memory = MonitorDraw.Text(memoryText, _small, _memoryColor, ppd);
+            // A grid tile may be just one column wide. Keep readings whole, including the source of
+            // another adapter's temperature. The tooltip and the spoken reading retain every field.
+            if (_grid)
+            {
+                double room = w - badge - numberW - unitW - 1;
+                // Reserve the gap for a three-digit reading so the number stays put as the
+                // temperature changes or disappears in a single column.
+                double full = MonitorDraw.Text("100", _figure, Look.Primary, ppd, display: true).WidthIncludingTrailingWhitespace;
+                double heat = MonitorDraw.Text("99°C", _small, _detailColor, ppd).WidthIncludingTrailingWhitespace;
+                if (badge + full + unitW + heat + 2 * gap + 1 > w || detail.WidthIncludingTrailingWhitespace + 2 * gap > room)
+                    gap = 3;
+                room -= 2 * gap;
+                if (detail.WidthIncludingTrailingWhitespace > room && _compactDetail is not null)
+                {
+                    detailText = _compactDetail;
+                    detail = MonitorDraw.Text(detailText, _small, _detailColor, ppd);
+                }
+                if (detail.WidthIncludingTrailingWhitespace > room) detailText = "";
+                if (detailText.Length > 0 && memoryText.Length > 0)
+                    room -= detail.WidthIncludingTrailingWhitespace + MonitorDraw.Text(" · ", _small, tertiary, ppd).WidthIncludingTrailingWhitespace;
+                if (memory.WidthIncludingTrailingWhitespace > room) memoryText = "";
+            }
+            string joiner = detailText.Length > 0 && memoryText.Length > 0 ? " · " : "";
+            var join = MonitorDraw.Text(joiner, _small, tertiary, ppd);
+            bool tail = detailText.Length > 0 || memoryText.Length > 0;
+            double tailWidth = tail ? gap + (detailText.Length > 0 ? detail.WidthIncludingTrailingWhitespace : 0)
+                + join.WidthIncludingTrailingWhitespace + (memoryText.Length > 0 ? memory.WidthIncludingTrailingWhitespace : 0) : 0;
             double width = badge + gap + numberW + unitW + tailWidth;
             double x = _right ? Math.Max(0, w - width) : 0;
             double baseline = Math.Round(h / 2 + number.Baseline - number.Height / 2 + _figure * .05);
@@ -237,10 +265,10 @@ internal sealed class FigureGauge : RasterTextElement
                 if (_unit.Length > 0) { MonitorDraw.Baseline(context, unit, cx + 2, baseline); cx += unitW; }
                 if (!tail) return;
                 cx += gap;
-                cx = Part(context, detail, _detail, _detailColor, cx, w, baseline, ppd);
+                cx = Part(context, detail, detailText, _detailColor, cx, w, baseline, ppd);
                 if (joiner.Length > 0 && w - cx <= join.WidthIncludingTrailingWhitespace + 12) return;
                 cx = Part(context, join, joiner, tertiary, cx, w, baseline, ppd);
-                Part(context, memory, _memory, _memoryColor, cx, w, baseline, ppd);
+                Part(context, memory, memoryText, _memoryColor, cx, w, baseline, ppd);
             });
         }
         else
