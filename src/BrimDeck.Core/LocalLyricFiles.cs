@@ -182,13 +182,13 @@ public static partial class LocalLyricFiles
         {
             string line = raw.Trim();
             if (line.Length == 0) continue;
-            var stamps = LrcStampRegex().Matches(line);
+            var stamps = Lyrics.StampRegex().Matches(line);
             if (stamps.Count > 0)
             {
                 string body = line[(stamps[^1].Index + stamps[^1].Length)..];
-                if (LrcWordTagRegex().IsMatch(body))
+                if (Lyrics.WordTagRegex().IsMatch(body))
                 {
-                    if (!string.IsNullOrWhiteSpace(LrcWordTagRegex().Replace(body, "")))
+                    if (!string.IsNullOrWhiteSpace(Lyrics.WordTagRegex().Replace(body, "")))
                     {
                         hasTimed = true;
                         hasWord = true;
@@ -375,8 +375,34 @@ public static partial class LocalLyricFiles
         return (stem, "", "", 0);
     }
 
-    [GeneratedRegex(@"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")] private static partial Regex LrcStampRegex();
-    [GeneratedRegex(@"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")] private static partial Regex LrcWordTagRegex();
+    // Drops the blanks at the end of a word-timed line and takes them off its last words, so the words still cover the text.
+    internal static string TrimTrailing(string text, List<LyricWord> words, params char[] blanks)
+    {
+        int drop = text.Length - (blanks.Length == 0 ? text.TrimEnd() : text.TrimEnd(blanks)).Length;
+        if (drop == 0) return text;
+        text = text[..^drop];
+        while (drop > 0 && words.Count > 0)
+        {
+            if (words[^1].Count <= drop) { drop -= words[^1].Count; words.RemoveAt(words.Count - 1); }
+            else { words[^1] = words[^1] with { Count = words[^1].Count - drop }; drop = 0; }
+        }
+        return text;
+    }
+
+    // Inflates a zlib stream of UTF-8 text (QRC, KRC), giving up past max bytes; throws InvalidDataException on bad data.
+    internal static string? Inflate(Stream compressed, int max)
+    {
+        using var zlib = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionMode.Decompress);
+        using var text = new MemoryStream();
+        var chunk = new byte[16384];
+        for (int read; (read = zlib.Read(chunk)) > 0;)
+        {
+            if (text.Length + read > max) return null;
+            text.Write(chunk, 0, read);
+        }
+        return Encoding.UTF8.GetString(text.GetBuffer(), 0, (int)text.Length).TrimStart('\uFEFF');
+    }
+
     [GeneratedRegex(@"\A(?<artist>.+?) - (?<title>.+)-[0-9a-fA-F]{32}-[0-9]+-[0-9a-fA-F]+\z")] private static partial Regex KugouNameRegex();
     [GeneratedRegex(@"\A(?<artist>.+?) - (?<title>.+) - (?<seconds>\d+(?:\.\d+)?) - (?<album>.*)\z")] private static partial Regex QqNameRegex();
 }

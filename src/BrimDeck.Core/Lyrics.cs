@@ -287,7 +287,7 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
         return new(lines.Select(line => new LyricLine(0, line)).ToArray(), false, source, instrumental);
     }
     // A timestamp match carries minutes, seconds and an optional fraction; shared by the line and word tags.
-    private static double StampSeconds(Match stamp)
+    internal static double StampSeconds(Match stamp)
     {
         double time = int.Parse(stamp.Groups[1].Value) * 60 + int.Parse(stamp.Groups[2].Value);
         if (stamp.Groups[3].Success) time += double.Parse("0." + stamp.Groups[3].Value, CultureInfo.InvariantCulture);
@@ -492,10 +492,10 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
         while (end > start && char.IsWhiteSpace(text[end - 1])) end--;
         return end - start;
     }
-    [GeneratedRegex(@"\[offset:([+-]?\d+)\]", RegexOptions.IgnoreCase)] private static partial Regex OffsetRegex();
+    [GeneratedRegex(@"\[offset:([+-]?\d+)\]", RegexOptions.IgnoreCase)] internal static partial Regex OffsetRegex();
     [GeneratedRegex(@"\(\d{1,10},\d{1,10},-?\d{1,10}\)")] private static partial Regex YrcTokenRegex();
-    [GeneratedRegex(@"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")] private static partial Regex StampRegex();
-    [GeneratedRegex(@"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")] private static partial Regex WordTagRegex();
+    [GeneratedRegex(@"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")] internal static partial Regex StampRegex();
+    [GeneratedRegex(@"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")] internal static partial Regex WordTagRegex();
     [GeneratedRegex(@"\A[^:：]{1,16}[:：]")] private static partial Regex CreditRegex();
 }
 

@@ -389,8 +389,12 @@ public sealed class LocalLyricsLibrary : IDisposable
         LocalLyricInfo? info;
         try { info = file.Size > LocalLyricFiles.MaxBytes && !LocalLyricFiles.IsMusicFile(path) ? null : _describe(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+        // A file a reader cannot make sense of is kept as holding no lyrics, so it is not read again at every start.
+        catch (Exception) { info = null; }
         lock (_gate)
         {
+            // Its folder was taken off the list while it was read.
+            if (!_folders.Any(folder => Inside(path, folder.Path))) return;
             if (info is null)
             {
                 _none[path] = file; _dirty = true;
@@ -425,8 +429,10 @@ public sealed class LocalLyricsLibrary : IDisposable
                 // 16 KB holds a few hundred changes between two reads; more are taken as lost (Error) and the folder is listed again.
                 InternalBufferSize = 16 * 1024,
             };
+            // A folder created, removed or renamed is reported for itself only, and its name may hold a dot ("Mr. Children"):
+            // these are taken whatever the name; ApplyPending skips files that hold no lyrics.
             watcher.Created += (_, e) => Changed1(e.FullPath);
-            watcher.Changed += (_, e) => Changed1(e.FullPath);
+            watcher.Changed += (_, e) => { if (Candidate(Path.GetFileName(e.FullPath.AsSpan()))) Changed1(e.FullPath); };
             watcher.Deleted += (_, e) => Changed1(e.FullPath);
             watcher.Renamed += (_, e) => { Changed1(e.OldFullPath); Changed1(e.FullPath); };
             watcher.Error += (_, _) => Enqueue(() => Lost(folder));
@@ -449,9 +455,9 @@ public sealed class LocalLyricsLibrary : IDisposable
 
     private void Changed1(string path)
     {
-        if (!Candidate(Path.GetFileName(path.AsSpan())) && Path.HasExtension(path)) return;
         lock (_gate) _pending.Add(path);
-        _quiet.Change(Quiet, Timeout.InfiniteTimeSpan);
+        try { _quiet.Change(Quiet, Timeout.InfiniteTimeSpan); }
+        catch (ObjectDisposedException) { }
     }
 
     // Windows lost track of a folder's changes (too many at once), or the folder went away (a drive taken out).
@@ -687,8 +693,8 @@ public sealed class LocalLyricsLibrary : IDisposable
     public void Dispose()
     {
         if (_stop.IsCancellationRequested) return;
-        _quiet.Dispose(); _missing.Dispose(); _save.Dispose();
         lock (_gate) foreach (var folder in _folders) StopWatching(folder);
+        _quiet.Dispose(); _missing.Dispose(); _save.Dispose();
         _jobs.CompleteAdding();
         // What is being read stops; the index is kept as it stands.
         _stop.Cancel();

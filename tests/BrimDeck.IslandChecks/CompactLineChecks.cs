@@ -304,6 +304,12 @@ internal static class CompactLineChecks
         yield return ("notice summary 2", CompactStacks.Row(Stack(), new CompactWords("产品群", size, look.Primary, FontWeights.SemiBold).Add("  ", size, look.Primary).Add("小林：下午三点的会改到四点", size, look.Secondary), s, dpi));
         yield return ("notice summary 3", CompactStacks.Row(Stack(), new CompactWords("李四", size, look.Primary, FontWeights.SemiBold).Add("  ", size, look.Primary).Add("好，七点见", size, look.Secondary).Add("  3", size, look.Primary, FontWeights.SemiBold), s, dpi));
         yield return ("agents", CompactStacks.Row(Stack(), CompactStacks.Words("3 个运行中", s, look.Secondary).Add("  18", CompactMusicLayout.Half(11.5 * s), look.Primary, FontWeights.SemiBold), s, dpi));
+        // On a notch at a side edge (MainWindow.CompactColumnNotices, ColumnWrap): an agent's words and the newest notice's words,
+        // each wrapped in lines of their own.
+        int columnLine = 0;
+        foreach (var (said, weight, ink) in new[] { ("3 个运行中", FontWeights.SemiBold, look.Primary), ("产品群：下午三点的会改到四点 Dinner at 7pm", FontWeights.Normal, look.Secondary) })
+            foreach (var line in CompactColumnText.Wrap(said, size, weight, ink, 48 * s, 3, CompactMusicLayout.Whole(16 * s)))
+                yield return ($"notice column line {columnLine++}", line);
         yield return ("files", CompactStacks.Tray(18, scale, dpi, look));
         // The title, in Chinese, Latin letters and figures.
         yield return ("title", new MusicMarquee { Text = "晴天 Jay 2003", Width = 120 * scale, Height = layout.TextHeight, FontSize = layout.TextFont, Middle = CompactLine.Middle(layout.TextHeight, dpi) });

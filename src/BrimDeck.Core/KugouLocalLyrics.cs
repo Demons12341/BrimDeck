@@ -85,15 +85,7 @@ public sealed partial class LyricsService
         for (int i = 0; i < body.Length; i++) body[i] = (byte)(data[i + 4] ^ KrcKey[i % KrcKey.Length]);
         try
         {
-            using var zlib = new ZLibStream(new MemoryStream(body), CompressionMode.Decompress);
-            using var text = new MemoryStream();
-            var chunk = new byte[16384];
-            for (int read; (read = zlib.Read(chunk)) > 0;)
-            {
-                if (text.Length + read > MaxKrcBytes) return null;
-                text.Write(chunk, 0, read);
-            }
-            return Encoding.UTF8.GetString(text.GetBuffer(), 0, (int)text.Length).TrimStart('\uFEFF');
+            return LocalLyricFiles.Inflate(new MemoryStream(body), MaxKrcBytes);
         }
         catch (InvalidDataException) { return null; }
     }
