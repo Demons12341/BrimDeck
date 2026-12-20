@@ -289,7 +289,7 @@ internal static class AgentSpeedTests
             File.AppendAllLines(transcript, [ClaudeLine("api-request", 0, 1), Assistant(0, 5, "m1", "end_turn", 400, input: 3, read: 900)]);
             var first = watcher.Poll(Time(0, 6));
             check("WslSpeed: a turn's speed is sent as a report of the session's last turn, from the transcript the hooks named",
-                watcher.HasWanted(Time(0, 6)) && first is [{ Message: { Type: NoticeTypes.Agent, AppId: "claude", Session: "cl", State: null, TurnId: null, SourceKind: AgentSourceKinds.Transcript, TurnSpeed: { Output: 400, Ms: 4000, Responses: 1, Input: 3, CacheRead: 900 } } }]
+                watcher.HasWanted(Time(0, 6)) && first is [{ Message: { Type: NoticeTypes.Agent, AppId: "claude", Session: "cl", State: null, TurnId.Length: > 0, SourceKind: AgentSourceKinds.Transcript, TurnSpeed: { Output: 400, Ms: 4000, Responses: 1, Input: 3, CacheRead: 900 } } }]
                 && NoticeProtocol.Validate(first[0].Message) is null);
             check("WslSpeed: a speed that did not change is not sent again", watcher.Poll(Time(0, 9)).Count == 0);
 
@@ -349,6 +349,58 @@ internal static class AgentSpeedTests
                 both.Any(n => n.Message is { TurnId: "t1", TurnSpeed: { Output: 300 } })
                 && both.Any(n => n.Message is { TurnId: "t2", TurnSpeed: { Output: 150 } }));
 
+            // Ordinary hooks don't provide turn ids. Pass the observed frames through the same wire as AgentHost.
+            var hooks = new WslSpeedWatcher(_ => true);
+            var sessions = new AgentSessions();
+            NoticeMessage Receive(NoticeMessage frame)
+            {
+                var message = NoticeProtocol.Deserialize(NoticeProtocol.Serialize(frame))!;
+                message.Distro = "Ubuntu";
+                return message;
+            }
+            void SendHook(string evt, string prompt, int second)
+            {
+                var input = JsonSerializer.SerializeToElement(new { hook_event_name = evt, session_id = "hook-session", prompt, transcript_path = catchFile });
+                var report = AgentHook.Plan(AgentHookFormats.Claude, "claude", "Claude Code", input, true).Report!;
+                hooks.ObserveTracked(report, Time(0, second));
+                sessions.Apply(Receive(report), Time(0, second));
+            }
+            SendHook("UserPromptSubmit", "first", 0);
+            SendHook("Stop", "", 5);
+            SendHook("UserPromptSubmit", "second", 8);
+            foreach (var frame in hooks.Poll(Time(0, 12))) sessions.Apply(Receive(frame.Message), Time(0, 12));
+            check("WslSpeed: ordinary hooks without ids preserve both turns across the wire",
+                sessions.All.Single().Turns is [{ Speed.Output: 300 }, { Speed.Output: 150 }]);
+
+            var pricedFile = Path.Combine(folder, "priced.jsonl");
+            File.WriteAllLines(pricedFile, [ClaudeLine("api-request", 0, 1),
+                ClaudeLine("assistant", 0, 4, """ ,"message":{"id":"priced","model":"test-turn","stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":50,"speed":"fast","cache_creation_input_tokens":10,"cache_creation":{"ephemeral_1h_input_tokens":7}}}""")]);
+            var priced = new WslSpeedWatcher(File.Exists);
+            var start = Report("claude", "priced", "working", "go");
+            start.Transcript = pricedFile;
+            priced.Observe(start, t0);
+            var fromWsl = Receive(priced.Poll(Time(0, 6)).Single().Message).TurnSpeed!;
+            using var prices = new BrimDeck.Core.Pricing(folder);
+            prices.TrySetManual("test-turn", new BrimDeck.Core.TokenPrices(1, 2, 0.5m, 1, 2), false, out _);
+            var local = Read(TranscriptSpeed.Form.Claude, File.ReadAllLines(pricedFile));
+            var turn = new AgentTurn("go", t0, Time(0, 5), AgentTurnEnd.Done, "");
+            var localCost = AgentTurnUsage.Measure(local.Timed(), turn, null, Time(0, 6), prices, "claude")?.CostUsd;
+            check("WslSpeed: fast mode and hour-long writes survive the wire and use the local pricing rules",
+                fromWsl.Request is { Fast: true, CacheWriteHour: 7 } && fromWsl.Request.End == Time(0, 4)
+                && NoticeProtocol.TurnSpeedValid(fromWsl) && localCost > 0
+                && AgentTurnUsage.ReportCost(fromWsl, Time(0, 6), prices, "claude") == localCost);
+            fromWsl.Request = new(Time(0, 4), 11, false);
+            check("WslSpeed: hourly cache writes cannot exceed the total", !NoticeProtocol.TurnSpeedValid(fromWsl));
+            var peak = new DateTimeOffset(2026, 12, 16, 3, 59, 59, TimeSpan.Zero);
+            var offPeak = peak.AddSeconds(2);
+            var timedCost = new NoticeTurnSpeed { Responses = 1, Model = "deepseek-flash", Output = 100, Ms = 1000, Request = new(peak, 0, false) };
+            var cost = AgentTurnUsage.ReportCost(timedCost, offPeak, prices, "dsh");
+            timedCost.Request = null;
+            check("WslSpeed: use the completion time across peak boundaries, fall back for older senders",
+                cost > 0 && cost == 2 * AgentTurnUsage.ReportCost(timedCost, offPeak, prices, "dsh"));
+            timedCost.Responses = 2;
+            check("WslSpeed: no per-request price for aggregate counts", AgentTurnUsage.ReportCost(timedCost, offPeak, prices, "dsh") is null);
+
             // CodexRollouts.Find timezone midnight crossover (UTC brimdeck-agent vs UTC+8 user shell).
             string tzCodexHome = Path.Combine(folder, "codex-tz");
             var today = new DateTime(2026, 12, 20);
@@ -368,7 +420,16 @@ internal static class AgentSpeedTests
             // 1) Copilot
             string cpId = "11111111-2222-3333-4444-555555555555";
             string cpDir = Path.Combine(wslHome, ".copilot", "session-state", cpId);
+            var delayed = new WslSpeedWatcher(File.Exists, userHome: wslHome, env: _ => null);
+            delayed.Observe(Report("copilot", cpId, "working", "run"), t0);
+            bool initiallyMissing = delayed.Poll(Time(0, 3)).Count == 0;
+            delayed.Observe(Report("copilot", cpId, "done"), Time(0, 5));
+            delayed.Poll(Time(0, 6));
             Directory.CreateDirectory(cpDir);
+            File.WriteAllText(Path.Combine(cpDir, "events.jsonl"),
+                $$$$"""{"type":"session.usage_record","id":"late","timestamp":"{{{{Time(0, 5).ToUnixTimeSeconds()}}}}","data":{"usage":{"inputTokens":"90","outputTokens":"200","duration":"2500","timeToFirstTokenMs":"500"}}}""" + "\n");
+            check("WslSpeed: a short turn retries a missing log during settle and accepts string counts and Unix seconds",
+                initiallyMissing && delayed.Poll(Time(0, 9)) is [{ Message.TurnSpeed: { Input: 90, Output: 200, Timing.FirstTokenMs: 500 } }]);
             File.WriteAllLines(Path.Combine(cpDir, "events.jsonl"), [
                 $$$$"""{"type":"session.usage_record","id":"ev1","timestamp":"{{{{Time(0, 5):O}}}}","data":{"usage":{"serviceRequestId":"req-cp1","model":"gpt-5.4","inputTokens":120,"cacheReadTokens":20,"cacheWriteTokens":0,"outputTokens":250,"duration":2500,"timeToFirstTokenMs":500}}}"""
             ]);
@@ -439,6 +500,10 @@ internal static class AgentSpeedTests
                 && multiNotices.Any(n => n.Message is { AppId: "commandcode", TurnSpeed: { Output: 270, Ms: 3000, Model: "claude-opus-4", CostUsd: 0.0125m } })
                 && multiNotices.Any(n => n.Message is { AppId: "qoder", TurnSpeed: { Output: 160, Ms: 3000, Model: "qwen3-coder" } }));
 
+            var unix = new CopilotLineSpeed();
+            unix.Add($$$$"""{"type":"session.usage_record","id":"ms","timestamp":{{{{Time(0, 5).ToUnixTimeMilliseconds()}}}},"data":{"usage":{"outputTokens":100,"duration":2500}}}""");
+            check("Copilot speed reads numeric Unix milliseconds", unix.Timed().SingleOrDefault().End == Time(0, 5));
+
             // Protocol symmetry: AgentHook.TurnSpeedOf and BrimCommandLine support model, cost_usd, ttft_ms, stream_ms,
             // and default Responses=1 when timing is provided without an explicit response count.
             using var hookDoc = System.Text.Json.JsonDocument.Parse("""{"hook_event_name":"Stop","session_id":"dsh-1","turn_speed":{"output_tokens":320,"gen_ms":2400,"responses":2,"input_tokens":100,"cache_write":10,"cache_read":40,"model":"deepseek-chat","cost_usd":0.0042,"ttft_ms":400,"stream_ms":2000,"timing_samples":2}}""");
@@ -447,6 +512,10 @@ internal static class AgentSpeedTests
             var hookNoResp = AgentHook.TurnSpeedOf(hookNoRespDoc.RootElement);
             var cliCmd = BrimCommandLine.Parse(["agent", "report", "--tool", "dsh", "--session", "s1", "--output-tokens", "200", "--gen-ms", "2000", "--responses", "1", "--model", "deepseek-chat", "--ttft-ms", "300", "--stream-ms", "1700", "--cost-usd", "0.002"]);
             var cliNoResp = BrimCommandLine.Parse(["agent", "report", "--tool", "dsh", "--session", "s2", "--output-tokens", "200", "--gen-ms", "2000", "--ttft-ms", "300"]);
+            static NotifyCommand Cost(string text) => BrimCommandLine.Parse(["agent", "report", "--tool", "dsh", "--session", "s2", "--output-tokens", "200", "--gen-ms", "2000", "--cost-usd", text]);
+            check("Agent report rejects comma separators instead of multiplying costs",
+                Cost("0,0125").Kind == NotifyCommandKind.Error && Cost("1,25").Kind == NotifyCommandKind.Error
+                && Cost("-1").Kind == NotifyCommandKind.Error && Cost("0.0125").Message?.TurnSpeed?.CostUsd == .0125m);
             check("WslSpeed: AgentHook.TurnSpeedOf and BrimCommandLine support model, cost_usd, ttft_ms and default responses=1 with timing",
                 hookSpeed is { Output: 320, Ms: 2400, Responses: 2, Model: "deepseek-chat", CostUsd: 0.0042m, Timing: { FirstTokenMs: 400, StreamMs: 2000, Samples: 2 } }
                 && hookNoResp is { Output: 10, Ms: 1000, Responses: 1, Timing: { FirstTokenMs: 100, Samples: 1 } }

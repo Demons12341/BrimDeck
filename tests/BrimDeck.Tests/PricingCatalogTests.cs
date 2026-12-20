@@ -2,6 +2,8 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using BrimDeck.Core;
+using BrimDeck.Core.Agents;
+using BrimDeck.Protocol;
 
 internal static class PricingCatalogTests
 {
@@ -247,6 +249,8 @@ internal static class PricingCatalogTests
             check("Fast requests take the maker's fast endpoint price; a model without one keeps its standard price",
                 pricing.Estimate(Record("claude-opus-9")) == Cost(Price(4)) && pricing.Estimate(Record("claude-opus-9") with { Fast = true }) == Cost(Price(8))
                 && pricing.Estimate(Record("glm-5.3") with { Fast = true }) == Cost(Price(5)));
+            var fast = new NoticeTurnSpeed { Model = "claude-opus-9", Input = 1000, Output = 100, Responses = 1, Ms = 500, Request = new(now, 0, true) };
+            check("WSL single-response reports use the fast endpoint price", AgentTurnUsage.ReportCost(fast, now, pricing, "claude") == Cost(Price(8)));
             asked.Clear();
             now = now.AddDays(1);
             endpoints["z-ai/glm-5.3"] = Endpoints(Endpoint("wafer/us", 1));
