@@ -7,11 +7,9 @@ namespace BrimDeck.Protocol;
 // Zero external dependencies so BrimDeck.WslAgent stays a lean self-contained binary across all Linux RIDs.
 public static class WslSpeedFeeds
 {
-    public static bool IsSafeSessionId(string session)
-        => session.Length is >= 8 and <= 64 && session.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+    public static bool IsSafeSessionId(string session) => SessionIds.IsSafe(session, 8, 64);
 
-    internal static bool IsSafeFolderId(string session)
-        => session.Length is >= 1 and <= 128 && session.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+    internal static bool IsSafeFolderId(string session) => SessionIds.IsSafe(session);
 
     public static string? FindCopilot(string session, string? copilotHome = null, Func<string, bool>? acceptPath = null)
     {

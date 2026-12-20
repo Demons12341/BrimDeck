@@ -383,7 +383,7 @@ public static class CodexRollouts
     public static string? Find(string session, DateTime today, string? home = null)
     {
         // An id is letters, digits and dashes: nothing that could widen the search.
-        if (session.Length is < 8 or > 64 || !session.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')) return null;
+        if (!SessionIds.IsSafe(session, 8, 64, underscore: false)) return null;
         home ??= Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } set ? set
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
         string root = Path.Combine(home, "sessions");

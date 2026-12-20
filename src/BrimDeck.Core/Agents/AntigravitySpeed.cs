@@ -14,7 +14,7 @@ namespace BrimDeck.Core.Agents;
 //   - ModelUsageStats protobuf: 2 input_tokens (excludes cache reads), 3 output_tokens (thinking included),
 //     4 cache_write_tokens, 5 cache_read_tokens, 7 message_id.
 //   - CortexStepStatus: 3 DONE (terminal statuses: 3 DONE, 4 INVALID, 5 CLEARED, 6 CANCELED, 7 ERROR, 12 INTERRUPTED).
-public sealed class AntigravitySpeed : ISpeedFeed
+public sealed class AntigravitySpeed : ISpeedFeed, ITurnSpeed
 {
     private const int StatusDone = 3;
     private const int BatchSize = 512, MaxBatches = 16;
@@ -43,7 +43,7 @@ public sealed class AntigravitySpeed : ISpeedFeed
     // Finds <session>.db in Antigravity's conversation folders; rejects anything that is not a plain id.
     public static string? Find(string session, IReadOnlyList<string> folders)
     {
-        if (session.Length is < 8 or > 64 || !session.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')) return null;
+        if (!SessionIds.IsSafe(session, 8, 64, underscore: false)) return null;
         foreach (var folder in folders)
         {
             if (string.IsNullOrEmpty(folder)) continue;

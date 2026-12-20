@@ -220,6 +220,8 @@ public sealed class AgentSessions
         var identity = AgentIdentity.From(message);
         string harness = identity.Harness, id = identity.NativeSessionId, key = identity.CanonicalKey;
         _sessions.TryGetValue(key, out var before);
+        // The end of a session not known is not taken (below): no guard is kept for it either, as none would ever be removed.
+        if (state == AgentState.Ended && before is null) return false;
 
         if (!_guards.TryGetValue(key, out var guard)) _guards[key] = guard = new EventGuard();
         if (!guard.RememberEvent(message.EventId)) return false;
@@ -411,7 +413,8 @@ public sealed class AgentSessions
             Environment = identity.Environment,
             Namespace = identity.Namespace,
             Distro = identity.Environment == AgentEnvironments.Wsl ? (string.IsNullOrEmpty(identity.Namespace) ? before?.Distro : identity.Namespace) : before?.Distro,
-            RemoteHost = string.IsNullOrWhiteSpace(message.RemoteHost) ? before?.RemoteHost : message.RemoteHost.Trim(),
+            // The report's host, model and usage are laid over these by ApplyMetadata.
+            RemoteHost = before?.RemoteHost,
             // A turn starts with a new prompt, or with work that follows anything but working or waiting for the user.
             Since = before is not null && !fresh && (state is AgentState.Approval or AgentState.Question
                 || before.State is AgentState.Working or AgentState.Approval or AgentState.Question) ? before.Since : now,
@@ -446,11 +449,11 @@ public sealed class AgentSessions
             HandedBack = state is AgentState.Approval or AgentState.Question && (before?.HandedBack ?? false),
             Pinned = before?.Pinned ?? false,
             Muted = before?.Muted ?? false,
-            Model = string.IsNullOrWhiteSpace(message.Model) ? before?.Model : message.Model.Trim(),
-            TokenInput = message.TokenInput ?? before?.TokenInput,
-            TokenOutput = message.TokenOutput ?? before?.TokenOutput,
-            CostUsd = message.CostUsd ?? before?.CostUsd,
-            ContextPercent = message.ContextPercent ?? before?.ContextPercent
+            Model = before?.Model,
+            TokenInput = before?.TokenInput,
+            TokenOutput = before?.TokenOutput,
+            CostUsd = before?.CostUsd,
+            ContextPercent = before?.ContextPercent
         };
         session = ApplyMetadata(session, message, sourceKind);
         session = session with { Turns = Turned(before, session, state, fresh, message.TurnId, now) };

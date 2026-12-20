@@ -49,10 +49,10 @@ internal sealed class AgentSpeedWatch(Pricing prices)
                     try { timed = feed.Read(now).ToList(); }
                     catch (Exception ex) when (ex is not OutOfMemoryException) { _feeds.Remove(session.Key); continue; }
                     var previous = session.Turns.Count > 1 ? session.Turns[^2] : null;
-                    if (feed is AntigravitySpeed ag)
+                    if (feed is ITurnSpeed ag)
                     {
-                        // A queued prompt may only be reported after its first response. Recheck
-                        // the previous turn too, in case that response was counted there.
+                        // A feed that tells its tool's turns apart itself. A queued prompt may only be reported after its first
+                        // response (Antigravity): recheck the previous turn too, in case that response was counted there.
                         if (previous is { Id: { } id } && (previous.EndedAt == turn.StartedAt || now - previous.EndedAt < Settle)
                             && ag.Measure(previous, session.Turns.Count > 2 ? session.Turns[^3] : null) is { } prior && previous.Speed != prior.Speed)
                             found.Add((session, id, prior.Speed, null));

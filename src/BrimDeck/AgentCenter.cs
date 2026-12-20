@@ -119,9 +119,10 @@ internal sealed class AgentCenter
                 Report(report, fromLog: true);
                 if (plan.Notice is { } notice) _notices.PostAgentLogNotice(notice);
             });
-            _ = Task.Run(() => tool.Id == "mimo-desktop"
+            // A watch that fails stops for good while its switch stays on: logged at once (FireAndForget).
+            FireAndForget(Task.Run(() => tool.Id == "mimo-desktop"
                 ? MiMoDesktopTurns.RunAsync(tool, new Native.DesktopSources().QueryDatabase, Receive, stop)
-                : DesktopAgentWatch.RunAsync(tool, Receive, stop));
+                : DesktopAgentWatch.RunAsync(tool, Receive, stop)));
         }
     }
 
@@ -201,7 +202,7 @@ internal sealed class AgentCenter
             var source = _doubaoLogs[log.Id] = new CancellationTokenSource();
             var stop = source.Token;
             var dispatcher = Dispatcher.CurrentDispatcher;
-            _ = Task.Run(() => DesktopAgentWatch.RunDoubaoAsync(log, e => dispatcher.BeginInvoke(() => { if (!stop.IsCancellationRequested) DoubaoLog(e); }), stop));
+            FireAndForget(Task.Run(() => DesktopAgentWatch.RunDoubaoAsync(log, e => dispatcher.BeginInvoke(() => { if (!stop.IsCancellationRequested) DoubaoLog(e); }), stop)));
         }
     }
 
@@ -559,11 +560,11 @@ internal sealed class AgentCenter
     private async Task ReadTitleAsync(AgentSession session)
     {
         bool isCodexLocal = session.Harness == "codex" && session.Environment == AgentEnvironments.Windows;
-        if (!isCodexLocal && !IsLocalDrivePath(session.Transcript)) return;
+        if (!isCodexLocal && !TranscriptFeed.IsLocalDrivePath(session.Transcript)) return;
         if (!_titling.Add(session.Key)) return;
         try
         {
-            string? localTranscript = IsLocalDrivePath(session.Transcript) ? session.Transcript : null;
+            string? localTranscript = TranscriptFeed.IsLocalDrivePath(session.Transcript) ? session.Transcript : null;
             var title = await Task.Run(() => AgentTitles.Read(session.Harness, session.Id, localTranscript));
             if (_sessions.TitledByKey(session.Key, title)) Changed?.Invoke();
         }
@@ -575,7 +576,7 @@ internal sealed class AgentCenter
 
     private async Task ReadPromptAsync(AgentSession session)
     {
-        if (!IsLocalDrivePath(session.Transcript)) return;
+        if (!TranscriptFeed.IsLocalDrivePath(session.Transcript)) return;
         string key = session.Key;
         var turn = session.Turns[^1].StartedAt;
         if (_promptRead.TryGetValue(key, out var read) && read == turn) return;
@@ -632,14 +633,11 @@ internal sealed class AgentCenter
         _notices.MarkAgentSeen(key);
     }
 
-    private static bool IsLocalDrivePath(string? file)
-        => file is { Length: > 3 } && char.IsAsciiLetter(file[0]) && file[1] == ':' && file[2] is '\\' or '/';
-
     private void Follow(AgentSession session)
     {
         _tails.Remove(session.Key);
         _pendingTails.Remove(session.Key);
-        if (!IsLocalDrivePath(session.Transcript) || session.Transcript is not { } file) return;
+        if (!TranscriptFeed.IsLocalDrivePath(session.Transcript) || session.Transcript is not { } file) return;
         long length = AgentTranscripts.Length(file);
         if (length >= 0) _tails[session.Key] = new TranscriptTail(file, length);
         else _pendingTails[session.Key] = file;
