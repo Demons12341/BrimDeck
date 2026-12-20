@@ -283,6 +283,7 @@ internal static class WslAgentHarnessesTests
                 && !patchText.Contains("wsl.localhost", StringComparison.OrdinalIgnoreCase)
                 && !patchText.Contains('\\')
                 && pluginText.Contains("step/start", StringComparison.Ordinal)
+                && pluginText.Contains("d.message.source.model", StringComparison.Ordinal)
                 && pluginText.Contains("turn_speed", StringComparison.Ordinal)
                 && dshUninstallErr is null && dshAfterUninstall == HookState.Missing);
         }

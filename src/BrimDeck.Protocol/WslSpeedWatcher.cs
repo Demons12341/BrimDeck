@@ -14,7 +14,7 @@ public sealed class WslSpeedWatcher
 
     // A speed to send, for the turn counted as Generation of the session Key; sent only while it is still that session's turn
     // (or targeting an explicit TurnId for previous-turn catch-up).
-    public readonly record struct SpeedNotice(string Key, long Generation, NoticeMessage Message);
+    public readonly record struct SpeedNotice(string Key, long Generation, NoticeMessage Message, bool CatchUp = false);
 
     // Snapshot of one session before ObserveTracked mutated it, so a refused or unsent report can be rolled back cleanly.
     public sealed record Observed(string Key, long Revision, bool WasPresent, string? PrevAppName, string? PrevTranscript,
@@ -227,7 +227,7 @@ public sealed class WslSpeedWatcher
                                 TurnId = prevId,
                                 SourceKind = AgentSourceKinds.Transcript,
                                 TurnSpeed = caught.ToWire()
-                            }));
+                            }, CatchUp: true));
                         }
                     }
                 }

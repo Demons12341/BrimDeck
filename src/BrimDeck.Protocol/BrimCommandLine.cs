@@ -243,7 +243,11 @@ public static class BrimCommandLine
         if (streamMs is not null && ttftMs is null) return Fail("--stream-ms needs --ttft-ms");
         if (output)
         {
-            if (ttftMs is { } ttft) speed.Timing = new AgentTiming(ttft, streamMs, speed.Responses ?? 1);
+            if (ttftMs is { } ttft)
+            {
+                speed.Responses ??= 1;
+                speed.Timing = new AgentTiming(ttft, streamMs, speed.Responses.Value);
+            }
             if (!string.IsNullOrWhiteSpace(message.Model)) speed.Model = message.Model;
             if (!NoticeProtocol.TurnSpeedValid(speed)) return Fail("--gen-ms must be above 0, --responses at least 1, and the counts within range");
             message.TurnSpeed = speed;

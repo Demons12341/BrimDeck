@@ -439,13 +439,50 @@ internal static class AgentSpeedTests
                 && multiNotices.Any(n => n.Message is { AppId: "commandcode", TurnSpeed: { Output: 270, Ms: 3000, Model: "claude-opus-4", CostUsd: 0.0125m } })
                 && multiNotices.Any(n => n.Message is { AppId: "qoder", TurnSpeed: { Output: 160, Ms: 3000, Model: "qwen3-coder" } }));
 
-            // Protocol symmetry: AgentHook.TurnSpeedOf and BrimCommandLine support model, cost_usd, ttft_ms, stream_ms.
+            // Protocol symmetry: AgentHook.TurnSpeedOf and BrimCommandLine support model, cost_usd, ttft_ms, stream_ms,
+            // and default Responses=1 when timing is provided without an explicit response count.
             using var hookDoc = System.Text.Json.JsonDocument.Parse("""{"hook_event_name":"Stop","session_id":"dsh-1","turn_speed":{"output_tokens":320,"gen_ms":2400,"responses":2,"input_tokens":100,"cache_write":10,"cache_read":40,"model":"deepseek-chat","cost_usd":0.0042,"ttft_ms":400,"stream_ms":2000,"timing_samples":2}}""");
             var hookSpeed = AgentHook.TurnSpeedOf(hookDoc.RootElement);
+            using var hookNoRespDoc = System.Text.Json.JsonDocument.Parse("""{"hook_event_name":"Stop","session_id":"dsh-2","turn_speed":{"output_tokens":10,"gen_ms":1000,"ttft_ms":100}}""");
+            var hookNoResp = AgentHook.TurnSpeedOf(hookNoRespDoc.RootElement);
             var cliCmd = BrimCommandLine.Parse(["agent", "report", "--tool", "dsh", "--session", "s1", "--output-tokens", "200", "--gen-ms", "2000", "--responses", "1", "--model", "deepseek-chat", "--ttft-ms", "300", "--stream-ms", "1700", "--cost-usd", "0.002"]);
-            check("WslSpeed: AgentHook.TurnSpeedOf and BrimCommandLine support model, cost_usd, ttft_ms and stream_ms",
+            var cliNoResp = BrimCommandLine.Parse(["agent", "report", "--tool", "dsh", "--session", "s2", "--output-tokens", "200", "--gen-ms", "2000", "--ttft-ms", "300"]);
+            check("WslSpeed: AgentHook.TurnSpeedOf and BrimCommandLine support model, cost_usd, ttft_ms and default responses=1 with timing",
                 hookSpeed is { Output: 320, Ms: 2400, Responses: 2, Model: "deepseek-chat", CostUsd: 0.0042m, Timing: { FirstTokenMs: 400, StreamMs: 2000, Samples: 2 } }
-                && cliCmd is { Kind: NotifyCommandKind.Send, Message.TurnSpeed: { Output: 200, Ms: 2000, Model: "deepseek-chat", CostUsd: 0.002m, Timing: { FirstTokenMs: 300, StreamMs: 1700, Samples: 1 } } });
+                && hookNoResp is { Output: 10, Ms: 1000, Responses: 1, Timing: { FirstTokenMs: 100, Samples: 1 } }
+                && cliCmd is { Kind: NotifyCommandKind.Send, Message.TurnSpeed: { Output: 200, Ms: 2000, Model: "deepseek-chat", CostUsd: 0.002m, Timing: { FirstTokenMs: 300, StreamMs: 1700, Samples: 1 } } }
+                && cliNoResp is { Kind: NotifyCommandKind.Send, Message.TurnSpeed: { Output: 200, Ms: 2000, Responses: 1, Timing: { FirstTokenMs: 300, Samples: 1 } } });
+
+            // FindProjectJsonl must not truncate past 512 project folders, and QoderCliFeed must tolerate non-object message fields.
+            string manyHome = Path.Combine(folder, "many-projects");
+            string manyRoot = Path.Combine(manyHome, "projects");
+            Directory.CreateDirectory(manyRoot);
+            for (int p = 0; p < 520; p++) Directory.CreateDirectory(Path.Combine(manyRoot, $"proj-{p:D4}"));
+            string deepFile = Path.Combine(manyRoot, "proj-0519", "deep-sess-1.jsonl");
+            File.WriteAllText(deepFile, "");
+            string badQoderFile = Path.Combine(qdProj, "qd-bad-01.jsonl");
+            File.WriteAllLines(badQoderFile, [
+                $$$$"""{"type":"assistant","sessionId":"qd-bad-01","timestamp":"{{{{Time(0, 4):O}}}}","message":"not-an-object"}"""
+            ]);
+            var badQoder = QoderCliFeed.Open(badQoderFile, "qd-bad-01", Path.Combine(wslHome, ".qoder"), _ => true);
+            bool badQoderSafe = badQoder is not null && badQoder.Read(Time(0, 5)).Count() == 0;
+            check("WslSpeed: FindProjectJsonl finds sessions beyond 512 folders and QoderCliFeed tolerates non-object message",
+                WslSpeedFeeds.FindProjectJsonl("deep-sess-1", manyHome) == deepFile && badQoderSafe);
+
+            // Catch-up speed notice for a superseded TurnId is flagged CatchUp=true so a later turn C does not drop it.
+            string cuFile = Path.Combine(folder, "catchup-flag.jsonl");
+            File.WriteAllText(cuFile, "");
+            var cuWatcher = new WslSpeedWatcher(_ => true);
+            cuWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "cu-1", State = AgentSessionStates.Working, Title = "A", TurnId = "turn-A", Transcript = cuFile }, Time(0, 0));
+            cuWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "cu-1", State = AgentSessionStates.Done, TurnId = "turn-A", Transcript = cuFile }, Time(0, 5));
+            cuWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "cu-1", State = AgentSessionStates.Working, Title = "B", TurnId = "turn-B", Transcript = cuFile }, Time(0, 6));
+            File.WriteAllLines(cuFile, [
+                $$$$"""{"type":"user","timestamp":"{{{{Time(0, 1):O}}}}","message":{"role":"user","content":"A"}}""",
+                $$$$"""{"type":"assistant","timestamp":"{{{{Time(0, 4):O}}}}","message":{"id":"mA","model":"claude-sonnet-4","stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":90}}}"""
+            ]);
+            var cuNotices = cuWatcher.Poll(Time(0, 7));
+            check("WslSpeed: previous-turn catch-up marks CatchUp=true independently of newer turn generation",
+                cuNotices is [{ CatchUp: true, Message: { TurnId: "turn-A", TurnSpeed.Output: 90 } }]);
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }

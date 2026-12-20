@@ -199,7 +199,9 @@ public static partial class AgentHook
             double? stream = Float(given, "stream_ms");
             long? samples = Whole(given, "timing_samples");
             if (samples is > int.MaxValue) return null;
-            timing = new AgentTiming(ttft, stream, (int?)samples);
+            int? sampleCount = (int?)samples;
+            if (responses is null) responses = sampleCount is > 0 ? sampleCount.Value : 1;
+            timing = new AgentTiming(ttft, stream, sampleCount ?? (int)responses);
         }
         string? model = Text(given, "model");
         if (model is not null && (model.Length > 256 || model.Any(char.IsControl))) model = null;

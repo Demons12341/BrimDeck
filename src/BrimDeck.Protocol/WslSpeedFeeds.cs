@@ -54,7 +54,7 @@ public static class WslSpeedFeeds
         {
             if (!Directory.Exists(projects)) return null;
             string fileName = session + ".jsonl";
-            foreach (var project in Directory.EnumerateDirectories(projects).Take(512))
+            foreach (var project in Directory.EnumerateDirectories(projects))
             {
                 string candidate = Path.Combine(project, fileName);
                 if (Accept(candidate, acceptPath)) return candidate;
@@ -73,7 +73,7 @@ public static class WslSpeedFeeds
         {
             if (!Directory.Exists(projects)) return null;
             string fileName = session + ".jsonl";
-            foreach (var project in Directory.EnumerateDirectories(projects).Take(512))
+            foreach (var project in Directory.EnumerateDirectories(projects))
             {
                 string candidate = Path.Combine(project, fileName);
                 if (!Accept(candidate, acceptPath)) continue;
@@ -829,7 +829,7 @@ public sealed class QoderCliFeed : ISpeedFeed
             _ids.Enqueue(id);
             if (_ids.Count > TranscriptSpeed.Kept) { _messages.Remove(_ids.Dequeue()); _timed = null; }
         }
-        if (message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
+        if (message.ValueKind == JsonValueKind.Object && message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
             foreach (var part in content.EnumerateArray())
                 if (part.Prop("type").Str() == "tool_use" && part.Prop("id").Str() is { Length: > 0 } call && item.Tools.Add(call))
                     _timed = null;

@@ -462,9 +462,10 @@ internal sealed class AgentCenter
         bool localRecord = fromLog && message.SourceKind == AgentSourceKinds.LocalState;
         if (localRecord && message.CreatedAt is { } recorded && recorded < now) now = recorded;
 
-        // When a remote (WSL) or hook-reported turn speed names a single model without an explicit cost, estimate its cost
-        // using the local pricing catalog so WSL hover cards show cost parity with local sessions.
-        if (message.TurnSpeed is { CostUsd: null, Model: { Length: > 0 } model } wire && !model.Contains(" / ", StringComparison.Ordinal))
+        // When a remote (WSL) or hook-reported single-response turn speed names a model without an explicit cost, estimate its
+        // cost using the local pricing catalog. Restricted to Responses == 1 so multi-response turns never mix unknown-model
+        // requests or push cumulative tokens across per-request tiered pricing thresholds.
+        if (!fromLog && message.TurnSpeed is { CostUsd: null, Responses: 1, Model: { Length: > 0 } model } wire && !model.Contains(" / ", StringComparison.Ordinal))
         {
             long rawInput = wire.Input ?? 0, write = wire.CacheWrite ?? 0, read = wire.CacheRead ?? 0;
             long input = harness == "codex" ? Math.Max(0, rawInput - write) : rawInput;

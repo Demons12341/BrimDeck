@@ -270,7 +270,9 @@ public static class DshPlugin
                       s.cache_read += tok(u.cacheReadTokens)
                       s.gen_ms += Math.max(1, Math.round(end - start))
                       s.responses += 1
-                      const m = typeof (d.message && d.message.model) === "string" ? d.message.model.trim() : typeof d.model === "string" ? d.model.trim() : ""
+                      const m = typeof (d.message && d.message.source && d.message.source.model) === "string" ? d.message.source.model.trim()
+                        : typeof (d.message && d.message.model) === "string" ? d.message.model.trim()
+                        : typeof d.model === "string" ? d.model.trim() : ""
                       if (m && m.length <= 128 && !s.models.includes(m)) s.models.push(m)
                     }
                   }

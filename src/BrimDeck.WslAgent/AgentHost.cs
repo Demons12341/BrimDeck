@@ -165,7 +165,7 @@ internal sealed class AgentHost
         await _outputLock.WaitAsync();
         try
         {
-            if (!_speeds.IsCurrent(speed.Key, speed.Generation)) return;
+            if (!speed.CatchUp && !_speeds.IsCurrent(speed.Key, speed.Generation)) return;
             await NoticeFrames.WriteAsync(_output, speed.Message);
         }
         catch (IOException) { _stop.Cancel(); }
