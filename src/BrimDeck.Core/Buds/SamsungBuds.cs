@@ -46,16 +46,7 @@ public static class SamsungBuds
     public const byte StatusUpdated = 0x60, ExtendedStatusUpdated = 0x61;
 
     // CRC-16, polynomial 0x1021, initial value 0.
-    public static ushort Crc(ReadOnlySpan<byte> data)
-    {
-        ushort crc = 0;
-        foreach (byte b in data)
-        {
-            crc ^= (ushort)(b << 8);
-            for (int bit = 0; bit < 8; bit++) crc = (crc & 0x8000) != 0 ? (ushort)((crc << 1) ^ 0x1021) : (ushort)(crc << 1);
-        }
-        return crc;
-    }
+    public static ushort Crc(ReadOnlySpan<byte> data) => Checksums.Crc16Ccitt(data, 0);
 
     private sealed class Session(bool legacy) : IBudsSession
     {

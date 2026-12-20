@@ -21,7 +21,9 @@ internal static class FramePump
     private static MethodInfo? _vsyncExpired;
     private static FieldInfo? _smoothing;
     private static Action? _kick;
-    private static int _running, _pending, _idle;
+    // The running pump's number, 0 when none runs. Stop clears it at once, but the old thread may still be waiting in DwmFlush
+    // when the next Start comes: it ends as soon as it finds its own number gone, so two pumps never run together.
+    private static int _running, _pending, _idle, _pumps;
     private static bool _timerRaised;
 
     // 0 off, 1 the pump, 2 the pump and a 1 ms system timer while it runs, 3 the 1 ms timer alone (trial comparison),
@@ -85,21 +87,23 @@ internal static class FramePump
 
     private static void Start()
     {
-        if (Interlocked.Exchange(ref _running, 1) != 0) return;
+        int pump = Interlocked.Increment(ref _pumps);
+        if (pump == 0) pump = Interlocked.Increment(ref _pumps);
+        if (Interlocked.CompareExchange(ref _running, pump, 0) != 0) return;
         _idle = 0;
         if (Mode == 2) Raise(true);
-        var thread = new Thread(Run) { IsBackground = true, Name = "Frame pump", Priority = ThreadPriority.AboveNormal };
+        var thread = new Thread(() => Run(pump)) { IsBackground = true, Name = "Frame pump", Priority = ThreadPriority.AboveNormal };
         thread.Start();
     }
 
-    private static void Run()
+    private static void Run(int pump)
     {
         try
         {
             var dispatcher = _dispatcher!;
             long stuck = 0, last = 0;
             int frame = 0;
-            while (Volatile.Read(ref _running) != 0 && !dispatcher.HasShutdownStarted)
+            while (Volatile.Read(ref _running) == pump && !dispatcher.HasShutdownStarted)
             {
                 // Returns at the compositor's next frame. Failing, or returning at once (composition paused), sleep a frame instead.
                 long before = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -120,7 +124,7 @@ internal static class FramePump
                 else if (Environment.TickCount64 - stuck > 2000) break;
             }
         }
-        finally { Volatile.Write(ref _running, 0); }
+        finally { Interlocked.CompareExchange(ref _running, 0, pump); }
     }
 
     // On the interface thread, once for each of the compositor's frames while the pump runs.

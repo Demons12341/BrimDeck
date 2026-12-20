@@ -130,15 +130,5 @@ public static class HuaweiBuds
                 flags.Length is 2 or 3 && index < flags.Length && flags[index] == 1);
     }
 
-    private static ushort Crc(ReadOnlySpan<byte> data)
-    {
-        int value = 0;
-        foreach (byte b in data)
-        {
-            value ^= b << 8;
-            for (int bit = 0; bit < 8; bit++)
-                value = (value << 1) ^ ((value & 0x8000) == 0 ? 0 : 0x1021);
-        }
-        return (ushort)(value & 0xFFFF);
-    }
+    private static ushort Crc(ReadOnlySpan<byte> data) => Checksums.Crc16Ccitt(data, 0);
 }

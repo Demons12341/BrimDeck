@@ -34,8 +34,11 @@ public static class BudsLinks
         [.. HuaweiBuds.Protocols, .. VivoBuds.Protocols, .. OppoBuds.Protocols, .. SamsungBuds.Protocols, .. SonyBuds.Protocols,
          .. NothingBuds.Protocols, .. FastPairBuds.Protocols];
 
-    // The protocols that may be tried on a device of this name, in order.
-    public static IReadOnlyList<BudsProtocol> For(string? name) => name is null ? [] : All.Where(protocol => protocol.Claims(name)).ToList();
+    // The protocols that may be tried on a device of this name, in order. Asked for every device each time the list is drawn
+    // (Readable); a computer knows a handful of names, so each is worked out once.
+    public static IReadOnlyList<BudsProtocol> For(string? name) =>
+        name is null ? [] : Claimed.GetOrAdd(name, static name => [.. All.Where(protocol => protocol.Claims(name))]);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<BudsProtocol>> Claimed = new(StringComparer.Ordinal);
 
     // Whether a device's control channel may be read: a Bluetooth headset or earbuds that some protocol claims. The Fast Pair
     // stream claims every name (whether the device speaks it is known only from its service records), so a device it alone

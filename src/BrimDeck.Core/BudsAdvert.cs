@@ -43,7 +43,7 @@ public static class BudsAdvert
     public static BudsAdvertReading? XiaomiManufacturer(ReadOnlySpan<byte> p)
     {
         if (p.Length < 24 || p[0] != p.Length - 2 || p[1] != 0x01) return null;
-        var parts = Parts(Xiaomi(p[5]), Xiaomi(p[6]), Xiaomi(p[7], isCase: true));
+        var parts = BudsLinks.Parts(Xiaomi(p[5]), Xiaomi(p[6]), Xiaomi(p[7], isCase: true));
         if (parts.Count == 0) return null;
         List<string> addresses = [];
         foreach (int at in new[] { 11, 18 })
@@ -55,7 +55,7 @@ public static class BudsAdvert
     public static BudsAdvertReading? XiaomiServiceData(ReadOnlySpan<byte> p)
     {
         if (p.Length < 15 || p[0] != 0x01) return null;
-        var parts = Parts(Xiaomi(p[13]), Xiaomi(p[12]), Xiaomi(p[14], isCase: true));
+        var parts = BudsLinks.Parts(Xiaomi(p[13]), Xiaomi(p[12]), Xiaomi(p[14], isCase: true));
         return parts.Count == 0 ? null : new(BudsBrand.Xiaomi, parts, []);
     }
 
@@ -76,7 +76,7 @@ public static class BudsAdvert
         }
         if ((flags & 0x08) != 0) at += 1;
         if ((flags & 0x10) == 0 || p.Length < at + 3) return null;
-        var parts = Parts(Oppo(p[at]), Oppo(p[at + 1]), Oppo(p[at + 2]));
+        var parts = BudsLinks.Parts(Oppo(p[at]), Oppo(p[at + 1]), Oppo(p[at + 2]));
         return parts.Count == 0 ? null : new(BudsBrand.Oppo, parts, address is null ? [] : [address]);
     }
 
@@ -89,18 +89,6 @@ public static class BudsAdvert
 
     private static PartBattery? Oppo(byte value) => (value & 0x01) == 0 || (value >> 1) > 100 ? null : new(default, value >> 1, false);
 
-    // Left and right when either is known (the earbuds' entry lists both, the unknown one without a level), then the case.
-    private static List<PartBattery> Parts(PartBattery? left, PartBattery? right, PartBattery? @case)
-    {
-        List<PartBattery> parts = [];
-        if (left is not null || right is not null)
-        {
-            parts.Add(left is { } l ? l with { Part = BatteryPart.Left } : new(BatteryPart.Left, null, false));
-            parts.Add(right is { } r ? r with { Part = BatteryPart.Right } : new(BatteryPart.Right, null, false));
-        }
-        if (@case is { } c) parts.Add(c with { Part = BatteryPart.Case });
-        return parts;
-    }
 
     // Six bytes in the usual order (the first is the most significant) as DeviceBattery.Address; null for none (all zero or all
     // 0xFF, a placeholder).

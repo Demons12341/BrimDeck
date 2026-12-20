@@ -177,11 +177,6 @@ internal sealed class AppleBatteries(Dispatcher dispatcher, Action<DeviceSource,
             report(DeviceSource.Apple, [target with { Source = DeviceSource.Apple, Percent = single.Percent, Parts = [], Accuracy = BatteryAccuracy.Steps, Charging = single.Charging }]);
             return;
         }
-        var buds = last.Parts.Where(part => part.Part != BatteryPart.Case && part.Percent is not null).ToList();
-        report(DeviceSource.Apple, [target with
-        {
-            Source = DeviceSource.Apple, Percent = buds.Count > 0 ? buds.Min(part => part.Percent) : target.Percent, Parts = last.Parts, Accuracy = BatteryAccuracy.Steps,
-            Charging = buds.Count > 0 && buds.All(part => part.Charging)
-        }]);
+        report(DeviceSource.Apple, [target.WithParts(last.Parts, DeviceSource.Apple) with { Accuracy = BatteryAccuracy.Steps }]);
     }
 }

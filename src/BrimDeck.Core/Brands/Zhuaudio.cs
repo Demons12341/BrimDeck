@@ -39,16 +39,7 @@ public static class Zhuaudio
     public const int Vendor = 0x3654, ZhubDongle = 0x5055;
     public const byte Report = 0xCD, LinkCommand = 0x02, PropertyQuery = 0xFE, BatteryProperty = 0x07;
 
-    public static ushort Crc(ReadOnlySpan<byte> data)
-    {
-        ushort crc = 0;
-        foreach (byte b in data)
-        {
-            crc ^= b;
-            for (int i = 0; i < 8; i++) crc = (crc & 1) != 0 ? (ushort)(crc >> 1 ^ 0xA001) : (ushort)(crc >> 1);
-        }
-        return crc;
-    }
+    public static ushort Crc(ReadOnlySpan<byte> data) => Checksums.Crc16Arc(data, 0);
 
     // A question to the dongle (no data).
     public static byte[] DongleRequest(byte command)

@@ -69,10 +69,13 @@ internal sealed class ProcessNetwork : IDisposable
                 _reason = null;
                 return;
             }
+            // Refused before: turned on again, it is tried again unless the account still lacks the right (a failure of another
+            // kind, such as every trace session in use, can pass).
             if (_refused)
             {
-                UpdateDeniedState();
-                return;
+                var access = FramePermission.Current();
+                if (access != FrameAccess.Allowed) { UpdateDeniedState(access); return; }
+                _refused = false;
             }
             TryStart();
         }
@@ -190,7 +193,7 @@ internal sealed class ProcessNetwork : IDisposable
                 _rates[pid] = (down / seconds, up / seconds);
         }
         totals.Clear();
-        lock (_lock) { _drained = totals.Count <= MaxPids ? totals : []; }
+        lock (_lock) _drained = totals;
         return (state, _rates, reason);
     }
 

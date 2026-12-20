@@ -79,7 +79,9 @@ internal static class StartupService
         {
             if (process is null) throw new InvalidOperationException(Loc.T("无法以管理员身份运行", "Could not run as administrator"));
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-            await process.WaitForExitAsync(timeout.Token);
+            // Callers take InvalidOperationException as "not done"; a prompt left open past the time is one.
+            try { await process.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException) { throw new InvalidOperationException(Loc.T("无法完成设置", "Could not finish the setup")); }
             if (process.ExitCode != 0) throw new InvalidOperationException(process.ExitCode switch
             {
                 3 => Loc.T("BrimDeck 目录中没有 BrimDeck.Startup.exe", "BrimDeck.Startup.exe is missing from the BrimDeck folder"),
@@ -184,13 +186,13 @@ internal static class StartupService
         {
             string command = "\"" + ServiceExe + "\"";
             IntPtr service = OpenServiceW(manager, StartupKeys.ServiceName, ServiceAll);
-            if (service == IntPtr.Zero)
-                service = CreateServiceW(manager, StartupKeys.ServiceName, display, ServiceAll, OwnProcess, AutoStart, ErrorNormal, command, null, IntPtr.Zero, null, null, null);
-            else if (!ChangeServiceConfigW(service, OwnProcess, AutoStart, ErrorNormal, command, null, IntPtr.Zero, null, null, null, display))
-                throw new Win32Exception();
+            bool made = service == IntPtr.Zero;
+            if (made) service = CreateServiceW(manager, StartupKeys.ServiceName, display, ServiceAll, OwnProcess, AutoStart, ErrorNormal, command, null, IntPtr.Zero, null, null, null);
             if (service == IntPtr.Zero) throw new Win32Exception();
             try
             {
+                if (!made && !ChangeServiceConfigW(service, OwnProcess, AutoStart, ErrorNormal, command, null, IntPtr.Zero, null, null, null, display))
+                    throw new Win32Exception();
                 var text = new ServiceDescription { Description = Marshal.StringToHGlobalUni(description) };
                 try { ChangeServiceConfig2W(service, ServiceConfigDescription, ref text); }
                 finally { Marshal.FreeHGlobal(text.Description); }
