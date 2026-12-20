@@ -16,6 +16,13 @@ public sealed record SpeedPlaces(AgentPaths Paths, DataLocations Data, IDesktopS
 // finds the session's records from SpeedTarget (its id, the transcript its hooks named) and SpeedPlaces (where the tool keeps
 // them, following the tool's own variables and the data folder a desktop client was started with); it returns null while they
 // are not found, and is asked again later (AgentSpeedWatch.Retry).
+// A feed whose records say where each of its tool's turns starts, so it measures a turn itself instead of taking the responses
+// between the times the hooks reported (AgentSpeedWatch). Null when the turn has no responses of its own in the records.
+public interface ITurnSpeed
+{
+    (AgentSpeed Speed, DateTimeOffset StartedAt)? Measure(AgentTurn turn, AgentTurn? previous);
+}
+
 public static class AgentSpeedFeeds
 {
     public delegate ISpeedFeed? Opener(SpeedTarget target, SpeedPlaces places, DateTimeOffset now);

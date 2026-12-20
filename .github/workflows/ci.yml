@@ -57,18 +57,29 @@ jobs:
         run: |
           dotnet run --project tests/BrimDeck.WindowsTests -c Release --no-build -- --hosted
           if ($LASTEXITCODE -ne 0) { throw 'Windows tests failed.' }
+      # The solution builds the island checks as x64 (bin/x64/Release), so their runs name the platform to find what was built.
       - name: Clipboard history formats
         run: |
           dotnet run --project tests/BrimDeck.IslandChecks -c Release -p:Platform=x64 --no-build -- clipboard
           if ($LASTEXITCODE -ne 0) { throw 'Clipboard format checks failed.' }
       # Every part of the collapsed row drawn at 100 to 300 % and each bar size, in Chinese and in English: each piece of text and
       # each icon must stand on the row's midline (tests/BrimDeck.IslandChecks/CompactLineChecks.cs).
-      # The solution builds this project as x64 (bin/x64/Release), so the run names the platform to find what was built.
+      # The whole of it in four processes side by side, each taking every fourth combination of language, scale and bar size
+      # ("--share"): one process alone takes four times as long, and the runner has the cores.
       - name: Collapsed row line
         timeout-minutes: 10
         run: |
-          dotnet run --project tests/BrimDeck.IslandChecks -c Release -p:Platform=x64 --no-build -- line
-          if ($LASTEXITCODE -ne 0) { throw 'The collapsed row line check failed.' }
+          $exe = (Get-ChildItem tests/BrimDeck.IslandChecks/bin/x64/Release -Recurse -Filter BrimDeck.IslandChecks.exe | Select-Object -First 1).FullName
+          New-Item -ItemType Directory -Force artifacts/line | Out-Null
+          $runs = 0..3 | ForEach-Object {
+              $run = Start-Process $exe -ArgumentList 'line', '--share', "$_/4" -NoNewWindow -PassThru -RedirectStandardOutput "artifacts/line/$_.log" -RedirectStandardError "artifacts/line/$_.err"
+              # Without this the exit code of a process started this way is not kept.
+              $null = $run.Handle
+              $run
+          }
+          $runs | Wait-Process
+          Get-Content artifacts/line/*.log, artifacts/line/*.err
+          if ($runs | Where-Object { $_.ExitCode -ne 0 }) { throw 'The collapsed row line check failed.' }
       # A text drawn with DirectWrite is drawn again when a parent moves it to a new device-pixel phase, also after being hidden
       # (tests/BrimDeck.IslandChecks/TextPlacementChecks.cs).
       - name: Text placement

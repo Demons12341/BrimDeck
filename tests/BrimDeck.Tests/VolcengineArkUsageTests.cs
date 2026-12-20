@@ -136,7 +136,7 @@ internal static class VolcengineArkUsageTests
                 return JsonResponse("""{"Result":{"Data":[]}}""");
             })))
             {
-                using var service = new UsageService(new FakeDesktop(), DataLocations.Resolve(root, root, root, null, null), oauthHttp, () => now, secrets);
+                using var service = new UsageService(new FakeDesktop(), DataLocations.Resolve(root, root, root, null, null), oauthHttp, () => now, secrets) { SignInPause = (_, _) => Task.CompletedTask };
                 string openedUrl = "", shownCode = "", codeWhenOpened = "";
                 bool connected = await service.ConnectVolcengineAsync(ProviderId.VolcengineArk, url => { openedUrl = url; codeWhenOpened = shownCode; return true; }, c => shownCode = c, CancellationToken.None);
                 secrets.Write(VolcengineArkUsage.China.SessionKey, new VolcengineArkUsage.Session("AK_OLD", "SK_OLD", "STS_OLD", "RT_INIT", now.AddSeconds(30)).Serialize());

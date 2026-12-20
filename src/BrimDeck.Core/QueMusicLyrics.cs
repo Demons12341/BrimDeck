@@ -12,8 +12,8 @@ public sealed partial class LyricsService
 {
     public const string QueMusicSource = "QueMusic";
     // How long to wait for QueMusic to record the song before the lyric services are asked.
-    private static readonly TimeSpan QueMusicWait = TimeSpan.FromSeconds(6);
-    private static readonly TimeSpan QueMusicPoll = TimeSpan.FromMilliseconds(500);
+    internal TimeSpan QueMusicWait { get; init; } = TimeSpan.FromSeconds(6);
+    internal TimeSpan QueMusicPoll { get; init; } = TimeSpan.FromMilliseconds(500);
     private readonly Func<string> _queMusicSettings;
 
     private static string QueMusicSettingsFile() =>
@@ -205,11 +205,6 @@ public sealed partial class LyricsService
             bytes = File.ReadAllBytes(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
-        try { return new UTF8Encoding(false, true).GetString(bytes).TrimStart('﻿'); }
-        catch (DecoderFallbackException)
-        {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            return Encoding.GetEncoding(54936).GetString(bytes);
-        }
+        return LocalLyricFiles.DecodeText(bytes);
     }
 }

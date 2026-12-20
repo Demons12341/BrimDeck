@@ -152,6 +152,9 @@ public sealed class NoticeMessage
 // Output and Ms are needed; the rest may be left out.
 public sealed class NoticeTurnSpeed
 {
+    // For a single request only. The Windows price catalog distinguishes fast mode, hour-long
+    // cache writes and off-peak requests. Older senders omit these details.
+    public RequestPricing? Request { get; set; }
     public AgentTiming? Timing { get; set; }
     public string? Model { get; set; }
     public decimal? CostUsd { get; set; }
@@ -162,6 +165,8 @@ public sealed class NoticeTurnSpeed
     public long? CacheWrite { get; set; }
     public long? CacheRead { get; set; }
 }
+
+public sealed record RequestPricing(DateTimeOffset End, long CacheWriteHour, bool Fast);
 
 // One question of NoticeMessage.Questions.
 public sealed class NoticeQuestion
@@ -491,6 +496,8 @@ public static class NoticeProtocol
         static bool Tokens(long? n) => n is null or (>= 0 and <= MaxTokens);
         return speed.Output is >= 0 and <= MaxTokens && speed.Ms is > 0 and <= MaxDurationMs && speed.Responses is null or (>= 1 and <= 1_000_000)
             && (speed.Timing is null || speed.Timing.ValidFor(speed.Responses, speed.Ms))
+            && (speed.Request is not { } request || speed.Responses == 1 && request.CacheWriteHour >= 0
+                && request.CacheWriteHour <= (speed.CacheWrite ?? 0) && request.End.UtcDateTime.Year is >= 1970 and < 9999)
             && Tokens(speed.Input) && Tokens(speed.CacheWrite) && Tokens(speed.CacheRead)
             && speed.CostUsd is not < 0 && speed.Model is not { Length: > 256 };
     }

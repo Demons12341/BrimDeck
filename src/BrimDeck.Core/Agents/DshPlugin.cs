@@ -30,7 +30,9 @@ public static class DshPlugin
     public static readonly PluginRegistration Registration = new(
         p => Path.Combine(p.Under("DSH_HOME", ".dsh"), PatchFile), Registered, Unregistered, RegistrationState);
 
-    public static string Text(string brim) => Marker + "\n" + Template.Replace("__BRIM__", JsonSerializer.Serialize(brim)).ReplaceLineEndings("\n");
+    public static string Text(string brim) => Marker + "\n" + Template
+        .Replace("__WSL__", AgentHarnesses.IsPosixPath(brim) ? "true" : "false")
+        .Replace("__BRIM__", JsonSerializer.Serialize(brim)).ReplaceLineEndings("\n");
 
     // ----- The home patch layer: a top-level YAML list of patch rows -----
 
@@ -112,6 +114,8 @@ public static class DshPlugin
         import { spawn } from "node:child_process"
 
         const BRIM = __BRIM__
+        // Windows reads the stream timings from the session log. A hook report would override those measurements.
+        const reportSpeed = __WSL__
         const ARGS = ["hook", "claude", "--name", "DeepSeek Harness", "--id", "dsh"]
 
         // Hands one event to brim and gives back what it prints. An aborted signal stops brim, which closes the notice.
@@ -227,6 +231,7 @@ public static class DshPlugin
                   speeds.delete(id)
                   break
                 case "step/start": {
+                  if (!reportSpeed) break
                   const t = typeof event.time === "number" && Number.isFinite(event.time) ? event.time : Date.now()
                   remember(stepStarts, stepKey(id, d), t)
                   remember(stepStarts, `${id}:latest`, t)
@@ -253,6 +258,7 @@ public static class DshPlugin
                   begun(id, session)
                   const said = words(d.message && d.message.content)
                   if (said) remember(last, id, said)
+                  if (!reportSpeed) break
                   const u = d.usage
                   if (u && typeof u === "object") {
                     const end = typeof event.time === "number" && Number.isFinite(event.time) ? event.time : Date.now()

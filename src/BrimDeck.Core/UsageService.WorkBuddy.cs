@@ -33,7 +33,7 @@ public sealed partial class UsageService
         var edition = WorkBuddyEdition(id, login);
         var (state, url) = await StartLoginAsync(_http, edition, ct);
         if (!open(url)) throw new InvalidDataException(Loc.T("无法打开默认浏览器", "The default browser could not be opened"));
-        var session = await WaitForLoginAsync(_http, edition, state, ct);
+        var session = await WaitForLoginAsync(_http, edition, state, ct, SignInPause);
         if (session is null) return false;
         lock (_workBuddyLock)
         {

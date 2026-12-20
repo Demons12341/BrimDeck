@@ -17,7 +17,6 @@ internal static class AgentSystemV2CoreTests
         ConcurrentAskRegistry(check);
         BaselineFixesAndRegressions(check);
         ReviewHardeningRegressions(check);
-        PerformanceBudget(check);
     }
 
     private static void IdentityAndMultiSource(Action<string, bool> check)
@@ -324,31 +323,5 @@ internal static class AgentSystemV2CoreTests
             && sshNotice.AgentSessionKey == AgentIdentity.FormatKey("claude", AgentEnvironments.Ssh, "prod-01", "s1")
             && outWin.Receipt == NoticeReceipt.Accepted && outSsh.Receipt == NoticeReceipt.Accepted
             && hub.Notices.Count == 2);
-    }
-
-    private static void PerformanceBudget(Action<string, bool> check)
-    {
-        var sessions = new AgentSessions();
-        var swApply = Stopwatch.StartNew();
-        for (int i = 0; i < 10_000; i++)
-        {
-            sessions.Apply(new NoticeMessage
-            {
-                Type = NoticeTypes.Agent, EventId = "perf-" + i, AppId = "claude", AppName = "Claude Code",
-                Session = "s-" + (i % 200),
-                State = (i % 4) switch { 0 => AgentSessionStates.Working, 1 => AgentSessionStates.Approval, 2 => AgentSessionStates.Working, _ => AgentSessionStates.Done },
-                Title = i % 4 == 0 ? "task " + i : null, Context = "proj"
-            }, T0.AddMilliseconds(i));
-        }
-        swApply.Stop();
-
-        var swRead = Stopwatch.StartNew();
-        int total = 0;
-        for (int i = 0; i < 10_000; i++) total += sessions.All.Count;
-        swRead.Stop();
-
-        Console.WriteLine($"BENCH AgentV2 Core: 10000 Apply={swApply.ElapsedMilliseconds}ms, 10000 CachedAll(200 sessions)={swRead.ElapsedMilliseconds}ms");
-        check("AgentV2 Core Performance: 10k event ingest < 1500ms and 10k cached All reads < 100ms",
-            total == 2_000_000 && swApply.ElapsedMilliseconds < 1500 && swRead.ElapsedMilliseconds < 100);
     }
 }

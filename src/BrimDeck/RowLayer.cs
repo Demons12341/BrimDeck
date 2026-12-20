@@ -819,8 +819,6 @@ internal sealed unsafe class RowLayer
         _context = null;
     }
 
-    // Kept for the bench: no layout is forced during the hand-off.
-    internal static long LateLayouts => 0;
     // Paint requests Windows sent the island's windows: for the bench.
     internal static long Paints;
 

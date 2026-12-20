@@ -121,8 +121,7 @@ public sealed class OpenCodeSpeed : ISpeedFeed
         }
     }
 
-    private static bool ValidSession(string session)
-        => session.Length is > 0 and <= 128 && session.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
+    private static bool ValidSession(string session) => SessionIds.IsSafe(session);
 
     private static bool TryMillis(string? text, out long millis)
         => long.TryParse(text, CultureInfo.InvariantCulture, out millis);

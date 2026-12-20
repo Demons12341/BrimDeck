@@ -123,8 +123,7 @@ public sealed class ZCodeSpeed : ISpeedFeed
         }
     }
 
-    private static bool ValidSession(string session)
-        => session.Length is > 0 and <= 128 && session.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
+    private static bool ValidSession(string session) => SessionIds.IsSafe(session);
 
     private static long Tokens(string? text)
         => long.TryParse(text, CultureInfo.InvariantCulture, out long value) ? Math.Clamp(value, 0, MaxTokens) : 0;

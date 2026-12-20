@@ -197,12 +197,6 @@ public sealed class AgentAskRegistry
         lock (_gate) return _entries.GetValueOrDefault(CompositeKey(sessionKey, replaceKey));
     }
 
-    public IReadOnlyList<AgentPendingAsk> PendingFor(string sessionKey)
-    {
-        lock (_gate)
-            return [.. _entries.Values.Where(a => a.IsPending && string.Equals(a.SessionKey, sessionKey, StringComparison.Ordinal)).OrderBy(a => a.CreatedAt)];
-    }
-
     public IReadOnlyList<AgentPendingAsk> AllPending()
     {
         lock (_gate)

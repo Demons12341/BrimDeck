@@ -34,9 +34,7 @@ public sealed class CompactShadowView : FrameworkElement
         // SliceVisualLayer retains its drawing by identity. Width changes only move its caps.
         public ReboundSlices.Slice3? Rebound;
     }
-    private const int CacheCapacity = 48;
-    private static readonly Dictionary<SliceKey, (Slices Value, LinkedListNode<SliceKey> Node)> Cache = [];
-    private static readonly LinkedList<SliceKey> CacheLru = [];
+    private static readonly LruCache<SliceKey, Slices> Cache = new(capacity: 48);
     internal static int SliceBuilds { get; private set; }
 
     public double ShadowReach => _shadowOpacity > 0 ? _blur + _depth : 0;
@@ -60,19 +58,6 @@ public sealed class CompactShadowView : FrameworkElement
         InvalidateVisual();
     }
 
-    // Casts the shadow another view casts, in its colors (a notice that takes the island over: IslandNotice).
-    internal void CopyFrom(CompactShadowView other)
-    {
-        if (_color == other._color && _blur == other._blur && _depth == other._depth && _shadowOpacity == other._shadowOpacity
-            && _occludeInterior == other._occludeInterior) return;
-        _color = other._color;
-        _blur = other._blur;
-        _depth = other._depth;
-        _shadowOpacity = other._shadowOpacity;
-        _occludeInterior = other._occludeInterior;
-        InvalidateVisual();
-    }
-
     internal void SyncShape(CornerRadius corners, double shoulder, bool animating = false)
     {
         if (_corners == corners && _shoulder == shoulder && _shapeAnimating == animating) return;
@@ -90,15 +75,6 @@ public sealed class CompactShadowView : FrameworkElement
         InvalidateVisual();
     }
 
-    internal void DrawAt(DrawingContext dc, double x, double y, double w, double h, double dpi)
-    {
-        if (w <= 2 || h <= 2 || _shadowOpacity <= 0.001) return;
-        if (!(dpi > 0) || !double.IsFinite(dpi)) dpi = 1;
-        var slices = GetSlices(h, _corners, _shoulder, _blur, _depth, _color, _shadowOpacity, dpi);
-        if (slices is null) return;
-        DrawSlices(dc, dc, slices, x, y, w, h, _occludeInterior);
-    }
-
     internal ReboundSlices.Slice3? TryGetReboundSlice(double h, double dpi, out double depthDip, out bool occludeInterior)
     {
         depthDip = 0;
@@ -114,35 +90,13 @@ public sealed class CompactShadowView : FrameworkElement
             s.MidTopHDip, s.MidBottomYDip, s.MidBottomHDip);
     }
 
-    internal static void ClearCache() { Cache.Clear(); CacheLru.Clear(); }
+    internal static void ClearCache() => Cache.Clear();
 
-    private static Slices? TryGetCached(SliceKey key)
-    {
-        if (!Cache.TryGetValue(key, out var entry)) return null;
-        if (entry.Node != CacheLru.First)
-        {
-            CacheLru.Remove(entry.Node);
-            CacheLru.AddFirst(entry.Node);
-        }
-        return entry.Value;
-    }
+    private static Slices? TryGetCached(SliceKey key) => Cache.TryGetValue(key, out var slices) ? slices : null;
 
     private static Slices StoreCached(SliceKey key, Slices value)
     {
-        if (Cache.TryGetValue(key, out var existing))
-        {
-            CacheLru.Remove(existing.Node);
-            CacheLru.AddFirst(existing.Node);
-            Cache[key] = (value, existing.Node);
-            return value;
-        }
-        while (Cache.Count >= CacheCapacity && CacheLru.Last is { } oldest)
-        {
-            Cache.Remove(oldest.Value);
-            CacheLru.RemoveLast();
-        }
-        var node = CacheLru.AddFirst(key);
-        Cache[key] = (value, node);
+        Cache.Add(key, value);
         return value;
     }
 

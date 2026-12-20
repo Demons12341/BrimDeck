@@ -99,13 +99,18 @@ internal sealed class MusicWashSurface : FrameworkElement
     // and fills at x_A, x_B and x_S in turn give x_S·S + (1−x_S)·x_B·B + (1−x_S)(1−x_B)·x_A·A + the rest. So
     //   x_S = o·s,  x_B = o(1−s)b / (1−o·s),  x_A = o(1−s)(1−b)a / (1−o·s − o(1−s)b),
     // and what is left of the background comes out the same. The fields are opaque; the glow is one fill, at o.
-    private void Mix()
+    private (double A, double B, double Scrim) Weights(double o)
     {
-        double o = Math.Clamp(Level, 0, 1), s = _scrim.Color.A / 255d;
+        double s = _scrim.Color.A / 255d;
         double a = _cover[0].ImageSource is null ? 0 : Math.Clamp(Fade(0), 0, 1), b = _cover[1].ImageSource is null ? 0 : Math.Clamp(Fade(1), 0, 1);
         double afterScrim = 1 - o * s, afterB = afterScrim - o * (1 - s) * b;
-        double xB = afterScrim > 1e-9 ? o * (1 - s) * b / afterScrim : 0;
-        double xA = afterB > 1e-9 ? o * (1 - s) * (1 - b) * a / afterB : 0;
+        return (afterB > 1e-9 ? o * (1 - s) * (1 - b) * a / afterB : 0, afterScrim > 1e-9 ? o * (1 - s) * b / afterScrim : 0, s);
+    }
+
+    private void Mix()
+    {
+        double o = Math.Clamp(Level, 0, 1);
+        var (xA, xB, s) = Weights(o);
         Set(_cover[0], xA); Set(_cover[1], xB); Set(_scrim, o);
         if (_glow is not null) Set(_glow, o);
         bool drawA = _showCover && xA > 0, drawB = _showCover && xB > 0, drawScrim = _showCover && o * s > 0, drawGlow = _showGlow && _glowAsked is not null && o > 0;
@@ -140,10 +145,7 @@ internal sealed class MusicWashSurface : FrameworkElement
         level = Math.Clamp(level, 0, 1);
         if (_showCover)
         {
-            double s = _scrim.Color.A / 255d;
-            double a = _cover[0].ImageSource is null ? 0 : Math.Clamp(Fade(0), 0, 1), b = _cover[1].ImageSource is null ? 0 : Math.Clamp(Fade(1), 0, 1);
-            double afterScrim = 1 - level * s, afterB = afterScrim - level * (1 - s) * b;
-            double xB = afterScrim > 1e-9 ? level * (1 - s) * b / afterScrim : 0, xA = afterB > 1e-9 ? level * (1 - s) * (1 - b) * a / afterB : 0;
+            var (xA, xB, s) = Weights(level);
             void Field(int slot, double x)
             {
                 if (!(x > 0)) return;

@@ -17,7 +17,6 @@ internal sealed partial class MonitorView
 {
     private readonly bool _gridMode;
     private ScrollViewer? _gridScroll;
-    private Grid? _gridSurface;
     private readonly Dictionary<string, TextBlock> _gridMissingDrives = new(StringComparer.OrdinalIgnoreCase);
     // A CPU or GPU tile one row high has no room for its graph: the room after its figure carries the last minute's usage instead.
     private bool _cpuTrend, _gpuTrend;
@@ -41,7 +40,7 @@ internal sealed partial class MonitorView
         }
 
         int rowCount = Math.Max(1, tiles.Max(tile => tile.Row + tile.Rows));
-        var surface = _gridSurface = new ClipGrid { ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Center };
+        var surface = new ClipGrid { ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Center };
         for (int column = 0; column < columns; column++)
             surface.ColumnDefinitions.Add(new ColumnDefinition());
         // A row's height: room for a gauge's figure, the tallest single line, with air around it; and the least, the figure's alone.
@@ -154,7 +153,7 @@ internal sealed partial class MonitorView
                 return _power = new PowerBlock(colors, power, layout.Body, layout.Caption, layout.StorageRow)
                 { VerticalAlignment = VerticalAlignment.Top };
             case ExpandedItem.Processes:
-                _list = new ProcessListView(layout, sort, sortChanged, hold, Open, colors, grantNetwork);
+                _list = new ProcessListView(layout, sort, sortChanged, hold, Open, colors, grantNetwork, grid: true);
                 return _list!;
             default:
                 return new BrowserLabel { Text = Loc.T("暂无读数", "No reading"), Foreground = UI.Brush(Look.Tertiary),
@@ -180,7 +179,7 @@ internal sealed partial class MonitorView
 
         if (cpu)
         {
-            var gauge = _cpuGauge = new FigureGauge("C", colors.Performance, layout.Figure, layout.Caption);
+            var gauge = _cpuGauge = new FigureGauge("C", colors.Performance, layout.Figure, layout.Caption, grid: true);
             gauge.VerticalAlignment = VerticalAlignment.Top;
             content.Children.Add(gauge);
             if (graph)
@@ -194,7 +193,7 @@ internal sealed partial class MonitorView
         }
         else
         {
-            var gauge = _gpuGauge = new FigureGauge("G", colors.Gpu, layout.Figure, layout.Caption);
+            var gauge = _gpuGauge = new FigureGauge("G", colors.Gpu, layout.Figure, layout.Caption, grid: true);
             gauge.VerticalAlignment = VerticalAlignment.Top;
             gauge.Clicked += () => { if (_nextGpu is { } next) gpuChanged(next); };
             content.Children.Add(gauge);

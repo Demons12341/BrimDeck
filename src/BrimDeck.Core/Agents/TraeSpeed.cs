@@ -66,8 +66,7 @@ public sealed class TraeSpeed : ISpeedFeed
         return _timed;
     }
 
-    internal static bool IsValidSession(string session)
-        => session.Length is >= 1 and <= 128 && session.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+    internal static bool IsValidSession(string session) => SessionIds.IsSafe(session);
 
     internal static string SessionProbeQuery(string session)
         => $"SELECT 1 FROM chat_session WHERE session_id = '{session}' LIMIT 1";

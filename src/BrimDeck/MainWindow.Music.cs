@@ -427,8 +427,10 @@ public partial class MainWindow
     // The lyric file the last lookup found in the user's folders (null: none).
     private LocalLyricEntry? _localLyric;
     private bool _lyricFoldersQueued;
+    private long _lyricFoldersVersion = -1;
     // The folders changed (read, a file added, edited or removed, another file chosen): a song whose file is now another, or
-    // changed, or gone, or that has one now, is looked up again. Reported often while a folder is read, so taken once a frame.
+    // changed, or gone, or that has one now, is looked up again. Reported often while a folder is read, so taken once a frame;
+    // a report of progress only leaves the index as it was and is not looked up.
     private void LyricFoldersChanged()
     {
         if (_lyricFoldersQueued) return;
@@ -436,8 +438,11 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             _lyricFoldersQueued = false;
-            if (_lyricsKey.Length == 0 || _mediaTrack is not { } track) return;
-            if (Equals(_app.LocalLyrics?.Find(track), _localLyric)) return;
+            if (_lyricsKey.Length == 0 || _mediaTrack is not { } track || _app.LocalLyrics is not { } library) return;
+            long version = library.ChangeVersion;
+            if (version == _lyricFoldersVersion) return;
+            _lyricFoldersVersion = version;
+            if (Equals(library.Find(track), _localLyric)) return;
             _lyricsKey = "";
             UpdateLyrics();
         });

@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using static TestSqlite;
 using System.Text;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
@@ -376,7 +376,7 @@ internal static class DesktopAgentLogTests
         IntPtr db = IntPtr.Zero;
         try
         {
-            if (sqlite3_open_v2(path, out db, 6, IntPtr.Zero) != 0) { check("MiMo test database opens", false); return; }
+            db = Open(path, write: true);
             Exec(db, """
                 CREATE TABLE session (id text PRIMARY KEY, parent_id text, version text NOT NULL);
                 CREATE INDEX session_parent_idx ON session (parent_id);
@@ -402,41 +402,8 @@ internal static class DesktopAgentLogTests
         }
         finally
         {
-            if (db != IntPtr.Zero) sqlite3_close(db);
+            Close(db);
             File.Delete(path);
         }
     }
-
-    private static void Exec(IntPtr db, string sql)
-    {
-        if (sqlite3_exec(db, sql, IntPtr.Zero, IntPtr.Zero, out var error) != 0)
-            throw new InvalidOperationException(Marshal.PtrToStringUTF8(error));
-    }
-
-    private static List<string?[]> Rows(IntPtr db, string sql)
-    {
-        var rows = new List<string?[]>();
-        if (sqlite3_prepare_v2(db, sql, -1, out var statement, IntPtr.Zero) != 0) throw new InvalidOperationException(sql);
-        try
-        {
-            int columns = sqlite3_column_count(statement);
-            while (sqlite3_step(statement) == 100)
-            {
-                var row = new string?[columns];
-                for (int i = 0; i < columns; i++) row[i] = Marshal.PtrToStringUTF8(sqlite3_column_text(statement, i));
-                rows.Add(row);
-            }
-        }
-        finally { sqlite3_finalize(statement); }
-        return rows;
-    }
-
-    [DllImport("winsqlite3")] private static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr db, int flags, IntPtr vfs);
-    [DllImport("winsqlite3")] private static extern int sqlite3_close(IntPtr db);
-    [DllImport("winsqlite3")] private static extern int sqlite3_exec(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, IntPtr callback, IntPtr argument, out IntPtr error);
-    [DllImport("winsqlite3")] private static extern int sqlite3_prepare_v2(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, int length, out IntPtr statement, IntPtr tail);
-    [DllImport("winsqlite3")] private static extern int sqlite3_step(IntPtr statement);
-    [DllImport("winsqlite3")] private static extern int sqlite3_column_count(IntPtr statement);
-    [DllImport("winsqlite3")] private static extern IntPtr sqlite3_column_text(IntPtr statement, int column);
-    [DllImport("winsqlite3")] private static extern int sqlite3_finalize(IntPtr statement);
 }

@@ -246,7 +246,7 @@ public sealed class LocalLyricsLibrary : IDisposable
             foreach (var folder in _folders.Where(folder => folder.State is LocalFolderState.Ready or LocalFolderState.Missing or LocalFolderState.Denied))
             {
                 folder.Generation++;
-                folder.State = LocalFolderState.Waiting; folder.Done = folder.Total = 0; folder.Looked = 0;
+                Move(folder, LocalFolderState.Waiting); folder.Done = folder.Total = 0; folder.Looked = 0;
                 queued.Add((folder, folder.Generation));
             }
         }
@@ -312,7 +312,7 @@ public sealed class LocalLyricsLibrary : IDisposable
             if (Same(root, folder.Path)) SetState(folder, LocalFolderState.Missing);
             return;
         }
-        if (!quiet) { lock (_gate) { folder.State = LocalFolderState.Looking; folder.Looked = 0; } Raise(); }
+        if (!quiet) { lock (_gate) { Move(folder, LocalFolderState.Looking); folder.Looked = 0; } Raise(); }
         var found = new Dictionary<string, (long Size, long Written)>(StringComparer.OrdinalIgnoreCase);
         try
         {
@@ -359,7 +359,7 @@ public sealed class LocalLyricsLibrary : IDisposable
             foreach (string path in _entries.Keys.Where(path => Inside(path, root) && !found.ContainsKey(path)).ToArray()) { _entries.Remove(path); gone = true; }
             foreach (string path in _none.Keys.Where(path => Inside(path, root) && !found.ContainsKey(path)).ToArray()) { _none.Remove(path); _dirty = true; }
             if (gone) Touch(contents: true);
-            if (!quiet) { folder.State = LocalFolderState.Reading; folder.Done = 0; folder.Total = read.Count; }
+            if (!quiet) { Move(folder, LocalFolderState.Reading); folder.Done = 0; folder.Total = read.Count; }
         }
         if (!quiet) Raise();
         for (int i = 0; i < read.Count; i++)
@@ -389,8 +389,12 @@ public sealed class LocalLyricsLibrary : IDisposable
         LocalLyricInfo? info;
         try { info = file.Size > LocalLyricFiles.MaxBytes && !LocalLyricFiles.IsMusicFile(path) ? null : _describe(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+        // A file a reader cannot make sense of is kept as holding no lyrics, so it is not read again at every start.
+        catch (Exception) { info = null; }
         lock (_gate)
         {
+            // Its folder was taken off the list while it was read.
+            if (!_folders.Any(folder => Inside(path, folder.Path))) return;
             if (info is null)
             {
                 _none[path] = file; _dirty = true;
@@ -405,8 +409,17 @@ public sealed class LocalLyricsLibrary : IDisposable
 
     private void SetState(Folder folder, LocalFolderState state)
     {
-        lock (_gate) { folder.State = state; folder.Done = folder.Total = 0; }
+        lock (_gate) { Move(folder, state); folder.Done = folder.Total = 0; }
         Raise();
+    }
+
+    // A folder going missing or denied, or coming back, changes which files Find may give (Available) though no file changed:
+    // the version moves so that a song looked up before is looked up again. Under _gate.
+    private void Move(Folder folder, LocalFolderState state)
+    {
+        static bool Usable(LocalFolderState s) => s is not (LocalFolderState.Missing or LocalFolderState.Denied);
+        if (Usable(folder.State) != Usable(state)) _version++;
+        folder.State = state;
     }
 
     // ---- Watching ----
@@ -425,8 +438,10 @@ public sealed class LocalLyricsLibrary : IDisposable
                 // 16 KB holds a few hundred changes between two reads; more are taken as lost (Error) and the folder is listed again.
                 InternalBufferSize = 16 * 1024,
             };
+            // A folder created, removed or renamed is reported for itself only, and its name may hold a dot ("Mr. Children"):
+            // these are taken whatever the name; ApplyPending skips files that hold no lyrics.
             watcher.Created += (_, e) => Changed1(e.FullPath);
-            watcher.Changed += (_, e) => Changed1(e.FullPath);
+            watcher.Changed += (_, e) => { if (Candidate(Path.GetFileName(e.FullPath.AsSpan()))) Changed1(e.FullPath); };
             watcher.Deleted += (_, e) => Changed1(e.FullPath);
             watcher.Renamed += (_, e) => { Changed1(e.OldFullPath); Changed1(e.FullPath); };
             watcher.Error += (_, _) => Enqueue(() => Lost(folder));
@@ -449,9 +464,9 @@ public sealed class LocalLyricsLibrary : IDisposable
 
     private void Changed1(string path)
     {
-        if (!Candidate(Path.GetFileName(path.AsSpan())) && Path.HasExtension(path)) return;
         lock (_gate) _pending.Add(path);
-        _quiet.Change(Quiet, Timeout.InfiniteTimeSpan);
+        try { _quiet.Change(Quiet, Timeout.InfiniteTimeSpan); }
+        catch (ObjectDisposedException) { }
     }
 
     // Windows lost track of a folder's changes (too many at once), or the folder went away (a drive taken out).
@@ -468,6 +483,7 @@ public sealed class LocalLyricsLibrary : IDisposable
     {
         string[] paths;
         lock (_gate) { paths = [.. _pending]; _pending.Clear(); }
+        var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string path in paths)
         {
             Folder? folder;
@@ -486,16 +502,25 @@ public sealed class LocalLyricsLibrary : IDisposable
                 if (!known) ReadFile(path, file);
                 continue;
             }
-            // Gone: the file, or a folder with everything in it.
+            gone.Add(Path.TrimEndingDirectorySeparator(path));
+        }
+        // Gone: files, or folders with everything in them. Taken together: deleting a folder of covers or caches reports every
+        // file, and the index is gone through once for all of them, each file by the folders above it.
+        if (gone.Count > 0)
             lock (_gate)
             {
-                bool gone = _entries.Remove(path);
-                foreach (string inner in _entries.Keys.Where(inner => Inside(inner, path)).ToArray()) gone |= _entries.Remove(inner);
-                _none.Remove(path);
-                foreach (string inner in _none.Keys.Where(inner => Inside(inner, path)).ToArray()) _none.Remove(inner);
-                if (gone) Touch(contents: true);
+                bool Went(string file)
+                {
+                    if (gone.Contains(file)) return true;
+                    for (string? folder = Path.GetDirectoryName(file); !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
+                        if (gone.Contains(folder)) return true;
+                    return false;
+                }
+                bool removed = false;
+                foreach (string file in _entries.Keys.Where(Went).ToArray()) removed |= _entries.Remove(file);
+                foreach (string file in _none.Keys.Where(Went).ToArray()) { _none.Remove(file); _dirty = true; }
+                if (removed) Touch(contents: true);
             }
-        }
         Raise(); ScheduleSave();
     }
 
@@ -687,8 +712,8 @@ public sealed class LocalLyricsLibrary : IDisposable
     public void Dispose()
     {
         if (_stop.IsCancellationRequested) return;
-        _quiet.Dispose(); _missing.Dispose(); _save.Dispose();
         lock (_gate) foreach (var folder in _folders) StopWatching(folder);
+        _quiet.Dispose(); _missing.Dispose(); _save.Dispose();
         _jobs.CompleteAdding();
         // What is being read stops; the index is kept as it stands.
         _stop.Cancel();

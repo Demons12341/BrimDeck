@@ -194,7 +194,7 @@ public static class BrimCommandLine
             }
             if (arg == "--cost-usd")
             {
-                if (!decimal.TryParse(value.Trim(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal usd) || usd < 0)
+                if (!decimal.TryParse(value.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal usd) || usd < 0)
                     return Fail("--cost-usd takes a non-negative number");
                 speed.CostUsd = usd;
                 counts = true;

@@ -52,6 +52,7 @@ internal static class Program
             if (args is ["--only", "mirror"]) { TaskbarMirrorChecks.Run(Check); return Finish(); }
             if (args is ["--only", "secrets"]) { ProviderSecretsChecks.Run(Check); return Finish(); }
             if (args is ["--only", "pipes"]) { PipeOwnerChecks.Run(Check); return Finish(); }
+            if (args is ["--only", "sensorguard"]) { SensorGuardChecks.Run(Check); return Finish(); }
             if (args is ["--only", "pixels"]) { PicturePixelsChecks.Run(Check); return Finish(); }
             if (args is ["--only", "handover"]) { HandoverScaleChecks.Run(Check); return Finish(); }
             if (args is ["--only", "capsule"])

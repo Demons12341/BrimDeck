@@ -67,6 +67,8 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     private (string Account, ProviderResult Result, DateTimeOffset Time)? _zcodeCoding;
     private readonly DataLocations _locations = locations ?? DataLocations.Detect();
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.Now);
+    // How a browser sign-in waits between asking whether the user has finished. Tests replace it to wait no time.
+    internal Func<TimeSpan, CancellationToken, Task> SignInPause { get; init; } = Task.Delay;
     // One reader per source: the sources' local scans run side by side, and a reader's caches are not meant for two reads at once.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<ProviderId, LogReader> _logs = new();
     // A provider that takes longer than this to read is named in the trace output (Trace, so a Release build has it too).
@@ -2104,7 +2106,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         var login = await VolcengineArkUsage.StartLoginAsync(_http, edition, _clock(), ct);
         if (login.UserCode.Length > 0) showCode(login.UserCode);
         if (!open(login.Url)) throw new InvalidDataException(Loc.T("无法打开默认浏览器", "The default browser could not be opened"));
-        var session = await VolcengineArkUsage.WaitForLoginAsync(_http, edition, login, _clock, ct);
+        var session = await VolcengineArkUsage.WaitForLoginAsync(_http, edition, login, _clock, ct, SignInPause);
         if (session is null) return false;
         ct.ThrowIfCancellationRequested();
         secrets.Write(edition.SessionKey, session.Serialize());
@@ -2135,7 +2137,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         var edition = QianwenEdition(id, key);
         var login = await QianwenUsage.StartLoginAsync(_http, edition, _clock(), ct);
         if (!open(login.Url)) throw new InvalidDataException(Loc.T("无法打开默认浏览器", "The default browser could not be opened"));
-        var session = await QianwenUsage.WaitForLoginAsync(_http, edition, login, _clock, ct);
+        var session = await QianwenUsage.WaitForLoginAsync(_http, edition, login, _clock, ct, SignInPause);
         if (session is null) return false;
         ct.ThrowIfCancellationRequested();
         secrets.Write(edition.SessionKey, session.Serialize());

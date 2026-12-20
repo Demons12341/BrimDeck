@@ -38,7 +38,18 @@ public sealed class BrowserLabel : TextBlock
     internal TextGlow.Map? OverGlow => _painted ? _glow : null;
     internal bool IsPainted => _painted;
     internal bool IsRevealing => _lastDrawing is { HasAnimatedProperties: true };
-    internal Rect? TextBounds => _painted && !_dirty && VisualTreeHelper.GetChildrenCount(this) == 0 ? _textBounds : null;
+    internal Rect? TextBounds
+    {
+        get
+        {
+            if (!_painted || VisualTreeHelper.GetChildrenCount(this) != 0) return null;
+            // A queued layout can leave our bitmap on screen until a later paint slice.
+            // Ignore its transparent padding, but never reuse its ink bounds for new WPF text.
+            if (!_dirty || VisualTreeHelper.GetDrawing(this) is { Children.Count: 1 } drawing &&
+                drawing.Children[0] == _lastDrawing) return _textBounds;
+            return null;
+        }
+    }
 
     private ScrollContentPresenter? _viewport;
     private ScrollViewer? _scroller;
@@ -108,7 +119,11 @@ public sealed class BrowserLabel : TextBlock
         private const double FirstSliceMs = 3.0;
         private const double FollowSliceMs = 3.0;
 
-        internal bool IsBusy => _timer.IsEnabled || _inPaint || _refreshing > 0 || _pending.Count > 0 || _paintIndex < _painting.Count || _batchPosted;
+        internal string? PendingWork => _timer.IsEnabled || _inPaint || _refreshing > 0 ||
+            _pending.Count > 0 || _paintIndex < _painting.Count || _batchPosted
+            ? $"pending={_pending.Count}, remaining={_painting.Count - _paintIndex}, refreshing={_refreshing}, " +
+              $"painting={_inPaint}, batchPosted={_batchPosted}, timer={_timer.IsEnabled}"
+            : null;
 
         internal void Queue(BrowserLabel label)
         {
@@ -116,7 +131,6 @@ public sealed class BrowserLabel : TextBlock
             label._queued = true;
             _pending.Add(label);
         }
-        internal void Forget(BrowserLabel label) { }
 
         internal void ScheduleSlice()
         {
@@ -239,16 +253,7 @@ public sealed class BrowserLabel : TextBlock
                         // keep existing DirectWrite bitmaps and defer new labels unless replacing visible text during resize.
                         for (int i = _paintIndex; i < _painting.Count; i++)
                             _painting[i].SuppressNativeWhileDeferred();
-                        if (!_batchPosted)
-                        {
-                            _batchPosted = true;
-                            _listener.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
-                            {
-                                _batchPosted = false;
-                                if (_pending.Count > 0) MergePending();
-                                PaintSlice(budgetMs: FollowSliceMs);
-                            });
-                        }
+                        ScheduleSlice();
                         return;
                     }
                 }
@@ -350,8 +355,8 @@ public sealed class BrowserLabel : TextBlock
         };
     }
 
-    internal static bool Settling(Dispatcher dispatcher)
-        => Layouts.TryGetValue(dispatcher, out var layout) && layout.IsBusy;
+    internal static string? PendingTextWork(Dispatcher dispatcher)
+        => Layouts.TryGetValue(dispatcher, out var layout) ? layout.PendingWork : null;
 
     internal static void ReleaseHiddenDrawings(Dispatcher dispatcher)
     {
@@ -494,8 +499,6 @@ public sealed class BrowserLabel : TextBlock
 
     private void StopWatching()
     {
-        if (!_subscribed) return;
-        if (_layout != null) _layout.Forget(this);
         _subscribed = false;
     }
 
@@ -660,57 +663,42 @@ public sealed class BrowserLabel : TextBlock
             y = double.PositiveInfinity;
             return true;
         }
-        double x = 0, ty = 0;
+        return ViewportPlace(_viewport, out outside, out y);
+    }
+
+    // Where this label lies in the list's viewport: ordinary rows only translate, so the offsets are summed without allocating
+    // a WPF transform. False when it is in no viewport, or the viewport is not an ancestor: y is then the offset found so far
+    // (from the window's top when nothing above it is transformed), which still orders labels top to bottom.
+    private bool ViewportPlace(ScrollContentPresenter? viewport, out bool outside, out double y)
+    {
+        double x = 0;
+        y = 0;
         for (Visual? node = this; node != null; node = VisualTreeHelper.GetParent(node) as Visual)
         {
-            if (node == _viewport)
+            if (node == viewport)
             {
-                outside = x + RenderSize.Width < 0 || ty + RenderSize.Height < 0 ||
-                    x > _viewport.RenderSize.Width || ty > _viewport.RenderSize.Height;
-                y = ty;
+                outside = x + RenderSize.Width < 0 || y + RenderSize.Height < 0 ||
+                    x > viewport!.RenderSize.Width || y > viewport.RenderSize.Height;
                 return true;
             }
             if (VisualTreeHelper.GetTransform(node) is { Value.IsIdentity: false } || VisualTreeHelper.GetEffect(node) != null)
             {
-                if (_viewport is { } vp && vp.IsAncestorOf(this))
-                {
-                    var box = PixelClip.ToAncestor(this, vp).TransformBounds(new Rect(RenderSize));
-                    outside = !box.IntersectsWith(new Rect(vp.RenderSize));
-                    y = box.Top;
-                    return true;
-                }
                 outside = false;
-                y = ty;
-                return false;
+                if (viewport is null || !viewport.IsAncestorOf(this)) return false;
+                var box = PixelClip.ToAncestor(this, viewport).TransformBounds(new Rect(RenderSize));
+                outside = !box.IntersectsWith(new Rect(viewport.RenderSize));
+                y = box.Top;
+                return true;
             }
-            var offset = PixelClip.Offset(node);
-            x += offset.X;
-            ty += offset.Y;
-        }
-        outside = false;
-        y = ty;
-        return false;
-    }
-
-    private bool OutsideViewport(ScrollContentPresenter viewport)
-    {
-        // Ordinary list rows only translate. Avoid allocating a WPF transform and
-        // walking the same ancestor chain twice for every offscreen label on scroll.
-        double x = 0, y = 0;
-        for (Visual? node = this; node != null; node = VisualTreeHelper.GetParent(node) as Visual)
-        {
-            if (node == viewport)
-                return x + RenderSize.Width < 0 || y + RenderSize.Height < 0 ||
-                    x > viewport.RenderSize.Width || y > viewport.RenderSize.Height;
-            if (VisualTreeHelper.GetTransform(node) is { Value.IsIdentity: false } || VisualTreeHelper.GetEffect(node) != null)
-                return viewport.IsAncestorOf(this) &&
-                    !PixelClip.ToAncestor(this, viewport).TransformBounds(new Rect(RenderSize)).IntersectsWith(new Rect(viewport.RenderSize));
             var offset = PixelClip.Offset(node);
             x += offset.X;
             y += offset.Y;
         }
+        outside = false;
         return false;
     }
+
+    private bool OutsideViewport(ScrollContentPresenter viewport) => ViewportPlace(viewport, out bool outside, out _) && outside;
 
     private bool OutsideClip(UIElement host, Rect clipRect)
     {

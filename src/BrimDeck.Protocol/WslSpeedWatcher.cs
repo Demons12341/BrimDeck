@@ -3,7 +3,7 @@ namespace BrimDeck.Protocol;
 // How fast the model writes in the turns of the coding-agent sessions that run in a WSL distribution, read on the Linux side from
 // the tools' own JSONL records (Windows never touches \\wsl.localhost) and reported to BrimDeck via NoticeMessage.TurnSpeed.
 // The turns are told by the same reports BrimDeck gets (Observe / ObserveTracked), and each is timed as BrimDeck times local
-// sessions (TranscriptSpeed.ForTurn), including bounded crash eviction (WorkingSilence) and previous-turn catch-up.
+// sessions (TranscriptSpeed.InTurn), including bounded crash eviction (WorkingSilence) and previous-turn catch-up.
 public sealed class WslSpeedWatcher
 {
     public const int MaxSessions = 32;
@@ -132,6 +132,11 @@ public sealed class WslSpeedWatcher
                     entry.Before = runs ? now : entry.Stopped;
                     entry.Started = now;
                     entry.Stopped = null;
+                    // AgentHost forwards this same prompt to Windows after observing it. Assign the id here
+                    // so both ends can address this turn even if the next prompt arrives before the first poll.
+                    // A tool event alone may be joining a turn Windows already knows under a different id.
+                    if (fresh && string.IsNullOrWhiteSpace(message.TurnId))
+                        message.TurnId = "wsl-" + Guid.NewGuid().ToString("N");
                     entry.TurnId = string.IsNullOrWhiteSpace(message.TurnId) ? null : message.TurnId.Trim();
                     entry.Sent = null;
                     entry.Generation++;
@@ -139,12 +144,6 @@ public sealed class WslSpeedWatcher
                 else if (runs && state is AgentSessionStates.Done or AgentSessionStates.Failed or AgentSessionStates.Interrupted or AgentSessionStates.Idle or AgentSessionStates.Ended)
                 {
                     entry.Stopped = now;
-                    if (string.IsNullOrWhiteSpace(entry.TurnId) && !string.IsNullOrWhiteSpace(message.TurnId))
-                        entry.TurnId = message.TurnId.Trim();
-                }
-                else if (runs && string.IsNullOrWhiteSpace(entry.TurnId) && !string.IsNullOrWhiteSpace(message.TurnId))
-                {
-                    entry.TurnId = message.TurnId.Trim();
                 }
             }
 
@@ -210,8 +209,9 @@ public sealed class WslSpeedWatcher
 
             if (previous is { TurnId: { Length: > 0 } prevId } prev && now - prev.Stopped < TranscriptSpeed.TurnSettle)
             {
-                var caught = TranscriptSpeed.ForTurn(responses.Where(r => r.End <= prev.Stopped), prev.Started, prev.Stopped, prev.Before, now);
-                if (caught is not null && IsImprovement(prev.Sent, caught))
+                var prior = TranscriptSpeed.InTurn(responses.Where(r => r.End <= prev.Stopped), prev.Started, prev.Stopped, prev.Before, now);
+                var caught = TranscriptSpeed.Of(prior);
+                if (caught is not null && TranscriptSpeed.Improves(prev.Sent, caught))
                 {
                     lock (_gate)
                     {
@@ -226,7 +226,7 @@ public sealed class WslSpeedWatcher
                                 Session = entry.Session,
                                 TurnId = prevId,
                                 SourceKind = AgentSourceKinds.Transcript,
-                                TurnSpeed = caught.ToWire()
+                                TurnSpeed = Wire(caught, prior)
                             }, CatchUp: true));
                         }
                     }
@@ -235,7 +235,8 @@ public sealed class WslSpeedWatcher
 
             if (started is not { } start) continue;
             if (stopped is { } end && now - end >= TranscriptSpeed.TurnSettle) continue;
-            var speed = TranscriptSpeed.ForTurn(responses, start, stopped, before, now);
+            var current = TranscriptSpeed.InTurn(responses, start, stopped, before, now);
+            var speed = TranscriptSpeed.Of(current);
             if (speed is null) continue;
             lock (_gate)
             {
@@ -249,31 +250,39 @@ public sealed class WslSpeedWatcher
                     Session = entry.Session,
                     TurnId = turnId,
                     SourceKind = AgentSourceKinds.Transcript,
-                    TurnSpeed = speed.ToWire()
+                    TurnSpeed = Wire(speed, current)
                 }));
             }
         }
         return found;
     }
 
-    private static bool IsImprovement(AgentSpeed? old, AgentSpeed updated)
+    private static NoticeTurnSpeed Wire(AgentSpeed speed, IEnumerable<TimedResponse> rows)
     {
-        if (old is null) return true;
-        if (updated.Output < old.Output || updated.Responses < old.Responses) return false;
-        return updated.Responses > old.Responses || updated.Output > old.Output
-            || (updated.Timing?.Samples ?? 0) > (old.Timing?.Samples ?? 0)
-            || old.Timing?.StreamMs is null && updated.Timing?.StreamMs is not null;
+        var wire = speed.ToWire();
+        if (speed is { Responses: 1, CostUsd: null, Model: not null })
+        {
+            var request = rows.First();
+            wire.Request = new(request.End, request.CacheWriteHour, request.Fast);
+        }
+        return wire;
     }
+
 
     private ISpeedFeed? FeedOf(Entry entry, DateTimeOffset now)
     {
         string? transcript;
-        lock (_gate) transcript = entry.Transcript;
+        bool settling;
+        lock (_gate)
+        {
+            transcript = entry.Transcript;
+            settling = entry.Stopped is not null || entry.Previous is not null;
+        }
         bool namedTranscript = entry.AppId is "claude" or "codeagent" or "codebuddy" or "commandcode" or "qoder" or "qoder-cn";
         if (entry.Feed is { } known && (!namedTranscript || string.IsNullOrEmpty(transcript) || known.Source == transcript))
             return known;
         if (entry.MissingAt is { } at && entry.MissingTranscript == transcript
-            && now - at < (namedTranscript && transcript is not null ? RetryNamed : Retry))
+            && now - at < (settling || namedTranscript && transcript is not null ? RetryNamed : Retry))
             return null;
 
         ISpeedFeed? feed = _openFeed is not null

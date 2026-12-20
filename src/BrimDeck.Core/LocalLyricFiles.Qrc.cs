@@ -77,16 +77,7 @@ public static partial class LocalLyricFiles
         }
         try
         {
-            using var zlib = new ZLibStream(new MemoryStream(work, offset, length, writable: false), CompressionMode.Decompress);
-            using var text = new MemoryStream();
-            var chunk = new byte[16384];
-            for (int read; (read = zlib.Read(chunk)) > 0;)
-            {
-                if (text.Length + read > MaxBytes) return null;
-                text.Write(chunk, 0, read);
-            }
-            if (text.Length == 0) return null;
-            return Encoding.UTF8.GetString(text.GetBuffer(), 0, (int)text.Length).TrimStart('\uFEFF');
+            return Inflate(new MemoryStream(work, offset, length, writable: false), MaxBytes) is { Length: > 0 } text ? text : null;
         }
         catch (InvalidDataException) { return null; }
     }
@@ -190,7 +181,7 @@ public static partial class LocalLyricFiles
     private static (Lyrics? Lyrics, LocalLyricKind Kind) ParseQrcContent(string content, double duration, string source)
     {
         double offset = 0;
-        var offsetMatch = QrcOffsetRegex().Match(content);
+        var offsetMatch = Lyrics.OffsetRegex().Match(content);
         if (offsetMatch.Success && double.TryParse(offsetMatch.Groups[1].Value, CultureInfo.InvariantCulture, out double ms))
             offset = ms / 1000.0;
 
@@ -228,18 +219,7 @@ public static partial class LocalLyricFiles
                         if (words.Count > 0)
                             words[^1] = words[^1] with { Count = words[^1].Count + trailingText.Length };
                     }
-                    string text = builder.ToString();
-                    int trailingSpaces = text.Length - text.TrimEnd(' ', '\t').Length;
-                    if (trailingSpaces > 0)
-                    {
-                        text = text[..^trailingSpaces];
-                        int drop = trailingSpaces;
-                        while (drop > 0 && words.Count > 0)
-                        {
-                            if (words[^1].Count <= drop) { drop -= words[^1].Count; words.RemoveAt(words.Count - 1); }
-                            else { words[^1] = words[^1] with { Count = words[^1].Count - drop }; drop = 0; }
-                        }
-                    }
+                    string text = TrimTrailing(builder.ToString(), words, ' ', '\t');
                     if (text.Length > 0)
                     {
                         lines.Add(new LyricLine(Math.Max(0, startMs / 1000.0 + offset), text, words.Count > 0 ? words : null));
@@ -256,29 +236,19 @@ public static partial class LocalLyricFiles
             }
 
             // Fallback for ordinary LRC rows inside a QRC file (such as instrumental notices).
-            var stamps = LrcStampRegex().Matches(line);
+            var stamps = Lyrics.StampRegex().Matches(line);
             if (stamps.Count > 0)
             {
                 string body = line[(stamps[^1].Index + stamps[^1].Length)..].Trim();
                 foreach (Match stamp in stamps)
-                {
-                    double stampTime = int.Parse(stamp.Groups[1].Value, CultureInfo.InvariantCulture) * 60
-                        + int.Parse(stamp.Groups[2].Value, CultureInfo.InvariantCulture);
-                    if (stamp.Groups[3].Success)
-                        stampTime += double.Parse("0." + stamp.Groups[3].Value, CultureInfo.InvariantCulture);
-                    lines.Add(new LyricLine(Math.Max(0, stampTime + offset), body));
-                }
+                    lines.Add(new LyricLine(Math.Max(0, Lyrics.StampSeconds(stamp) + offset), body));
             }
         }
 
         if (lines.Count == 0) return (null, LocalLyricKind.Word);
-        var kind = hasWords ? LocalLyricKind.Word : LocalLyricKind.Line;
-        if (Lyrics.InstrumentalNotice(lines.Select(l => l.Text)))
-            return (new Lyrics([], true, source, Instrumental: true), kind);
-        return (new Lyrics(Lyrics.WithoutShortGaps([.. lines.OrderBy(l => l.Seconds).Distinct()]), true, source), kind);
+        return (Lyrics.FromLines(lines, source), hasWords ? LocalLyricKind.Word : LocalLyricKind.Line);
     }
 
-    [GeneratedRegex(@"\[offset:([+-]?\d+)\]", RegexOptions.IgnoreCase)] private static partial Regex QrcOffsetRegex();
     [GeneratedRegex(@"\A\[(\d{1,9}),(\d{1,9})\](.*)\z")] private static partial Regex QrcLineRegex();
     [GeneratedRegex(@"\((\d{1,9}),(\d{1,9})\)")] private static partial Regex QrcWordRegex();
 

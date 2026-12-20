@@ -83,16 +83,7 @@ public static class AulaMice
     // ----- The Neos75 -----
 
     public const int Neos75DongleVendor = 0x6D66, Neos75Dongle = 0x8572, Neos75CableVendor = 0x1EA7, Neos75Cable = 0x4884;
-    public static ushort Crc16(ReadOnlySpan<byte> data)
-    {
-        int crc = 0xFFFF;
-        foreach (byte b in data)
-        {
-            crc ^= b << 8;
-            for (int i = 0; i < 8; i++) crc = (crc & 0x8000) != 0 ? (crc << 1 ^ 0x1021) & 0xFFFF : crc << 1 & 0xFFFF;
-        }
-        return (ushort)crc;
-    }
+    public static ushort Crc16(ReadOnlySpan<byte> data) => Checksums.Crc16Ccitt(data, 0xFFFF);
     // Report id 0 first, then the 32 bytes.
     public static byte[] Neos75Request()
     {

@@ -38,6 +38,18 @@ public sealed record DeviceBattery(string Key, string Name, DeviceKind Kind, Dev
     public bool Earlier { get; init; }
     // The lowest of the parts with a reading (the earbuds, not the case), or the device's own.
     public int? Lowest => Parts.Where(part => part.Part != BatteryPart.Case && part.Percent is not null).Select(part => part.Percent).Min() ?? Percent;
+    // This device as earbuds read part by part: its level the lowest bud's (its own when no bud has one), charging when every
+    // bud with a level charges.
+    public DeviceBattery WithParts(IReadOnlyList<PartBattery> parts, DeviceSource source)
+    {
+        var buds = parts.Where(part => part.Part != BatteryPart.Case && part.Percent is not null).ToList();
+        return this with
+        {
+            Source = source, Parts = parts,
+            Percent = buds.Count > 0 ? buds.Min(part => part.Percent) : Percent,
+            Charging = buds.Count > 0 && buds.All(part => part.Charging),
+        };
+    }
     public bool Same(DeviceBattery other) => Key == other.Key && Name == other.Name && Kind == other.Kind && Source == other.Source && Percent == other.Percent
         && Charging == other.Charging && Accuracy == other.Accuracy && Asleep == other.Asleep && Earlier == other.Earlier && Parts.SequenceEqual(other.Parts);
 }

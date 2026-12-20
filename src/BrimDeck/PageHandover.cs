@@ -118,29 +118,6 @@ internal sealed class PageHandover
         return new(element) { Viewbox = new Rect(offset.X, offset.Y, width, height), ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill };
     }
 
-    // Lets a captured page leave while content arrives. The picture keeps the place the page had (Place, taken before the
-    // switch) and is centred as the page was. It stands on a canvas of no size, outside the layout: laid out in the layer, which
-    // takes the next page's width at once, a picture of a wider page was clipped to that width on one side. As it leaves it
-    // shrinks to the next page's size, so the panel narrowing around it does not cut it off either.
-    public void Send(FrameworkElement? picture, Thickness place, FrameworkElement content, Handover motion)
-    {
-        if (picture is null || motion == Handover.None || !Soft.At(_layer)) return;
-        Canvas.SetLeft(picture, -picture.Width / 2);
-        var stage = new Canvas { Width = 0, Height = 0, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top };
-        stage.Children.Add(picture);
-        Begin([stage], new Thickness(0, place.Top, 0, 0), content, motion);
-        int version = _version;
-        content.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            if (_version != version || content.ActualWidth < 1 || content.ActualHeight < 1) return;
-            double fit = Math.Min(1, Math.Min(content.ActualWidth / picture.Width, content.ActualHeight / picture.Height));
-            if (fit > .995) return;
-            var scale = new ScaleTransform();
-            picture.RenderTransformOrigin = new Point(.5, 0); picture.RenderTransform = scale;
-            ScaleTo(scale, fit, PageLeave);
-        });
-    }
-
     // How long a page left by the page switch takes to go.
     private const int PageLeave = 200;
 
@@ -282,12 +259,6 @@ internal sealed class PageHandover
         stage.Freeze(from, stageWidth, stageHeight);
         Panel.SetZIndex(from, ++_zOrder);
         return change;
-    }
-
-    internal void CancelLeaving(FrameworkElement page, bool collapse = false)
-    {
-        if (!_liveLeaving.ContainsKey(page) && (_stage is null || !_stage.IsLeaving(page))) return;
-        StopLive(page, collapse);
     }
 
 

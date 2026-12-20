@@ -7,11 +7,9 @@ namespace BrimDeck.Protocol;
 // Zero external dependencies so BrimDeck.WslAgent stays a lean self-contained binary across all Linux RIDs.
 public static class WslSpeedFeeds
 {
-    public static bool IsSafeSessionId(string session)
-        => session.Length is >= 8 and <= 64 && session.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+    public static bool IsSafeSessionId(string session) => SessionIds.IsSafe(session, 8, 64);
 
-    internal static bool IsSafeFolderId(string session)
-        => session.Length is >= 1 and <= 128 && session.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+    internal static bool IsSafeFolderId(string session) => SessionIds.IsSafe(session);
 
     public static string? FindCopilot(string session, string? copilotHome = null, Func<string, bool>? acceptPath = null)
     {
@@ -169,20 +167,32 @@ public static class WslSpeedFeeds
         => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     internal static long Tokens(JsonElement element, string name)
-        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long n)
-            ? Math.Clamp(n, 0, 1_000_000_000_000) : 0;
+        => element.Prop(name).Count();
 
     internal static long Count(this JsonElement element)
-        => element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out long n) ? Math.Clamp(n, 0, 1_000_000_000_000) : 0;
+        => (long)Math.Clamp(element.Num() ?? 0, 0, 1_000_000_000_000);
 
     internal static double? Num(this JsonElement element)
-        => element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out double d) && double.IsFinite(d) ? d : null;
+    {
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out double d) && double.IsFinite(d)) return d;
+        return element.ValueKind == JsonValueKind.String
+            && double.TryParse(element.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && double.IsFinite(d) ? d : null;
+    }
 
     internal static double? Number(JsonElement element, string name)
         => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value.Num() : null;
 
-    internal static DateTimeOffset? IsoDate(this JsonElement element)
-        => element.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(element.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time) ? time : null;
+    // As in the Windows usage reader, timestamps may be ISO strings or Unix seconds/milliseconds.
+    internal static DateTimeOffset? Timestamp(this JsonElement element)
+    {
+        if (element.Num() is { } epoch)
+        {
+            double ms = epoch > 100_000_000_000 ? epoch : epoch * 1000;
+            return ms is >= -62135596800000 and <= 253402300799999 ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms) : null;
+        }
+        return element.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(element.GetString(), CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal, out var time) ? time : null;
+    }
 }
 
 // GitHub Copilot CLI / VS Code Agent Mode: <COPILOT_HOME|~/.copilot>/session-state/<guid>/events.jsonl.
@@ -198,7 +208,7 @@ public sealed class CopilotLineSpeed : ILineSpeed
         {
             using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
-            if (root.Prop("type").Str() != "session.usage_record" || root.Prop("timestamp").IsoDate() is not { } time) return;
+            if (root.Prop("type").Str() != "session.usage_record" || root.Prop("timestamp").Timestamp() is not { } time) return;
             var u = root.Prop("data").Prop("usage");
             var accounting = u.Prop("accounting");
             string key = u.Prop("serviceRequestId").Str();
@@ -453,7 +463,7 @@ public sealed class CodeAgentFeed : ISpeedFeed, ILineSpeed
         var usage = row.Prop("usage");
         long ms = row.Prop("duration_ms").Count();
         if (id.Length == 0 || row.Prop("stop_reason").Str().Length == 0 || usage.Prop("output_tokens").Num() is not >= 0
-            || ms <= 0 || ms > TranscriptSpeed.Longest.TotalMilliseconds || row.Prop("timestamp").IsoDate() is not { } end
+            || ms <= 0 || ms > TranscriptSpeed.Longest.TotalMilliseconds || row.Prop("timestamp").Timestamp() is not { } end
             || Math.Min(end.Ticks, end.UtcTicks) < ms * TimeSpan.TicksPerMillisecond) return;
 
         if (!_timings.ContainsKey(id)) _requests.Enqueue(id);
@@ -500,7 +510,7 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
         {
             using var record = JsonDocument.Parse(line);
             var root = record.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || Time(root) is not { } time) return;
+            if (root.Prop("timestamp").Timestamp() is not { } time) return;
             if (root.TryGetProperty("isSidechain", out var side) && side.ValueKind == JsonValueKind.True) return;
 
             string? type = WslSpeedFeeds.Word(root, "type");
@@ -552,8 +562,7 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
                     if (call.ValueKind != JsonValueKind.Object) continue;
                     string? result = WslSpeedFeeds.Word(call, "result");
                     if (result is not (null or "success")) continue;
-                    if (call.TryGetProperty("duration_ms", out var dur) && dur.ValueKind == JsonValueKind.Number && dur.TryGetDouble(out double ms)
-                        && double.IsFinite(ms) && ms > 0 && ms <= TranscriptSpeed.Longest.TotalMilliseconds)
+                    if (call.Prop("duration_ms").Num() is double ms && ms > 0 && ms <= TranscriptSpeed.Longest.TotalMilliseconds)
                     {
                         durationMs = (long)Math.Round(ms);
                         timing = AgentTiming.From(WslSpeedFeeds.Number(call, "time_to_first_token_ms"), ms);
@@ -638,15 +647,6 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
         return false;
     }
 
-    private static DateTimeOffset? Time(JsonElement root)
-    {
-        if (!root.TryGetProperty("timestamp", out var value)) return null;
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long ms) && ms is > 0 and < 253_402_300_799_999)
-            try { return DateTimeOffset.FromUnixTimeMilliseconds(ms); } catch (ArgumentOutOfRangeException) { return null; }
-        if (value.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
-            return parsed;
-        return null;
-    }
 }
 
 // Command Code: ~/.commandcode/projects/<project>/<session>.jsonl.
@@ -670,7 +670,7 @@ public sealed class CommandCodeLineSpeed : ILineSpeed
 
             string? role = WslSpeedFeeds.Word(message, "role");
             var meta = message.TryGetProperty("meta", out var m) && m.ValueKind == JsonValueKind.Object ? m : default;
-            var lineTime = root.Prop("timestamp").IsoDate();
+            var lineTime = root.Prop("timestamp").Timestamp();
 
             if (role == "user")
             {
@@ -813,7 +813,7 @@ public sealed class QoderCliFeed : ISpeedFeed
     private void AddMessage(JsonElement row)
     {
         if (row.Prop("type").Str() != "assistant" || row.Prop("sessionId").Str() != _session
-            || row.Prop("isSidechain").ValueKind == JsonValueKind.True || row.Prop("timestamp").IsoDate() is not { } time) return;
+            || row.Prop("isSidechain").ValueKind == JsonValueKind.True || row.Prop("timestamp").Timestamp() is not { } time) return;
         var message = row.Prop("message");
         var usage = message.Prop("usage");
         string id = row.Prop("requestTokenAnchor").Prop("requestId").Str();
@@ -850,7 +850,7 @@ public sealed class QoderCliFeed : ISpeedFeed
     {
         string type = row.Prop("type").Str();
         if (type is not ("turn.started" or "turn.finished" or "loop.iteration.started" or "loop.iteration.finished" or "tool.requested" or "hook.started")
-            || row.Prop("ts").IsoDate() is not { } time || row.Prop("turn_id").Str() is not { Length: > 0 } turn
+            || row.Prop("ts").Timestamp() is not { } time || row.Prop("turn_id").Str() is not { Length: > 0 } turn
             || !row.TryGetProperty("seq", out var seq) || seq.ValueKind != JsonValueKind.Number || !seq.TryGetInt64(out long n)) return;
         var data = row.Prop("data");
         if (type == "turn.started" && data.Prop("is_subagent").ValueKind != JsonValueKind.False) return;

@@ -74,7 +74,6 @@ public partial class MainWindow
             PageHost,
             LeavingContent,
             GestureLayer,
-            MusicContent,
             WeatherContent,
             NoticesContent,
             ShelfContent,

@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using BrimDeck.Protocol;
 
 namespace BrimDeck.Core.Agents;
@@ -105,36 +104,5 @@ public static class AgentSourceAuthority
         // Transcript may interrupt a live hook turn when user hits Esc (no hook fires for user interrupt).
         if (AgentSourceKinds.Normalize(incomingSource) == AgentSourceKinds.Transcript) return true;
         return !currentActive || now - currentUpdatedAt > TimeSpan.FromMinutes(2);
-    }
-}
-
-// Privacy redaction for runtime display and sanitized diagnostics export.
-public static partial class AgentPrivacy
-{
-    [GeneratedRegex(@"(?i)(bearer\s+[A-Za-z0-9._\-~+/]+=*|sk-[A-Za-z0-9_\-]{12,}|gh[pousr]_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z\-_]{20,}|(?:api[_-]?key|token|secret|password)\s*[=:]\s*[^\s""'`,;]+)", RegexOptions.CultureInvariant)]
-    private static partial Regex SecretPattern();
-
-    [GeneratedRegex(@"(?i)([A-Za-z]:\\Users\\|/home/|/Users/)[^\\/\s""']+", RegexOptions.CultureInvariant)]
-    private static partial Regex UserPathPattern();
-
-    public static string RedactSecrets(string? text)
-    {
-        if (string.IsNullOrEmpty(text)) return "";
-        return SecretPattern().Replace(text, "[REDACTED]");
-    }
-
-    public static string RedactPaths(string? text)
-    {
-        if (string.IsNullOrEmpty(text)) return "";
-        return UserPathPattern().Replace(text, "$1<user>");
-    }
-
-    public static string SanitizeForDiagnostics(string? text) => RedactPaths(RedactSecrets(text));
-
-    public static string MaskIfPrivate(string? text, bool privacyMode, string fallback = "")
-    {
-        if (string.IsNullOrWhiteSpace(text)) return fallback;
-        string cleaned = RedactSecrets(text);
-        return privacyMode ? fallback : cleaned;
     }
 }

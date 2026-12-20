@@ -12,10 +12,7 @@ internal enum MusicPlayerKind { Netease, QqMusic, Kugou, SodaMusic, AppleMusic, 
 
 // A player the empty music page can open: a program file, or a packaged application's entry id (Apple Music). Its names are
 // taken from the current language when the page is built, so a language change reaches the tiles too.
-internal sealed record MusicPlayerTarget(MusicPlayerKind Kind, string? Executable, string? AppUserModelId)
-{
-    public bool IsStoreApp => AppUserModelId is not null;
-}
+internal sealed record MusicPlayerTarget(MusicPlayerKind Kind, string? Executable, string? AppUserModelId);
 
 internal readonly record struct MusicLaunchResult(bool Ok, string? Error);
 

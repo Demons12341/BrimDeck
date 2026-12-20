@@ -118,14 +118,9 @@ public static partial class LocalLyricFiles
         else
         {
             kind = hasWords ? LocalLyricKind.Word : LocalLyricKind.Line;
-            var timed = rows.Where(r => r.Start.HasValue)
-                .OrderBy(r => r.Start!.Value)
-                .Select(r => new LyricLine(r.Start!.Value, r.Text, r.Words))
-                .ToList();
+            var timed = rows.Where(r => r.Start.HasValue).Select(r => new LyricLine(r.Start!.Value, r.Text, r.Words)).ToList();
             if (timed.Count == 0) return null;
-            lyrics = Lyrics.InstrumentalNotice(timed.Select(l => l.Text))
-                ? new Lyrics([], true, source, Instrumental: true)
-                : new Lyrics(Lyrics.WithoutShortGaps(timed), true, source);
+            lyrics = Lyrics.FromLines(timed, source);
         }
 
         string artist = string.Join(" / ", artists);
@@ -141,8 +136,13 @@ public static partial class LocalLyricFiles
             || role.Equals("x-roman", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void CollectTtmlSegments(XElement container, XNamespace ns, List<TtmlSegment> segments)
+    // Lyric spans nest a level or two; a file nested deeper than this is not lyrics, and is not followed down so far that the
+    // reading thread runs out of stack.
+    private const int MaxTtmlDepth = 64;
+
+    private static void CollectTtmlSegments(XElement container, XNamespace ns, List<TtmlSegment> segments, int depth = 0)
     {
+        if (depth > MaxTtmlDepth) return;
         foreach (var node in container.Nodes())
         {
             if (node is XText text)
@@ -164,7 +164,7 @@ public static partial class LocalLyricFiles
                 bool hasNestedTimed = child.Descendants(ns + "span").Any(s => !IsSkippedTtmlElement(s) && TryParseTtmlTime((string?)s.Attribute("begin"), out _));
                 if (hasBegin && !hasNestedTimed)
                 {
-                    string inner = ExtractSpanText(child, ns);
+                    string inner = ExtractSpanText(child, ns, depth + 1);
                     if (inner.Length > 0)
                     {
                         double? end = TryParseTtmlTime((string?)child.Attribute("end"), out double e) ? e : null;
@@ -173,12 +173,13 @@ public static partial class LocalLyricFiles
                     continue;
                 }
             }
-            CollectTtmlSegments(child, ns, segments);
+            CollectTtmlSegments(child, ns, segments, depth + 1);
         }
     }
 
-    private static string ExtractSpanText(XElement span, XNamespace ns)
+    private static string ExtractSpanText(XElement span, XNamespace ns, int depth)
     {
+        if (depth > MaxTtmlDepth) return "";
         var sb = new StringBuilder();
         foreach (var node in span.Nodes())
         {
@@ -186,7 +187,7 @@ public static partial class LocalLyricFiles
             else if (node is XElement child)
             {
                 if (child.Name == ns + "br") sb.Append('\n');
-                else if (!IsSkippedTtmlElement(child)) sb.Append(ExtractSpanText(child, ns));
+                else if (!IsSkippedTtmlElement(child)) sb.Append(ExtractSpanText(child, ns, depth + 1));
             }
         }
         return sb.ToString();
@@ -253,18 +254,7 @@ public static partial class LocalLyricFiles
             }
         }
 
-        text = builder.ToString();
-        int trailing = text.Length - text.TrimEnd().Length;
-        if (trailing > 0)
-        {
-            text = text[..^trailing];
-            int drop = trailing;
-            while (drop > 0 && words.Count > 0)
-            {
-                if (words[^1].Count <= drop) { drop -= words[^1].Count; words.RemoveAt(words.Count - 1); }
-                else { words[^1] = words[^1] with { Count = words[^1].Count - drop }; drop = 0; }
-            }
-        }
+        text = TrimTrailing(builder.ToString(), words);
         return text.Length > 0 && words.Count > 0;
     }
 
