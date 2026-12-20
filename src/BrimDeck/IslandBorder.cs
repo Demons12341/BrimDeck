@@ -81,7 +81,6 @@ public sealed class IslandBorder : Border
     internal Func<IslandBorder, ClipSpec>? RectClipMode { get; set; }
     internal ClipSpec ActiveClipSpec { get; private set; }
     internal ClipKind ActiveClip => ActiveClipSpec.Kind;
-    internal bool UsingRectClip => ActiveClipSpec.Kind != ClipKind.Outline;
 
     private Pen? _rim;
     private (Size Size, double Shoulder, CornerRadius Corners, double Inset, double Step, double Rim)? _outlineKey;
@@ -386,7 +385,17 @@ public sealed class IslandBorder : Border
         _ring = ring; _ringOutline = outline; _ringWidth = RimWidth; _ringOpenTop = openTop;
         return ring;
     }
+    // Drawn on every frame of the top edge's fade: kept for the shape and outline it was made for (widening and combining the
+    // geometry is the costly part).
+    private ((double W, double H, double Shoulder, CornerRadius Corners, double Inset, IReadOnlyList<Point>? Stairs) Made, Geometry Outline, Geometry Strip)? _innerTop;
     private Geometry InnerTopRim(Geometry outline)
+    {
+        if (_innerTop is { } kept && kept.Made == _made && ReferenceEquals(kept.Outline, outline)) return kept.Strip;
+        var strip = MakeInnerTopRim(outline);
+        _innerTop = (_made, outline, strip);
+        return strip;
+    }
+    private Geometry MakeInnerTopRim(Geometry outline)
     {
         var (w, h, shoulder, corners, inset, stairs) = _made;
         if (stairs is null && shoulder <= 0 && corners.TopLeft <= 0 && corners.TopRight <= 0

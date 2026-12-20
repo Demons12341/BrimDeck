@@ -260,7 +260,6 @@ internal static class MemBench
                     rowHolds = RowLayer.Holds,
                     msgs = TakeMessages(),
                     textPasses = TextPlacement.TakePasses(),
-                    rowLate = RowLayer.LateLayouts,
                     rowPaints = RowLayer.Paints,
                     rowLayer = RowLayer.Enabled,
                     rowKinds = RowLayer.Describe(),
