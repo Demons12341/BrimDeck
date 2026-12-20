@@ -26,10 +26,10 @@ internal sealed class AgentHost
     // Released when a notice with an expire_timeout arrives; ExpireAsync sleeps until then or until the next one is due.
     private readonly SemaphoreSlim _expiring = new(0, 1);
     // Watches active WSL coding-agent transcripts on the Linux side (T1-W5).
-    private readonly WslTranscriptWatcher _transcripts = new();
+    private readonly WslTranscriptWatcher _transcripts = new(Native.IsRegularFile);
     private readonly SemaphoreSlim _transcriptsWake = new(0, 1);
     // Reads how fast the model writes in those sessions' turns and reports it (WslSpeedWatcher).
-    private readonly WslSpeedWatcher _speeds = new();
+    private readonly WslSpeedWatcher _speeds = new(Native.IsRegularFile);
     private readonly SemaphoreSlim _speedsWake = new(0, 1);
     private readonly uint _uid = Native.UserId();
     private DBusConnection? _bus, _monitorBus;
@@ -100,24 +100,40 @@ internal sealed class AgentHost
     }
 
     // Observes a valid coding-agent report and writes it to BrimDeck under _outputLock so WatchTranscriptsAsync
-    // cannot interleave a stale turn's Idle frame after a newer turn's Working frame.
-    private async Task<WslTranscriptWatcher.Observed?> SendAgentObservedAsync(NoticeMessage message)
+    // and WatchSpeedsAsync cannot interleave stale frames after a newer turn's Working frame.
+    private async Task<(WslTranscriptWatcher.Observed? Transcript, WslSpeedWatcher.Observed? Speed)> SendAgentObservedAsync(NoticeMessage message)
     {
         WslTranscriptWatcher.Observed? observed = null;
+        WslSpeedWatcher.Observed? speedObserved = null;
         await _outputLock.WaitAsync();
         try
         {
             bool valid = NoticeProtocol.Validate(message) is null;
-            if (valid) observed = _transcripts.ObserveTracked(message, DateTimeOffset.UtcNow);
+            var now = DateTimeOffset.UtcNow;
+            if (valid)
+            {
+                observed = _transcripts.ObserveTracked(message, now);
+                speedObserved = _speeds.ObserveTracked(message, now);
+            }
             await NoticeFrames.WriteAsync(_output, message);
-            if (valid) Observed(message);
+            if (speedObserved is not null && _speeds.HasWanted(now)) { try { _speedsWake.Release(); } catch (SemaphoreFullException) { } }
         }
         // A report that never went is taken back at once: BrimDeck knows nothing of it.
-        catch (IOException) { if (observed is { } unsent) _transcripts.Rollback(unsent); observed = null; _stop.Cancel(); }
-        catch (InvalidDataException ex) { if (observed is { } unsent) _transcripts.Rollback(unsent); observed = null; Console.Error.WriteLine("send: " + ex.Message); }
+        catch (IOException)
+        {
+            if (observed is { } unsent) _transcripts.Rollback(unsent);
+            if (speedObserved is { } unsentSpeed) _speeds.Rollback(unsentSpeed);
+            observed = null; speedObserved = null; _stop.Cancel();
+        }
+        catch (InvalidDataException ex)
+        {
+            if (observed is { } unsent) _transcripts.Rollback(unsent);
+            if (speedObserved is { } unsentSpeed) _speeds.Rollback(unsentSpeed);
+            observed = null; speedObserved = null; Console.Error.WriteLine("send: " + ex.Message);
+        }
         finally { _outputLock.Release(); }
         if (observed is not null && _transcripts.HasActive) { try { _transcriptsWake.Release(); } catch (SemaphoreFullException) { } }
-        return observed;
+        return (observed, speedObserved);
     }
 
     // Sends a transcript-detected Idle frame only if no newer report for the same session has superseded its generation.
@@ -605,7 +621,8 @@ internal sealed class AgentHost
             waits = _results.TryAdd(message.EventId, new PendingResult());
         }
         WslTranscriptWatcher.Observed? observed = null;
-        if (message.Type == NoticeTypes.Agent) observed = await SendAgentObservedAsync(message);
+        WslSpeedWatcher.Observed? speedObserved = null;
+        if (message.Type == NoticeTypes.Agent) (observed, speedObserved) = await SendAgentObservedAsync(message);
         else await SendAsync(message);
         NoticeMessage reply;
         // Shorter than brim-notify's own wait, so that it hears "no-reply" instead of sending the notice again (W3).
@@ -617,8 +634,11 @@ internal sealed class AgentHost
         if (!waits) reply.Waiting = null;
         // Taken back only when BrimDeck refused the report. No reply in time is no refusal: BrimDeck may have taken it (its UI
         // thread busy), and a turn it shows as working must still be watched for the user's Esc.
-        if (observed is { } obs && reply.Result == NoticeResults.Rejected && reply.Detail != "no-reply")
-            _transcripts.Rollback(obs);
+        if (reply.Result == NoticeResults.Rejected && reply.Detail != "no-reply")
+        {
+            if (observed is { } obs) _transcripts.Rollback(obs);
+            if (speedObserved is { } speedObs) _speeds.Rollback(speedObs);
+        }
         return reply;
     }
 

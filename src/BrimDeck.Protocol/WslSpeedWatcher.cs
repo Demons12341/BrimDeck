@@ -1,19 +1,27 @@
 namespace BrimDeck.Protocol;
 
 // How fast the model writes in the turns of the coding-agent sessions that run in a WSL distribution, read on the Linux side from
-// the tools' own records (Windows never touches \\wsl.localhost) and reported to BrimDeck as any sender reports a turn's speed
-// (NoticeMessage.TurnSpeed, by the session's last turn). Claude Code's transcript is the one its hooks name; Codex's rollout is
-// found by the session's id (CodexRollouts). The turns are told by the same reports BrimDeck gets (Observe), and each is timed
-// as BrimDeck times the turns of this PC's sessions (TranscriptSpeed.ForTurn).
+// the tools' own JSONL records (Windows never touches \\wsl.localhost) and reported to BrimDeck via NoticeMessage.TurnSpeed.
+// The turns are told by the same reports BrimDeck gets (Observe / ObserveTracked), and each is timed as BrimDeck times local
+// sessions (TranscriptSpeed.ForTurn), including bounded crash eviction (WorkingSilence) and previous-turn catch-up.
 public sealed class WslSpeedWatcher
 {
     public const int MaxSessions = 32;
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan LateHookGrace = TimeSpan.FromSeconds(30);
     // How long a session whose records were not found waits before they are looked for again (as AgentSpeedWatch waits).
     private static readonly TimeSpan Retry = TimeSpan.FromSeconds(30), RetryNamed = TimeSpan.FromSeconds(3);
 
-    // A speed to send, for the turn counted as Generation of the session Key; sent only while it is still that session's turn.
+    // A speed to send, for the turn counted as Generation of the session Key; sent only while it is still that session's turn
+    // (or targeting an explicit TurnId for previous-turn catch-up).
     public readonly record struct SpeedNotice(string Key, long Generation, NoticeMessage Message);
+
+    // Snapshot of one session before ObserveTracked mutated it, so a refused or unsent report can be rolled back cleanly.
+    public sealed record Observed(string Key, long Revision, bool WasPresent, string? PrevAppName, string? PrevTranscript,
+        DateTimeOffset PrevUpdatedAt, bool PrevEnded, long PrevGeneration, DateTimeOffset? PrevStarted, DateTimeOffset? PrevStopped,
+        DateTimeOffset? PrevBefore, string? PrevTurnId, AgentSpeed? PrevSent, PreviousTurn? PrevPrevious);
+
+    public sealed record PreviousTurn(DateTimeOffset Started, DateTimeOffset Stopped, DateTimeOffset? Before, string? TurnId, AgentSpeed? Sent);
 
     private sealed class Entry
     {
@@ -23,12 +31,13 @@ public sealed class WslSpeedWatcher
         public string? Transcript;
         public DateTimeOffset UpdatedAt;
         public bool Ended;
-        // The turn timed: when it started and ended (null while it runs), and when the turn before it ended. Generation counts the
-        // turns, so that a speed read for one is not sent once another began.
         public long Generation;
+        public long Revision;
         public DateTimeOffset? Started, Stopped, Before;
+        public string? TurnId;
         public AgentSpeed? Sent;
-        public TranscriptFeed? Feed;
+        public PreviousTurn? Previous;
+        public ISpeedFeed? Feed;
         public DateTimeOffset? MissingAt;
         public string? MissingTranscript;
     }
@@ -36,61 +45,137 @@ public sealed class WslSpeedWatcher
     private readonly object _gate = new();
     private readonly Func<string, bool> _acceptPath;
     private readonly Func<string, DateTime, string?> _findRollout;
+    private readonly Func<string, string, string?, DateTime, ISpeedFeed?>? _openFeed;
+    private readonly Func<string, string?>? _env;
+    private readonly string? _userHome;
     private readonly Dictionary<string, Entry> _sessions = new(StringComparer.Ordinal);
 
-    // acceptPath: a transcript the hooks name that may be read (a Linux path); findRollout: Codex's rollout of a session on a day.
-    public WslSpeedWatcher(Func<string, bool>? acceptPath = null, Func<string, DateTime, string?>? findRollout = null)
+    // acceptPath: a file path that may be read (on Linux, a regular file); findRollout: Codex's rollout of a session on a day.
+    public WslSpeedWatcher(Func<string, bool>? acceptPath = null, Func<string, DateTime, string?>? findRollout = null,
+        Func<string, string, string?, DateTime, ISpeedFeed?>? openFeed = null, Func<string, string?>? env = null, string? userHome = null)
     {
         _acceptPath = acceptPath ?? (static p => p.StartsWith('/'));
         _findRollout = findRollout ?? ((session, today) => CodexRollouts.Find(session, today));
+        _openFeed = openFeed;
+        _env = env;
+        _userHome = userHome;
     }
 
-    // The tools whose records are read here.
-    public static bool Reads(string? harness) => harness is "claude" or "codex";
+    // The tools whose JSONL records are read on the Linux side without external native dependencies.
+    public static bool Reads(string? harness) => harness is "claude" or "codex" or "copilot" or "kimi"
+        or "codeagent" or "codebuddy" or "commandcode" or "qoder" or "qoder-cn";
 
-    // Whether a turn is timed now: one that runs, or ended less than TurnSettle ago.
+    // Whether a turn is timed now: one that runs (bounded by WorkingSilence so crashed processes cannot poll forever),
+    // or ended less than TurnSettle ago (including a just-superseded previous turn with an explicit TurnId).
     public bool HasWanted(DateTimeOffset now)
     {
         lock (_gate) return _sessions.Values.Any(e => Wanted(e, now));
     }
 
     private static bool Wanted(Entry entry, DateTimeOffset now)
-        => entry.Started is not null && (entry.Stopped is not { } stopped || now - stopped < TranscriptSpeed.TurnSettle);
+        => (entry.Started is not null && (entry.Stopped is not { } stopped
+            ? now - entry.UpdatedAt <= WslTranscriptWatcher.WorkingSilence
+            : now - stopped < TranscriptSpeed.TurnSettle))
+        || (entry.Previous is { TurnId: { Length: > 0 } } prev && now - prev.Stopped < TranscriptSpeed.TurnSettle);
 
-    // Takes a report BrimDeck was sent: a new prompt starts a turn; work, an approval or a question starts one when none runs, as
-    // BrimDeck's turns do (AgentSessions); the turn ends when the session is done, failed, stopped, idle or ended.
-    public void Observe(NoticeMessage message, DateTimeOffset now)
+    public void Observe(NoticeMessage message, DateTimeOffset now) => _ = ObserveTracked(message, now);
+
+    // Takes a report BrimDeck was sent and returns a rollback handle in case Windows refuses the frame or stdout fails.
+    public Observed? ObserveTracked(NoticeMessage message, DateTimeOffset now)
     {
-        if (message.Type != NoticeTypes.Agent || !Reads(message.AppId?.Trim()) || string.IsNullOrWhiteSpace(message.Session) || message.State is not { } state) return;
+        if (message.Type != NoticeTypes.Agent || !Reads(message.AppId?.Trim()) || string.IsNullOrWhiteSpace(message.Session) || message.State is not { } state)
+            return null;
         string harness = message.AppId!.Trim(), id = message.Session.Trim(), key = harness + "\u0001" + id;
         lock (_gate)
         {
-            if (!_sessions.TryGetValue(key, out var entry))
-            {
-                if (state == AgentSessionStates.Ended) return;
-                _sessions[key] = entry = new Entry { AppId = harness, Session = id };
-            }
+            bool wasPresent = _sessions.TryGetValue(key, out var entry);
+            if (!wasPresent && state == AgentSessionStates.Ended) return null;
+
+            string? prevAppName = entry?.AppName, prevTranscript = entry?.Transcript, prevTurnId = entry?.TurnId;
+            DateTimeOffset prevUpdatedAt = entry?.UpdatedAt ?? default;
+            bool prevEnded = entry?.Ended ?? false;
+            long prevGeneration = entry?.Generation ?? 0;
+            DateTimeOffset? prevStarted = entry?.Started, prevStopped = entry?.Stopped, prevBefore = entry?.Before;
+            AgentSpeed? prevSent = entry?.Sent;
+            PreviousTurn? prevPrevious = entry?.Previous;
+
+            entry ??= new Entry { AppId = harness, Session = id };
             if (!string.IsNullOrWhiteSpace(message.AppName)) entry.AppName = message.AppName;
             if (!string.IsNullOrWhiteSpace(message.Transcript)) entry.Transcript = message.Transcript;
             entry.UpdatedAt = now;
-            entry.Ended = state == AgentSessionStates.Ended;
+            entry.Revision++;
+
             bool runs = entry.Started is not null && entry.Stopped is null;
             bool fresh = state == AgentSessionStates.Working && !string.IsNullOrWhiteSpace(message.Title);
-            if (fresh || !runs && state is AgentSessionStates.Working or AgentSessionStates.Approval or AgentSessionStates.Question or AgentSessionStates.Paused)
+
+            // Mirror AgentSessions subagent and late-hook guards so background pings never reopen a finished turn.
+            bool subagentPing = !fresh && state == AgentSessionStates.Working && !runs
+                && string.IsNullOrWhiteSpace(message.Call) && string.IsNullOrWhiteSpace(message.RequestId)
+                && (!string.IsNullOrWhiteSpace(message.SubagentId) || !string.IsNullOrWhiteSpace(message.SubagentType)
+                    || string.Equals(message.ActiveTool, "Subagent", StringComparison.Ordinal));
+            bool lateWorking = !fresh && state == AgentSessionStates.Working && entry.Stopped is { } lastStopped
+                && (message.CreatedAt is { } created && created <= lastStopped
+                    || !string.IsNullOrWhiteSpace(message.TurnId) && string.Equals(message.TurnId.Trim(), entry.TurnId, StringComparison.Ordinal)
+                    || !string.IsNullOrWhiteSpace(message.Call) && now - lastStopped <= LateHookGrace);
+
+            if (!subagentPing && !lateWorking)
             {
-                entry.Before = runs ? now : entry.Stopped;
-                entry.Started = now;
-                entry.Stopped = null;
-                entry.Sent = null;
-                entry.Generation++;
+                entry.Ended = state == AgentSessionStates.Ended;
+                if (fresh || !runs && state is AgentSessionStates.Working or AgentSessionStates.Approval or AgentSessionStates.Question)
+                {
+                    if (entry.Started is { } oldStart)
+                    {
+                        var oldStop = entry.Stopped ?? now;
+                        entry.Previous = !string.IsNullOrWhiteSpace(entry.TurnId) && now - oldStop < TranscriptSpeed.TurnSettle
+                            ? new PreviousTurn(oldStart, oldStop, entry.Before, entry.TurnId, entry.Sent) : null;
+                    }
+                    entry.Before = runs ? now : entry.Stopped;
+                    entry.Started = now;
+                    entry.Stopped = null;
+                    entry.TurnId = string.IsNullOrWhiteSpace(message.TurnId) ? null : message.TurnId.Trim();
+                    entry.Sent = null;
+                    entry.Generation++;
+                }
+                else if (runs && state is AgentSessionStates.Done or AgentSessionStates.Failed or AgentSessionStates.Interrupted or AgentSessionStates.Idle or AgentSessionStates.Ended)
+                {
+                    entry.Stopped = now;
+                    if (string.IsNullOrWhiteSpace(entry.TurnId) && !string.IsNullOrWhiteSpace(message.TurnId))
+                        entry.TurnId = message.TurnId.Trim();
+                }
+                else if (runs && string.IsNullOrWhiteSpace(entry.TurnId) && !string.IsNullOrWhiteSpace(message.TurnId))
+                {
+                    entry.TurnId = message.TurnId.Trim();
+                }
             }
-            else if (runs && state is AgentSessionStates.Done or AgentSessionStates.Failed or AgentSessionStates.Interrupted or AgentSessionStates.Idle or AgentSessionStates.Ended)
-            {
-                entry.Stopped = now;
-            }
+
+            if (!wasPresent) _sessions[key] = entry;
             if (_sessions.Count > MaxSessions)
                 foreach (var oldKey in _sessions.OrderBy(p => p.Value.UpdatedAt).Take(_sessions.Count - MaxSessions).Select(p => p.Key).ToList())
                     _sessions.Remove(oldKey);
+
+            return new Observed(key, entry.Revision, wasPresent, prevAppName, prevTranscript, prevUpdatedAt, prevEnded,
+                prevGeneration, prevStarted, prevStopped, prevBefore, prevTurnId, prevSent, prevPrevious);
+        }
+    }
+
+    public void Rollback(Observed observed)
+    {
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(observed.Key, out var entry) || entry.Revision != observed.Revision) return;
+            if (!observed.WasPresent) { _sessions.Remove(observed.Key); return; }
+            entry.AppName = observed.PrevAppName;
+            entry.Transcript = observed.PrevTranscript;
+            entry.UpdatedAt = observed.PrevUpdatedAt;
+            entry.Ended = observed.PrevEnded;
+            entry.Generation = observed.PrevGeneration;
+            entry.Started = observed.PrevStarted;
+            entry.Stopped = observed.PrevStopped;
+            entry.Before = observed.PrevBefore;
+            entry.TurnId = observed.PrevTurnId;
+            entry.Sent = observed.PrevSent;
+            entry.Previous = observed.PrevPrevious;
+            entry.Revision++;
         }
     }
 
@@ -99,25 +184,58 @@ public sealed class WslSpeedWatcher
         lock (_gate) return _sessions.TryGetValue(key, out var entry) && entry.Generation == generation;
     }
 
-    // Reads what was added to the records of the sessions whose turn is timed, and gives the speeds that changed. Called from one
-    // loop only, never twice at once.
+    // Reads what was added to the records of the sessions whose turn is timed, and gives the speeds that changed.
+    // Called from one loop only, never twice at once.
     public List<SpeedNotice> Poll(DateTimeOffset now)
     {
-        List<(string Key, Entry Entry, long Generation, DateTimeOffset Started, DateTimeOffset? Stopped, DateTimeOffset? Before)> timed;
+        List<(string Key, Entry Entry, long Generation, DateTimeOffset? Started, DateTimeOffset? Stopped, DateTimeOffset? Before, string? TurnId, PreviousTurn? Previous)> timed;
         lock (_gate)
         {
+            foreach (var entry in _sessions.Values)
+                if (entry.Previous is { } prev && now - prev.Stopped >= TranscriptSpeed.TurnSettle)
+                    entry.Previous = null;
             foreach (var staleKey in _sessions.Where(p => !Wanted(p.Value, now) && (p.Value.Ended || now - p.Value.UpdatedAt > WslTranscriptWatcher.WorkingSilence)).Select(p => p.Key).ToList())
                 _sessions.Remove(staleKey);
-            timed = [.. _sessions.Where(p => Wanted(p.Value, now)).Select(p => (p.Key, p.Value, p.Value.Generation, p.Value.Started!.Value, p.Value.Stopped, p.Value.Before))];
+            timed = [.. _sessions.Where(p => Wanted(p.Value, now)).Select(p =>
+                (p.Key, p.Value, p.Value.Generation, p.Value.Started, p.Value.Stopped, p.Value.Before, p.Value.TurnId, p.Value.Previous))];
         }
 
         var found = new List<SpeedNotice>();
-        foreach (var (key, entry, generation, started, stopped, before) in timed)
+        foreach (var (key, entry, generation, started, stopped, before, turnId, previous) in timed)
         {
             if (FeedOf(entry, now) is not { } feed) continue;
-            AgentSpeed? speed;
-            try { speed = TranscriptSpeed.ForTurn(feed.Read(now).ToList(), started, stopped, before, now); }
+            List<TimedResponse> responses;
+            try { responses = feed.Read(now).ToList(); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { lock (_gate) entry.Feed = null; continue; }
+
+            if (previous is { TurnId: { Length: > 0 } prevId } prev && now - prev.Stopped < TranscriptSpeed.TurnSettle)
+            {
+                var caught = TranscriptSpeed.ForTurn(responses.Where(r => r.End <= prev.Stopped), prev.Started, prev.Stopped, prev.Before, now);
+                if (caught is not null && IsImprovement(prev.Sent, caught))
+                {
+                    lock (_gate)
+                    {
+                        if (entry.Previous is not null && entry.Previous.TurnId == prevId)
+                        {
+                            entry.Previous = entry.Previous with { Sent = caught };
+                            found.Add(new SpeedNotice(key, generation, new NoticeMessage
+                            {
+                                Type = NoticeTypes.Agent,
+                                AppId = entry.AppId,
+                                AppName = entry.AppName,
+                                Session = entry.Session,
+                                TurnId = prevId,
+                                SourceKind = AgentSourceKinds.Transcript,
+                                TurnSpeed = caught.ToWire()
+                            }));
+                        }
+                    }
+                }
+            }
+
+            if (started is not { } start) continue;
+            if (stopped is { } end && now - end >= TranscriptSpeed.TurnSettle) continue;
+            var speed = TranscriptSpeed.ForTurn(responses, start, stopped, before, now);
             if (speed is null) continue;
             lock (_gate)
             {
@@ -129,6 +247,7 @@ public sealed class WslSpeedWatcher
                     AppId = entry.AppId,
                     AppName = entry.AppName,
                     Session = entry.Session,
+                    TurnId = turnId,
                     SourceKind = AgentSourceKinds.Transcript,
                     TurnSpeed = speed.ToWire()
                 }));
@@ -137,19 +256,29 @@ public sealed class WslSpeedWatcher
         return found;
     }
 
-    // The session's feed: Claude Code's transcript its hooks named (opened anew when they name another), Codex's rollout found by
-    // the session's id; null while it is not found (looked for again after RetryNamed or Retry).
-    private TranscriptFeed? FeedOf(Entry entry, DateTimeOffset now)
+    private static bool IsImprovement(AgentSpeed? old, AgentSpeed updated)
+    {
+        if (old is null) return true;
+        if (updated.Output < old.Output || updated.Responses < old.Responses) return false;
+        return updated.Responses > old.Responses || updated.Output > old.Output
+            || (updated.Timing?.Samples ?? 0) > (old.Timing?.Samples ?? 0)
+            || old.Timing?.StreamMs is null && updated.Timing?.StreamMs is not null;
+    }
+
+    private ISpeedFeed? FeedOf(Entry entry, DateTimeOffset now)
     {
         string? transcript;
         lock (_gate) transcript = entry.Transcript;
-        bool claude = entry.AppId == "claude";
-        if (entry.Feed is { } known && (!claude || known.Source == transcript)) return known;
-        if (entry.MissingAt is { } at && entry.MissingTranscript == transcript && now - at < (claude && transcript is not null ? RetryNamed : Retry)) return null;
-        string? file = claude
-            ? transcript is { Length: > 0 } named && _acceptPath(named) && AgentTranscripts.Length(named) >= 0 ? named : null
-            : _findRollout(entry.Session, now.LocalDateTime);
-        var feed = file is null ? null : new TranscriptFeed(file, new TranscriptSpeed(claude ? TranscriptSpeed.Form.Claude : TranscriptSpeed.Form.Codex));
+        bool namedTranscript = entry.AppId is "claude" or "codeagent" or "codebuddy" or "commandcode" or "qoder" or "qoder-cn";
+        if (entry.Feed is { } known && (!namedTranscript || string.IsNullOrEmpty(transcript) || known.Source == transcript))
+            return known;
+        if (entry.MissingAt is { } at && entry.MissingTranscript == transcript
+            && now - at < (namedTranscript && transcript is not null ? RetryNamed : Retry))
+            return null;
+
+        ISpeedFeed? feed = _openFeed is not null
+            ? _openFeed(entry.AppId, entry.Session, transcript, now.LocalDateTime)
+            : WslSpeedFeeds.OpenForWsl(entry.AppId, entry.Session, transcript, now.LocalDateTime, _acceptPath, _findRollout, _env, _userHome);
         lock (_gate)
         {
             entry.Feed = feed;

@@ -276,7 +276,12 @@ internal static class AgentSpeedTests
             NoticeMessage Report(string harness, string session, string state, string? title = null)
                 => new() { Type = NoticeTypes.Agent, AppId = harness, AppName = harness, Session = session, State = state, Title = title, Transcript = harness == "claude" ? transcript : null };
 
-            check("WslSpeed: only Claude Code's and Codex's records are read", WslSpeedWatcher.Reads("claude") && WslSpeedWatcher.Reads("codex") && !WslSpeedWatcher.Reads("cursor"));
+            check("WslSpeed: supported JSONL harnesses are registered and unsupported ones excluded",
+                WslSpeedWatcher.Reads("claude") && WslSpeedWatcher.Reads("codex")
+                && WslSpeedWatcher.Reads("copilot") && WslSpeedWatcher.Reads("kimi")
+                && WslSpeedWatcher.Reads("codeagent") && WslSpeedWatcher.Reads("codebuddy")
+                && WslSpeedWatcher.Reads("commandcode") && WslSpeedWatcher.Reads("qoder") && WslSpeedWatcher.Reads("qoder-cn")
+                && !WslSpeedWatcher.Reads("cursor") && !WslSpeedWatcher.Reads("windsurf"));
             watcher.Observe(Report("cursor", "x", "working", "go"), t0);
             check("WslSpeed: nothing is timed before a turn starts", !watcher.HasWanted(t0));
 
@@ -308,6 +313,139 @@ internal static class AgentSpeedTests
                 CodexLine(0, 4, "token_usage_record", "{\"response_id\":\"r1\",\"usage\":{\"input_tokens\":50,\"cached_input_tokens\":20,\"output_tokens\":90}}")]);
             check("WslSpeed: Codex's rollout is found by the session's id",
                 watcher.Poll(Time(0, 5)).Where(n => n.Message.AppId == "codex").ToList() is [{ Message: { Session: "cx", TurnSpeed: { Output: 90, Ms: 4000, Input: 30, CacheRead: 20 } } }]);
+
+            // P0 regressions: WorkingSilence eviction (no permanent polling after crash), Paused ignored, Subagent/LateHook guards, Rollback, TurnId catch-up.
+            var guardWatcher = new WslSpeedWatcher(_ => true, (_, _) => null);
+            guardWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "paused-s", State = AgentSessionStates.Paused }, t0);
+            check("WslSpeed: Paused does not start a timed turn", !guardWatcher.HasWanted(t0));
+
+            var rolled = guardWatcher.ObserveTracked(Report("claude", "crash-s", "working", "run"), t0);
+            check("WslSpeed: active session expires after WorkingSilence so crashed processes stop polling",
+                rolled is not null && guardWatcher.HasWanted(t0 + TimeSpan.FromMinutes(5))
+                && !guardWatcher.HasWanted(t0 + WslTranscriptWatcher.WorkingSilence + TimeSpan.FromSeconds(1)));
+            guardWatcher.Rollback(rolled!);
+            check("WslSpeed: Rollback reverts an unsent or refused report", !guardWatcher.HasWanted(t0));
+
+            guardWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "sub-s", State = AgentSessionStates.Working, Title = "t1", TurnId = "turn-1", Call = "c1" }, t0);
+            guardWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "sub-s", State = AgentSessionStates.Done, TurnId = "turn-1" }, Time(0, 10));
+            guardWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "sub-s", State = AgentSessionStates.Working, SubagentId = "bg-1" }, Time(0, 30));
+            guardWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "sub-s", State = AgentSessionStates.Working, Call = "c1" }, Time(0, 35));
+            check("WslSpeed: Subagent pings and late Call hooks do not reopen a finished turn",
+                !guardWatcher.HasWanted(Time(0, 10) + TranscriptSpeed.TurnSettle + TimeSpan.FromSeconds(1)));
+
+            // Previous-turn catch-up when a new prompt arrives within TurnSettle of an explicit TurnId turn.
+            var catchFile = Path.Combine(folder, "catchup.jsonl");
+            File.WriteAllText(catchFile, "");
+            var catchWatcher = new WslSpeedWatcher(_ => true);
+            catchWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "cu", State = AgentSessionStates.Working, Title = "first", TurnId = "t1", Transcript = catchFile }, Time(0, 0));
+            catchWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "cu", State = AgentSessionStates.Done, TurnId = "t1", Transcript = catchFile }, Time(0, 5));
+            catchWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", Session = "cu", State = AgentSessionStates.Working, Title = "second", TurnId = "t2", Transcript = catchFile }, Time(0, 8));
+            File.AppendAllLines(catchFile, [
+                ClaudeLine("api-request", 0, 1), Assistant(0, 4, "m-t1", "end_turn", 300),
+                ClaudeLine("api-request", 0, 9), Assistant(0, 11, "m-t2", "end_turn", 150)
+            ]);
+            var both = catchWatcher.Poll(Time(0, 12));
+            check("WslSpeed: previous turn with explicit TurnId receives late catch-up alongside current turn",
+                both.Any(n => n.Message is { TurnId: "t1", TurnSpeed: { Output: 300 } })
+                && both.Any(n => n.Message is { TurnId: "t2", TurnSpeed: { Output: 150 } }));
+
+            // CodexRollouts.Find timezone midnight crossover (UTC brimdeck-agent vs UTC+8 user shell).
+            string tzCodexHome = Path.Combine(folder, "codex-tz");
+            var today = new DateTime(2026, 12, 20);
+            var tomorrow = today.AddDays(1);
+            string tomorrowDir = Path.Combine(tzCodexHome, "sessions", tomorrow.ToString("yyyy"), tomorrow.ToString("MM"), tomorrow.ToString("dd"));
+            Directory.CreateDirectory(tomorrowDir);
+            string tomorrowRollout = Path.Combine(tomorrowDir, "rollout-2026-12-21T00-05-00-abcd1234-ef56.jsonl");
+            File.WriteAllText(tomorrowRollout, "");
+            check("WslSpeed: CodexRollouts.Find checks today+1 for UTC vs UTC+N midnight crossover",
+                CodexRollouts.Find("abcd1234-ef56", today, tzCodexHome) == tomorrowRollout);
+
+            // Broad WSL JSONL coverage: Copilot, Kimi, CodeAgent, CodeBuddy, CommandCode, Qoder CLI.
+            string wslHome = Path.Combine(folder, "wsl-home");
+            Directory.CreateDirectory(wslHome);
+            var multiWatcher = new WslSpeedWatcher(_ => true, userHome: wslHome, env: _ => null);
+
+            // 1) Copilot
+            string cpId = "11111111-2222-3333-4444-555555555555";
+            string cpDir = Path.Combine(wslHome, ".copilot", "session-state", cpId);
+            Directory.CreateDirectory(cpDir);
+            File.WriteAllLines(Path.Combine(cpDir, "events.jsonl"), [
+                $$$$"""{"type":"session.usage_record","id":"ev1","timestamp":"{{{{Time(0, 5):O}}}}","data":{"usage":{"serviceRequestId":"req-cp1","model":"gpt-5.4","inputTokens":120,"cacheReadTokens":20,"cacheWriteTokens":0,"outputTokens":250,"duration":2500,"timeToFirstTokenMs":500}}}"""
+            ]);
+            multiWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "copilot", Session = cpId, State = AgentSessionStates.Working, Title = "cp" }, Time(0, 0));
+
+            // 2) Kimi
+            string kmDir = Path.Combine(wslHome, ".kimi-code", "sessions", "ws1", "session_km1", "agents", "main");
+            Directory.CreateDirectory(kmDir);
+            long kmBegin = Time(0, 1).ToUnixTimeMilliseconds(), kmEnd = Time(0, 4).ToUnixTimeMilliseconds();
+            File.WriteAllLines(Path.Combine(kmDir, "wire.jsonl"), [
+                $$$$"""{"type":"context.append_loop_event","time":{{{{kmBegin}}}},"agentId":"main","event":{"type":"step.begin","turnId":"1","step":1}}""",
+                $$$$"""{"type":"usage.record","time":{{{{kmEnd}}}},"agentId":"main","model":"moonshot/kimi-k3","usage":{"inputOther":80,"output":300,"inputCacheRead":10,"inputCacheCreation":0}}""",
+                $$$$"""{"type":"context.append_loop_event","time":{{{{kmEnd}}}},"agentId":"main","event":{"type":"step.end","turnId":"1","step":1,"finishReason":"stop","llmFirstTokenLatencyMs":400,"llmStreamDurationMs":2600,"usage":{"inputOther":80,"output":300,"inputCacheRead":10,"inputCacheCreation":0}}}"""
+            ]);
+            multiWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "kimi", Session = "session_km1", State = AgentSessionStates.Working, Title = "km" }, Time(0, 0));
+
+            // 3) CodeAgent
+            string caProj = Path.Combine(wslHome, ".cac", "projects", "p1");
+            string caObs = Path.Combine(caProj, "ca-session-1", "observability");
+            Directory.CreateDirectory(caObs);
+            string caFile = Path.Combine(caProj, "ca-session-1.jsonl");
+            File.WriteAllLines(caFile, ["""{"type":"assistant","message":{"id":"ca-m1","model":"claude-sonnet-4","stop_reason":"end_turn"}}"""]);
+            File.WriteAllLines(Path.Combine(caObs, "obs.jsonl"), [
+                $$$"""{"type":"query-metrics","message_id":"ca-m1","model":"claude-sonnet-4","stop_reason":"end_turn","duration_ms":2000,"ttft_ms":300,"timestamp":"{{{Time(0, 4):O}}}","usage":{"input_tokens":40,"cache_creation_input_tokens":0,"cache_read_input_tokens":10,"output_tokens":180}}"""
+            ]);
+            multiWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "codeagent", Session = "ca-session-1", State = AgentSessionStates.Working, Title = "ca", Transcript = caFile }, Time(0, 0));
+
+            // 4) CodeBuddy
+            string cbProj = Path.Combine(wslHome, ".codebuddy", "projects", "p1");
+            Directory.CreateDirectory(cbProj);
+            File.WriteAllLines(Path.Combine(cbProj, "cb-session-1.jsonl"), [
+                $$$$"""{"type":"message","role":"assistant","timestamp":"{{{{Time(0, 4):O}}}}","providerData":{"messageId":"cb-m1","stepSeq":1,"model":"glm-4.7","rawUsage":{"prompt_tokens":100,"completion_tokens":220,"model_calls":[{"result":"success","duration_ms":2200,"time_to_first_token_ms":200}]}}}"""
+            ]);
+            multiWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "codebuddy", Session = "cb-session-1", State = AgentSessionStates.Working, Title = "cb" }, Time(0, 0));
+
+            // 5) CommandCode
+            string ccProj = Path.Combine(wslHome, ".commandcode", "projects", "p1");
+            Directory.CreateDirectory(ccProj);
+            File.WriteAllLines(Path.Combine(ccProj, "cc-session-1.jsonl"), [
+                $$$"""{"type":"message","timestamp":"{{{Time(0, 1):O}}}","message":{"role":"user","meta":{"source":"user","createdAt":{{{Time(0, 1).ToUnixTimeMilliseconds()}}} } } }""",
+                $$$"""{"type":"message","timestamp":"{{{Time(0, 4):O}}}","model":"claude-opus-4","message":{"role":"assistant","meta":{"source":"model","messageId":"cc-m1","createdAt":{{{Time(0, 4).ToUnixTimeMilliseconds()}}} } },"usage":{"inputTokens":90,"outputTokens":270,"cacheReadTokens":30,"cacheWriteTokens":10,"costUsd":0.0125}}"""
+            ]);
+            multiWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "commandcode", Session = "cc-session-1", State = AgentSessionStates.Working, Title = "cc" }, Time(0, 0));
+
+            // 6) Qoder CLI
+            string qdProj = Path.Combine(wslHome, ".qoder", "projects", "p1");
+            string qdSegs = Path.Combine(wslHome, ".qoder", "logs", "sessions", "p1", "qd-session-1", "segments");
+            Directory.CreateDirectory(qdProj);
+            Directory.CreateDirectory(qdSegs);
+            string qdFile = Path.Combine(qdProj, "qd-session-1.jsonl");
+            File.WriteAllLines(qdFile, [
+                $$$$"""{"type":"assistant","sessionId":"qd-session-1","timestamp":"{{{{Time(0, 4):O}}}}","message":{"id":"qd-m1","model":"qwen3-coder","stop_reason":"end_turn","usage":{"input_tokens":60,"cache_creation_input_tokens":0,"cache_read_input_tokens":15,"output_tokens":160}}}"""
+            ]);
+            File.WriteAllLines(Path.Combine(qdSegs, "seg-1.jsonl"), [
+                $$$"""{"type":"turn.started","ts":"{{{Time(0, 1):O}}}","turn_id":"qt1","seq":1,"data":{"is_subagent":false}}""",
+                $$$"""{"type":"loop.iteration.started","ts":"{{{Time(0, 1):O}}}","turn_id":"qt1","loop_id":"ql1","seq":2,"data":{"request_index":1}}""",
+                $$$"""{"type":"loop.iteration.finished","ts":"{{{Time(0, 5):O}}}","turn_id":"qt1","loop_id":"ql1","seq":3,"data":{"request_index":1,"reason":"end_turn"}}""",
+                $$$"""{"type":"turn.finished","ts":"{{{Time(0, 5):O}}}","turn_id":"qt1","seq":4,"data":{"reason":"end_turn"}}"""
+            ]);
+            multiWatcher.Observe(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "qoder", Session = "qd-session-1", State = AgentSessionStates.Working, Title = "qd", Transcript = qdFile }, Time(0, 0));
+
+            var multiNotices = multiWatcher.Poll(Time(0, 6));
+            check("WslSpeed: Copilot, Kimi, CodeAgent, CodeBuddy, CommandCode and Qoder CLI report speed, Model, Timing and CostUsd",
+                multiNotices.Any(n => n.Message is { AppId: "copilot", TurnSpeed: { Output: 250, Ms: 2500, Model: "gpt-5.4", Timing: { FirstTokenMs: 500, StreamMs: 2000 } } })
+                && multiNotices.Any(n => n.Message is { AppId: "kimi", TurnSpeed: { Output: 300, Ms: 3000, Model: "kimi-k3", Timing: { FirstTokenMs: 400, StreamMs: 2600 } } })
+                && multiNotices.Any(n => n.Message is { AppId: "codeagent", TurnSpeed: { Output: 180, Ms: 2000, Model: "claude-sonnet-4", Timing: { FirstTokenMs: 300, StreamMs: 1700 } } })
+                && multiNotices.Any(n => n.Message is { AppId: "codebuddy", TurnSpeed: { Output: 220, Ms: 2200, Model: "glm-4.7", Timing: { FirstTokenMs: 200, StreamMs: 2000 } } })
+                && multiNotices.Any(n => n.Message is { AppId: "commandcode", TurnSpeed: { Output: 270, Ms: 3000, Model: "claude-opus-4", CostUsd: 0.0125m } })
+                && multiNotices.Any(n => n.Message is { AppId: "qoder", TurnSpeed: { Output: 160, Ms: 3000, Model: "qwen3-coder" } }));
+
+            // Protocol symmetry: AgentHook.TurnSpeedOf and BrimCommandLine support model, cost_usd, ttft_ms, stream_ms.
+            using var hookDoc = System.Text.Json.JsonDocument.Parse("""{"hook_event_name":"Stop","session_id":"dsh-1","turn_speed":{"output_tokens":320,"gen_ms":2400,"responses":2,"input_tokens":100,"cache_write":10,"cache_read":40,"model":"deepseek-chat","cost_usd":0.0042,"ttft_ms":400,"stream_ms":2000,"timing_samples":2}}""");
+            var hookSpeed = AgentHook.TurnSpeedOf(hookDoc.RootElement);
+            var cliCmd = BrimCommandLine.Parse(["agent", "report", "--tool", "dsh", "--session", "s1", "--output-tokens", "200", "--gen-ms", "2000", "--responses", "1", "--model", "deepseek-chat", "--ttft-ms", "300", "--stream-ms", "1700", "--cost-usd", "0.002"]);
+            check("WslSpeed: AgentHook.TurnSpeedOf and BrimCommandLine support model, cost_usd, ttft_ms and stream_ms",
+                hookSpeed is { Output: 320, Ms: 2400, Responses: 2, Model: "deepseek-chat", CostUsd: 0.0042m, Timing: { FirstTokenMs: 400, StreamMs: 2000, Samples: 2 } }
+                && cliCmd is { Kind: NotifyCommandKind.Send, Message.TurnSpeed: { Output: 200, Ms: 2000, Model: "deepseek-chat", CostUsd: 0.002m, Timing: { FirstTokenMs: 300, StreamMs: 1700, Samples: 1 } } });
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
