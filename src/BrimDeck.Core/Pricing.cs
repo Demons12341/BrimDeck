@@ -106,15 +106,14 @@ public sealed partial class Pricing : IDisposable
     private System.Collections.Concurrent.ConcurrentDictionary<string, ModelPrice?> _maas = new(StringComparer.Ordinal);
     // Full Match results keyed by (Model, PriceModel, EntryPrefixKind) so hot pricing loops avoid repeated Normalize/regex/fallback work.
     private System.Collections.Concurrent.ConcurrentDictionary<(string Model, string? PriceModel, byte Kind), MatchedPrice> _matched = new();
-    public int ModelCount { get; private set; }
+    public int ModelCount => Models.Count;
     public DateTimeOffset? UpdatedAt { get; private set; }
     public string? LastError { get; private set; }
     public string? ManualLoadWarning { get; private set; }
     public event Action? Changed;
-    public IReadOnlyList<ModelPrice> Models
-    {
-        get { lock (_sync) return MergedModels().Values.OrderBy(x => x.Model, StringComparer.OrdinalIgnoreCase).ToArray(); }
-    }
+    // Opening settings can read the last complete catalog while a refresh holds _sync.
+    private volatile IReadOnlyList<ModelPrice> _models = [];
+    public IReadOnlyList<ModelPrice> Models => _models;
     public bool IsManual(string model) { lock (_sync) return _manual.ContainsKey(Normalize(model)); }
     // The prices added by hand, for a settings backup (ConfigBackup).
     public IReadOnlyList<ModelPrice> ManualModels { get { lock (_sync) return [.. _manual.Values.OrderBy(m => m.Model, StringComparer.OrdinalIgnoreCase)]; } }
@@ -427,7 +426,10 @@ public sealed partial class Pricing : IDisposable
             if (OfficialIds.Contains(Normalize(model.Model)) && _remote.TryGetValue(Normalize(model.Model), out var remote) && ReferenceEquals(remote, model)) unofficial.Add(model);
         _unofficial = unofficial;
         Interlocked.Increment(ref _version);
-        _lookup = lookup; _tiers = tiers; _found = new(StringComparer.Ordinal); _maas = new(StringComparer.Ordinal); _matched = new(); ModelCount = models.Length;
+        _lookup = lookup; _tiers = tiers; _found = new(StringComparer.Ordinal); _maas = new(StringComparer.Ordinal); _matched = new();
+        // Keep the original order for alias resolution above. Only the displayed list is sorted.
+        Array.Sort(models, static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Model, b.Model));
+        _models = Array.AsReadOnly(models);
         Changed?.Invoke();
     }
     private Dictionary<string, ModelPrice> MergedModels()

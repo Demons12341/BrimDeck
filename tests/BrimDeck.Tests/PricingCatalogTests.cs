@@ -79,6 +79,7 @@ internal static class PricingCatalogTests
         using var manualHttp = new HttpClient(manualHandler);
         using var editable = new Pricing(manualDirectory, manualHttp, () => priceTime);
         await editable.RefreshAsync();
+        var original = editable.Models;
         var ownPrice = new TokenPrices(.000002m, .000009m, .0000002m, .0000025m, .000004m);
         check("Manual model add/edit works and rejects case-insensitive duplicates, remote aliases, and invalid values",
             editable.TrySetManual("local/new-model", ownPrice, false, out _)
@@ -89,6 +90,12 @@ internal static class PricingCatalogTests
             && !editable.TrySetManual("bad model id", ownPrice, false, out _)
             && editable.TrySetManual("openai/gpt-6-astra", ownPrice, true, out _)
             && editable.TrySetManual("future-model", ownPrice, false, out _));
+        var edited = editable.Models;
+        check("Price list reads reuse a sorted snapshot and manual edits leave earlier snapshots intact",
+            ReferenceEquals(edited, editable.Models) && edited.Count == original.Count + 2
+            && edited.SequenceEqual(edited.OrderBy(m => m.Model, StringComparer.OrdinalIgnoreCase))
+            && original.Single(m => m.Model == "openai/gpt-6-astra").Prices != ownPrice
+            && edited.Single(m => m.Model == "openai/gpt-6-astra").Prices == ownPrice);
         var cacheUse = (string model) => new TokenEntry("manual", priceTime, model, 0, 1_000_000, 1_000_000, 1_000_000, 0, null);
         check("Blank manual cache prices fall back to input/write prices while explicit zeros charge nothing",
             editable.TrySetManual("local/blank-cache", new(.000002m, .000008m, null, null, null), false, out _)
