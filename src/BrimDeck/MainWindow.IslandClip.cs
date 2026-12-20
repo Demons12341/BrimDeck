@@ -8,13 +8,10 @@ namespace BrimDeck;
 public partial class MainWindow
 {
     private DispatcherTimer? _clipRecheck;
-    // The island was arranged in the layout pass now ending and so worked out its clip already (GetLayoutClip): the pass's
-    // LayoutUpdated need not walk the page again. While the island opens, closes or resizes that is every frame.
-    private bool _clipFresh;
 
     private void InitializeIslandClip()
     {
-        Island.RectClipMode = island => { _clipFresh = true; return EvaluateOpenClip(island); };
+        Island.RectClipMode = EvaluateOpenClip;
         _handover.MotionEnded = () =>
         {
             _clipRecheck?.Stop();
@@ -33,7 +30,6 @@ public partial class MainWindow
     // Fires before WPF renders the frame and only invalidates arrange when the required clip actually changes.
     private void OnIslandClipLayoutUpdated(object? sender, EventArgs e)
     {
-        if (_clipFresh) { _clipFresh = false; return; }
         if (Island.SettledClip || IslandBorder.AlwaysOutlineClip || !IsVisible) return;
         var wanted = EvaluateOpenClip(Island);
         if (wanted != Island.ActiveClipSpec) Island.InvalidateArrange();

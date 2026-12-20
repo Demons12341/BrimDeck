@@ -663,15 +663,13 @@ public sealed class BrowserLabel : TextBlock
             y = double.PositiveInfinity;
             return true;
         }
-        if (_viewport is { } viewport) return ViewportPlace(viewport, out outside, out y);
-        outside = false;
-        y = 0;
-        return false;
+        return ViewportPlace(_viewport, out outside, out y);
     }
 
     // Where this label lies in the list's viewport: ordinary rows only translate, so the offsets are summed without allocating
-    // a WPF transform. False when the viewport is not an ancestor (y is then the offset found so far).
-    private bool ViewportPlace(ScrollContentPresenter viewport, out bool outside, out double y)
+    // a WPF transform. False when it is in no viewport, or the viewport is not an ancestor: y is then the offset found so far
+    // (from the window's top when nothing above it is transformed), which still orders labels top to bottom.
+    private bool ViewportPlace(ScrollContentPresenter? viewport, out bool outside, out double y)
     {
         double x = 0;
         y = 0;
@@ -680,13 +678,13 @@ public sealed class BrowserLabel : TextBlock
             if (node == viewport)
             {
                 outside = x + RenderSize.Width < 0 || y + RenderSize.Height < 0 ||
-                    x > viewport.RenderSize.Width || y > viewport.RenderSize.Height;
+                    x > viewport!.RenderSize.Width || y > viewport.RenderSize.Height;
                 return true;
             }
             if (VisualTreeHelper.GetTransform(node) is { Value.IsIdentity: false } || VisualTreeHelper.GetEffect(node) != null)
             {
                 outside = false;
-                if (!viewport.IsAncestorOf(this)) return false;
+                if (viewport is null || !viewport.IsAncestorOf(this)) return false;
                 var box = PixelClip.ToAncestor(this, viewport).TransformBounds(new Rect(RenderSize));
                 outside = !box.IntersectsWith(new Rect(viewport.RenderSize));
                 y = box.Top;
