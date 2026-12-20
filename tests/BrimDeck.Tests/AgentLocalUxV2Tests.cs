@@ -70,6 +70,23 @@ internal static class AgentLocalUxV2Tests
                 check(ext.Name + " estimates known model requests without inventing a speed",
                     usage.CostUsd > 0 && usage.ToNoticeMessage().TurnSpeed is null);
             }
+            // A long task's messages run past what was once read whole (4 MB): the session is still listed, with the title from its
+            // first message and the usage of every request, before and after the long tool output.
+            {
+                var dir = Path.Combine(temp, "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "tasks", "long");
+                Directory.CreateDirectory(dir);
+                string output = new('x', 6 * 1024 * 1024);
+                File.WriteAllText(Path.Combine(dir, "ui_messages.json"),
+                    "[{\"type\":\"say\",\"say\":\"task\",\"text\":\"Long task\"}," +
+                    "{\"type\":\"say\",\"say\":\"api_req_started\",\"text\":\"{\\\"tokensIn\\\":10,\\\"tokensOut\\\":5,\\\"cost\\\":0.01}\"}," +
+                    "{\"type\":\"say\",\"say\":\"tool\",\"text\":\"" + output + "\"}," +
+                    "{\"type\":\"say\",\"say\":\"api_req_started\",\"text\":\"{\\\"tokensIn\\\":20,\\\"tokensOut\\\":7,\\\"cost\\\":0.02}\"}," +
+                    "{\"type\":\"ask\",\"ask\":\"command\",\"text\":\"npm test\"}]");
+                var big = reader.Scan(temp, temp, now, "cline").SingleOrDefault(o => o.SessionId.EndsWith("long", StringComparison.Ordinal));
+                check("Cline reads a task whose messages pass 4 MB, title and usage whole",
+                    big is { Prompt: "Long task", State: AgentSessionStates.Approval, TokenInput: 30, TokenOutput: 12 } && Math.Abs((big.CostUsd ?? 0) - .03) < 1e-9);
+                Directory.Delete(dir, recursive: true);
+            }
             string shared = Path.Combine(temp, ".cline", "data", "tasks", "job");
             Directory.CreateDirectory(shared);
             File.WriteAllText(Path.Combine(shared, "ui_messages.json"), """

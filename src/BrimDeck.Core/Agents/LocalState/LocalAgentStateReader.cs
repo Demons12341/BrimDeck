@@ -80,6 +80,9 @@ public sealed class LocalAgentStateReader(Pricing? prices = null)
 {
     private const int MaxTasksPerExtension = 6;
     private const long MaxFullReadBytes = 4L * 1024 * 1024;
+    // A task's ui_messages.json holds every message and tool output of the task, and a long task's runs to tens of megabytes. It
+    // is read one message at a time, so only one is held at once; past this it is not read at all.
+    private const long MaxClineBytes = 128L * 1024 * 1024;
     private static readonly TimeSpan RecentWindow = TimeSpan.FromHours(24);
 
     public sealed record ExtensionTarget(string Harness, string Name, string ExtensionId);
@@ -259,33 +262,36 @@ public sealed class LocalAgentStateReader(Pricing? prices = null)
         ExtensionTarget ext, string hostApp, string taskId, string uiFile, DateTimeOffset fileTime, DateTimeOffset now, out LocalAgentObservation? obs, Pricing? pricing = null)
     {
         obs = null;
-        if (!TryReadSafeBounded(uiFile, out string? jsonText)) return false;
-        if (string.IsNullOrWhiteSpace(jsonText)) return true;
-
         try
         {
-            using var doc = JsonDocument.Parse(jsonText);
-            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0) return true;
-            obs = ExtractClineState(ext, hostApp, taskId, doc.RootElement, fileTime, now, pricing);
+            using var stream = new FileStream(uiFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length <= 0 || stream.Length > MaxClineBytes) return true;
+            // The array's messages one by one, each parsed alone (a whole document would hold the file several times over).
+            var items = JsonSerializer.DeserializeAsyncEnumerable<JsonElement>(stream).ToBlockingEnumerable();
+            obs = ExtractClineState(ext, hostApp, taskId, items, fileTime, now, pricing);
             return true;
         }
         catch (JsonException)
         {
-            // Mid-write or oversized tail truncation: never crash or fabricate state; preserve uncertainty.
+            // Mid-write (or not an array): never crash or fabricate state; preserve uncertainty.
+            obs = null;
             return true;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { obs = null; return false; }
     }
 
     private static LocalAgentObservation? ExtractClineState(
-        ExtensionTarget ext, string hostApp, string taskId, JsonElement array, DateTimeOffset fileTime, DateTimeOffset now, Pricing? pricing)
+        ExtensionTarget ext, string hostApp, string taskId, IEnumerable<JsonElement> items, DateTimeOffset fileTime, DateTimeOffset now, Pricing? pricing)
     {
         string? firstPrompt = null, lastText = null, activeTool = null, toolSummary = null;
         string state = AgentSessionStates.Idle;
         var usage = new TaskUsage();
         DateTimeOffset latest = fileTime;
+        bool any = false;
 
-        foreach (var item in array.EnumerateArray())
+        foreach (var item in items)
         {
+            any = true;
             if (item.ValueKind != JsonValueKind.Object) continue;
             var at = fileTime;
             if (item.TryGetProperty("ts", out var tsProp) && tsProp.ValueKind == JsonValueKind.Number && tsProp.TryGetInt64(out long ms) && TryFromUnixMs(ms, out var t))
@@ -345,6 +351,7 @@ public sealed class LocalAgentStateReader(Pricing? prices = null)
             }
         }
 
+        if (!any) return null;
         // If the file hasn't moved for >30 min and was left mid-work, downgrade honestly to Idle.
         if (state is AgentSessionStates.Working or AgentSessionStates.Approval or AgentSessionStates.Question
             && now - latest > AgentSessions.WorkingSilence)
