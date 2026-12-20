@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
+using static TestSqlite;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
 using BrimDeck.Protocol;
@@ -16,13 +16,8 @@ internal static class AgentSpeedGroupATests
 
     public static void Run(string root, Action<string, bool> check)
     {
-        check("AgentSpeed Group A: supported harnesses are registered",
-            AgentSpeedFeeds.Supports("codebuddy")
-            && AgentSpeedFeeds.Supports("workbuddy")
-            && AgentSpeedFeeds.Supports("workbuddy-ai")
-            && AgentSpeedFeeds.Supports("commandcode")
-            && AgentSpeedFeeds.Supports("qwenworkcn"));
-
+        // The others are opened and read below; WorkBuddy AI, under its own name and folder, only here.
+        check("AgentSpeed Group A: WorkBuddy AI is registered", AgentSpeedFeeds.Supports("workbuddy-ai"));
         TestCodeBuddy(root, check);
         TestCommandCode(root, check);
         TestQwenWork(root, check);
@@ -161,7 +156,7 @@ internal static class AgentSpeedGroupATests
         IntPtr db = IntPtr.Zero;
         try
         {
-            if (sqlite3_open_v2(dbPath, out db, 6, IntPtr.Zero) != 0) { check("QwenWorkSpeed: test database opens", false); return; }
+            db = Open(dbPath, write: true);
             Exec(db, """
                 CREATE TABLE session (id text PRIMARY KEY, parent_id text, time_created integer NOT NULL);
                 CREATE INDEX session_parent_idx ON session (parent_id);
@@ -232,7 +227,7 @@ internal static class AgentSpeedGroupATests
         }
         finally
         {
-            if (db != IntPtr.Zero) sqlite3_close(db);
+            Close(db);
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
     }
@@ -242,47 +237,6 @@ internal static class AgentSpeedGroupATests
         public string? ReadCursorToken(string database) => null;
         public Task<IReadOnlyList<LocalEndpoint>> FindAntigravityAsync(CancellationToken cancellation) => Task.FromResult<IReadOnlyList<LocalEndpoint>>([]);
 
-        public IReadOnlyList<string?[]>? QueryDatabase(string database, string sql)
-        {
-            if (!File.Exists(database)) return null;
-            if (sqlite3_open_v2(database, out var conn, 1, IntPtr.Zero) != 0)
-            {
-                if (conn != IntPtr.Zero) sqlite3_close(conn);
-                return null;
-            }
-            try
-            {
-                if (sqlite3_prepare_v2(conn, sql, -1, out var stmt, IntPtr.Zero) != 0) return null;
-                try
-                {
-                    var rows = new List<string?[]>();
-                    int cols = sqlite3_column_count(stmt);
-                    while (sqlite3_step(stmt) == 100)
-                    {
-                        var row = new string?[cols];
-                        for (int i = 0; i < cols; i++) row[i] = Marshal.PtrToStringUTF8(sqlite3_column_text(stmt, i));
-                        rows.Add(row);
-                    }
-                    return rows;
-                }
-                finally { sqlite3_finalize(stmt); }
-            }
-            finally { sqlite3_close(conn); }
-        }
+        public IReadOnlyList<string?[]>? QueryDatabase(string database, string sql) => Read(database, sql);
     }
-
-    private static void Exec(IntPtr db, string sql)
-    {
-        if (sqlite3_exec(db, sql, IntPtr.Zero, IntPtr.Zero, out var error) != 0)
-            throw new InvalidOperationException(Marshal.PtrToStringUTF8(error));
-    }
-
-    [DllImport("winsqlite3")] private static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr db, int flags, IntPtr vfs);
-    [DllImport("winsqlite3")] private static extern int sqlite3_close(IntPtr db);
-    [DllImport("winsqlite3")] private static extern int sqlite3_exec(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, IntPtr callback, IntPtr argument, out IntPtr error);
-    [DllImport("winsqlite3")] private static extern int sqlite3_prepare_v2(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, int length, out IntPtr statement, IntPtr tail);
-    [DllImport("winsqlite3")] private static extern int sqlite3_step(IntPtr statement);
-    [DllImport("winsqlite3")] private static extern int sqlite3_column_count(IntPtr statement);
-    [DllImport("winsqlite3")] private static extern IntPtr sqlite3_column_text(IntPtr statement, int column);
-    [DllImport("winsqlite3")] private static extern int sqlite3_finalize(IntPtr statement);
 }

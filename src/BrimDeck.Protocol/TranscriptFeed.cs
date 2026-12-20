@@ -58,8 +58,10 @@ public sealed class TranscriptFeed : ISpeedFeed
     {
         for (int i = 0; i < Chunks; i++)
         {
+            long before = _tail.Position;
             var lines = _tail.Read();
-            if (lines.Count == 0) break;
+            // No lines though the tail moved on: part of a line longer than a chunk was passed over, and what follows is still to read.
+            if (lines.Count == 0) { if (_tail.Position == before) break; continue; }
             foreach (var line in _cut ? lines.Skip(1) : lines) _speed.Add(line);
             _cut = false;
         }

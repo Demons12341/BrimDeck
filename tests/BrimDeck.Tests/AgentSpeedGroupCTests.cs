@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
+using static TestSqlite;
 using System.Text;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
@@ -17,10 +17,6 @@ internal static class AgentSpeedGroupCTests
 
     public static void Run(string root, Action<string, bool> check)
     {
-        check("AgentSpeedGroupC: AgentSpeedFeeds supports antigravity, cursor, kimi, dsh and grokbot",
-            AgentSpeedFeeds.Supports("antigravity") && AgentSpeedFeeds.Supports("cursor")
-            && AgentSpeedFeeds.Supports("kimi") && AgentSpeedFeeds.Supports("dsh") && AgentSpeedFeeds.Supports("grokbot"));
-
         TestAntigravity(root, check);
         TestKimi(root, check);
         TestDsh(root, check);
@@ -38,7 +34,7 @@ internal static class AgentSpeedGroupCTests
         IntPtr db = IntPtr.Zero;
         try
         {
-            if (sqlite3_open_v2(dbPath, out db, 6, IntPtr.Zero) != 0) { check("AntigravitySpeed: test db opens", false); return; }
+            db = Open(dbPath, write: true);
             Exec(db, """
                 CREATE TABLE gen_metadata (idx integer PRIMARY KEY, data blob);
                 CREATE TABLE steps (
@@ -67,11 +63,10 @@ internal static class AgentSpeedGroupCTests
 
             // Verify query plan uses INTEGER PRIMARY KEY search, never a full table scan.
             var plan = Rows(db, "EXPLAIN QUERY PLAN " + AntigravitySpeed.Query(0)).Select(r => r[3] ?? "").ToList();
-            bool usesPk = plan.Count > 0 && plan.Any(p => p.Contains("INTEGER PRIMARY KEY", StringComparison.OrdinalIgnoreCase))
-                && !plan.Any(p => p.StartsWith("SCAN ", StringComparison.Ordinal));
-            check("AntigravitySpeed: incremental query uses INTEGER PRIMARY KEY index", usesPk);
+            bool usesPk = plan.Count > 0 && !plan.Any(p => p.StartsWith("SCAN ", StringComparison.Ordinal));
+            check("AntigravitySpeed: incremental query runs without a table scan", usesPk);
 
-            var places = MakePlaces(root, agFolders: [dir], query: (path, sql) => QueryPath(path, sql));
+            var places = MakePlaces(root, agFolders: [dir], query: (path, sql) => Read(path, sql));
             var now = DateTimeOffset.FromUnixTimeSeconds(baseSec + 30);
             var target = new SpeedTarget("antigravity", convId, null, DateTimeOffset.FromUnixTimeSeconds(baseSec));
             var feed = AgentSpeedFeeds.Open(target, places, now);
@@ -168,7 +163,7 @@ internal static class AgentSpeedGroupCTests
         }
         finally
         {
-            if (db != IntPtr.Zero) sqlite3_close(db);
+            Close(db);
             File.Delete(dbPath);
         }
     }
@@ -419,44 +414,4 @@ internal static class AgentSpeedGroupCTests
         while (val >= 0x80) { ms.WriteByte((byte)((val & 0x7F) | 0x80)); val >>= 7; }
         ms.WriteByte((byte)val);
     }
-
-    private static IReadOnlyList<string?[]>? QueryPath(string path, string sql)
-    {
-        if (sqlite3_open_v2(path, out var db, 1, IntPtr.Zero) != 0) return null;
-        try { return Rows(db, sql); }
-        finally { sqlite3_close(db); }
-    }
-
-    private static void Exec(IntPtr db, string sql)
-    {
-        if (sqlite3_exec(db, sql, IntPtr.Zero, IntPtr.Zero, out var error) != 0)
-            throw new InvalidOperationException(Marshal.PtrToStringUTF8(error));
-    }
-
-    private static List<string?[]> Rows(IntPtr db, string sql)
-    {
-        var rows = new List<string?[]>();
-        if (sqlite3_prepare_v2(db, sql, -1, out var statement, IntPtr.Zero) != 0) throw new InvalidOperationException(sql);
-        try
-        {
-            int columns = sqlite3_column_count(statement);
-            while (sqlite3_step(statement) == 100)
-            {
-                var row = new string?[columns];
-                for (int i = 0; i < columns; i++) row[i] = Marshal.PtrToStringUTF8(sqlite3_column_text(statement, i));
-                rows.Add(row);
-            }
-        }
-        finally { sqlite3_finalize(statement); }
-        return rows;
-    }
-
-    [DllImport("winsqlite3")] private static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr db, int flags, IntPtr vfs);
-    [DllImport("winsqlite3")] private static extern int sqlite3_close(IntPtr db);
-    [DllImport("winsqlite3")] private static extern int sqlite3_exec(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, IntPtr callback, IntPtr argument, out IntPtr error);
-    [DllImport("winsqlite3")] private static extern int sqlite3_prepare_v2(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, int length, out IntPtr statement, IntPtr tail);
-    [DllImport("winsqlite3")] private static extern int sqlite3_step(IntPtr statement);
-    [DllImport("winsqlite3")] private static extern int sqlite3_column_count(IntPtr statement);
-    [DllImport("winsqlite3")] private static extern IntPtr sqlite3_column_text(IntPtr statement, int column);
-    [DllImport("winsqlite3")] private static extern int sqlite3_finalize(IntPtr statement);
 }

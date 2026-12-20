@@ -28,12 +28,7 @@ public static partial class LocalLyricFiles
     {
         if (ReadAudioMeta(path, ext, needLyrics: true) is not { } meta) return null;
         if (PickMusicLyrics(meta) is not { } picked) return null;
-        if (picked.SyncedLines is { } synced)
-        {
-            return Lyrics.InstrumentalNotice(synced.Select(l => l.Text))
-                ? new Lyrics([], true, source, Instrumental: true)
-                : new Lyrics(Lyrics.WithoutShortGaps([.. synced.OrderBy(l => l.Seconds)]), true, source);
-        }
+        if (picked.SyncedLines is { } synced) return Lyrics.FromLines(synced, source);
         return picked.Text is { } text ? ParseLrcOrPlain(text, duration, source) : null;
     }
 

@@ -207,9 +207,7 @@ internal sealed class DirectTextRenderer
         renderer._layoutOrder.Clear(); renderer._layoutOrder.TrimExcess();
         Clear(renderer._formats); renderer._formats.TrimExcess(0);
         Clear(renderer._fallbacks); renderer._fallbacks.TrimExcess(0);
-        renderer._rasters.Clear(); renderer._rasters.TrimExcess(0);
-        renderer._rasterLru.Clear();
-        renderer._bytes = 0;
+        renderer._rasters.Clear();
     }
 
     internal static void ReleaseImages()
@@ -218,9 +216,7 @@ internal sealed class DirectTextRenderer
         BrowserRaster.ReleaseScratchTarget();
         if (!Shared.IsValueCreated) return;
         var renderer = Shared.Value;
-        renderer._rasters.Clear(); renderer._rasters.TrimExcess(0);
-        renderer._rasterLru.Clear();
-        renderer._bytes = 0;
+        renderer._rasters.Clear();
         Clear(renderer._layouts); renderer._layouts.TrimExcess(0);
         renderer._layoutOrder.Clear(); renderer._layoutOrder.TrimExcess();
     }
@@ -269,7 +265,7 @@ internal sealed class DirectTextRenderer
     {
         if (!Shared.IsValueCreated) return new { created = false };
         var r = Shared.Value;
-        return new { layouts = r._layouts.Count, formats = r._formats.Count, rasters = r._rasters.Count, rasterBytes = r._bytes };
+        return new { layouts = r._layouts.Count, formats = r._formats.Count, rasters = r._rasters.Count, rasterBytes = r._rasters.Bytes };
     }
 #endif
 
@@ -279,36 +275,13 @@ internal sealed class DirectTextRenderer
     internal readonly record struct RasterKey(LayoutRequest Request, int Width, int Height, double ScaleX, double ScaleY,
         double OriginX, double OriginY, Color Color, Color TailColor, bool Aliased, int FontVersion, bool Compact, Color? Background = null);
 
-    private readonly Dictionary<RasterKey, (BitmapSource Image, LinkedListNode<RasterKey> Node)> _rasters = [];
-    private readonly LinkedList<RasterKey> _rasterLru = [];
-    private long _bytes;
+    private readonly LruCache<RasterKey, BitmapSource> _rasters = new(capacity: 512, budget: 1024 * 1024);
 
     public BitmapSource Raster(RasterKey key, DirectLayout layout)
     {
-        if (_rasters.TryGetValue(key, out var cached))
-        {
-            if (cached.Node != _rasterLru.First)
-            {
-                _rasterLru.Remove(cached.Node);
-                _rasterLru.AddFirst(cached.Node);
-            }
-            return cached.Image;
-        }
+        if (_rasters.TryGetValue(key, out var cached)) return cached;
         var image = BrowserRaster.Render(key, layout, key.Color, key.Background);
-        long bytes = (long)key.Width * key.Height * 4;
-        const long limit = 1024 * 1024;
-        const int capacity = 512;
-        if (bytes <= limit)
-        {
-            while ((_bytes + bytes > limit || _rasterLru.Count >= capacity) && _rasterLru.Last is { } oldest)
-            {
-                _rasterLru.RemoveLast();
-                if (_rasters.Remove(oldest.Value)) _bytes -= (long)oldest.Value.Width * oldest.Value.Height * 4;
-            }
-            _bytes += bytes;
-            var node = _rasterLru.AddFirst(key);
-            _rasters.Add(key, (image, node));
-        }
+        _rasters.Add(key, image, (long)key.Width * key.Height * 4);
         return image;
     }
 }

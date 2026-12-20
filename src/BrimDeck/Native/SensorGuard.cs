@@ -14,7 +14,9 @@ namespace BrimDeck.Native;
 // Clocks are not used for the wait: the watch counts its own ticks, so a machine that sleeps through a reading wakes to one tick.
 internal static class SensorGuard
 {
-    private const int WatchMilliseconds = 2000;
+    // How often the readings being asked are looked at, and how long one may go unanswered. The tests shorten both.
+    internal static int WatchMilliseconds { get; set; } = 2000;
+    internal static int StuckMilliseconds { get; set; } = SensorStops.StuckSeconds * 1000;
     private sealed class Asking(GuardedDevice device, bool marked, Action? stuck)
     {
         public GuardedDevice Device => device;
@@ -131,7 +133,7 @@ internal static class SensorGuard
         lock (Gate)
         {
             foreach (var asking in Askings)
-                if (!asking.Stuck && asking.Counting && ++asking.Ticks * WatchMilliseconds >= SensorStops.StuckSeconds * 1000) { asking.Stuck = true; stuck.Add(asking); }
+                if (!asking.Stuck && asking.Counting && ++asking.Ticks * WatchMilliseconds >= StuckMilliseconds) { asking.Stuck = true; stuck.Add(asking); }
             if (stuck.Count == 0) return;
             foreach (var asking in stuck) _stops = SensorStops.With(_stops, asking.Device, SensorStops.Method(asking.Device.Reading), DateTimeOffset.Now);
             // Stopped already: the mark is no longer needed to stop it at the next start.

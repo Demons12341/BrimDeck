@@ -40,16 +40,7 @@ public static class NothingBuds
     }
 
     // CRC-16/MODBUS.
-    public static ushort Crc(ReadOnlySpan<byte> data)
-    {
-        ushort crc = 0xFFFF;
-        foreach (byte b in data)
-        {
-            crc ^= b;
-            for (int i = 0; i < 8; i++) crc = (crc & 1) != 0 ? (ushort)((crc >> 1) ^ 0xA001) : (ushort)(crc >> 1);
-        }
-        return crc;
-    }
+    public static ushort Crc(ReadOnlySpan<byte> data) => Checksums.Crc16Arc(data, 0xFFFF);
 
     private const int MaxPayload = 1024;
 

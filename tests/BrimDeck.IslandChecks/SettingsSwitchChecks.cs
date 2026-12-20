@@ -27,7 +27,8 @@ internal static class SettingsSwitchChecks
         var settings = new DeckSettings { AgentHarnessesFound = [.. AgentHarnesses.All.Select(h => h.Id)] };
         Set(app, "Settings", settings);
         Set(app, "Exiting", true);
-        Set(app, "Prices", RuntimeHelpers.GetUninitializedObject(typeof(Pricing)));
+        using var prices = new Pricing(System.IO.Path.Combine(AppContext.BaseDirectory, "empty-settings"));
+        Set(app, "Prices", prices);
         Set(app, "Updates", RuntimeHelpers.GetUninitializedObject(typeof(AppUpdates)));
         var notices = (NoticeCenter)RuntimeHelpers.GetUninitializedObject(typeof(NoticeCenter));
         Set(app, "Store", new SettingsStore(System.IO.Path.Combine(AppContext.BaseDirectory, "empty-settings")));
@@ -160,11 +161,37 @@ internal static class SettingsSwitchChecks
             Check(switches.Length >= 2 && switches[0].IsChecked == false && switches.SequenceEqual(Tree(rows).OfType<CheckBox>()),
                 "Updating a device switch replaced its row or missed the new value.");
             CheckNavigation(window);
+            CheckPriceSearch(window, prices);
             Console.WriteLine("PASS settings switches");
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         finally { release.Set(); window.Close(); }
+    }
+
+    private static void CheckPriceSearch(SettingsWindow window, Pricing prices)
+    {
+        window.ShowPage(4);
+        window.UpdateLayout();
+        var table = Tree(window).OfType<DataGrid>().Single();
+        var search = Tree(window).OfType<TextBox>().Single(b => AutomationProperties.GetName(b) == Loc.T("搜索模型", "Search models"));
+        var first = table.ItemContainerGenerator.ContainerFromIndex(0);
+        var model = prices.Models[^1].Model;
+        void Flush() => window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+
+        search.Text = "no match";
+        search.Text = $"  {model.ToUpperInvariant()}  ";
+        Check(table.Items.Count == prices.ModelCount, "Typing synchronously changed the price table.");
+        Flush();
+        Check(table.Items.Count == 1 && first is DataGridRow row && row == table.ItemContainerGenerator.ContainerFromIndex(0)
+            && table.Columns[0].GetCellContent(row) is TextBlock name && name.Text == model,
+            "Price search rebuilt the row or did not show the last query.");
+        search.Text = "no match";
+        Flush();
+        Check(table.Items.Count == 0, "A search without matches kept stale prices.");
+        search.Clear();
+        Flush();
+        Check(table.Items.Count == prices.ModelCount, "Clearing the search did not restore all prices.");
     }
 
     private static void CheckNavigation(SettingsWindow window)

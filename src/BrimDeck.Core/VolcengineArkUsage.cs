@@ -159,12 +159,12 @@ public static class VolcengineArkUsage
         return new(deviceCode, userCode, url, interval, now + lifetime);
     }
 
-    public static async Task<Session?> WaitForLoginAsync(HttpClient http, Edition edition, Login login, Func<DateTimeOffset> clock, CancellationToken ct)
+    public static async Task<Session?> WaitForLoginAsync(HttpClient http, Edition edition, Login login, Func<DateTimeOffset> clock, CancellationToken ct, Func<TimeSpan, CancellationToken, Task>? pause = null)
     {
         var interval = login.Interval;
         while (clock() < login.Until)
         {
-            await Task.Delay(interval, ct);
+            await (pause ?? Task.Delay)(interval, ct);
             using var request = new HttpRequestMessage(HttpMethod.Post, edition.SignInOrigin + TokenPath)
             {
                 Content = new FormUrlEncodedContent(new Dictionary<string, string>

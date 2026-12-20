@@ -106,7 +106,7 @@ static class QianwenUsageTests
         });
         using var http = new HttpClient(site);
         var secrets = new Secrets();
-        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", ""), http, () => now, secrets);
+        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", ""), http, () => now, secrets) { SignInPause = (_, _) => Task.CompletedTask };
         var settings = new DeckSettings { Apps = [new AppEntry { QuotaSource = ProviderId.Qianwen }] }; settings.Normalize();
 
         var before = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.Qianwen);
@@ -173,7 +173,7 @@ static class QianwenUsageTests
         using var http = new HttpClient(site);
         var secrets = new Secrets();
         secrets.Write(QianwenUsage.International.SessionKey, new QianwenUsage.Session("access", null, "").Serialize());
-        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", ""), http, () => now, secrets);
+        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", ""), http, () => now, secrets) { SignInPause = (_, _) => Task.CompletedTask };
         var settings = new DeckSettings { Apps = [new AppEntry { QuotaSource = ProviderId.QwenCloud }] }; settings.Normalize();
 
         var snap = (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.QwenCloud);

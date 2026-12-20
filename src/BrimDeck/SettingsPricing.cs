@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
@@ -6,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using BrimDeck.Core;
 
 namespace BrimDeck;
@@ -22,6 +24,7 @@ public sealed partial class SettingsWindow
         private static string Format(decimal? price) => price is null ? "—" : (price.Value * 1_000_000m).ToString("0.######", CultureInfo.InvariantCulture);
     }
     private DataGrid? _priceTable;
+    private PriceRow[] _priceRows = [];
     private TextBox? _priceSearch;
     private TextBlock? _priceCount;
     private TextBlock? _priceUpdated;
@@ -90,7 +93,21 @@ public sealed partial class SettingsWindow
             if(FindVisualChild<ScrollContentPresenter>(table) is {} viewport)
                 tail.SetBinding(WidthProperty,new Binding(nameof(ActualWidth)){Source=viewport});
         };
-        _priceSearch.TextChanged+=(_,_)=>RefreshPriceRows();RefreshPriceRows();
+        // Let the text box paint first. Several changes from one IME edit need only the final query.
+        bool pending = false;
+        _priceSearch.TextChanged += (_, _) =>
+        {
+            if (pending) return;
+            pending = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                pending = false;
+                if (_priceTable != table || !table.IsLoaded) return;
+                FilterPriceRows(table);
+                if (FindVisualChild<ScrollViewer>(table) is { VerticalOffset: > 0 } viewer) viewer.ScrollToTop();
+            });
+        };
+        RefreshPriceRows();
     }
     private static T? FindVisualChild<T>(DependencyObject element) where T:DependencyObject
     {
@@ -107,12 +124,43 @@ public sealed partial class SettingsWindow
     internal void RefreshPriceRows()
     {
         if(_page!=4||_priceTable is null)return;
-        var query=_priceSearch?.Text.Trim()??"";
-        var models=_app.Prices.Models.Where(m=>m.Model.Contains(query,StringComparison.OrdinalIgnoreCase)).Select(m=>new PriceRow(m)).ToArray();
-        _priceTable.ItemsSource=models;
-        if(_priceCount is not null)_priceCount.Text=query.Length==0?Loc.T($"{models.Length} 个模型", Loc.Count(models.Length, "model", "models")):Loc.T($"{models.Length} / {_app.Prices.ModelCount} 个模型", $"{models.Length} / " + Loc.Count(_app.Prices.ModelCount, "model", "models"));
+        _priceRows = _app.Prices.Models.Select(m => new PriceRow(m)).ToArray();
+        FilterPriceRows(_priceTable);
         if(_priceUpdated is not null)_priceUpdated.Text=_app.Prices.LastError??(_app.Prices.UpdatedAt is {} at?Loc.T($"上次更新 {at.LocalDateTime:MM-dd HH:mm}", $"Last updated {at.LocalDateTime:MM-dd HH:mm}"):Loc.T("尚未更新价格", "Prices not updated yet"));
         if(_app.Prices.ManualLoadWarning is {} warning)SaveStatus(warning,true);
+    }
+    private void FilterPriceRows(DataGrid table)
+    {
+        var query = _priceSearch!.Text.Trim();
+        var matches = query.Length == 0 ? _priceRows : _priceRows.Where(row => row.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
+        // Replacing ItemsSource or resetting a collection view rebuilds every visible cell.
+        // Replace items in place so the grid can reuse the rows and their bindings.
+        if (table.ItemsSource is not ObservableCollection<PriceRow> rows)
+        {
+            rows = new ObservableCollection<PriceRow>(matches);
+            table.ItemsSource = rows;
+        }
+        else
+        {
+            table.SelectedItem = null;
+            UpdatePriceMatches(rows, matches);
+        }
+        int total = _priceRows.Length;
+        _priceCount!.Text = query.Length == 0
+            ? Loc.T($"{total} 个模型", Loc.Count(total, "model", "models"))
+            : Loc.T($"{rows.Count} / {total} 个模型", $"{rows.Count} / " + Loc.Count(total, "model", "models"));
+    }
+    private static void UpdatePriceMatches(ObservableCollection<PriceRow> rows, IEnumerable<PriceRow> matches)
+    {
+        int count = 0;
+        foreach (var row in matches)
+        {
+            if (count == rows.Count) rows.Add(row);
+            else if (rows[count] != row) rows[count] = row;
+            count++;
+        }
+        if (count == 0 && rows.Count > 0) rows.Clear();
+        while (rows.Count > count) rows.RemoveAt(rows.Count - 1);
     }
     internal Window CreatePriceEditor(ModelPrice? model)
     {

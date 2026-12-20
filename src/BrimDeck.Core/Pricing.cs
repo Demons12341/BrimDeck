@@ -33,6 +33,8 @@ public sealed partial class Pricing : IDisposable
     [GeneratedRegex(@"-\d{8}$")] private static partial Regex Dated8Regex();
     [GeneratedRegex(@"-(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")] private static partial Regex Dated4Regex();
     [GeneratedRegex(@"^(google/)?gemini-\d[\d.]*-pro$")] private static partial Regex GeminiProRegex();
+    [GeneratedRegex(@"^(?<vendor>google/)?gemini[ -](?<family>[a-z]+)(?: \((?:low|medium|high|xhigh)\)|-(?:low|medium|high|xhigh))?$")]
+    private static partial Regex GeminiAliasRegex();
     [GeneratedRegex("^[a-z]+$")] private static partial Regex LowerLettersRegex();
     [GeneratedRegex(@"^(?<base>[a-z0-9.\-]+?)-auto\(.*\)$")] private static partial Regex MaasAutoRegex();
     [GeneratedRegex(@"(-ga)?-(\d{4}|\d{6}|\d{8})$")] private static partial Regex MaasReleaseRegex();
@@ -106,15 +108,14 @@ public sealed partial class Pricing : IDisposable
     private System.Collections.Concurrent.ConcurrentDictionary<string, ModelPrice?> _maas = new(StringComparer.Ordinal);
     // Full Match results keyed by (Model, PriceModel, EntryPrefixKind) so hot pricing loops avoid repeated Normalize/regex/fallback work.
     private System.Collections.Concurrent.ConcurrentDictionary<(string Model, string? PriceModel, byte Kind), MatchedPrice> _matched = new();
-    public int ModelCount { get; private set; }
+    public int ModelCount => Models.Count;
     public DateTimeOffset? UpdatedAt { get; private set; }
     public string? LastError { get; private set; }
     public string? ManualLoadWarning { get; private set; }
     public event Action? Changed;
-    public IReadOnlyList<ModelPrice> Models
-    {
-        get { lock (_sync) return MergedModels().Values.OrderBy(x => x.Model, StringComparer.OrdinalIgnoreCase).ToArray(); }
-    }
+    // Opening settings can read the last complete catalog while a refresh holds _sync.
+    private volatile IReadOnlyList<ModelPrice> _models = [];
+    public IReadOnlyList<ModelPrice> Models => _models;
     public bool IsManual(string model) { lock (_sync) return _manual.ContainsKey(Normalize(model)); }
     // The prices added by hand, for a settings backup (ConfigBackup).
     public IReadOnlyList<ModelPrice> ManualModels { get { lock (_sync) return [.. _manual.Values.OrderBy(m => m.Model, StringComparer.OrdinalIgnoreCase)]; } }
@@ -427,7 +428,10 @@ public sealed partial class Pricing : IDisposable
             if (OfficialIds.Contains(Normalize(model.Model)) && _remote.TryGetValue(Normalize(model.Model), out var remote) && ReferenceEquals(remote, model)) unofficial.Add(model);
         _unofficial = unofficial;
         Interlocked.Increment(ref _version);
-        _lookup = lookup; _tiers = tiers; _found = new(StringComparer.Ordinal); _maas = new(StringComparer.Ordinal); _matched = new(); ModelCount = models.Length;
+        _lookup = lookup; _tiers = tiers; _found = new(StringComparer.Ordinal); _maas = new(StringComparer.Ordinal); _matched = new();
+        // Keep the original order for alias resolution above. Only the displayed list is sorted.
+        Array.Sort(models, static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Model, b.Model));
+        _models = Array.AsReadOnly(models);
         Changed?.Invoke();
     }
     private Dictionary<string, ModelPrice> MergedModels()
@@ -556,6 +560,7 @@ public sealed partial class Pricing : IDisposable
 
         // A record's own price name (TokenEntry.PriceModel) is tried first, then the name it shows.
         var model = Find(entry.PriceModel ?? entry.Model) ?? (entry.PriceModel is null ? null : Find(entry.Model));
+        model ??= FindGeminiAlias(entry.PriceModel ?? entry.Model);
         if (model is null && MaasName(Normalize(entry.Model)) is { } maas) model = FindMaas(maas);
         else if (model is null && kind == 1)
             model = FindAntigravityBase(entry.PriceModel ?? entry.Model) ?? (entry.PriceModel is { } family ? FindGeminiFamily(family) : null);
@@ -714,8 +719,21 @@ public sealed partial class Pricing : IDisposable
         }
         return null;
     }
-    // An Antigravity orchestrator names only the family of the model it runs ("Orchestrator (Carbon)" → "carbon", see
-    // AntigravityUsage). It takes the price of the newest Gemini of that family in the catalog: "google/gemini-4-carbon", or
+    // Any source can record the short ID or menu name, e.g. "gemini-carbon" or "Gemini Carbon (High)".
+    // Never substitute a different version for an explicit ID. Helium's catalog ID omits the 4.
+    private ModelPrice? FindGeminiAlias(string model)
+    {
+        var key = Normalize(model);
+        if (key is "gemini-4-helium" or "google/gemini-4-helium")
+            return Find("google/gemini-helium") ?? Find("gemini-helium");
+        if (GeminiAliasRegex().Match(key) is not { Success: true } alias) return null;
+        var family = alias.Groups["family"].Value;
+        var direct = Find(alias.Groups["vendor"].Value + "gemini-" + family);
+        // Generic tiers span several unrelated releases.
+        return direct ?? (family is "flash" or "pro" ? null : FindGeminiFamily(family));
+    }
+    // Short names and Antigravity's "Orchestrator (Carbon)" take the price of the newest Gemini
+    // of that family in the catalog: "google/gemini-4-carbon", or
     // "google/gemini-5-carbon" once that is listed. Variants such as ":batch" or "-preview" do not count.
     private ModelPrice? FindGeminiFamily(string family)
     {

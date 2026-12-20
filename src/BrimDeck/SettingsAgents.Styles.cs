@@ -29,9 +29,6 @@ public sealed partial class SettingsWindow
     // The moments' names take a column of their own, the words after them lining up; the "发送示例" button takes the last one.
     private static double MomentNameWidth => Loc.IsEnglish ? 120 : 88;
     private const double MomentGap = 14, MomentSampleWidth = 28, LookSliderWidth = 220;
-    // The effect's segments, as wide as on the notices' "General" page, where "Glow + liquid" needs a little more to stay on one line.
-    private static double EffectWidth => Loc.IsEnglish ? 312 : 280;
-
     private static string MomentName(AgentMoment moment) => moment switch
     {
         AgentMoment.Start => Loc.T("开始处理指令", "New prompt"),

@@ -124,7 +124,6 @@ internal static class IslandOutlineChecks
             PageHost,
             LeavingContent,
             GestureLayer,
-            MusicContent,
             WeatherContent,
             NoticesContent,
             ShelfContent,

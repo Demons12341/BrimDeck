@@ -70,6 +70,27 @@ internal static class AgentLocalUxV2Tests
                 check(ext.Name + " estimates known model requests without inventing a speed",
                     usage.CostUsd > 0 && usage.ToNoticeMessage().TurnSpeed is null);
             }
+            // A long task's messages run past what was once read whole (4 MB): the session is still listed, with the title from its
+            // first message and the usage of every request, before and after the long tool output.
+            {
+                var dir = Path.Combine(temp, "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "tasks", "long");
+                Directory.CreateDirectory(dir);
+                // The long output has escapes all through it and a byte that is not UTF-8 (a tool's raw output): it is shown by its start.
+                string output = string.Concat(Enumerable.Repeat("line\\n\\u4e2d\\\"", 600_000));
+                var bytes = System.Text.Encoding.UTF8.GetBytes(
+                    "[{\"type\":\"say\",\"say\":\"task\",\"text\":\"Long task\"}," +
+                    "{\"type\":\"say\",\"say\":\"api_req_started\",\"text\":\"{\\\"tokensIn\\\":10,\\\"tokensOut\\\":5,\\\"cost\\\":0.01}\"}," +
+                    "{\"type\":\"say\",\"say\":\"tool\",\"text\":\"" + output + "\"}," +
+                    "{\"type\":\"say\",\"say\":\"api_req_started\",\"text\":\"{\\\"tokensIn\\\":20,\\\"tokensOut\\\":7,\\\"cost\\\":0.02}\"}," +
+                    "{\"type\":\"say\",\"say\":\"text\",\"text\":\"bad \u0001 byte\"}," +
+                    "{\"type\":\"ask\",\"ask\":\"command\",\"text\":\"npm test\"}]");
+                bytes[Array.IndexOf(bytes, (byte)1)] = 0xFF;
+                File.WriteAllBytes(Path.Combine(dir, "ui_messages.json"), bytes);
+                var big = reader.Scan(temp, temp, now, "cline").SingleOrDefault(o => o.SessionId.EndsWith("long", StringComparison.Ordinal));
+                check("Cline reads a task whose messages pass 4 MB, title and usage whole",
+                    big is { Prompt: "Long task", State: AgentSessionStates.Approval, TokenInput: 30, TokenOutput: 12 } && Math.Abs((big.CostUsd ?? 0) - .03) < 1e-9);
+                Directory.Delete(dir, recursive: true);
+            }
             string shared = Path.Combine(temp, ".cline", "data", "tasks", "job");
             Directory.CreateDirectory(shared);
             File.WriteAllText(Path.Combine(shared, "ui_messages.json"), """

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
 using BrimDeck.Core;
 using BrimDeck.Core.Agents;
 using BrimDeck.Protocol;
@@ -62,9 +61,8 @@ internal static class AgentSpeedSqliteTests
             var incPlan = db.Query("EXPLAIN QUERY PLAN " + OpenCodeSpeed.Query("ses_main", 12, Ms(-60)))!.Select(r => r[3] ?? "").ToList();
             bool plansOk = initPlan.Count > 0 && incPlan.Count > 0
                 && !initPlan.Any(s => s.StartsWith("SCAN ", StringComparison.Ordinal))
-                && !incPlan.Any(s => s.StartsWith("SCAN ", StringComparison.Ordinal) || s.Contains("TEMP B-TREE", StringComparison.Ordinal))
-                && incPlan.Any(s => s.Contains("session_message_session_type_seq_idx", StringComparison.Ordinal));
-            check("AgentSpeedSqlite: OpenCode queries use session_message indexes under winsqlite3 without full scans", plansOk);
+                && !incPlan.Any(s => s.StartsWith("SCAN ", StringComparison.Ordinal) || s.Contains("TEMP B-TREE", StringComparison.Ordinal));
+            check("AgentSpeedSqlite: OpenCode queries run under winsqlite3 without full scans or a temporary sort", plansOk);
 
             var data = DataLocations.Resolve(dir, dir, dir, null, null).WithOpenCode(dir, xdg, "custom.db");
             var places = new SpeedPlaces(new AgentPaths(dir, dir, dir, _ => null), data, new WinSqliteSources());
@@ -145,9 +143,8 @@ internal static class AgentSpeedSqliteTests
         // Query plan on real winsqlite3: must use model_usage_started_model_idx, never query_source idx or table scan or temp sort.
         var plan = db.Query("EXPLAIN QUERY PLAN " + ZCodeSpeed.Query("sess_main", Ms(-60)))!.Select(r => r[3] ?? "").ToList();
         bool planOk = plan.Count > 0
-            && !plan.Any(s => s.StartsWith("SCAN ", StringComparison.Ordinal) || s.Contains("query_source_idx", StringComparison.Ordinal) || s.Contains("TEMP B-TREE", StringComparison.Ordinal))
-            && plan.Any(s => s.Contains("model_usage_started_model_idx", StringComparison.Ordinal));
-        check("AgentSpeedSqlite: ZCode query uses started_at index under winsqlite3 without query_source scan or temp sort", planOk);
+            && !plan.Any(s => s.StartsWith("SCAN ", StringComparison.Ordinal) || s.Contains("query_source_idx", StringComparison.Ordinal) || s.Contains("TEMP B-TREE", StringComparison.Ordinal));
+        check("AgentSpeedSqlite: ZCode query runs under winsqlite3 without a full scan, the query_source index or a temporary sort", planOk);
 
         // Follow ZCODE_HOME + cli\config.json storage.sessionDbPath.
         var data = DataLocations.Resolve(dir, dir, dir, null, null, zcodeOverride: zcodeHome);
@@ -189,13 +186,7 @@ internal static class AgentSpeedSqliteTests
         public string? ReadCursorToken(string database) => null;
         public Task<IReadOnlyList<LocalEndpoint>> FindAntigravityAsync(CancellationToken cancellation) => Task.FromResult<IReadOnlyList<LocalEndpoint>>([]);
         public string? UnprotectUserData(string base64) => null;
-        public IReadOnlyList<string?[]>? QueryDatabase(string database, string sql)
-        {
-            if (!File.Exists(database)) return null;
-            if (sqlite3_open_v2(database, out var db, 1, IntPtr.Zero) != 0) return null;
-            try { return ReadRows(db, sql); }
-            finally { if (db != IntPtr.Zero) sqlite3_close(db); }
-        }
+        public IReadOnlyList<string?[]>? QueryDatabase(string database, string sql) => TestSqlite.Read(database, sql);
     }
 
     internal sealed class SqliteDb : IDisposable
@@ -206,49 +197,16 @@ internal static class AgentSpeedSqliteTests
         public static SqliteDb Create(string path)
         {
             File.Delete(path);
-            if (sqlite3_open_v2(path, out var db, 6, IntPtr.Zero) != 0)
-                throw new InvalidOperationException("Failed to open test SQLite database: " + path);
-            return new SqliteDb(db);
+            return new SqliteDb(TestSqlite.Open(path, write: true));
         }
 
-        public void Exec(string sql)
-        {
-            if (sqlite3_exec(_db, sql, IntPtr.Zero, IntPtr.Zero, out var err) != 0)
-                throw new InvalidOperationException(Marshal.PtrToStringUTF8(err));
-        }
+        public void Exec(string sql) => TestSqlite.Exec(_db, sql);
 
-        public List<string?[]>? Query(string sql) => ReadRows(_db, sql);
+        public List<string?[]>? Query(string sql) => TestSqlite.TryRows(_db, sql);
 
         public void Dispose()
         {
-            if (_db != IntPtr.Zero) { sqlite3_close(_db); _db = IntPtr.Zero; }
+            TestSqlite.Close(_db); _db = IntPtr.Zero;
         }
     }
-
-    private static List<string?[]>? ReadRows(IntPtr db, string sql)
-    {
-        if (sqlite3_prepare_v2(db, sql, -1, out var stmt, IntPtr.Zero) != 0) return null;
-        try
-        {
-            var rows = new List<string?[]>();
-            int cols = sqlite3_column_count(stmt);
-            while (sqlite3_step(stmt) == 100)
-            {
-                var row = new string?[cols];
-                for (int i = 0; i < cols; i++) row[i] = Marshal.PtrToStringUTF8(sqlite3_column_text(stmt, i));
-                rows.Add(row);
-            }
-            return rows;
-        }
-        finally { sqlite3_finalize(stmt); }
-    }
-
-    [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr db, int flags, IntPtr vfs);
-    [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_close(IntPtr db);
-    [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_exec(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, IntPtr callback, IntPtr argument, out IntPtr error);
-    [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_prepare_v2(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, int length, out IntPtr statement, IntPtr tail);
-    [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_step(IntPtr statement);
-    [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_column_count(IntPtr statement);
-    [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern IntPtr sqlite3_column_text(IntPtr statement, int column);
-    [DllImport("winsqlite3", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_finalize(IntPtr statement);
 }

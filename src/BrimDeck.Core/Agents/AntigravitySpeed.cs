@@ -14,7 +14,7 @@ namespace BrimDeck.Core.Agents;
 //   - ModelUsageStats protobuf: 2 input_tokens (excludes cache reads), 3 output_tokens (thinking included),
 //     4 cache_write_tokens, 5 cache_read_tokens, 7 message_id.
 //   - CortexStepStatus: 3 DONE (terminal statuses: 3 DONE, 4 INVALID, 5 CLEARED, 6 CANCELED, 7 ERROR, 12 INTERRUPTED).
-public sealed class AntigravitySpeed : ISpeedFeed
+public sealed class AntigravitySpeed : ISpeedFeed, ITurnSpeed
 {
     private const int StatusDone = 3;
     private const int BatchSize = 512, MaxBatches = 16;
@@ -43,7 +43,7 @@ public sealed class AntigravitySpeed : ISpeedFeed
     // Finds <session>.db in Antigravity's conversation folders; rejects anything that is not a plain id.
     public static string? Find(string session, IReadOnlyList<string> folders)
     {
-        if (session.Length is < 8 or > 64 || !session.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')) return null;
+        if (!SessionIds.IsSafe(session, 8, 64, underscore: false)) return null;
         foreach (var folder in folders)
         {
             if (string.IsNullOrEmpty(folder)) continue;
@@ -138,7 +138,7 @@ public sealed class AntigravitySpeed : ISpeedFeed
         int i = 0;
         while (i < bytes.Length)
         {
-            if (!TryNextField(bytes, ref i, out int n, out int wire, out ulong value, out _, out _) || wire != 0) return null;
+            if (!AntigravityUsage.TryNextField(bytes, ref i, out int n, out int wire, out ulong value, out _, out _) || wire != 0) return null;
             if (n == 1) seconds = value;
             else if (n == 2) nanos = value;
         }
@@ -213,7 +213,7 @@ public sealed class AntigravitySpeed : ISpeedFeed
         response = default;
         ReadOnlySpan<byte> createdSpan = default, finishedSpan = default, usageSpan = default;
         int i = 0;
-        while (TryNextField(metadata, ref i, out int number, out int wire, out _, out int start, out int len))
+        while (AntigravityUsage.TryNextField(metadata, ref i, out int number, out int wire, out _, out int start, out int len))
         {
             if (wire != 2) continue;
             if (number == 1 && createdSpan.IsEmpty) createdSpan = metadata.Slice(start, len);
@@ -228,7 +228,7 @@ public sealed class AntigravitySpeed : ISpeedFeed
         long input = 0, output = 0, cacheWrite = 0, cacheRead = 0;
         ReadOnlySpan<byte> idSpan = default;
         int u = 0;
-        while (TryNextField(usageSpan, ref u, out int number, out int wire, out ulong val, out int start, out int len))
+        while (AntigravityUsage.TryNextField(usageSpan, ref u, out int number, out int wire, out ulong val, out int start, out int len))
         {
             if (wire == 0)
             {
@@ -253,7 +253,7 @@ public sealed class AntigravitySpeed : ISpeedFeed
     private static DateTimeOffset? CreatedAt(ReadOnlySpan<byte> metadata)
     {
         int i = 0;
-        while (TryNextField(metadata, ref i, out int number, out int wire, out _, out int start, out int len))
+        while (AntigravityUsage.TryNextField(metadata, ref i, out int number, out int wire, out _, out int start, out int len))
             if (number == 1 && wire == 2) return ReadTimestamp(metadata.Slice(start, len));
         return null;
     }
@@ -263,7 +263,7 @@ public sealed class AntigravitySpeed : ISpeedFeed
         ulong? seconds = null;
         ulong nanos = 0;
         int i = 0;
-        while (TryNextField(data, ref i, out int number, out int wire, out ulong val, out _, out _))
+        while (AntigravityUsage.TryNextField(data, ref i, out int number, out int wire, out ulong val, out _, out _))
         {
             if (wire != 0) continue;
             if (number == 1 && seconds is null) seconds = val;
@@ -272,34 +272,5 @@ public sealed class AntigravitySpeed : ISpeedFeed
         if (seconds is not { } sec || sec > 253_402_300_799UL || nanos >= 1_000_000_000UL) return null;
         try { return DateTimeOffset.FromUnixTimeSeconds((long)sec).AddTicks((long)(nanos / 100)); }
         catch (ArgumentOutOfRangeException) { return null; }
-    }
-
-    private static bool TryNextField(ReadOnlySpan<byte> data, ref int i, out int number, out int wire, out ulong varint, out int byteStart, out int byteLen)
-    {
-        number = 0; wire = 0; varint = 0; byteStart = 0; byteLen = 0;
-        if (i >= data.Length || !TryVarint(data, ref i, out ulong key)) return false;
-        number = (int)(key >> 3); wire = (int)(key & 7);
-        switch (wire)
-        {
-            case 0: return TryVarint(data, ref i, out varint);
-            case 1: if (data.Length - i < 8) return false; i += 8; return true;
-            case 2:
-                if (!TryVarint(data, ref i, out ulong size) || size > (ulong)(data.Length - i)) return false;
-                byteStart = i; byteLen = (int)size; i += byteLen; return true;
-            case 5: if (data.Length - i < 4) return false; i += 4; return true;
-            default: return false;
-        }
-    }
-
-    private static bool TryVarint(ReadOnlySpan<byte> data, ref int i, out ulong value)
-    {
-        value = 0;
-        for (int shift = 0; shift < 64 && i < data.Length; shift += 7)
-        {
-            byte b = data[i++];
-            value |= (ulong)(b & 0x7F) << shift;
-            if (b < 0x80) return true;
-        }
-        return false;
     }
 }

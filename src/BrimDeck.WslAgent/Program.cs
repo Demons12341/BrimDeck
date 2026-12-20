@@ -242,6 +242,52 @@ internal static class Native
         return OwnerByStatx(path) ?? OwnerByStatCommand(path);
     }
 
+    // Whether path is a regular file (following symlinks to their target, rejecting FIFOs, sockets, devices and directories
+    // so watching a transcript can never block the agent's polling thread on a special file).
+    public static bool IsRegularFile(string path)
+    {
+        if (string.IsNullOrEmpty(path) || !path.StartsWith('/') || path.Contains('\0')) return false;
+        return RegularByStatx(path) ?? RegularByStatCommand(path);
+    }
+
+    private static unsafe bool? RegularByStatx(string path)
+    {
+        const int AtFdCwd = -100;
+        const uint StatxType = 0x1;
+        const ushort FileTypeMask = 0xF000, RegularFile = 0x8000;
+        nint function = StatxFunction();
+        if (function == 0) return null;
+        byte[] name = System.Text.Encoding.UTF8.GetBytes(path + "\0");
+        // struct statx: stx_mask at 0 (u32), stx_mode at 28 (u16).
+        byte* result = stackalloc byte[256];
+        int code;
+        fixed (byte* file = name)
+            code = ((delegate* unmanaged<int, byte*, int, uint, byte*, int>)function)(AtFdCwd, file, 0, StatxType, result);
+        if (code != 0) return false;
+        if ((*(uint*)result & StatxType) == 0) return null;
+        return (*(ushort*)(result + 28) & FileTypeMask) == RegularFile;
+    }
+
+    private static bool RegularByStatCommand(string path)
+    {
+        if (new[] { "/usr/bin/stat", "/bin/stat" }.FirstOrDefault(File.Exists) is not { } stat) return false;
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(stat) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.ArgumentList.Add("-L"); start.ArgumentList.Add("-c"); start.ArgumentList.Add("%F"); start.ArgumentList.Add("--"); start.ArgumentList.Add(path);
+            using var process = System.Diagnostics.Process.Start(start);
+            if (process is null) return false;
+            if (!process.WaitForExit(3000))
+            {
+                try { process.Kill(); } catch (InvalidOperationException) { }
+                return false;
+            }
+            var text = process.StandardOutput.ReadToEnd().Trim();
+            return process.ExitCode == 0 && (text == "regular file" || text == "regular empty file");
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return false; }
+    }
+
     private static unsafe uint? OwnerByStatx(string path)
     {
         const int AtFdCwd = -100, AtSymlinkNoFollow = 0x100;

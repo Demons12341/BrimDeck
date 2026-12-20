@@ -248,7 +248,7 @@ public partial class MainWindow
                 }
             }
             else if (block.Kind == MailBlockKind.Rule)
-                part = new Border { Background = UI.Brush(UI.Secondary), Height = 1, Opacity = .24 };
+                part = new Border { Background = UI.Brush(AgendaDraw.Tint(UI.Secondary, .24)), Height = 1 };
             else
             {
                 var row = new Grid();
@@ -272,7 +272,7 @@ public partial class MainWindow
             var host = new Grid { Margin = new(0, _blocks.Count == 0 ? 0 : 8, 0, 0), Background = Brushes.Transparent };
             int depth = Math.Min(6, block.Quote);
             for (int i = 0; i < depth; i++)
-                host.Children.Add(new Border { Background = UI.Brush(UI.Secondary), Opacity = .45, Width = 2,
+                host.Children.Add(new Border { Background = UI.Brush(AgendaDraw.Tint(UI.Secondary, .45)), Width = 2,
                     HorizontalAlignment = HorizontalAlignment.Left, Margin = new(i * 12, 0, 0, 0) });
             part.Margin = new(depth * 12 + Math.Clamp(block.Indent - 1, 0, 5) * 16, 0, 0, 0);
             host.Children.Add(part);

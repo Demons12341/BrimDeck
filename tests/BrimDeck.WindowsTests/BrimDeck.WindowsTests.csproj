@@ -72,6 +72,7 @@
     <Compile Include="..\..\src\BrimDeck\Native\AudioLevelMeter.cs" Link="AudioLevelMeter.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\ProcessLoopbackCapture.cs" Link="ProcessLoopbackCapture.cs" />
     <Compile Include="..\..\src\BrimDeck\MainWindow.Shadow.cs" Link="MainWindow.Shadow.cs" />
+    <Compile Include="..\..\src\BrimDeck\LruCache.cs" Link="LruCache.cs" />
     <Compile Include="..\..\src\BrimDeck\ReboundSlices.cs" Link="ReboundSlices.cs" />
     <Compile Include="..\..\src\BrimDeck\HeapPages.cs" Link="HeapPages.cs" />
     <Compile Include="..\..\src\BrimDeck\LayoutRetry.cs" Link="LayoutRetry.cs" />

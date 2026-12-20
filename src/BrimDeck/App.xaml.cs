@@ -226,7 +226,7 @@ public partial class App : Application
         // The row's motion follows the memory mode from the first row built (ApplyMemoryMode applies the rest of the mode later).
         RowFrames.Use(MemoryPlan);
         Deck = new MainWindow(this); MainWindow = Deck;
-        FramePump.Install(Dispatcher); FramePump.Use(5);
+        FramePump.Install(Dispatcher); FramePump.Use();
         Displays = Native.Displays.Current(); AssignDisplays();
         // From here each step is on its own (Step): the app keeps running after an error at the start, and one step failing
         // used to skip every later one, which left a panel with no tray icon, no saving and no answer to a second start.

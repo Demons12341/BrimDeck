@@ -178,21 +178,38 @@ public static partial class AgentHook
         return plan;
     }
 
-    // "turn_speed": {"output_tokens": N, "gen_ms": MS, "responses": N, "input_tokens": N, "cache_write": N, "cache_read": N}, named
-    // as brim agent report's options are: the turn's whole count so far; output_tokens and gen_ms needed. Null when the input has
-    // none, or one that is not whole numbers within NoticeProtocol.TurnSpeedValid.
+    // "turn_speed": {"output_tokens": N, "gen_ms": MS, "responses": N, "input_tokens": N, "cache_write": N, "cache_read": N,
+    // "model": "...", "cost_usd": D, "ttft_ms": D, "stream_ms": D, "timing_samples": N}, named as brim agent report's options are:
+    // the turn's whole count so far; output_tokens and gen_ms needed. Null when invalid.
     public static NoticeTurnSpeed? TurnSpeedOf(JsonElement input)
     {
         if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("turn_speed", out var given) || given.ValueKind != JsonValueKind.Object) return null;
         static long? Whole(JsonElement element, string name)
             => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long n) ? n : null;
+        static double? Float(JsonElement element, string name)
+            => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out double d) && double.IsFinite(d) ? d : null;
+        static decimal? Money(JsonElement element, string name)
+            => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out decimal m) ? m : null;
         if (Whole(given, "output_tokens") is not { } output || Whole(given, "gen_ms") is not { } ms) return null;
         long? responses = Whole(given, "responses");
         if (responses is > int.MaxValue) return null;
+        AgentTiming? timing = null;
+        if (Float(given, "ttft_ms") is { } ttft)
+        {
+            double? stream = Float(given, "stream_ms");
+            long? samples = Whole(given, "timing_samples");
+            if (samples is > int.MaxValue) return null;
+            int? sampleCount = (int?)samples;
+            if (responses is null) responses = sampleCount is > 0 ? sampleCount.Value : 1;
+            timing = new AgentTiming(ttft, stream, sampleCount ?? (int)responses);
+        }
+        string? model = Text(given, "model");
+        if (model is not null && (model.Length > 256 || model.Any(char.IsControl))) model = null;
         var speed = new NoticeTurnSpeed
         {
             Output = output, Ms = ms, Responses = (int?)responses,
-            Input = Whole(given, "input_tokens"), CacheWrite = Whole(given, "cache_write"), CacheRead = Whole(given, "cache_read")
+            Input = Whole(given, "input_tokens"), CacheWrite = Whole(given, "cache_write"), CacheRead = Whole(given, "cache_read"),
+            Model = model, CostUsd = Money(given, "cost_usd"), Timing = timing
         };
         return NoticeProtocol.TurnSpeedValid(speed) ? speed : null;
     }
@@ -890,30 +907,12 @@ public static partial class AgentHook
             : T($"请求使用 {tool}", $"Wants to use {tool}");
         string? reqId = RequestIdOf(input);
         string? call = CallStamp(scope, input, tool, args);
-        var ask = new NoticeMessage
-        {
-            AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
-            Category = "warning", Title = title, Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = tool, Call = call,
-            Wait = true, Holds = true,
-            Actions =
-            [
-                new() { Key = Allow, Label = T("允许", "Allow"), Style = NoticeActionTypes.Primary },
-                new() { Key = Deny, Label = T("拒绝", "Deny") },
-                new() { Key = Terminal, Label = T($"在 {scope.Name} 中处理", $"Handle in {scope.Name}") }
-            ]
-        };
-        return new()
-        {
-            Report = scope.State(AgentSessionStates.Approval, title, call: call, activeTool: tool, toolSummary: OneLine(code, 160), requestId: reqId),
-            Ask = ask,
-            Answered = scope.State(AgentSessionStates.Working, call: call, activeTool: tool, requestId: reqId),
-            // HandBack / dismiss / timeout explicitly returns permission:"ask" so Cursor shows its native prompt instead of fail-open allow (#12).
-            Reply = result => result is { Result: NoticeWaits.Action, ActionKey: Allow }
-                ? "{\"permission\":\"allow\"}"
-                : result is { Result: NoticeWaits.Action, ActionKey: Deny }
-                    ? "{\"permission\":\"deny\",\"user_message\":\"" + EscapeJson(T("用户在 BrimDeck 中拒绝了这个操作。", "The user denied this in BrimDeck.")) + "\"}"
-                    : "{\"permission\":\"ask\"}"
-        };
+        // HandBack / dismiss / timeout explicitly returns permission:"ask" so Cursor shows its native prompt instead of fail-open allow (#12).
+        return Held(scope, tool, title, code, call, reqId, result => result is { Result: NoticeWaits.Action, ActionKey: Allow }
+            ? "{\"permission\":\"allow\"}"
+            : result is { Result: NoticeWaits.Action, ActionKey: Deny }
+                ? "{\"permission\":\"deny\",\"user_message\":\"" + EscapeJson(T("用户在 BrimDeck 中拒绝了这个操作。", "The user denied this in BrimDeck.")) + "\"}"
+                : "{\"permission\":\"ask\"}");
     }
 
     // GitHub Copilot Agent Mode & Copilot CLI hooks: preToolUse returns permissionDecision allow|deny|ask.
@@ -969,30 +968,12 @@ public static partial class AgentHook
                 // Parallel Copilot preToolUse calls may omit native call IDs; mint a unique wait ID so sibling asks never replace each other.
                 string reqId = RequestIdOf(input) ?? "cop-" + Guid.NewGuid().ToString("N")[..12];
                 string? call = CallStamp(scope, input, toolName, args);
-                var ask = new NoticeMessage
-                {
-                    AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
-                    Category = "warning", Title = title, Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = toolName, Call = call,
-                    Wait = true, Holds = true,
-                    Actions =
-                    [
-                        new() { Key = Allow, Label = T("允许", "Allow"), Style = NoticeActionTypes.Primary },
-                        new() { Key = Deny, Label = T("拒绝", "Deny") },
-                        new() { Key = Terminal, Label = T($"在 {scope.Name} 中处理", $"Handle in {scope.Name}") }
-                    ]
-                };
-                return new()
-                {
-                    Report = scope.State(AgentSessionStates.Approval, title, call: call, activeTool: toolName, toolSummary: OneLine(code, 160), requestId: reqId),
-                    Ask = ask,
-                    Answered = scope.State(AgentSessionStates.Working, call: call, activeTool: toolName, requestId: reqId),
-                    // HandBack / dismiss / timeout explicitly returns permissionDecision:"ask" to hand back safely instead of fail-open (#12).
-                    Reply = result => result is { Result: NoticeWaits.Action, ActionKey: Allow }
-                        ? "{\"permissionDecision\":\"allow\"}"
-                        : result is { Result: NoticeWaits.Action, ActionKey: Deny }
-                            ? "{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"" + EscapeJson(T("用户在 BrimDeck 中拒绝了这个操作。", "The user denied this in BrimDeck.")) + "\"}"
-                            : "{\"permissionDecision\":\"ask\"}"
-                };
+                // HandBack / dismiss / timeout explicitly returns permissionDecision:"ask" to hand back safely instead of fail-open (#12).
+                return Held(scope, toolName, title, code, call, reqId, result => result is { Result: NoticeWaits.Action, ActionKey: Allow }
+                    ? "{\"permissionDecision\":\"allow\"}"
+                    : result is { Result: NoticeWaits.Action, ActionKey: Deny }
+                        ? "{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"" + EscapeJson(T("用户在 BrimDeck 中拒绝了这个操作。", "The user denied this in BrimDeck.")) + "\"}"
+                        : "{\"permissionDecision\":\"ask\"}");
             }
             default: return new();
         }
@@ -1064,31 +1045,13 @@ public static partial class AgentHook
                 string? reqId = RequestIdOf(input);
                 string? call = CallStamp(scope, input, toolName, args);
                 // Gemini CLI's BeforeTool hook "allow" passes the hook without overriding native ASK_USER policy checks.
-                var ask = new NoticeMessage
-                {
-                    AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
-                    Category = "warning", Title = title,
-                    Body = T("通过钩子后，若 Gemini CLI 策略要求确认，终端仍会再次询问；拒绝会立即拦截。", "Passing the hook lets Gemini CLI continue; its terminal may still confirm if required by policy. Deny blocks immediately."),
-                    Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = toolName, Call = call,
-                    Wait = true, Holds = true,
-                    Actions =
-                    [
-                        new() { Key = Allow, Label = T("通过钩子", "Pass hook"), Style = NoticeActionTypes.Primary },
-                        new() { Key = Deny, Label = T("拒绝", "Deny") },
-                        new() { Key = Terminal, Label = T($"在 {scope.Name} 中处理", $"Handle in {scope.Name}") }
-                    ]
-                };
-                return new()
-                {
-                    Report = scope.State(AgentSessionStates.Approval, title, call: call, activeTool: toolName, toolSummary: OneLine(code, 160), requestId: reqId),
-                    Ask = ask,
-                    Answered = scope.State(AgentSessionStates.Working, call: call, activeTool: toolName, requestId: reqId),
-                    Reply = result => result is { Result: NoticeWaits.Action, ActionKey: Allow or Deny }
+                return Held(scope, toolName, title, code, call, reqId, allowLabel: T("通过钩子", "Pass hook"),
+                    body: T("通过钩子后，若 Gemini CLI 策略要求确认，终端仍会再次询问；拒绝会立即拦截。", "Passing the hook lets Gemini CLI continue; its terminal may still confirm if required by policy. Deny blocks immediately."),
+                    reply: result => result is { Result: NoticeWaits.Action, ActionKey: Allow or Deny }
                         ? (result.ActionKey == Deny
                             ? "{\"decision\":\"deny\",\"reason\":\"" + EscapeJson(T("用户在 BrimDeck 中拒绝了这个操作。", "The user denied this in BrimDeck.")) + "\"}"
                             : "{\"decision\":\"allow\"}")
-                        : null
-                };
+                        : null);
             }
             default: return new();
         }
@@ -1129,28 +1092,37 @@ public static partial class AgentHook
     // omit the misleading Terminal button and fail-closed (exit 2) unless user explicitly clicks Allow (#12).
     private static AgentHookPlan Exit2Approval(Scope scope, string tool, string title, string code, string? call, string? reqId)
     {
+        static bool Allowed(NoticeMessage? result) => result is { Result: NoticeWaits.Action, ActionKey: Allow };
+        return Held(scope, tool, title, code, call, reqId, result => Allowed(result) ? "" : null, handBack: false,
+            exitCode: result => Allowed(result) ? 0 : 2,
+            stderr: result => Allowed(result) ? null : scope.T("操作未获 BrimDeck 批准，已按安全策略拦截。", "Action was not approved in BrimDeck and was blocked."));
+    }
+
+    // A tool call held while BrimDeck asks about it: the session's report, the question with Allow and Deny (and, where the
+    // tool can take the question back, "Handle in <tool>"), and the report once it is answered here. `reply` is what the hook
+    // prints for how the question ended; a tool that is told by the hook's exit code gives that and its error text as well.
+    private static AgentHookPlan Held(Scope scope, string tool, string title, string code, string? call, string? reqId,
+        Func<NoticeMessage?, string?> reply, bool handBack = true, string? body = null, string? allowLabel = null,
+        Func<NoticeMessage?, int>? exitCode = null, Func<NoticeMessage?, string?>? stderr = null)
+    {
         var T = scope.T;
-        var ask = new NoticeMessage
-        {
-            AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
-            Category = "warning", Title = title, Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = tool, Call = call,
-            Wait = true, Holds = true,
-            Actions =
-            [
-                new() { Key = Allow, Label = T("允许", "Allow"), Style = NoticeActionTypes.Primary },
-                new() { Key = Deny, Label = T("拒绝", "Deny") }
-            ]
-        };
+        List<NoticeActionInfo> actions =
+        [
+            new() { Key = Allow, Label = allowLabel ?? T("允许", "Allow"), Style = NoticeActionTypes.Primary },
+            new() { Key = Deny, Label = T("拒绝", "Deny") }
+        ];
+        if (handBack) actions.Add(new() { Key = Terminal, Label = T($"在 {scope.Name} 中处理", $"Handle in {scope.Name}") });
         return new()
         {
             Report = scope.State(AgentSessionStates.Approval, title, call: call, activeTool: tool, toolSummary: OneLine(code, 160), requestId: reqId),
-            Ask = ask,
+            Ask = new NoticeMessage
+            {
+                AppName = scope.Name, Context = scope.Context, ReplaceId = scope.AskKey(reqId), RequestId = reqId,
+                Category = "warning", Title = title, Body = body, Code = Cut(code, NoticeProtocol.MaxCode), ActiveTool = tool, Call = call,
+                Wait = true, Holds = true, Actions = actions
+            },
             Answered = scope.State(AgentSessionStates.Working, call: call, activeTool: tool, requestId: reqId),
-            Reply = result => result is { Result: NoticeWaits.Action, ActionKey: Allow } ? "" : null,
-            ExitCode = result => result is { Result: NoticeWaits.Action, ActionKey: Allow } ? 0 : 2,
-            Stderr = result => result is { Result: NoticeWaits.Action, ActionKey: Allow }
-                ? null
-                : T("操作未获 BrimDeck 批准，已按安全策略拦截。", "Action was not approved in BrimDeck and was blocked.")
+            Reply = reply, ExitCode = exitCode, Stderr = stderr
         };
     }
 

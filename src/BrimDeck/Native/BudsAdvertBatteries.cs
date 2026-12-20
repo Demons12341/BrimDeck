@@ -179,12 +179,9 @@ internal sealed class BudsAdvertBatteries(Dispatcher dispatcher, Action<DeviceSo
                 var parts = BudsAdvert.Merge(list, now, Fresh);
                 if (parts.Count == 0) continue;
                 foreach (var entry in list) if (now - entry.At <= Fresh && (oldest is null || entry.At < oldest)) oldest = entry.At;
-                var buds = parts.Where(part => part.Part != BatteryPart.Case && part.Percent is not null).ToList();
-                shown.Add(target with
+                shown.Add(target.WithParts(parts, DeviceSource.Broadcast) with
                 {
-                    Source = DeviceSource.Broadcast, Kind = parts.Any(part => part.Part != BatteryPart.Case) ? DeviceKind.Earbuds : target.Kind,
-                    Percent = buds.Count > 0 ? buds.Min(part => part.Percent) : target.Percent, Parts = parts,
-                    Charging = buds.Count > 0 && buds.All(part => part.Charging)
+                    Kind = parts.Any(part => part.Part != BatteryPart.Case) ? DeviceKind.Earbuds : target.Kind
                 });
             }
         // Each part leaves once its latest level is no longer fresh, without waiting for another advertisement.

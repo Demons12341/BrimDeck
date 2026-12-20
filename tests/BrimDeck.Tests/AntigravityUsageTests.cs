@@ -22,12 +22,17 @@ internal static class AntigravityUsageTests
         new AntigravityUsage().Read(snapshot, fake, [desktopFolder, cliFolder], now.AddDays(-29), now);
         var orchestratedDb = Path.Combine(desktopFolder, "orchestrated.db"); File.WriteAllText(orchestratedDb, "");
         fake.Steps[orchestratedDb] = [Step(now.AddMinutes(-9), "o1", 100, 10, 0, 1667), Step(now.AddMinutes(-8), "w1", 50, 5, 0, 1669),
-            Step(now.AddMinutes(-7), "k1", 70, 7, 0, 1667), Step(now.AddMinutes(-6), "x1", 30, 3, 0, 1999), Step(now.AddMinutes(-5), "p1", 20, 2, 0, 1402)];
+            Step(now.AddMinutes(-7), "k1", 70, 7, 0, 1667), Step(now.AddMinutes(-6), "x1", 30, 3, 0, 1999), Step(now.AddMinutes(-5), "p1", 20, 2, 0, 1402),
+            Step(now.AddMinutes(-4), "carbon", 100, 10, 0), Step(now.AddMinutes(-3), "helium", 100, 10, 0)];
         fake.Models[orchestratedDb] = [Generation("o1", "gemini-pro-orchestrator", "Orchestrator (Carbon)", 1667),
-            Generation("w1", "gemini-flash-worker-agy", "Gemini 4 Hydrogen (Orchestrator)", 1669), Generation("p1", "claude-opus-5-5-high", "", 1402)];
+            Generation("w1", "gemini-flash-worker-agy", "Gemini 4 Hydrogen (Orchestrator)", 1669), Generation("p1", "claude-opus-5-5-high", "", 1402),
+            Generation("carbon", "gemini-4-carbon", "Gemini Carbon (High)"), Generation("helium", "gemini-4-helium", "Gemini Helium (Medium)")];
         var orchestrated = new ProviderSnapshot(ProviderId.Antigravity);
         new AntigravityUsage().Read(orchestrated, fake, [desktopFolder], now.AddDays(-29), now);
         TokenEntry Orch(string id) => orchestrated.Entries.Single(e => e.Key == "ag:" + id);
+        check("Antigravity keeps the menu name for display and the versioned response ID for pricing",
+            Orch("carbon") is { Model: "Gemini Carbon (High)", PriceModel: "gemini-4-carbon" }
+            && Orch("helium") is { Model: "Gemini Helium (Medium)", PriceModel: "gemini-4-helium" });
         var missing = new ProviderSnapshot(ProviderId.Antigravity);
         new AntigravityUsage().Read(missing, fake, [Path.Combine(root, "none")], now.AddDays(-29), now);
         check("Antigravity parses desktop/CLI protobuf steps, deduplicates, maps orchestrated display/price/checkpoint models, and marks missing folders unavailable",
@@ -112,6 +117,9 @@ internal static class AntigravityUsageTests
         now = now.AddMinutes(10);
         using var reserved = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
         reserved.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        // Every connection is closed at once: Windows takes two seconds to refuse one to a port nobody listens on.
+        reserved.Listen();
+        _ = Task.Run(async () => { try { while (true) (await reserved.AcceptAsync()).Dispose(); } catch (Exception e) when (e is System.Net.Sockets.SocketException or ObjectDisposedException) { } });
         fake.Endpoints = [new LocalEndpoint(((IPEndPoint)reserved.LocalEndPoint!).Port, "http", "t")];
         var localDown = Read();
         fake.Endpoints = [];
@@ -282,7 +290,8 @@ internal static class AntigravityUsageTests
             ("anthropic/claude-opus-5.5", 5), ("anthropic/claude-opus-5", 21), ("google/gemini-3.8-flash", 2),
             ("google/gemini-3.5-flash", 7), ("google/gemini-3.5-flash-lite", 8), ("google/gemini-3.1-pro-preview", 9), ("google/gemini-3.1-pro-preview-customtools", 10),
             ("openai/gpt-oss-120b", 11), ("openai/gpt-5", 15), ("openai/gpt-5.1-codex-max", 17),
-            ("google/gemini-3-carbon", 23), ("google/gemini-4-carbon", 24), ("google/gemini-4-carbon:batch", 25), ("google/gemini-4.5-carbon-preview", 26), ("google/gemini-4-hydrogen", 27)
+            ("google/gemini-3-carbon", 23), ("google/gemini-4-carbon", 24), ("google/gemini-4-carbon:batch", 25), ("google/gemini-4.5-carbon-preview", 26), ("google/gemini-4-hydrogen", 27),
+            ("google/gemini-helium", 28)
         };
         File.WriteAllText(Path.Combine(folder, "model-prices.json"), System.Text.Json.JsonSerializer.Serialize(new
         {
@@ -294,6 +303,19 @@ internal static class AntigravityUsageTests
         decimal Cost(int n) { var p = Price(n); return 1000 * p.Input + 100 * p.Output + 2000 * p.CacheRead!.Value; }
         bool All(int n, params string[] names) => names.All(name => pricing.Estimate(entry with { Model = name }) == Cost(n));
         bool None(params string[] names) => names.All(name => pricing.Estimate(entry with { Model = name }) is null);
+
+        var other = entry with { Key = "other:test", Model = "Gemini Carbon (High)" };
+        check("Gemini aliases work across providers and in saved readings without overriding IDs, manual prices or reported costs",
+            pricing.Estimate(other) == Cost(24)
+            && pricing.Estimate(other with { PriceModel = "gemini-3-carbon" }) == Cost(23)
+            && pricing.Estimate(other with { Model = "google/gemini-hydrogen" }) == Cost(27)
+            && pricing.Estimate(other with { Model = "gemini-4-helium" }) == Cost(28)
+            && pricing.Estimate(entry with { Model = other.Model, PriceModel = "gemini-carbon" }) == Cost(24)
+            && pricing.Estimate(other with { Model = "gemini-5-carbon" }) is null
+            && pricing.Estimate(other with { Model = "other/gemini-carbon" }) is null
+            && pricing.Estimate(other with { Model = "gemini-carbon:batch" }) is null
+            && pricing.Estimate(other with { ReportedCostUsd = 7m }) == 7m
+            && pricing.TrySetManual("gemini-carbon", Price(30), false, out _) && pricing.Estimate(other) == Cost(30));
 
         check("Antigravity prefix pricing matches longest prefix, orchestrator family, and manual overrides while guarding tiers, minor versions, and non-Antigravity sources",
             All(5, "anthropic/claude-opus-5.5-thinking", "Claude-Opus-5-5-HIGH") && All(21, "claude-opus-5-high")

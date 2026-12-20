@@ -47,7 +47,6 @@ public partial class MainWindow : Window
     private bool _retiring;
     // The monitor this panel sits on; App assigns it. Without one, or while it is not connected, the primary monitor.
     internal DisplayInfo? Display { get; set; }
-    internal string DisplayLabel(IReadOnlyList<DisplayInfo> all) => Display is { } display && all.FirstOrDefault(d => d.Id == display.Id) is { } shown ? Native.Displays.Label(shown, all) : "";
     private IntPtr MonitorHandle => Display is { } display && WindowsHost.MonitorScreen(display.Handle) is not null ? display.Handle : WindowsHost.PrimaryMonitor();
     // Animated in place so the indicator style can fade its surface in and out instead of switching brushes.
     private readonly SolidColorBrush _surface = new(Colors.Black);

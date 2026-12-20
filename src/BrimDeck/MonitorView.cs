@@ -527,7 +527,8 @@ internal sealed partial class MonitorView : ClipGrid
             var memoryShare = (_gridMode ? _gpuBlock is null : !cpuMain) && !idle ? gpu.DedicatedFraction : null;
             string memoryText = memoryShare is { } m ? Loc.T("显存 ", "VRAM ") + MonitorFormat.Percent(m) + "%" : "";
             _gpuGauge.Set(idle ? null : gpu.Usage, idle ? "—" : MonitorFormat.Percent(gpu.Usage), idle ? "" : "%", detail, switchTo.Length > 0 ? tip + "\n" + switchTo : tip, motion,
-                heat is { } c ? Hot(Temperatures.OfGpu(c)) : null, memoryText, memoryShare is { } level ? Hot(ReadingLevels.OfShare(level)) : null);
+                heat is { } c ? Hot(Temperatures.OfGpu(c)) : null, memoryText, memoryShare is { } level ? Hot(ReadingLevels.OfShare(level)) : null,
+                compactDetail: kind.Length > 0 && heatText.Length > 0 ? heatText : null);
             _gpuBlock?.Set(idle ? null : gpu.Usage, idle ? null : gpu.DedicatedFraction, tip, motion);
             if (_gpuGraph is not null)
             {
@@ -626,6 +627,7 @@ internal sealed partial class MonitorView : ClipGrid
     // Asked by the user (or when the app leaves the list) the card fades away; when the page goes, it simply goes.
     public void CloseCard(bool animate = false)
     {
+        if (!animate) _list?.CloseSortMenu();
         if (_card is not { } card) return;
         _overlay.IsHitTestVisible = false; _card = null;
         if (animate && _motion) card.Leave(() => _overlay.Children.Remove(card));

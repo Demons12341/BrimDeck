@@ -154,10 +154,14 @@ public partial class MainWindow
     private static DoubleAnimation RowAnimation(double from, double to, int length, int delay = 0, bool ease = false) =>
         new(from, to, TimeSpan.FromMilliseconds(length)) { BeginTime = TimeSpan.FromMilliseconds(delay), EasingFunction = ease ? Soft.Out : null };
 
+    // An element's opacity: OpacityFade, so the last frames near 0 or 1 draw no surface of their own.
+    private static OpacityFade RowFade(double from, double to, int length, int delay = 0) =>
+        new(from, to, TimeSpan.FromMilliseconds(length)) { BeginTime = TimeSpan.FromMilliseconds(delay) };
+
     private static void FadeIn(FrameworkElement element, int length, int delay = 0)
     {
         element.Opacity = 0;
-        var fade = RowAnimation(0, 1, length, delay);
+        var fade = RowFade(0, 1, length, delay);
         fade.Completed += (_, _) => { element.BeginAnimation(OpacityProperty, null); element.Opacity = 1; BrowserLabel.RefreshBackground(element); };
         element.BeginAnimation(OpacityProperty, fade);
     }
@@ -235,7 +239,7 @@ public partial class MainWindow
             scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
             _row.Opacity = 0;
             _row.IsHitTestVisible = false;
-            var fade = _fade = RowAnimation(0, 1, 100, GrowAt).CreateClock();
+            var fade = _fade = RowFade(0, 1, 100, GrowAt).CreateClock();
             fade.CurrentStateInvalidated += (_, _) =>
             {
                 if (_fade == fade && fade.CurrentState == ClockState.Active) _row.ClearValue(IsHitTestVisibleProperty);
@@ -299,7 +303,7 @@ public partial class MainWindow
         scale.BeginAnimation(ScaleTransform.ScaleXProperty, shrink);
         shrink.Completed += (_, _) => host.Children.Remove(layer);
         scale.BeginAnimation(ScaleTransform.ScaleYProperty, shrink);
-        ghost.BeginAnimation(OpacityProperty, RowAnimation(ghost.Opacity, 0, 80));
+        ghost.BeginAnimation(OpacityProperty, RowFade(ghost.Opacity, 0, 80));
     }
 
     // NoticeFade follows layout. While the row slides, its mask must stay at the viewer's foot.

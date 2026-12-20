@@ -20,7 +20,14 @@ internal static class Checks
     {
         PixelClip.Register();
         // "line [folder]": the collapsed row's midline and baseline, measured on its parts drawn offscreen (CompactLineChecks).
-        if (args is ["line", ..]) return CompactLineChecks.Run(args.Length > 1 ? args[1] : null);
+        // "--share k/n" takes every n-th combination of language, scale and size from the k-th on, so several processes can share
+        // the work.
+        if (args is ["line", .. var lineArgs])
+        {
+            int at = Array.IndexOf(lineArgs, "--share");
+            var share = at >= 0 && at + 1 < lineArgs.Length && lineArgs[at + 1].Split('/') is [var index, var of] ? (int.Parse(index), int.Parse(of)) : (0, 1);
+            return CompactLineChecks.Run(lineArgs.Where((_, i) => at < 0 || i != at && i != at + 1).FirstOrDefault(), share);
+        }
         if (args is ["toasts"]) { WindowsToastChecks.Run(); return 0; }
         if (args is ["clipboard"]) return ClipboardChecks.Run();
         if (args is ["picker"]) return PickerMarkChecks.Run();
@@ -31,6 +38,7 @@ internal static class Checks
         if (args is ["theme-interaction-editor"]) return ThemeInteractionChecks.Editor();
         // "placement": a DirectWrite text is drawn again when a parent moves it to a new device-pixel phase (TextPlacementChecks).
         if (args is ["placement"]) return TextPlacementChecks.Run();
+        if (args is ["monitor-grid", ..]) return MonitorGridChecks.Run(args.ElementAtOrDefault(1));
         // "clips": compare layout and pixel clips off screen, including scroll viewports.
         if (args is ["clips"]) return PixelClipChecks.Run();
         // "handover": frame-by-frame live page handover, staged BrowserLabel painting, glow continuity and compact shadow/clock checks.

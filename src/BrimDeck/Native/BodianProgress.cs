@@ -48,7 +48,10 @@ internal sealed class BodianProgress : IDisposable
             // The tree is built a moment after it is first asked for: the bar is looked for for a few seconds.
             for (int attempt = 0; attempt < 20 && !_stop; attempt++)
             {
-                if (ReadBar() is { } percent) { _changed(percent, DateTimeOffset.UtcNow); break; }
+                // The tree belongs to the player: a call into it that fails while it is being built is asked again.
+                int? percent = null;
+                try { percent = ReadBar(); } catch (Exception ex) when (ex is COMException or InvalidCastException or ArgumentException) { }
+                if (percent is { } read) { _changed(read, DateTimeOffset.UtcNow); break; }
                 for (long until = Environment.TickCount64 + 250; Environment.TickCount64 < until && !_stop;)
                 {
                     while (PeekMessage(out var pending, 0, 0, 0, 1)) { if (pending.Message == WmQuit) return; DispatchMessage(ref pending); }
@@ -67,7 +70,8 @@ internal sealed class BodianProgress : IDisposable
         finally
         {
             if (hook != 0) UnhookWinEvent(hook);
-            while (_seeks.TryDequeue(out var left)) left.Done.TrySetResult(false);
+            _ended = true;
+            Refuse();
         }
     }
 
@@ -78,9 +82,14 @@ internal sealed class BodianProgress : IDisposable
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (_stop) { done.SetResult(false); return done.Task; }
         _seeks.Enqueue((Math.Clamp(fraction, 0, 1), done));
-        if (_threadId != 0) PostThreadMessage(_threadId, WmSeek, 0, 0);
+        // The thread has ended (the player closed, or a call into it failed): nobody is left to take the seek.
+        if (_ended) Refuse();
+        else if (_threadId != 0) PostThreadMessage(_threadId, WmSeek, 0, 0);
         return done.Task;
     }
+
+    private volatile bool _ended;
+    private void Refuse() { while (_seeks.TryDequeue(out var left)) left.Done.TrySetResult(false); }
 
     private void Seek()
     {

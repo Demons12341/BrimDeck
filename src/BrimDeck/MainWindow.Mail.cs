@@ -35,16 +35,19 @@ public partial class MainWindow
             StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
             RenderTransformOrigin = new Point(.5, .5), RenderTransform = turn
         };
-        mark.Children.Add(new Ellipse { Stroke = UI.Brush(WorkColor), StrokeThickness = 1.5, Opacity = .25, Margin = new Thickness(.25) });
+        mark.Children.Add(new Ellipse { Stroke = UI.Brush(AgendaDraw.Tint(WorkColor, .25)), StrokeThickness = 1.5, Margin = new Thickness(.25) });
         mark.Children.Add(arc);
         line.Children.Add(mark);
         line.Children.Add(label);
-        line.LayoutUpdated += (_, _) =>
+        // LayoutUpdated is raised after every layout of the window: listened to only while the line is shown.
+        EventHandler align = (_, _) =>
         {
             if (!line.IsVisible || !mark.IsArrangeValid || !label.IsArrangeValid) return;
             double shift = label.LetterMiddleIn(mark) - mark.Height / 2;
             if (Math.Abs(shift) > .01) lift.Y += shift;
         };
+        line.Loaded += (_, _) => line.LayoutUpdated += align;
+        line.Unloaded += (_, _) => line.LayoutUpdated -= align;
         line.IsVisibleChanged += (_, _) =>
             turn.BeginAnimation(RotateTransform.AngleProperty, line.IsVisible && Animates
                 ? new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(850)) { RepeatBehavior = RepeatBehavior.Forever } : null);

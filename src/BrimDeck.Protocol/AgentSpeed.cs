@@ -151,7 +151,7 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
                 _pending = time; _precise = true;
                 break;
             case "user":
-                if (Interrupted(root)) { _pending = null; _precise = false; }
+                if (AgentTranscripts.Interrupted(root)) { _pending = null; _precise = false; }
                 else if (!_precise) _pending = time;
                 break;
             case "assistant":
@@ -178,16 +178,6 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
                 if (message.TryGetProperty("stop_reason", out var stop) && stop.ValueKind == JsonValueKind.String) response.Final = true;
                 break;
         }
-    }
-
-    private static bool Interrupted(JsonElement root)
-    {
-        if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object || !message.TryGetProperty("content", out var content)) return false;
-        if (content.ValueKind == JsonValueKind.String) return content.GetString()!.StartsWith(AgentTranscripts.InterruptMark, StringComparison.Ordinal);
-        if (content.ValueKind != JsonValueKind.Array) return false;
-        foreach (var part in content.EnumerateArray())
-            if (Word(part, "type") == "text" && Word(part, "text") is { } text && text.StartsWith(AgentTranscripts.InterruptMark, StringComparison.Ordinal)) return true;
-        return false;
     }
 
     private void Codex(JsonElement root, DateTimeOffset time)
@@ -298,12 +288,20 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
     // just after the hook that told the turn finished).
     public static readonly TimeSpan TurnLead = TimeSpan.FromSeconds(30), TurnSettle = TimeSpan.FromSeconds(15);
 
-    // The speed of a turn that started at `started` and ended at `ended` (null while it runs), the turn before it having ended at
-    // `before`: its responses requested from TurnLead before it started, ended after `before` and by TurnSettle after it ended.
-    // BrimDeck (AgentSpeedWatch) and the WSL agent (WslSpeedWatcher) both time a turn so.
-    public static AgentSpeed? ForTurn(IEnumerable<TimedResponse> timed, DateTimeOffset started, DateTimeOffset? ended, DateTimeOffset? before, DateTimeOffset now)
-        => Of(InTurn(timed, started, ended, before, now));
+    // Whether a later reading of a turn's speed tells more than the one already told: more responses or output, or timing the
+    // first lacked. One that tells less comes from a reader that started again and saw only the end of a long record.
+    public static bool Improves(AgentSpeed? old, AgentSpeed updated)
+    {
+        if (old is null) return true;
+        if (updated.Output < old.Output || updated.Responses < old.Responses) return false;
+        return updated.Responses > old.Responses || updated.Output > old.Output
+            || (updated.Timing?.Samples ?? 0) > (old.Timing?.Samples ?? 0)
+            || old.Timing?.StreamMs is null && updated.Timing?.StreamMs is not null;
+    }
 
+    // The responses of a turn that started at `started` and ended at `ended` (null while it runs), the turn before it having ended
+    // at `before`: those requested from TurnLead before it started, ended after `before` and by TurnSettle after it ended.
+    // BrimDeck (AgentSpeedWatch) and the WSL agent (WslSpeedWatcher) both take a turn's responses so.
     public static IEnumerable<TimedResponse> InTurn(IEnumerable<TimedResponse> timed, DateTimeOffset started, DateTimeOffset? ended, DateTimeOffset? before, DateTimeOffset now)
         => InRange(timed, started - TurnLead, ended is { } end ? end + TurnSettle : now + TimeSpan.FromMinutes(1), before);
 
@@ -322,10 +320,26 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
         long input = 0, write = 0, read = 0, output = 0, millis = 0;
         double wait = 0, stream = 0;
         int count = 0, waits = 0, streams = 0;
+        List<string>? models = null;
+        decimal? reportedCost = 0;
         foreach (var r in responses)
         {
             input += r.Input; write += r.CacheWrite; read += r.CacheRead; output += r.Output; count++;
             millis += (long)Math.Max(Shortest.TotalMilliseconds, (r.End - r.Start).TotalMilliseconds);
+            if (r.Model?.Trim() is { Length: > 0 and <= 128 } model && !model.Any(char.IsControl))
+            {
+                models ??= [];
+                if (!models.Contains(model, StringComparer.Ordinal)) models.Add(model);
+            }
+            if (reportedCost is not null)
+            {
+                if (r.ReportedCostUsd is >= 0)
+                {
+                    try { reportedCost += r.ReportedCostUsd; }
+                    catch (OverflowException) { reportedCost = null; }
+                }
+                else reportedCost = null;
+            }
             if (r.Timing is { FirstTokenMs: >= 0 } t && t.FirstTokenMs <= Longest.TotalMilliseconds)
             {
                 wait += t.FirstTokenMs;
@@ -337,8 +351,14 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
                 }
             }
         }
-        return count > 0 ? new AgentSpeed(input, write, read, output, millis, count)
-            { Timing = waits > 0 ? new AgentTiming(wait, streams == count ? stream : null, waits) : null } : null;
+        if (count == 0) return null;
+        string? modelNames = models is { Count: > 0 } && string.Join(" / ", models) is { Length: > 0 and <= 256 } joined ? joined : null;
+        return new AgentSpeed(input, write, read, output, millis, count)
+        {
+            Model = modelNames,
+            CostUsd = reportedCost,
+            Timing = waits > 0 ? new AgentTiming(wait, streams == count ? stream : null, waits) : null
+        };
     }
 
     private static DateTimeOffset? Time(JsonElement root)
@@ -361,13 +381,15 @@ public static class CodexRollouts
     public static string? Find(string session, DateTime today, string? home = null)
     {
         // An id is letters, digits and dashes: nothing that could widen the search.
-        if (session.Length is < 8 or > 64 || !session.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')) return null;
+        if (!SessionIds.IsSafe(session, 8, 64, underscore: false)) return null;
         home ??= Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } set ? set
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
         string root = Path.Combine(home, "sessions");
-        for (int back = 0; back < Days; back++)
+        // Check today first, then today+1 (covers UTC brimdeck-agent vs UTC+N user shell midnight crossover), then prior days.
+        for (int i = 0; i <= Days; i++)
         {
-            var day = today.Date.AddDays(-back);
+            int offset = i == 0 ? 0 : i == 1 ? 1 : -(i - 1);
+            var day = today.Date.AddDays(offset);
             string folder = Path.Combine(root, day.ToString("yyyy", CultureInfo.InvariantCulture), day.ToString("MM", CultureInfo.InvariantCulture), day.ToString("dd", CultureInfo.InvariantCulture));
             try
             {

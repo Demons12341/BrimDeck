@@ -89,6 +89,7 @@ internal static class TextPlacementChecks
 
             CheckHostSize(window, Check);
             CheckBackdrops(window, Check);
+            CheckAdjacentLabels(window, Check);
             CheckEdges(window, Check);
             CheckGlow(window, Check);
             CheckMonitorClearType(window, Check);
@@ -170,6 +171,45 @@ internal static class TextPlacementChecks
         scroll.ScrollToEnd();
         Settle();
         check("the last row is clear at the end of the list", Solid(5) && list.Children.Cast<UIElement>().All(row => row.OpacityMask == null));
+    }
+
+    private static void CheckAdjacentLabels(Window window, Action<string, bool> check)
+    {
+        var title = new BrowserLabel { Text = "湿度", FontSize = 11, Height = 15 };
+        var value = new BrowserLabel { Text = "58%", FontSize = 13 };
+        var column = new Canvas { Background = Brushes.White, Children = { title, value } };
+        window.Content = column;
+        Rest();
+        check("the heading is painted with known ink bounds", title.TextBounds.HasValue);
+        if (title.TextBounds is not { } ink) return;
+        Canvas.SetTop(value, ink.Bottom);
+        Rest();
+        check("the value below a heading has a solid background", value.OnGround);
+
+        // Recheck the value before the heading's queued paint, as when switching themes.
+        title.InvalidateArrange();
+        title.Arrange(new Rect(title.DesiredSize));
+        DeferPaint(title);
+        BrowserLabel.RefreshBackground(value);
+        check("a pending heading repaint keeps its transparent bitmap padding out of the next row",
+            title.TextBounds == ink && value.OnGround);
+        Settle();
+        Canvas.SetTop(value, ink.Top + ink.Height / 2);
+        Settle();
+        BrowserLabel.RefreshBackground(value);
+        check("a value overlapping the heading's actual ink still uses grayscale", !value.OnGround);
+
+        // WPF has already replaced the bitmap with a longer line. The original bounds no longer apply.
+        value.Arrange(new Rect(new Point(ink.Right + 3, 0), value.DesiredSize));
+        title.Text = "室外相对湿度";
+        title.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        title.Arrange(new Rect(title.DesiredSize));
+        check("new glyphs extending past the old heading still occlude the value",
+            title.TextBounds == null && TextSurface.Behind(value, []) == null);
+
+        [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method,
+            Name = "SuppressNativeWhileDeferred")]
+        static extern void DeferPaint(BrowserLabel label);
     }
 
     private static void CheckEdges(Window window, Action<string, bool> check)

@@ -34,7 +34,7 @@ internal sealed class BudsLinkBatteries(Dispatcher dispatcher, Action<DeviceSour
         public readonly HashSet<string> Harmful = new(StringComparer.Ordinal);
         public (IReadOnlyList<PartBattery> Parts, bool Single, DateTimeOffset At)? Reading;
         public DateTimeOffset? OpenedAt;
-        // False while it is kept, disconnected, only for its harm mark.
+        // False while it is kept, disconnected, only for its harm mark, and while the source is stopped.
         public bool Present = true;
         public string? OpenedWith;
     }
@@ -53,14 +53,18 @@ internal sealed class BudsLinkBatteries(Dispatcher dispatcher, Action<DeviceSour
         if (demand != DeviceDemand.Watch) { Stop(); return; }
         _timer ??= DevicePolling.Link.Timer(dispatcher, () => Pass(atOnce: false));
         _timer.Start();
-        Pass(atOnce: true);
+        // Watched again (the page opened anew): what each device was asked, how often it failed and which protocol upset it are
+        // kept from before, so a device is not opened again sooner than its interval allows.
+        Pass(atOnce: false);
     }
 
     public void Stop()
     {
         _demand = DeviceDemand.None;
         _timer?.Stop();
-        _targets.Clear();
+        // Not listened to while stopped: until a list shows it again a device is taken to be away (Consider), and it keeps what
+        // it was asked and how it answered.
+        foreach (var target in _targets.Values) target.Present = false;
         Publish();
     }
 
@@ -87,6 +91,9 @@ internal sealed class BudsLinkBatteries(Dispatcher dispatcher, Action<DeviceSour
             // Dropped within seconds of the channel opening: that protocol is taken to have upset the device. The target is kept
             // (without its reading) so the mark stays while the device reconnects.
             var target = _targets[gone];
+            // Kept while away: since the source stopped (the Bluetooth list starts empty and fills as Windows lists the devices
+            // again, which is no sign of a device leaving), or for its harm mark. A device seen to drop only counts while present.
+            if (!target.Present) continue;
             if (target.OpenedAt is { } opened && now - opened < Harm && target.OpenedWith is { } id)
             {
                 target.Harmful.Add(id);
@@ -117,7 +124,8 @@ internal sealed class BudsLinkBatteries(Dispatcher dispatcher, Action<DeviceSour
             var use = DeviceUses.Of(target.Device.Kind) ?? InputFrom.Any;
             bool due;
             if (target.LastAt == DeviceAsk.Never) { due = true; DeviceUse.Asked(physical, use, "link"); }
-            else if (unread) due = target.Reading is null && DevicePolling.Link.Due(target.LastAt);
+            // A device whose last read failed is asked again only once it has been used since (#470).
+            else if (unread) due = target.Reading is null && DevicePolling.Link.Due(target.LastAt) && DeviceUse.Due(physical, use, "link");
             else due = DevicePolling.Link.Due(target.LastAt) && DeviceUse.Due(physical, use, "link");
             if (!due) continue;
             Read(target);
@@ -158,17 +166,18 @@ internal sealed class BudsLinkBatteries(Dispatcher dispatcher, Action<DeviceSour
         var session = use.Protocol.Start();
         using var socket = new StreamSocket();
         using var timeout = new CancellationTokenSource(Connect);
-        await socket.ConnectAsync(use.Service.ConnectionHostName, use.Service.ConnectionServiceName,
+        await socket.ConnectAsync(use.Host, use.Service,
             SocketProtectionLevel.BluetoothEncryptionAllowNullAuthentication).AsTask(timeout.Token);
         target.OpenedAt = DateTimeOffset.UtcNow;
         target.OpenedWith = use.Protocol.Id;
         using var writer = new DataWriter(socket.OutputStream);
         using var reader = new DataReader(socket.InputStream) { InputStreamOptions = InputStreamOptions.Partial };
+        using var wait = new CancellationTokenSource(use.Protocol.Wait);
+        // A device that never takes what is sent would otherwise hold the channel, and every later read, for good.
         async Task Send(IReadOnlyList<byte[]> frames)
         {
-            foreach (var frame in frames) { writer.WriteBytes(frame); await writer.StoreAsync(); }
+            foreach (var frame in frames) { writer.WriteBytes(frame); await writer.StoreAsync().AsTask(wait.Token); }
         }
-        using var wait = new CancellationTokenSource(use.Protocol.Wait);
         try
         {
             await Send(session.Opening);
@@ -191,16 +200,26 @@ internal sealed class BudsLinkBatteries(Dispatcher dispatcher, Action<DeviceSour
         return true;
     }
 
-    // The first protocol whose service the device's records list, in the protocols' order.
-    private static async Task<(BudsProtocol Protocol, RfcommDeviceService Service)?> Find(BluetoothDevice device, IReadOnlyList<BudsProtocol> protocols, BluetoothCacheMode mode)
+    // The first protocol whose service the device's records list, in the protocols' order. The records are fetched once for all
+    // the protocols: uncached, each fetch is a query sent to the device.
+    // Only where to connect is kept: every service object the fetch gave is released here.
+    private static async Task<(BudsProtocol Protocol, Windows.Networking.HostName Host, string Service)?> Find(BluetoothDevice device, IReadOnlyList<BudsProtocol> protocols, BluetoothCacheMode mode)
     {
-        foreach (var protocol in protocols)
-            foreach (var uuid in protocol.Services)
-            {
-                var result = await device.GetRfcommServicesForIdAsync(RfcommServiceId.FromUuid(uuid), mode);
-                if (result.Error == BluetoothError.Success && result.Services.Count > 0) return (protocol, result.Services[0]);
-            }
-        return null;
+        if (protocols.Count == 0) return null;
+        var result = await device.GetRfcommServicesAsync(mode);
+        try
+        {
+            if (result.Error != BluetoothError.Success) return null;
+            foreach (var protocol in protocols)
+                foreach (var uuid in protocol.Services)
+                    if (result.Services.FirstOrDefault(service => service.ServiceId.Uuid == uuid) is { } listed)
+                        return (protocol, listed.ConnectionHostName, listed.ConnectionServiceName);
+            return null;
+        }
+        finally
+        {
+            foreach (var service in result.Services) service.Dispose();
+        }
     }
 
     private void Publish()
@@ -218,13 +237,7 @@ internal sealed class BudsLinkBatteries(Dispatcher dispatcher, Action<DeviceSour
                     shown.Add(device with { Source = DeviceSource.Link, Percent = one.Percent, Charging = one.Charging, Parts = [] });
                     continue;
                 }
-                var buds = reading.Parts.Where(part => part.Part != BatteryPart.Case && part.Percent is not null).ToList();
-                shown.Add(device with
-                {
-                    Source = DeviceSource.Link, Kind = DeviceKind.Earbuds, Parts = reading.Parts,
-                    Percent = buds.Count > 0 ? buds.Min(part => part.Percent) : device.Percent,
-                    Charging = buds.Count > 0 && buds.All(part => part.Charging)
-                });
+                shown.Add(device.WithParts(reading.Parts, DeviceSource.Link) with { Kind = DeviceKind.Earbuds });
             }
         if (shown.Count == _shown.Count && shown.Zip(_shown).All(pair => pair.First.Same(pair.Second))) return;
         _shown = shown;

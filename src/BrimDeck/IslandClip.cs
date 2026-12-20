@@ -10,9 +10,6 @@ namespace BrimDeck;
 // to no clip at all (when every child stays strictly inside the bounds).
 internal static class IslandClip
 {
-    // Maximum horizontal slide distance used by PageHandover during page/sub-page handovers.
-    internal const double HandoverTravel = PageHandover.Travel;
-
     internal readonly record struct Parts(
         Panel IslandContent,
         Grid ContentLayer,
@@ -28,7 +25,6 @@ internal static class IslandClip
         PageStage PageHost,
         Grid LeavingContent,
         Canvas GestureLayer,
-        Panel MusicContent,
         FrameworkElement WeatherContent,
         FrameworkElement NoticesContent,
         FrameworkElement ShelfContent,
@@ -131,7 +127,7 @@ internal static class IslandClip
             if (leavingContent.Children[i] is not FrameworkElement batch || batch.Visibility != Visibility.Visible || batch.Opacity <= 0)
                 continue;
             hasAnimated = true;
-            if (!CheckSubtreeSafe(island, batch, HandoverTravel, depth: 0, ref crossed)) return false;
+            if (!CheckSubtreeSafe(island, batch, PageHandover.Travel, depth: 0, ref crossed)) return false;
         }
         return true;
     }
@@ -146,9 +142,9 @@ internal static class IslandClip
         if (animated && arrival is null)
         {
             double tx = CurrentTranslateX(page.RenderTransform);
-            inflateX = leaving ? Math.Max(0, HandoverTravel - Math.Abs(tx)) : Math.Abs(tx);
+            inflateX = leaving ? Math.Max(0, PageHandover.Travel - Math.Abs(tx)) : Math.Abs(tx);
             if (!island.HasAnimatedProperties && inflateX < 1e-3 && !leaving)
-                inflateX = HandoverTravel;
+                inflateX = PageHandover.Travel;
         }
 
         if (!CheckSubtreeSafe(island, page, inflateX, depth: 0, ref crossed, arrival)) return false;
@@ -225,8 +221,8 @@ internal static class IslandClip
                 if (element != page) localBox = PixelClip.ToAncestor(element, page).TransformBounds(localBox);
                 var start = arrival.ArrivalStart;
                 var rest = localBox;
-                localBox.Inflate(HandoverTravel, 0);
-                if (start.Scale != 1 || start.Y != 0 || Math.Abs(start.X) > HandoverTravel)
+                localBox.Inflate(PageHandover.Travel, 0);
+                if (start.Scale != 1 || start.Y != 0 || Math.Abs(start.X) > PageHandover.Travel)
                 {
                     var m = Matrix.Identity;
                     m.ScaleAt(start.Scale, start.Scale, page.RenderSize.Width / 2, 0);

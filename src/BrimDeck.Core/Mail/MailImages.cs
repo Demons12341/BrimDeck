@@ -43,8 +43,10 @@ public static class MailImages
         var addresses = await Dns.GetHostAddressesAsync(uri.IdnHost, stop).ConfigureAwait(false);
         if (addresses.Length == 0 || addresses.Any(ip => !Public(ip) && !(proxy.IsLoopback && Synthetic.Contains(ip))))
             return null;
-        return CreateClient(proxy);
+        return ProxyClients.GetOrAdd(proxy, CreateClient);
     }
+    // One client for each proxy address, kept: a mail's pictures share its connections instead of opening one each.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Uri, HttpClient> ProxyClients = new();
 
     internal static bool Public(IPAddress address)
     {
@@ -95,7 +97,7 @@ public static class MailImages
         try
         {
             var uri = new Uri(source);
-            using var proxy = client == null ? await ProxyClientAsync(uri, stop).ConfigureAwait(false) : null;
+            var proxy = client == null ? await ProxyClientAsync(uri, stop).ConfigureAwait(false) : null;
             using var response = await (client ?? proxy ?? Client).GetAsync(uri, stop).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return null;
             string? type = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();

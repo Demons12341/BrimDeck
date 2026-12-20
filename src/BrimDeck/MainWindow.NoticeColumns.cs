@@ -168,12 +168,15 @@ public partial class MainWindow
 
     private void ToggleNoticeList()
     {
-        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         if (BeginListMove() is not { } move) return;
         var reveal = _listReveal;
         var column = NoticesContent.ColumnDefinitions[1];
+        // Timed from the first frame drawn: BeginListMove rebuilds the list column and lays it out, and timed from before that
+        // the move would begin part of the way through.
+        long start = 0;
         void Step(object? sender, EventArgs e)
         {
+            if (start == 0) start = System.Diagnostics.Stopwatch.GetTimestamp();
             double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             if (ms < ListMoveLength && reveal == _listReveal && NoticesContent.ColumnDefinitions.Count == 2 && NoticesContent.ColumnDefinitions[1] == column)
             {

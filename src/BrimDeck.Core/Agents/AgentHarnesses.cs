@@ -902,14 +902,14 @@ public static class AgentHookFiles
         => AgentHarnesses.IsPosixPath(brim) ? brim
             : harness.Style is HookCommandStyle.Shell or HookCommandStyle.Cmd && brim.Contains(' ') && Short(brim) is { } shortened && !shortened.Contains(' ') ? shortened : brim;
 
-    public static HookState State(AgentHarness harness, AgentPaths paths, string brim)
+    public static HookState State(AgentHarness harness, AgentPaths paths, string brim, string? registeredFile = null)
     {
         try
         {
             string file = harness.SettingsFile(paths);
             var state = AgentHarnesses.State(harness, Read(file), Program(harness, brim));
             if (harness.Registration is not { } registration || state == HookState.Unreadable) return state;
-            var named = registration.State(Read(registration.File(paths)), file);
+            var named = registration.State(Read(registration.File(paths)), registeredFile ?? file);
             // Both in place, or neither; a plugin file nothing loads, or a row that loads none, needs installing again.
             return state == named && state is HookState.Missing or HookState.Installed ? state : HookState.Outdated;
         }
@@ -917,11 +917,12 @@ public static class AgentHookFiles
     }
 
     // Null when done; otherwise why not. A plugin is written before the file that names it, and taken out after it.
-    public static string? Install(AgentHarness harness, AgentPaths paths, string brim)
+    public static string? Install(AgentHarness harness, AgentPaths paths, string brim, string? registeredFile = null)
     {
         string file = harness.SettingsFile(paths);
+        string target = registeredFile ?? file;
         return Change(file, text => AgentHarnesses.Installed(harness, text, Program(harness, brim)), plugin: harness.Shape == HookFileShape.PluginFile)
-            ?? (harness.Registration is { } registration ? Change(registration.File(paths), text => registration.Installed(text, file), emptyGoes: true) : null);
+            ?? (harness.Registration is { } registration ? Change(registration.File(paths), text => registration.Installed(text, target), emptyGoes: true) : null);
     }
 
     public static string? Uninstall(AgentHarness harness, AgentPaths paths)

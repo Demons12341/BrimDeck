@@ -33,7 +33,7 @@ public static partial class DshSpeed
     // Finds the highest-version session file for session id under DeepSeek Harness's sessions folder.
     public static string? Find(string session, string dshHome)
     {
-        if (string.IsNullOrEmpty(dshHome) || session.Length is < 1 or > 128 || !session.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+        if (string.IsNullOrEmpty(dshHome) || !SessionIds.IsSafe(session))
             return null;
         string root = DshSessions.Folder(dshHome);
         try
@@ -203,6 +203,8 @@ public sealed class DshZstdFeed(string file, DateTimeOffset cutoff) : ISpeedFeed
     private bool _hasStamp;
     private byte[] _pending = [];
     private bool _skipping;
+    // Not read yet: history before cutoff is skipped on this read.
+    private bool _first = true;
 
     public string Source { get; } = file;
 
@@ -218,10 +220,12 @@ public sealed class DshZstdFeed(string file, DateTimeOffset cutoff) : ISpeedFeed
                 _offset = 0;
                 _pending = [];
                 _skipping = false;
+                _first = true;
                 _speed = new DshLineSpeed();
             }
 
             using var stream = SharedFile.Open(Source);
+            if (_first && stream.Length > MaxReadBytes) SkipToTail(stream);
             long unread = Math.Max(0, stream.Length - _offset);
             if (unread > 0 && unread <= MaxReadBytes)
             {
@@ -235,11 +239,11 @@ public sealed class DshZstdFeed(string file, DateTimeOffset cutoff) : ISpeedFeed
                 if (frames.Count > 0)
                 {
                     int complete = frames[^1].Start + frames[^1].Length;
-                    if (_offset == 0)
+                    if (_first)
                     {
                         // Always inspect frame 0 so the session header's origin ("subagent") is seen even when skipping history.
                         int startFrame = FirstFrameFrom(tail, frames, cutoff);
-                        if (startFrame > 0) DecompressRange(tail, frames[0].Start, frames[0].Length);
+                        if (startFrame > 0 && _offset == 0) DecompressRange(tail, frames[0].Start, frames[0].Length);
                         int from = frames[startFrame].Start;
                         DecompressRange(tail, from, complete - from);
                     }
@@ -248,6 +252,7 @@ public sealed class DshZstdFeed(string file, DateTimeOffset cutoff) : ISpeedFeed
                         DecompressRange(tail, 0, complete);
                     }
                     _offset += complete;
+                    _first = false;
                 }
             }
             _length = info.Length;
@@ -256,6 +261,27 @@ public sealed class DshZstdFeed(string file, DateTimeOffset cutoff) : ISpeedFeed
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ZstdException or ArgumentException) { }
         return _speed.Timed();
+    }
+
+    // A session already past the read limit when first seen: whole frames are stepped over, unread, until what is left fits
+    // (frame 0 is still read for its header). Without this the file was never read, as it only grows.
+    private void SkipToTail(Stream stream)
+    {
+        var chunk = new byte[MaxReadBytes];
+        bool header = true;
+        while (stream.Length - _offset > MaxReadBytes)
+        {
+            stream.Seek(_offset, SeekOrigin.Begin);
+            int read = 0;
+            while (read < chunk.Length && stream.Read(chunk, read, chunk.Length - read) is > 0 and var n) read += n;
+            var frames = Frames(chunk.AsSpan(0, read));
+            if (frames.Count == 0) return;
+            if (header) { DecompressRange(chunk, frames[0].Start, frames[0].Length); header = false; }
+            long need = stream.Length - MaxReadBytes - _offset;
+            int skip = 0;
+            foreach (var frame in frames) { if (skip >= need) break; skip = frame.Start + frame.Length; }
+            _offset += skip;
+        }
     }
 
     private void DecompressRange(byte[] data, int start, int length)
