@@ -108,6 +108,8 @@ public sealed class BrowserLabel : TextBlock
         private const double FirstSliceMs = 3.0;
         private const double FollowSliceMs = 3.0;
 
+        internal bool IsBusy => _timer.IsEnabled || _inPaint || _refreshing > 0 || _pending.Count > 0 || _paintIndex < _painting.Count || _batchPosted;
+
         internal void Queue(BrowserLabel label)
         {
             if (label._queued) return;
@@ -202,7 +204,12 @@ public sealed class BrowserLabel : TextBlock
             };
             _timer.Tick += (_, _) =>
             {
-                if (_refreshing != 0 || _paintIndex < _painting.Count || Environment.TickCount64 - _changed < 100) return;
+                if (_refreshing != 0 || Environment.TickCount64 - _changed < 100) return;
+                if (_pending.Count > 0 || _paintIndex < _painting.Count)
+                {
+                    ScheduleSlice();
+                    return;
+                }
                 _timer.Stop();
                 _refreshing++;
                 _bounds.Clear();
@@ -247,7 +254,8 @@ public sealed class BrowserLabel : TextBlock
                 }
                 _painting.Clear();
                 _paintIndex = 0;
-                if (_refreshing == 0) _bounds.Clear();
+                if (_pending.Count > 0) ScheduleSlice();
+                else if (_refreshing == 0) _bounds.Clear();
             }
             finally { _inPaint = false; }
         }
@@ -326,6 +334,7 @@ public sealed class BrowserLabel : TextBlock
             _layout.Labels.Add(this);
             TrackViewport(listen: true);
             WatchArrange();
+            if (IsArrangeValid) _layout.ScheduleSlice();
         };
         Unloaded += (_, _) =>
         {
@@ -340,6 +349,9 @@ public sealed class BrowserLabel : TextBlock
             ReleaseDrawing();
         };
     }
+
+    internal static bool Settling(Dispatcher dispatcher)
+        => Layouts.TryGetValue(dispatcher, out var layout) && layout.IsBusy;
 
     internal static void ReleaseHiddenDrawings(Dispatcher dispatcher)
     {
