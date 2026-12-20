@@ -24,18 +24,18 @@ internal static class FramePump
     // The running pump's number, 0 when none runs. Stop clears it at once, but the old thread may still be waiting in DwmFlush
     // when the next Start comes: it ends as soon as it finds its own number gone, so two pumps never run together.
     private static int _running, _pending, _idle, _pumps;
-    private static bool _timerRaised;
 
-    // 0 off, 1 the pump, 2 the pump and a 1 ms system timer while it runs, 3 the 1 ms timer alone (trial comparison),
-    // 4 the pump without WPF's interlocked presentation. Interlocked, WPF waits for the composition thread to report each frame
+    // Whether the pump runs (WPF's internals were found), and whether it runs without WPF's interlocked presentation, which it
+    // does unless that switch was not found. Interlocked, WPF waits for the composition thread to report each frame
     // presented, and each time an animation starts after a rest it enters that mode again and waits, on the interface thread,
     // until the composition thread has drawn all it has (MediaContext.NotifySyncModeStatus, Channel.SyncFlush): 20 to 35 ms
     // on an idle machine and 60 to 170 ms on a busy one, a few frames into every opening, closing and notice. Without it the
     // interface thread hands each frame over and goes on.
-    // 5 as 4, but not on every frame of a fast display: on every second frame at 120 to 165 Hz, every third at 240 Hz, so that
+    // Without it the pump also does not act on every frame of a fast display: on every second frame at 120 to 165 Hz, every third
+    // at 240 Hz, so that
     // frames come 60 to 100 times a second, evenly spaced (Every). At 60 to 100 Hz that is every frame: every second one there
     // would be 30 a second, with WPF's own late timers filling in between.
-    public static int Mode { get; private set; }
+    private static bool _on, _even;
     // Milliseconds between the compositor's frames, as the pump last measured them; 0 before it has.
     private static double _period;
     // A second switch can start while the first is moving. A deadline also expires if
@@ -67,15 +67,14 @@ internal static class FramePump
         catch (Exception ex) when (ex is TargetInvocationException or AmbiguousMatchException or ArgumentException) { _context = null; }
         _kick = Kick;
         // Every render pass is a dispatcher operation: after each, see whether WPF now waits for one of its timers.
-        dispatcher.Hooks.OperationCompleted += (_, _) => { if (Mode is 1 or 2 or 4 or 5 && _running == 0 && Waiting()) Start(); };
+        dispatcher.Hooks.OperationCompleted += (_, _) => { if (_on && _running == 0 && Waiting()) Start(); };
     }
 
-    public static void Use(int mode)
+    public static void Use()
     {
-        Mode = Found ? mode : 0;
-        if (Mode is 4 or 5 && _smoothing is null) Mode = 1;
-        try { _smoothing?.SetValue(null, Mode is not (4 or 5)); } catch (Exception ex) when (ex is FieldAccessException or ArgumentException) { }
-        Raise(Mode == 3);
+        _on = Found;
+        _even = _on && _smoothing is not null;
+        try { _smoothing?.SetValue(null, !_even); } catch (Exception ex) when (ex is FieldAccessException or ArgumentException) { }
     }
 
     private static bool Waiting()
@@ -91,7 +90,6 @@ internal static class FramePump
         if (pump == 0) pump = Interlocked.Increment(ref _pumps);
         if (Interlocked.CompareExchange(ref _running, pump, 0) != 0) return;
         _idle = 0;
-        if (Mode == 2) Raise(true);
         var thread = new Thread(() => Run(pump)) { IsBackground = true, Name = "Frame pump", Priority = ThreadPriority.AboveNormal };
         thread.Start();
     }
@@ -117,7 +115,7 @@ internal static class FramePump
                         _period = _period == 0 ? apart : _period + (apart - _period) * .25;
                     last = now;
                 }
-                if (Mode == 5 && ++frame % Every(_period) != 0) continue;
+                if (_even && ++frame % Every(_period) != 0) continue;
                 // At most one kick outstanding; an interface thread that takes none for two seconds is left alone.
                 if (Interlocked.Exchange(ref _pending, 1) == 0) { stuck = 0; dispatcher.BeginInvoke(DispatcherPriority.Render, _kick!); }
                 else if (stuck == 0) stuck = Environment.TickCount64;
@@ -132,7 +130,7 @@ internal static class FramePump
     {
         try
         {
-            if (_context is null || Mode is not (1 or 2 or 4 or 5)) { Stop(); return; }
+            if (_context is null || !_on) { Stop(); return; }
             bool did = false;
             if (_renderOp!.GetValue(_context) is DispatcherOperation op && ((DispatcherTimer)_toInput!.GetValue(_context)!) is { IsEnabled: true } toInput)
             {
@@ -155,20 +153,7 @@ internal static class FramePump
         finally { Volatile.Write(ref _pending, 0); }
     }
 
-    private static void Stop()
-    {
-        Volatile.Write(ref _running, 0);
-        if (Mode == 2) Raise(false);
-    }
-
-    private static void Raise(bool on)
-    {
-        if (on == _timerRaised) return;
-        _timerRaised = on;
-        if (on) timeBeginPeriod(1); else timeEndPeriod(1);
-    }
+    private static void Stop() => Volatile.Write(ref _running, 0);
 
     [DllImport("dwmapi.dll")] private static extern int DwmFlush();
-    [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint period);
-    [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint period);
 }

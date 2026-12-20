@@ -193,9 +193,6 @@ public sealed class AgentSessions
     public AgentSession? Find(string harness, string id) => Find(harness + AgentIdentity.Separator + id);
     public AgentSession? Find(AgentIdentity identity) => Find(identity.CanonicalKey);
 
-    public IReadOnlyList<AgentSession> ChildrenOf(string parentKey)
-        => [.. All.Where(s => string.Equals(s.ParentSessionKey, parentKey, StringComparison.Ordinal))];
-
     // Takes one report (validated: NoticeProtocol.Validate). True when what is shown changed.
     public bool Apply(NoticeMessage message, DateTimeOffset now) => Apply(message, now, out _);
 
@@ -708,23 +705,6 @@ public sealed class AgentSessions
         count = Math.Max(0, count);
         if (!_sessions.TryGetValue(key, out var session) || session.PendingAskCount == count) return false;
         _sessions[key] = session with { PendingAskCount = count };
-        Invalidate();
-        return true;
-    }
-
-    public bool UpdateUsage(string key, string? model, long? inputTokens, long? outputTokens, double? costUsd, double? contextPercent)
-    {
-        if (!_sessions.TryGetValue(key, out var session)) return false;
-        var next = session with
-        {
-            Model = string.IsNullOrWhiteSpace(model) ? session.Model : model.Trim(),
-            TokenInput = inputTokens ?? session.TokenInput,
-            TokenOutput = outputTokens ?? session.TokenOutput,
-            CostUsd = costUsd ?? session.CostUsd,
-            ContextPercent = contextPercent ?? session.ContextPercent
-        };
-        if (next == session) return false;
-        _sessions[key] = next;
         Invalidate();
         return true;
     }

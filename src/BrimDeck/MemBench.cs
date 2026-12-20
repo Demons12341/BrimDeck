@@ -24,7 +24,6 @@ internal static class MemBench
     internal static long TotalDirectLayouts;
 
     private static bool _tracking;
-    private static string _trackName = "";
     private static long _trackStart;
     private static long _r0, _l0, _dl0;
     private static double _rms0, _lms0;
@@ -73,7 +72,6 @@ internal static class MemBench
     {
         if (_logPath is null) return;
         _tracking = true;
-        _trackName = page;
         _trackStart = Stopwatch.GetTimestamp();
         _r0 = Volatile.Read(ref TotalRasters);
         _rms0 = TotalRasterMs;

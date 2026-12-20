@@ -98,7 +98,7 @@ static class WorkBuddyUsageTests
             store.Write(WorkBuddyUsage.CodeBuddyCn.SessionKey, new WorkBuddyUsage.Session("t", "", "user", "www.codebuddy.cn") { Accounts = [new("user", "", "")] }.Serialize());
             var cnSettings = new DeckSettings { Apps = [new AppEntry { QuotaSource = ProviderId.CodeBuddyCn, UsageSource = ProviderId.CodeBuddy }] };
             cnSettings.Normalize();
-            using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", ""), http, () => DateTimeOffset.Now, store);
+            using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", ""), http, () => DateTimeOffset.Now, store) { SignInPause = (_, _) => Task.CompletedTask };
             var read = await service.RefreshAsync(cnSettings);
             check("CodeBuddy CN quota is read on refresh though it has no statistics of its own",
                 read.SingleOrDefault(s => s.Id == ProviderId.CodeBuddyCn) is { LiveQuota: true } cn && cn.Metrics[0] is { Total: 500, Used: 80 });
@@ -178,7 +178,7 @@ static class WorkBuddyUsageTests
             return (HttpStatusCode.OK, path.EndsWith("summary") ? TrialSummary : """{"code":0,"data":{"Accounts":[]}}""");
         }));
         store.Write(cn.SessionKey, new WorkBuddyUsage.Session("old", "r", "u", "www.workbuddy.cn").Serialize());
-        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", "") { WorkBuddyHome = Path.Combine(root, "workbuddy-home") }, http, () => now, store);
+        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", "") { WorkBuddyHome = Path.Combine(root, "workbuddy-home") }, http, () => now, store) { SignInPause = (_, _) => Task.CompletedTask };
         async Task<ProviderSnapshot> Read() => (await service.RefreshAsync(settings)).Single(s => s.Id == cn.Id);
         var first = await Read();
         var columns = DashboardUsage.Columns(settings, [first]);
@@ -225,7 +225,7 @@ static class WorkBuddyUsageTests
         check("WorkBuddy reads only the latest of the sign-ins an earlier version kept",
             WorkBuddyUsage.Sessions(System.Text.Json.JsonSerializer.Serialize(saved)).Single().AccessToken == "latest");
         service.DisconnectWorkBuddy(cn.Id);
-        var enterprise = await WorkBuddyUsage.WaitForLoginAsync(http, cn, "s", CancellationToken.None, TimeSpan.Zero);
+        var enterprise = await WorkBuddyUsage.WaitForLoginAsync(http, cn, "s", CancellationToken.None, (_, _) => Task.CompletedTask);
         store.Write(cn.SessionKey, enterprise!.Serialize());
         unavailable = true;
         var denied = await Read();
@@ -310,7 +310,7 @@ static class WorkBuddyUsageTests
         void SignIn(string uid) => secrets.Write(WorkBuddyUsage.China.SessionKey, new WorkBuddyUsage.Session("token", "refresh", uid, "www.workbuddy.cn").Serialize());
         SignIn("uid-1");
         var settings = new DeckSettings { Apps = [new AppEntry { QuotaSource = ProviderId.WorkBuddy }] }; settings.Normalize();
-        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", "") { WorkBuddyHome = Path.Combine(root, "no-workbuddy") }, http, () => clock, secrets);
+        using var service = new UsageService(new Desktop(), new DataLocations("", "", "", "", "") { WorkBuddyHome = Path.Combine(root, "no-workbuddy") }, http, () => clock, secrets) { SignInPause = (_, _) => Task.CompletedTask };
         async Task<ProviderSnapshot> Read() => (await service.RefreshAsync(settings)).Single(s => s.Id == ProviderId.WorkBuddy);
 
         var live = await Read();
@@ -321,7 +321,7 @@ static class WorkBuddyUsageTests
         SignIn("uid-2"); mode = "down"; var otherAcct = await Read();
         SignIn("uid-1"); mode = "ok"; await Read(); service.DisconnectWorkBuddy(ProviderId.WorkBuddy);
         SignIn("uid-1"); mode = "down"; var afterSignOut = await Read();
-        using var next = new UsageService(new Desktop(), new DataLocations("", "", "", "", "") { WorkBuddyHome = Path.Combine(root, "no-workbuddy") }, http, () => clock, secrets);
+        using var next = new UsageService(new Desktop(), new DataLocations("", "", "", "", "") { WorkBuddyHome = Path.Combine(root, "no-workbuddy") }, http, () => clock, secrets) { SignInPause = (_, _) => Task.CompletedTask };
         next.RestoreLastReadings([new ProviderSnapshot(ProviderId.WorkBuddy) { Metrics = live.Metrics, Plan = "体验版", QuotaTime = start, LastSeenAt = start, IsStale = true }]);
         var restored = (await next.RefreshAsync(settings)).Single(s => s.Id == ProviderId.WorkBuddy);
         check("WorkBuddy keeps stale reading on 503/401/restart, expires >24h, and clears on account switch or disconnect",

@@ -10,7 +10,7 @@ namespace BrimDeck;
 // records). A session's records are read while it works or waits for the user, and for a while after its turn ended, since the
 // tool may write the last of its last response just after the hook that told the turn finished.
 //
-// A turn's responses are those TranscriptSpeed.ForTurn takes, as the WSL agent's are (WslSpeedWatcher).
+// A turn's responses are those TranscriptSpeed.InTurn takes, as the WSL agent's are (WslSpeedWatcher).
 internal sealed class AgentSpeedWatch(Pricing prices)
 {
     public static readonly TimeSpan Settle = TranscriptSpeed.TurnSettle;

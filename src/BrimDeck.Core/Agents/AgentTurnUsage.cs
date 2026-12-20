@@ -14,12 +14,7 @@ public static class AgentTurnUsage
             || previous.SpeedSource is not (null or AgentSourceKinds.Transcript)) return null;
         var old = previous.Speed;
         var updated = Measure(timed.Where(r => r.End <= end), previous, before, now, prices, harness);
-        if (updated is null || old is null) return updated;
-        // A restarted reader may see only the tail of a long transcript.
-        if (updated.Output < old.Output || updated.Responses < old.Responses) return null;
-        return updated.Responses > old.Responses || updated.Output > old.Output
-            || (updated.Timing?.Samples ?? 0) > (old.Timing?.Samples ?? 0)
-            || old.Timing?.StreamMs is null && updated.Timing?.StreamMs is not null ? updated : null;
+        return updated is not null && TranscriptSpeed.Improves(old, updated) ? updated : null;
     }
 
     // Price the same requests as the speed counter, separately for tiers, model changes and off-peak prices.

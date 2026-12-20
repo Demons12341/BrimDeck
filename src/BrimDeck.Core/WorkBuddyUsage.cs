@@ -140,12 +140,12 @@ public static class WorkBuddyUsage
         && uri.Query.TrimStart('?').Split('&').Any(pair => pair == "state=" + Uri.EscapeDataString(state));
 
     // Waits for the user to finish signing in, up to ten minutes, then lists the authorized identities. Null when the time ran out.
-    public static async Task<Session?> WaitForLoginAsync(HttpClient http, Edition edition, string state, CancellationToken ct, TimeSpan? interval = null)
+    public static async Task<Session?> WaitForLoginAsync(HttpClient http, Edition edition, string state, CancellationToken ct, Func<TimeSpan, CancellationToken, Task>? pause = null)
     {
         var until = DateTime.UtcNow.AddMinutes(10);
         while (DateTime.UtcNow < until)
         {
-            await Task.Delay(interval ?? TimeSpan.FromSeconds(2), ct);
+            await (pause ?? Task.Delay)(TimeSpan.FromSeconds(2), ct);
             using var request = new HttpRequestMessage(HttpMethod.Get, $"{edition.Origin}/v2/plugin/auth/token?state={Uri.EscapeDataString(state)}");
             request.Headers.TryAddWithoutValidation("X-No-Authorization", "true");
             JsonDocument doc;

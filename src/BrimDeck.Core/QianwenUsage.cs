@@ -101,11 +101,11 @@ public static class QianwenUsage
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.Host.Equals(edition.AccountHost, StringComparison.OrdinalIgnoreCase);
 
     // Waits until the user has allowed the sign-in in the browser. Null when the request ran out before that.
-    public static async Task<Session?> WaitForLoginAsync(HttpClient http, Edition edition, Login login, Func<DateTimeOffset> clock, CancellationToken ct)
+    public static async Task<Session?> WaitForLoginAsync(HttpClient http, Edition edition, Login login, Func<DateTimeOffset> clock, CancellationToken ct, Func<TimeSpan, CancellationToken, Task>? pause = null)
     {
         while (clock() < login.Until)
         {
-            await Task.Delay(login.Interval, ct);
+            await (pause ?? Task.Delay)(login.Interval, ct);
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{edition.Auth}/cli/device/token?client_id={login.ClientId}&token={Uri.EscapeDataString(login.Token)}&code_verifier={login.Verifier}");
             JsonDocument doc;
             try { doc = await SendAsync(http, request, ct); }

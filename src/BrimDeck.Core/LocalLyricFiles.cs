@@ -17,7 +17,9 @@ public static partial class LocalLyricFiles
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly string[] SiblingAudioExtensions = [".mp3", ".flac", ".m4a"];
-    private static int _codePagesRegistered;
+    // GB18030 is not among .NET's own encodings: its provider is registered once, before the encoding is first asked for, also
+    // when two threads (the library's and a lookup's) meet such a file at the same time.
+    private static readonly Lazy<Encoding> Gb18030 = new(() => { Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); return Encoding.GetEncoding(54936); });
 
     // By name only (no disk access): .lrc .krc .qrc .ttml, and music files .mp3 .flac .m4a. A .qrc whose name ends in
     // "_qmts.qrc" (translation) or "_qmroma.qrc" (romaji) is NOT a candidate.
@@ -146,9 +148,7 @@ public static partial class LocalLyricFiles
         }
         catch (DecoderFallbackException)
         {
-            if (Interlocked.Exchange(ref _codePagesRegistered, 1) == 0)
-                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            return Encoding.GetEncoding(54936).GetString(bytes).TrimStart('\uFEFF');
+            return Gb18030.Value.GetString(bytes).TrimStart('\uFEFF');
         }
     }
 

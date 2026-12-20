@@ -17,7 +17,6 @@ internal sealed partial class MonitorView
 {
     private readonly bool _gridMode;
     private ScrollViewer? _gridScroll;
-    private Grid? _gridSurface;
     private readonly Dictionary<string, TextBlock> _gridMissingDrives = new(StringComparer.OrdinalIgnoreCase);
     // A CPU or GPU tile one row high has no room for its graph: the room after its figure carries the last minute's usage instead.
     private bool _cpuTrend, _gpuTrend;
@@ -41,7 +40,7 @@ internal sealed partial class MonitorView
         }
 
         int rowCount = Math.Max(1, tiles.Max(tile => tile.Row + tile.Rows));
-        var surface = _gridSurface = new ClipGrid { ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Center };
+        var surface = new ClipGrid { ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Center };
         for (int column = 0; column < columns; column++)
             surface.ColumnDefinitions.Add(new ColumnDefinition());
         // A row's height: room for a gauge's figure, the tallest single line, with air around it; and the least, the figure's alone.

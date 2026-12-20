@@ -112,6 +112,9 @@ internal static class AntigravityUsageTests
         now = now.AddMinutes(10);
         using var reserved = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
         reserved.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        // Every connection is closed at once: Windows takes two seconds to refuse one to a port nobody listens on.
+        reserved.Listen();
+        _ = Task.Run(async () => { try { while (true) (await reserved.AcceptAsync()).Dispose(); } catch (Exception e) when (e is System.Net.Sockets.SocketException or ObjectDisposedException) { } });
         fake.Endpoints = [new LocalEndpoint(((IPEndPoint)reserved.LocalEndPoint!).Port, "http", "t")];
         var localDown = Read();
         fake.Endpoints = [];

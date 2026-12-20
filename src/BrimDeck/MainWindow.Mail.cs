@@ -35,7 +35,7 @@ public partial class MainWindow
             StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
             RenderTransformOrigin = new Point(.5, .5), RenderTransform = turn
         };
-        mark.Children.Add(new Ellipse { Stroke = UI.Brush(WorkColor), StrokeThickness = 1.5, Opacity = .25, Margin = new Thickness(.25) });
+        mark.Children.Add(new Ellipse { Stroke = UI.Brush(AgendaDraw.Tint(WorkColor, .25)), StrokeThickness = 1.5, Margin = new Thickness(.25) });
         mark.Children.Add(arc);
         line.Children.Add(mark);
         line.Children.Add(label);

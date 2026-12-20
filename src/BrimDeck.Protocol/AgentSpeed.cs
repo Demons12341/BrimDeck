@@ -151,7 +151,7 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
                 _pending = time; _precise = true;
                 break;
             case "user":
-                if (Interrupted(root)) { _pending = null; _precise = false; }
+                if (AgentTranscripts.Interrupted(root)) { _pending = null; _precise = false; }
                 else if (!_precise) _pending = time;
                 break;
             case "assistant":
@@ -178,16 +178,6 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
                 if (message.TryGetProperty("stop_reason", out var stop) && stop.ValueKind == JsonValueKind.String) response.Final = true;
                 break;
         }
-    }
-
-    private static bool Interrupted(JsonElement root)
-    {
-        if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object || !message.TryGetProperty("content", out var content)) return false;
-        if (content.ValueKind == JsonValueKind.String) return content.GetString()!.StartsWith(AgentTranscripts.InterruptMark, StringComparison.Ordinal);
-        if (content.ValueKind != JsonValueKind.Array) return false;
-        foreach (var part in content.EnumerateArray())
-            if (Word(part, "type") == "text" && Word(part, "text") is { } text && text.StartsWith(AgentTranscripts.InterruptMark, StringComparison.Ordinal)) return true;
-        return false;
     }
 
     private void Codex(JsonElement root, DateTimeOffset time)
@@ -298,12 +288,20 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
     // just after the hook that told the turn finished).
     public static readonly TimeSpan TurnLead = TimeSpan.FromSeconds(30), TurnSettle = TimeSpan.FromSeconds(15);
 
-    // The speed of a turn that started at `started` and ended at `ended` (null while it runs), the turn before it having ended at
-    // `before`: its responses requested from TurnLead before it started, ended after `before` and by TurnSettle after it ended.
-    // BrimDeck (AgentSpeedWatch) and the WSL agent (WslSpeedWatcher) both time a turn so.
-    public static AgentSpeed? ForTurn(IEnumerable<TimedResponse> timed, DateTimeOffset started, DateTimeOffset? ended, DateTimeOffset? before, DateTimeOffset now)
-        => Of(InTurn(timed, started, ended, before, now));
+    // Whether a later reading of a turn's speed tells more than the one already told: more responses or output, or timing the
+    // first lacked. One that tells less comes from a reader that started again and saw only the end of a long record.
+    public static bool Improves(AgentSpeed? old, AgentSpeed updated)
+    {
+        if (old is null) return true;
+        if (updated.Output < old.Output || updated.Responses < old.Responses) return false;
+        return updated.Responses > old.Responses || updated.Output > old.Output
+            || (updated.Timing?.Samples ?? 0) > (old.Timing?.Samples ?? 0)
+            || old.Timing?.StreamMs is null && updated.Timing?.StreamMs is not null;
+    }
 
+    // The responses of a turn that started at `started` and ended at `ended` (null while it runs), the turn before it having ended
+    // at `before`: those requested from TurnLead before it started, ended after `before` and by TurnSettle after it ended.
+    // BrimDeck (AgentSpeedWatch) and the WSL agent (WslSpeedWatcher) both take a turn's responses so.
     public static IEnumerable<TimedResponse> InTurn(IEnumerable<TimedResponse> timed, DateTimeOffset started, DateTimeOffset? ended, DateTimeOffset? before, DateTimeOffset now)
         => InRange(timed, started - TurnLead, ended is { } end ? end + TurnSettle : now + TimeSpan.FromMinutes(1), before);
 

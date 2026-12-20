@@ -69,24 +69,24 @@ internal static class SodaMusicLyricsTests
 
         // Soda Music does not answer: LRCLIB's lyrics are taken once they have waited PreferredWait for it.
         using (var web = new Web(request => request.RequestUri!.Host == "lrclib.net" ? lrclib : null, hang: url => url.Host == "api.qishui.com"))
-        using (var service = new LyricsService(web.Http, sodaQueueFile: () => queue))
+        using (var service = new LyricsService(web.Http, sodaQueueFile: () => queue) { PreferredWait = TimeSpan.FromMilliseconds(300) })
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var lyrics = await service.FindAsync(track, true, CancellationToken.None);
             var took = watch.Elapsed;
             check("A service that does not answer holds the others' lyrics back no longer than PreferredWait",
-                lyrics.Source == "LRCLIB" && took >= LyricsService.PreferredWait - TimeSpan.FromMilliseconds(100) && took < LyricsService.PreferredWait + TimeSpan.FromSeconds(2));
+                lyrics.Source == "LRCLIB" && took >= service.PreferredWait - TimeSpan.FromMilliseconds(100) && took < service.PreferredWait + TimeSpan.FromSeconds(2));
         }
 
         // No service answers: the lookup ends at LookupLimit, as offline, so it is tried again.
         using (var web = new Web(_ => null, hang: _ => true))
-        using (var service = new LyricsService(web.Http, sodaQueueFile: () => queue))
+        using (var service = new LyricsService(web.Http, sodaQueueFile: () => queue) { LookupLimit = TimeSpan.FromMilliseconds(600) })
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var lyrics = await service.FindAsync(track, true, CancellationToken.None);
             var took = watch.Elapsed;
             check("A lookup no service answers ends at LookupLimit and is told as offline",
-                lyrics.Lines.Count == 0 && lyrics.Offline && took >= LyricsService.LookupLimit - TimeSpan.FromMilliseconds(100) && took < LyricsService.LookupLimit + TimeSpan.FromSeconds(2));
+                lyrics.Lines.Count == 0 && lyrics.Offline && took >= service.LookupLimit - TimeSpan.FromMilliseconds(100) && took < service.LookupLimit + TimeSpan.FromSeconds(2));
         }
 
         using (var web = new Web(_ => null))

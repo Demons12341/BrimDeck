@@ -14,6 +14,8 @@ internal static class SensorGuardChecks
         string pending = Path.Combine(folder, SensorStops.PendingFile);
         try
         {
+            // A second instead of the app's ten, looked at five times in it as in the app: the cases below wait for it to pass.
+            SensorGuard.WatchMilliseconds = 200; SensorGuard.StuckMilliseconds = 1000;
             SensorGuard.Start(folder);
             check("sensor guard: nothing stopped in a new folder", SensorGuard.Stops.Count == 0);
             var drive = new GuardedDevice(GuardedReading.DriveTemperature, "Test SSD | 17", "Test SSD");
@@ -35,7 +37,7 @@ internal static class SensorGuardChecks
             // asked yet, and the watch counts from the driver's own time.
             var slow = new GuardedDevice(GuardedReading.DriveTemperature, "Slow disk SSD | 1", "Slow disk SSD");
             int delays = 0;
-            SensorGuard.BeforeWrite = () => { if (Interlocked.Increment(ref delays) == 1) Thread.Sleep((SensorStops.StuckSeconds + 2) * 1000); };
+            SensorGuard.BeforeWrite = () => { if (Interlocked.Increment(ref delays) == 1) Thread.Sleep(SensorGuard.StuckMilliseconds + 500); };
             bool slowAbandoned = false;
             try { SensorGuard.Ask(slow, () => 1); } catch (ReadingAbandoned) { slowAbandoned = true; }
             SensorGuard.BeforeWrite = null;
@@ -51,7 +53,7 @@ internal static class SensorGuardChecks
             var previousSink = MonitorLog.Sink;
             MonitorLog.Sink = noted.Add;
             var watch = Stopwatch.StartNew();
-            try { SensorGuard.Ask(gpu, () => { Thread.Sleep((SensorStops.StuckSeconds + 3) * 1000); return 0; }, () => Interlocked.Increment(ref told)); }
+            try { SensorGuard.Ask(gpu, () => { Thread.Sleep(SensorGuard.StuckMilliseconds + 1500); return 0; }, () => Interlocked.Increment(ref told)); }
             catch (ReadingAbandoned) { abandoned = true; }
             Console.WriteLine($"  a stuck reading was given up after at most {watch.Elapsed.TotalSeconds:0.0} s");
             check("sensor guard: a reading that does not answer is stopped, its caller told once, and its thread ends", abandoned && told == 1 && changed == 1

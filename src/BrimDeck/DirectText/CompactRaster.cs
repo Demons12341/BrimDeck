@@ -76,7 +76,6 @@ internal static class CompactRaster
     }
 
     private static readonly ConditionalWeakTable<Visual, Images> Owners = new();
-    internal static long BitmapBytes(Visual owner) => Owners.TryGetValue(owner, out var images) ? images.Bytes : 0;
     internal static void Release(Visual owner) { if (Owners.TryGetValue(owner, out var images)) images.Clear(); }
     private static Images For(Visual owner) => Owners.GetValue(owner, visual =>
     {

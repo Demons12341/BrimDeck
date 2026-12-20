@@ -105,21 +105,24 @@ internal sealed class BodianConnection : IMediaPlayerConnection
     }
 
     // The player's process in this session; the cheap shared snapshot says first whether one runs at all.
-    private static int? Find()
+    private int? Find()
     {
         if (!ProcessSnapshot.AnyRecent(Executable)) return null;
-        using var current = Process.GetCurrentProcess();
-        foreach (int id in ProcessSnapshot.Ids(Executable).Order())
+        var ids = ProcessSnapshot.Ids(Executable);
+        // The one already followed, while it runs: asked four times a second, and a process's session is costly to ask for.
+        if (_pid is { } followed && ids.Contains(followed)) return followed;
+        foreach (int id in ids.Order())
         {
             try
             {
                 using var process = Process.GetProcessById(id);
-                if (!process.HasExited && process.SessionId == current.SessionId) return id;
+                if (!process.HasExited && process.SessionId == OwnSession) return id;
             }
             catch { }
         }
         return null;
     }
+    private static readonly int OwnSession = Process.GetCurrentProcess().SessionId;
 
     private async Task ReadAsync(CancellationToken token)
     {

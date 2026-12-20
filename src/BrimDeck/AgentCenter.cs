@@ -30,8 +30,6 @@ internal sealed class AgentCenter
 
     public event Action? Changed;
 
-    public AgentAskRegistry Asks => _asks;
-
     public AgentCenter(NoticeCenter notices, BrimDeck.Core.Pricing prices)
     {
         _prices = prices;
@@ -196,15 +194,34 @@ internal sealed class AgentCenter
             _doubao.Clear();
             return;
         }
-        foreach (var log in DesktopAgents.DoubaoLogs(Native.DesktopDataDirectories.Paths()))
+        if (_doubaoLooking || _doubaoLogs.ContainsKey(DesktopAgents.Doubao) && _doubaoLogs.ContainsKey(DesktopAgents.DoubaoWork)) return;
+        // Where a client keeps its log is found from its running process (DesktopDataDirectories), which asks Windows for the
+        // processes: off this thread, since every change of the settings comes here.
+        _doubaoLooking = true;
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        FireAndForget(Task.Run(() =>
         {
-            if (_doubaoLogs.ContainsKey(log.Id) || !Directory.Exists(Path.GetDirectoryName(log.DirectoryPath))) continue;
-            var source = _doubaoLogs[log.Id] = new CancellationTokenSource();
-            var stop = source.Token;
-            var dispatcher = Dispatcher.CurrentDispatcher;
-            FireAndForget(Task.Run(() => DesktopAgentWatch.RunDoubaoAsync(log, e => dispatcher.BeginInvoke(() => { if (!stop.IsCancellationRequested) DoubaoLog(e); }), stop)));
-        }
+            List<DesktopAgentLog> found = [];
+            // A look that fails is logged (FireAndForget) and finds none; the next change of the settings looks again.
+            try { found = DesktopAgents.DoubaoLogs(Native.DesktopDataDirectories.Paths()).Where(log => Directory.Exists(Path.GetDirectoryName(log.DirectoryPath))).ToList(); }
+            finally
+            {
+                dispatcher.BeginInvoke(() =>
+                {
+                    _doubaoLooking = false;
+                    if (!_desktopOn.Contains(DesktopAgents.Doubao)) return;
+                    foreach (var log in found)
+                    {
+                        if (_doubaoLogs.ContainsKey(log.Id)) continue;
+                        var source = _doubaoLogs[log.Id] = new CancellationTokenSource();
+                        var stop = source.Token;
+                        FireAndForget(Task.Run(() => DesktopAgentWatch.RunDoubaoAsync(log, e => dispatcher.BeginInvoke(() => { if (!stop.IsCancellationRequested) DoubaoLog(e); }), stop)));
+                    }
+                });
+            }
+        }));
     }
+    private bool _doubaoLooking;
 
     private void DoubaoLog(DoubaoLogEvent e)
     {
@@ -300,9 +317,7 @@ internal sealed class AgentCenter
     public IReadOnlyList<AgentSession> All => _sessions.All;
     public int Count => _sessions.Count;
     public IReadOnlyList<AgentSession> Active => _sessions.Active(DateTimeOffset.UtcNow);
-    public IReadOnlyList<AgentPendingAsk> PendingAsks => _asks.AllPending();
     public AgentSession? Find(string key) => _sessions.Find(key);
-    public IReadOnlyList<AgentSession> ChildrenOf(string parentKey) => _sessions.ChildrenOf(parentKey);
 
     public bool SetPinned(AgentSession session, bool pinned)
     {

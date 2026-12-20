@@ -635,11 +635,11 @@ public sealed partial class LyricsService : IDisposable
     // How long lyrics found by a provider wait for the providers before it in the order that have not answered yet. Providers
     // answer within about a second (measured); one that is down (QQ's search answered 500 after five seconds for over 40 minutes
     // on 2026-12-05, asked again on failure) holds the others no longer than this.
-    internal static readonly TimeSpan PreferredWait = TimeSpan.FromSeconds(2);
+    internal TimeSpan PreferredWait { get; init; } = TimeSpan.FromSeconds(2);
     // The longest a whole lookup takes. A request waits 8 seconds and is asked once more, and a provider may ask a few in turn
     // (KuGou: its search, then each recording's lyric search and download), so a provider that does not answer is not waited for
     // past this: what the others found by then is taken.
-    internal static readonly TimeSpan LookupLimit = TimeSpan.FromSeconds(10);
+    internal TimeSpan LookupLimit { get; init; } = TimeSpan.FromSeconds(10);
     // The player's own lyrics first, then the same providers in the same order for every player, leaving out one it has already
     // asked by the song's ID: KuGou, QQ Music and NetEase, whose catalogs hold most Chinese songs and many others, then LRCLIB.
     // Cloudy's NetEase title search waits for its exact ID to miss. Other providers start in parallel. The first in the order

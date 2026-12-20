@@ -3,7 +3,7 @@ namespace BrimDeck.Protocol;
 // How fast the model writes in the turns of the coding-agent sessions that run in a WSL distribution, read on the Linux side from
 // the tools' own JSONL records (Windows never touches \\wsl.localhost) and reported to BrimDeck via NoticeMessage.TurnSpeed.
 // The turns are told by the same reports BrimDeck gets (Observe / ObserveTracked), and each is timed as BrimDeck times local
-// sessions (TranscriptSpeed.ForTurn), including bounded crash eviction (WorkingSilence) and previous-turn catch-up.
+// sessions (TranscriptSpeed.InTurn), including bounded crash eviction (WorkingSilence) and previous-turn catch-up.
 public sealed class WslSpeedWatcher
 {
     public const int MaxSessions = 32;
@@ -211,7 +211,7 @@ public sealed class WslSpeedWatcher
             {
                 var prior = TranscriptSpeed.InTurn(responses.Where(r => r.End <= prev.Stopped), prev.Started, prev.Stopped, prev.Before, now);
                 var caught = TranscriptSpeed.Of(prior);
-                if (caught is not null && IsImprovement(prev.Sent, caught))
+                if (caught is not null && TranscriptSpeed.Improves(prev.Sent, caught))
                 {
                     lock (_gate)
                     {
@@ -268,14 +268,6 @@ public sealed class WslSpeedWatcher
         return wire;
     }
 
-    private static bool IsImprovement(AgentSpeed? old, AgentSpeed updated)
-    {
-        if (old is null) return true;
-        if (updated.Output < old.Output || updated.Responses < old.Responses) return false;
-        return updated.Responses > old.Responses || updated.Output > old.Output
-            || (updated.Timing?.Samples ?? 0) > (old.Timing?.Samples ?? 0)
-            || old.Timing?.StreamMs is null && updated.Timing?.StreamMs is not null;
-    }
 
     private ISpeedFeed? FeedOf(Entry entry, DateTimeOffset now)
     {

@@ -480,7 +480,7 @@ public sealed partial class AntigravityUsage
     private static string Slug(string name) => WhitespaceRegex().Replace(name.Trim().ToLowerInvariant(), "-");
 
     // Zero-allocation single-pass protobuf readers over ReadOnlySpan<byte>; malformed input ends scanning instead of throwing.
-    private static bool TryNextField(ReadOnlySpan<byte> data, ref int i, out int number, out int wire, out ulong varint, out int byteStart, out int byteLen)
+    internal static bool TryNextField(ReadOnlySpan<byte> data, ref int i, out int number, out int wire, out ulong varint, out int byteStart, out int byteLen)
     {
         number = 0; wire = 0; varint = 0; byteStart = 0; byteLen = 0;
         if (i >= data.Length || !TryVarint(data, ref i, out var key)) return false;
@@ -577,7 +577,7 @@ public sealed partial class AntigravityUsage
         }
     }
 
-    private static bool TryVarint(ReadOnlySpan<byte> data, ref int i, out ulong value)
+    internal static bool TryVarint(ReadOnlySpan<byte> data, ref int i, out ulong value)
     {
         value = 0;
         for (int shift = 0; shift < 64 && i < data.Length; shift += 7)

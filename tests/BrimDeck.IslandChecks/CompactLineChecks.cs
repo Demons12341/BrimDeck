@@ -32,8 +32,17 @@ internal static class CompactLineChecks
     // How far a middle may lie from its line, in device pixels (CompactText.Tolerance), and how far a line from the midline.
     private const double Allowed = CompactText.Tolerance, Placed = .01;
 
-    public static int Run(string? folder)
+    // share: of the combinations of language, display scale and bar size, only every Of-th, from the Index-th on. The pull
+    // request checks run the shares side by side, one process each (.github/workflows/ci.yml); (0, 1) is all of them.
+    public static int Run(string? folder, (int Index, int Of) share = default)
     {
+        if (share == default) share = (0, 1);
+        if (share.Of < 1 || share.Index < 0 || share.Index >= share.Of)
+        {
+            Console.WriteLine($"FAIL: --share {share.Index}/{share.Of} names no share: the first number runs from 0 to the second less one");
+            return 1;
+        }
+        int combination = 0;
         // The clock's own fonts are read through pack URIs, which an Application registers.
         var app = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var main = new Window();
@@ -54,6 +63,7 @@ internal static class CompactLineChecks
             foreach (double dpi in new[] { 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3 })
                 foreach (double scale in new[] { 1, .875, 1.125, 1.25, 1.5 })
                 {
+                    if (combination++ % share.Of != share.Index) continue;
                     Loc.Use(language);
                     // The rings and the letters in them read the scale from the main window.
                     VisualTreeHelper.SetRootDpi(main, new DpiScale(dpi, dpi));
