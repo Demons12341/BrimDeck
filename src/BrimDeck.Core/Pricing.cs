@@ -33,6 +33,8 @@ public sealed partial class Pricing : IDisposable
     [GeneratedRegex(@"-\d{8}$")] private static partial Regex Dated8Regex();
     [GeneratedRegex(@"-(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")] private static partial Regex Dated4Regex();
     [GeneratedRegex(@"^(google/)?gemini-\d[\d.]*-pro$")] private static partial Regex GeminiProRegex();
+    [GeneratedRegex(@"^(?<vendor>google/)?gemini[ -](?<family>[a-z]+)(?: \((?:low|medium|high|xhigh)\)|-(?:low|medium|high|xhigh))?$")]
+    private static partial Regex GeminiAliasRegex();
     [GeneratedRegex("^[a-z]+$")] private static partial Regex LowerLettersRegex();
     [GeneratedRegex(@"^(?<base>[a-z0-9.\-]+?)-auto\(.*\)$")] private static partial Regex MaasAutoRegex();
     [GeneratedRegex(@"(-ga)?-(\d{4}|\d{6}|\d{8})$")] private static partial Regex MaasReleaseRegex();
@@ -558,6 +560,7 @@ public sealed partial class Pricing : IDisposable
 
         // A record's own price name (TokenEntry.PriceModel) is tried first, then the name it shows.
         var model = Find(entry.PriceModel ?? entry.Model) ?? (entry.PriceModel is null ? null : Find(entry.Model));
+        model ??= FindGeminiAlias(entry.PriceModel ?? entry.Model);
         if (model is null && MaasName(Normalize(entry.Model)) is { } maas) model = FindMaas(maas);
         else if (model is null && kind == 1)
             model = FindAntigravityBase(entry.PriceModel ?? entry.Model) ?? (entry.PriceModel is { } family ? FindGeminiFamily(family) : null);
@@ -716,8 +719,21 @@ public sealed partial class Pricing : IDisposable
         }
         return null;
     }
-    // An Antigravity orchestrator names only the family of the model it runs ("Orchestrator (Carbon)" → "carbon", see
-    // AntigravityUsage). It takes the price of the newest Gemini of that family in the catalog: "google/gemini-4-carbon", or
+    // Any source can record the short ID or menu name, e.g. "gemini-carbon" or "Gemini Carbon (High)".
+    // Never substitute a different version for an explicit ID. Helium's catalog ID omits the 4.
+    private ModelPrice? FindGeminiAlias(string model)
+    {
+        var key = Normalize(model);
+        if (key is "gemini-4-helium" or "google/gemini-4-helium")
+            return Find("google/gemini-helium") ?? Find("gemini-helium");
+        if (GeminiAliasRegex().Match(key) is not { Success: true } alias) return null;
+        var family = alias.Groups["family"].Value;
+        var direct = Find(alias.Groups["vendor"].Value + "gemini-" + family);
+        // Generic tiers span several unrelated releases.
+        return direct ?? (family is "flash" or "pro" ? null : FindGeminiFamily(family));
+    }
+    // Short names and Antigravity's "Orchestrator (Carbon)" take the price of the newest Gemini
+    // of that family in the catalog: "google/gemini-4-carbon", or
     // "google/gemini-5-carbon" once that is listed. Variants such as ":batch" or "-preview" do not count.
     private ModelPrice? FindGeminiFamily(string family)
     {

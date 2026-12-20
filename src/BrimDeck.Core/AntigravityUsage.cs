@@ -462,12 +462,15 @@ public sealed partial class AntigravityUsage
     // "gemini-flash-worker-agy"); its display name says which model ran, and that model prices it:
     //   "Gemini 4 Hydrogen (Orchestrator)" → "gemini-4-hydrogen";
     //   "Orchestrator (Carbon)" → "carbon", the family alone, which Pricing reads as the newest Gemini of that name.
-    // Other records keep their response model as the price name. No model is listed here, so a new model needs no change.
+    // A normal display name can omit the version ("Gemini Carbon (High)" for "gemini-4-carbon").
+    // Keep the response ID for pricing unless it only describes the role.
     private static ModelName? Name(string response, string display)
     {
         display = display.Trim();
         if (display.Length == 0) return response.Length > 0 ? new(response, null) : null;
         var price = response.Length > 0 && response != display ? response : null;
+        if (price is not null && !price.EndsWith("-orchestrator", StringComparison.OrdinalIgnoreCase)
+            && !price.EndsWith("-worker-agy", StringComparison.OrdinalIgnoreCase)) return new(display, price);
         if (ParenNameRegex().Match(display) is { Success: true } named)
         {
             string outer = named.Groups["outer"].Value.Trim(), inner = named.Groups["inner"].Value.Trim();
