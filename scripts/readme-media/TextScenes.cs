@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using BrimDeck;
 using BrimDeck.Core;
 
@@ -100,7 +101,7 @@ internal sealed partial class Renderer
         var notices = Activator.CreateInstance(Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!, Program.Any, null, [app], null)!;
         Program.SetProperty(app, "Notices", notices);
         var agenda = Activator.CreateInstance(Type.GetType("BrimDeck.AgendaCenter, BrimDeck")!, Program.Any, null,
-            [dataFolder, System.Windows.Threading.Dispatcher.CurrentDispatcher], null)!;
+            [dataFolder, Dispatcher.CurrentDispatcher], null)!;
         Program.SetProperty(app, "Agenda", agenda);
         WeatherFiles.UseRoot(dataFolder);
         _settings.DevicesPage = _settings.NoticesPage = _settings.AgendaPage = _settings.WeatherPage = true;
@@ -139,7 +140,7 @@ internal sealed partial class Renderer
                 {
                     UseScale(dpi);
                     await Settle();
-                    CheckPanelText($"{prefix} {page}", weather: page == DeckPage.Weather);
+                    await CheckPanelText($"{prefix} {page}", weather: page == DeckPage.Weather);
                     continue;
                 }
                 // A detached drawing target uses this DPI for WPF's layout as well as its bitmap.
@@ -157,8 +158,19 @@ internal sealed partial class Renderer
 
     // Walk the visual tree, including control templates. Check the retained drawing's
     // backdrop, not just what a fresh background lookup would return after the slide.
-    private Dictionary<string, Button> CheckPanelText(string scene, bool weather = false)
+    private async Task<Dictionary<string, Button>> CheckPanelText(string scene, bool weather = false)
     {
+        // Only backdrop assertions require the final repaint after layout and all deferred batches.
+        var pending = typeof(BrowserLabel).GetMethod("PendingTextWork", Program.Any)!.CreateDelegate<Func<Dispatcher, string?>>();
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var wait = Stopwatch.StartNew();
+        while (pending(dispatcher) is { } work)
+        {
+            if (wait.Elapsed >= TimeSpan.FromSeconds(3))
+                throw new TimeoutException($"{scene}: text rendering still busy after {wait.ElapsedMilliseconds} ms ({work}).");
+            await Task.Delay(15);
+        }
+
         var style = (Style)app.FindResource("SegmentButton");
         var buttons = new Dictionary<string, Button>();
         var resolve = typeof(BrowserLabel).Assembly.GetType("BrimDeck.TextSurface")!.GetMethod("ForLabel", Program.Any)!;
@@ -248,7 +260,7 @@ internal sealed partial class Renderer
             await Settle();
             UseScale(dpi);
             await Settle();
-            buttons = CheckPanelText($"{prefix} {time} {unit}");
+            buttons = await CheckPanelText($"{prefix} {time} {unit}");
             foreach (string key in new[] { day, hour, token, cost })
                 if ((buttons[key].Tag is "Selected") != (key == time || key == unit))
                     throw new InvalidOperationException($"{prefix}: wrong selection for {key} in {time} / {unit}.");

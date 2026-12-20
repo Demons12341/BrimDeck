@@ -2810,13 +2810,9 @@ internal sealed partial class Renderer(App app, string output, string language, 
         await Task.Delay(120);
         // The files' icons and the clipboard's thumbnails are read on other threads; the picture waits for them.
         for (int i = 0; i < 400 && (int)Pending.GetValue(null)! + (int)Reading.GetValue(null)! > 0; i++) await Task.Delay(15);
-        // BrowserLabel's SettledLayout waits 120 ms after LayoutUpdated and refreshes in 2 ms background slices;
-        // wait for its timer and slice queues to drain so checks never race a pending grayscale repaint on slow VMs.
-        for (int i = 0; i < 200 && (bool)LabelsSettling.Invoke(null, [Dispatcher.CurrentDispatcher])!; i++) await Task.Delay(15);
         for (int i = 0; i < 3; i++) await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
     }
-    private static readonly MethodInfo RefreshLabels = Type.GetType("BrimDeck.BrowserLabel, BrimDeck")!.GetMethod("RefreshClipped", Program.Any)!,
-        LabelsSettling = Type.GetType("BrimDeck.BrowserLabel, BrimDeck")!.GetMethod("Settling", Program.Any)!;
+    private static readonly MethodInfo RefreshLabels = Type.GetType("BrimDeck.BrowserLabel, BrimDeck")!.GetMethod("RefreshClipped", Program.Any)!;
     private static readonly PropertyInfo Pending = Type.GetType("BrimDeck.ShelfFiles, BrimDeck")!.GetProperty("Pending", Program.Any)!,
         Reading = Type.GetType("BrimDeck.ShelfService, BrimDeck")!.GetProperty("Reading", Program.Any)!;
 }

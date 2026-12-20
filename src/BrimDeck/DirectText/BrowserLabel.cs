@@ -119,7 +119,11 @@ public sealed class BrowserLabel : TextBlock
         private const double FirstSliceMs = 3.0;
         private const double FollowSliceMs = 3.0;
 
-        internal bool IsBusy => _timer.IsEnabled || _inPaint || _refreshing > 0 || _pending.Count > 0 || _paintIndex < _painting.Count || _batchPosted;
+        internal string? PendingWork => _timer.IsEnabled || _inPaint || _refreshing > 0 ||
+            _pending.Count > 0 || _paintIndex < _painting.Count || _batchPosted
+            ? $"pending={_pending.Count}, remaining={_painting.Count - _paintIndex}, refreshing={_refreshing}, " +
+              $"painting={_inPaint}, batchPosted={_batchPosted}, timer={_timer.IsEnabled}"
+            : null;
 
         internal void Queue(BrowserLabel label)
         {
@@ -361,8 +365,8 @@ public sealed class BrowserLabel : TextBlock
         };
     }
 
-    internal static bool Settling(Dispatcher dispatcher)
-        => Layouts.TryGetValue(dispatcher, out var layout) && layout.IsBusy;
+    internal static string? PendingTextWork(Dispatcher dispatcher)
+        => Layouts.TryGetValue(dispatcher, out var layout) ? layout.PendingWork : null;
 
     internal static void ReleaseHiddenDrawings(Dispatcher dispatcher)
     {
