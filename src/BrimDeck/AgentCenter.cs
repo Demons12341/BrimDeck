@@ -718,7 +718,7 @@ internal sealed class AgentCenter
         }
         var now = DateTimeOffset.UtcNow;
         watch |= _sessions.All.Any(s => AgentSpeedWatch.Wanted(s, now));
-        _speeds.Keep(key => _sessions.Find(key) is not null);
+        _speeds.Keep(_sessions.All.Select(s => s.Key).ToHashSet(StringComparer.Ordinal));
         foreach (var key in _pendingTails.Keys.ToList())
         {
             var session = _sessions.Find(key);

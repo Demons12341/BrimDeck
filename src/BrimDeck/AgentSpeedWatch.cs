@@ -18,7 +18,12 @@ internal sealed class AgentSpeedWatch(Pricing prices)
     // only a file to open, which the tool may create a moment after the turn began; records searched for take longer to find.
     private static readonly TimeSpan Retry = TimeSpan.FromSeconds(30), RetryNamed = TimeSpan.FromSeconds(3);
 
+    // Held by the reader for as long as it reads every session's records (a large file can take a while): the interface thread
+    // never waits on it. What it asks meanwhile (Keep, Clear) waits in _later and is done when the reader lets go.
     private readonly object _gate = new();
+    private readonly object _later = new();
+    private HashSet<string>? _keepLater;
+    private bool _clearLater;
     // Each session's feed, with the transcript its hooks named when it was opened.
     private readonly Dictionary<string, (string? Transcript, ISpeedFeed Feed)> _feeds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string? Transcript, DateTimeOffset At)> _missing = new(StringComparer.Ordinal);
@@ -74,6 +79,7 @@ internal sealed class AgentSpeedWatch(Pricing prices)
                     }
                     if (AgentTurnUsage.Measure(timed, turn, previous?.EndedAt, now, prices, session.Harness) is { } speed) found.Add((session, turnId, speed, null));
                 }
+                Catch();
             }
             return found;
         });
@@ -97,17 +103,32 @@ internal sealed class AgentSpeedWatch(Pricing prices)
     }
 
     // Forgets the sessions no longer known.
-    public void Keep(Func<string, bool> known)
+    // known: the keys of every session there is now, taken on the interface thread.
+    public void Keep(HashSet<string> known)
     {
-        lock (_gate)
-        {
-            foreach (var key in _feeds.Keys.Where(key => !known(key)).ToList()) _feeds.Remove(key);
-            foreach (var key in _missing.Keys.Where(key => !known(key)).ToList()) _missing.Remove(key);
-        }
+        lock (_later) _keepLater = known;
+        if (!Monitor.TryEnter(_gate)) return;
+        try { Catch(); }
+        finally { Monitor.Exit(_gate); }
     }
 
     public void Clear()
     {
-        lock (_gate) { _feeds.Clear(); _missing.Clear(); _places = null; }
+        lock (_later) { _clearLater = true; _keepLater = null; }
+        if (!Monitor.TryEnter(_gate)) return;
+        try { Catch(); }
+        finally { Monitor.Exit(_gate); }
+    }
+
+    // What was asked while the records were read. Under _gate.
+    private void Catch()
+    {
+        HashSet<string>? known;
+        bool clear;
+        lock (_later) { known = _keepLater; clear = _clearLater; _keepLater = null; _clearLater = false; }
+        if (clear) { _feeds.Clear(); _missing.Clear(); _places = null; }
+        if (known is null) return;
+        foreach (var key in _feeds.Keys.Where(key => !known.Contains(key)).ToList()) _feeds.Remove(key);
+        foreach (var key in _missing.Keys.Where(key => !known.Contains(key)).ToList()) _missing.Remove(key);
     }
 }
