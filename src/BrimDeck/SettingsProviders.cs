@@ -366,7 +366,7 @@ public sealed partial class SettingsWindow
         {
             bool waiting = _browserLogins.ContainsKey(entry.InstanceId), signedIn = _app.DoubaoQuota.SignedIn(id, CurrentLogin(entry).LoginKey);
             // The Dola session is read once its window is closed (DoubaoQuotaAccount.ReadClosedAsync).
-            string waitingText = edition.China ? Loc.T("请在浏览器窗口中登录", "Sign in in the browser window") : Loc.T("登录后关闭浏览器窗口", "Sign in, then close the browser window");
+            string waitingText = edition.China ? Loc.T("在浏览器中登录后可关闭窗口", "You can close the window after signing in") : Loc.T("登录后关闭浏览器窗口", "Sign in, then close the browser window");
             state.Text = waiting ? waitingText : signedIn ? Loc.T("已登录", "Signed in") : Loc.T("未登录", "Not signed in");
             signIn.Content = waiting ? Loc.T("取消", "Cancel") : signedIn ? Loc.T("重新登录", "Sign in again") : Loc.T("在浏览器中登录", "Sign in in the browser");
             signOut.Visibility = signedIn && !waiting ? Visibility.Visible : Visibility.Collapsed;
