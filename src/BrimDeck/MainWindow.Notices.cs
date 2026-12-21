@@ -248,10 +248,9 @@ public partial class MainWindow
 
     // A track change's title shows on the island (or waits for the boot to show it there).
     private bool _trackShown;
-    // It shows as the music part's words (_trackShown too): set so, with the part showing words now (its middle text chosen and not
-    // hidden while paused). Without them the title takes the whole island.
+    // The music part can show a temporary title even when it normally has no middle text.
     private bool _trackInPart;
-    private bool TrackInPartPossible => Settings.MusicTrackNoticeInPart && Settings.MusicText != CompactMusicText.None && Settings.ShowsMusic(EffectiveStyle)
+    private bool TrackInPartPossible => Settings.MusicTrackNoticeInPart && Settings.ShowsMusic(EffectiveStyle)
         && !PausedHides(PausedMusicHide.Text);
 
     private TrackNoticeContent? TrackContent()

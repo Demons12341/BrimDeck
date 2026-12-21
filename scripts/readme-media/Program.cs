@@ -180,6 +180,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
         {
             if (scenes.Contains("text-checks")) { await TextPages(folder, check: true); return; }
             if (scenes.Contains("notice-open-check")) { await CheckNoticeOpening(); return; }
+            if (scenes.Contains("track-notice-check")) { await CheckTrackNotice(); return; }
             if (scenes.Contains("text-pages")) await TextPages(folder);
             if (scenes.Contains("text-frames") || scenes.Contains("text-settings-frames") || scenes.Contains("text-grid-frames") || scenes.Contains("text-calendar")) await TextFrames(folder);
             if (scenes.Contains("text-perf")) await TextPerf();

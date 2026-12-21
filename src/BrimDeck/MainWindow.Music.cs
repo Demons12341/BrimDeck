@@ -2147,12 +2147,13 @@ public partial class MainWindow
         AutomationProperties.SetName(block, text);
         return block;
     }
-    // The collapsed music part's words, by its middle text: the title, or the lyric; while a track change shows there
-    // (_trackInPart), the title whatever the middle text.
+    // The temporary title needs a slot even when the normal middle text is off.
+    private CompactMusicText CompactTextMode => _trackInPart ? CompactMusicText.Title : Settings.MusicText;
     private string CompactMusicLine(MediaTrack track)
     {
-        if (Settings.MusicText == CompactMusicText.None) return "";
-        if (_trackInPart || Settings.MusicText == CompactMusicText.Title) return TrackCaption(track);
+        var mode = CompactTextMode;
+        if (mode == CompactMusicText.None) return "";
+        if (mode == CompactMusicText.Title) return TrackCaption(track);
         _compactLyric = CurrentLyrics(track).Current;
         return CompactLyricText(track, _compactLyric);
     }
@@ -2256,6 +2257,7 @@ public partial class MainWindow
         bool showCover = Settings.MusicCompactCover && !PausedHides(PausedMusicHide.Cover), hideText = PausedHides(PausedMusicHide.Text);
         bool equalizer = CompactEqualizerShown;
         string text = media && !hideText ? CompactMusicLine(_mediaTrack!) : "";
+        bool steadyText = media && !hideText && CompactTextMode != CompactMusicText.None;
         var apps = Settings.ShowsSummary(EffectiveStyle) ? Settings.EnabledApps : [];
         var previousClock = _compactClock;
         var previousTransfer = _compactTransfer;
@@ -2305,13 +2307,12 @@ public partial class MainWindow
             double devicesLeast = devices is null ? 0 : Math.Min(devicesWhole, DevicePixels.Up(devices.LeastWidth, dpi));
             double agendaLeast = agenda is null ? 0 : Math.Min(agendaWidth, CompactAgendaLeast(scale));
             leastFace = FixedFace(scale, clock?.ReservedWidth ?? 0, transferWidth, devicesLeast, weatherWidth, noticesLeast, agendaLeast);
-            bool textShown = media && !hideText && Settings.MusicText != CompactMusicText.None;
             double ringNeed = apps.Count > 0 ? CompactMusicLayout.RingSizeFor(ringDiameter, scale) : 0, readingNeed = CompactSpacing.Minimum(strip?.ItemWidths() ?? [], strip?.Gap ?? 0);
             // The rings and the readings at their whole widths: every ring (as CompactMusicLayout.Calculate spaces them) and every
             // reading the strip asks for.
             double ringsWhole = apps.Count == 0 ? 0 : apps.Count * ringNeed + (apps.Count - 1) * CompactMusicLayout.Whole(8 * CompactMusicLayout.SafeScale(scale));
             double readingsWhole = strip is null ? 0 : Math.Max(readingNeed, strip.PreferredWidth);
-            double lack = CompactMusicLayout.RequiredWidth(scale, media, textShown, fixedFace, ringsWhole, readingsWhole, equalizer, Settings.EqualizerBars, showCover) - given;
+            double lack = CompactMusicLayout.RequiredWidth(scale, media, steadyText, fixedFace, ringsWhole, readingsWhole, equalizer, Settings.EqualizerBars, showCover) - given;
             // Short of room, the parts that can narrow all narrow together, each giving up a share in proportion to its whole width
             // (ShrinkShares) down to its least: the rings and the readings (one carousel's room: they turn through what is left for
             // them, CompactSpacing.Share), the notices' part (gliding, down to its smallest form: one icon for each group and the
@@ -2341,7 +2342,6 @@ public partial class MainWindow
         // length is left out, so the width changes only when the content itself does, unless the middle text follows its length
         // (below).
         int steadyRings = apps.Count;
-        bool steadyText = media && !hideText && Settings.MusicText != CompactMusicText.None;
         double wanted = CompactMusicLayout.NaturalWidth(scale, media, steadyRings, steadyText, fixedFace, strip?.PreferredWidth ?? 0, dpi, equalizer, Settings.EqualizerBars, showCover, ringDiameter, ringsWidth: steadyQuotaStrip?.PreferredWidth ?? 0);
         // Middle text that follows its length (TextFollowsLength) asks for the room of what it shows instead of the fixed slot:
         // the lyric line, or the title where the lyric shows it (no line yet, an instrumental with MusicInstrumentalTitle). Text

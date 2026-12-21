@@ -6,6 +6,42 @@ namespace ReadmeMedia;
 
 internal sealed partial class Renderer
 {
+    // A track change borrows room for its title without changing the saved middle text or covering the row.
+    private async Task CheckTrackNotice()
+    {
+        _settings.Animations = false;
+        _settings.MusicTrackNotice = _settings.MusicTrackNoticeInPart = true;
+        _settings.MusicText = CompactMusicText.None;
+        _settings.NotchClock = _settings.CapsuleClock = true;
+        _settings.NotchWidth = _settings.CapsuleWidth = 620;
+        double Width() => ((CollapsedShape)Program.GetProperty(_deck, "Collapsed")!).Surface.Width;
+        object? Title() => Program.Field(_deck, "_compactMarquee");
+        foreach (var (style, auto) in new[] { (CompactStyle.Notch, true), (CompactStyle.Capsule, false) })
+        {
+            _settings.Style = style;
+            _settings.SetCompactAutoWidth(style, auto);
+            _deck.ApplySettings();
+            _deck.SetExpanded(false, true);
+            await Settle();
+            double before = Width();
+            if (Title() is not null || !(bool)Program.GetProperty(_deck, "TrackInPartPossible")!)
+                throw new InvalidOperationException($"{style}: expected a music area with no permanent title");
+            var item = new AttentionItem { Lane = "main", Key = "track", Kind = AttentionKind.Track, Level = NoticeLevel.Plain };
+            Program.Call(_deck, "AttentionStarted", [typeof(AttentionItem)], item);
+            await Settle();
+            if (Title() is not FrameworkElement { ActualWidth: > 0 } title || !title.IsVisible
+                || !Equals(Program.GetProperty(title, "Text"), _track.CaptionFor(_settings.MusicCaptionOrder))
+                || Program.Field(_deck, "_compactClock") is not FrameworkElement { IsVisible: true }
+                || item.Payload is not null || (auto ? Width() <= before : Width() != before))
+                throw new InvalidOperationException($"{style}: expected a temporary title beside the clock, width {before} -> {Width()}");
+            Program.Call(_deck, "AttentionEnded", [typeof(AttentionItem)], item);
+            await Settle();
+            if (Title() is not null || Width() != before || _settings.MusicText != CompactMusicText.None)
+                throw new InvalidOperationException($"{style}: the title or its space remained after the notice");
+            Console.WriteLine($"PASS {style}: temporary track title, auto width={auto}");
+        }
+    }
+
     // Exercise hover and click on ordinary notifications and copy notices with the real panel off screen.
     private async Task CheckNoticeOpening()
     {
