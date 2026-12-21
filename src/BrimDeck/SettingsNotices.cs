@@ -62,6 +62,9 @@ public sealed partial class SettingsWindow
         NoticeSoundSection(center);
         NoticeQuietSection(center);
         NoticeHistorySection(center);
+        SectionTitle(Loc.T("删除按钮", "Delete buttons"));
+        Group(Toggle(Loc.T("删除 Windows 通知时，同时从 Windows 通知中心移除", "Deleting a Windows notice also removes it from the Windows notification center"), S.NoticeDeleteMerged,
+            value => Change(s => s.NoticeDeleteMerged = value, DeckRefresh.Notices)));
         WatchNotices(center);
     }
 
