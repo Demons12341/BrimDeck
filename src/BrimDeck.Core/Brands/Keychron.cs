@@ -34,8 +34,8 @@ public static class KeychronMice
 
     // Other brands' mice on the same firmware platform (their vendor ids are shared, so only these products), sent the
     // status command as an output report only, as their sources do:
-    // - 京东京造 JZM5, its 2.4 GHz receiver 362D:D107 (Lemokey's id), usage page 0x8C usage 1: from
-    //   LANMIN-X/Jingzao-JZM5-Battery's JZM5BatteryTray.swift (MIT; measured on the receiver).
+    // - 京东京造 JZM5, 2.4 GHz receiver 362D:D107: protocol from LANMIN-X/Jingzao-JZM5-Battery (MIT).
+    //   On Windows, MI_01 Col02 (0xFFC1 / 1) carries B3/B4. Col01 (0x008C / 1) carries B1/B2 (#640).
     // - RIDLAG Owl X 8K, its receiver 362D:FF09 on 0xFFC1 / 1: from MouseDock's device database (MIT; from static analysis).
     // (Motospeed's and Darmoshark's 8K receiver 0BDA:FFE0 speaks this protocol too; DarmosharkMice reads it.)
     // - VGN's Dragonfly mice on their 8K receivers, 391D:1A20 to 1A23, 1A35, 1A36, 1A3B, 1A3C and 1A3E, on 0xFFC1 / 1: VGN HUB's
@@ -52,7 +52,7 @@ public static class KeychronMice
     };
     private static readonly (string Brand, string Prefix, string Name, int Vendor, int Product, int Page, int? Cable)[] Partners =
     [
-        ("JD Jingzao mouse", "jingzao", "京东京造 JZM5", 0x362D, 0xD107, 0x008C, null),
+        ("JD Jingzao mouse", "jingzao", "京东京造 JZM5", 0x362D, 0xD107, 0xFFC1, null),
         ("RIDLAG mouse", "ridlag", "RIDLAG Owl X 8K", 0x362D, 0xFF09, 0xFFC1, null),
         ("Machenike 8K mouse", "machenike", L7MixName, 0x0BDA, 0xFFE6, 0xFFC1, L7MixCable),
     ];
