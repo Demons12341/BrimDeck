@@ -1428,6 +1428,7 @@ public partial class MainWindow
     private string FocusKey(Notice? notice, DateTimeOffset now) => notice is null ? "" : string.Join('\u0001', notice.Id, notice.Revision,
         notice.Timing?.Kind == NoticeTimeKind.Mail && Settings.MailLoadImages,
         notice.Timing?.Kind == NoticeTimeKind.Mail && Settings.MailPreferRichText,
+        Settings.NoticeDeleteMerged,
         notice.Progress, NoticeClock.IsLive(notice.Timing, now), _app.Notices.CanOpen(notice), AgendaKey(notice),
         IsSession(notice) && SessionOf(notice) is { } session ? SessionMeta(session, now) + SessionSpeed(session)?.Text : "");
 
@@ -2622,10 +2623,23 @@ public partial class MainWindow
 
     private void MessageHint(string text)
     {
-        if (NoticesContent.Children.OfType<Grid>().FirstOrDefault()?.Children.OfType<DockPanel>().FirstOrDefault() is not { } column) return;
-        var hint = UI.Line(text, 11, PanelTheme.Hex("danger")); hint.TextWrapping = TextWrapping.Wrap; hint.Margin = new Thickness(0, 6, 0, 0);
-        DockPanel.SetDock(hint, System.Windows.Controls.Dock.Bottom);
-        column.Children.Insert(0, hint);
+        var hint = UI.Line(text, 11, PanelTheme.Hex("danger"));
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.Margin = new Thickness(0, 6, 0, 0);
+        // The focus column of the two-column page holds the hint at its foot. With no notice at all the page is a single
+        // StackPanel (Empty), where the hint joins as its last line; the failure arrives when a row's deletion emptied the
+        // page (the last notice went, and Windows kept its notification), so the empty page must be able to say so too.
+        if (NoticesContent.Children.OfType<Grid>().FirstOrDefault()?.Children.OfType<DockPanel>().FirstOrDefault() is { } column)
+        {
+            DockPanel.SetDock(hint, System.Windows.Controls.Dock.Bottom);
+            column.Children.Insert(0, hint);
+            return;
+        }
+        if (_pageEmpty is StackPanel empty && NoticesContent.Children.Contains(empty))
+        {
+            hint.TextAlignment = TextAlignment.Center;
+            empty.Children.Add(hint);
+        }
     }
 
     // The red bin of a row deleted the notice from BrimDeck's list, but Windows refused to take it out of the notification

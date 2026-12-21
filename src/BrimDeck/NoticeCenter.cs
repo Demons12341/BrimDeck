@@ -68,6 +68,16 @@ internal sealed partial class NoticeCenter : IDisposable
     // already leaving, nor bring back one that was just deleted. Keys leave when the removal answers, whatever it said.
     // Touched only on the dispatcher.
     private readonly HashSet<string> _removingWindows = new(StringComparer.Ordinal);
+    // How many removals have ended. Each removal writes its key and the version it ended at. A sync (SyncWindowsAsync) that
+    // began reading the center before a removal ended sees the key in the snapshot it read, even though the removal has
+    // already left _removingWindows; the tombstone says the key ended in the middle of that read, so the snapshot must not
+    // bring the notice back. Touched only on the dispatcher.
+    private long _removalVersion;
+    private readonly Dictionary<string, long> _removedWindows = new(StringComparer.Ordinal);
+    // How many syncs are reading the center at the moment (SyncWindowsAsync): while any is under way, the tombstones must stay
+    // (a removal can still end in the middle of a reading); once the last one is done, no stale snapshot can come back, and the
+    // tombstones are dropped.
+    private int _syncReads;
     // Messages each link (the pipe, each distribution) may deliver per window; more are refused until the window moves on.
     private const int IntakeLimit = 200;
     private static readonly TimeSpan IntakeWindow = TimeSpan.FromSeconds(10);
@@ -1009,6 +1019,10 @@ internal sealed partial class NoticeCenter : IDisposable
         if (!taken) { Log($"Windows refused to remove a notification: {instanceKey}"); WindowsRemoveFailed?.Invoke(); }
         // Whatever Windows said, the removal has ended: a Removed of the entry that its own deletion will read must apply now.
         _removingWindows.Remove(instanceKey);
+        // The tombstone and its version: a sync (SyncWindowsAsync) that began reading the center before the removal ended has a
+        // snapshot that still lists the key, though the removal is done (review PR641); it must not put the notice back.
+        _removalVersion++;
+        _removedWindows[instanceKey] = _removalVersion;
     }
     // Clears the recent notices together with everything shown or waiting, so nothing deleted shows afterwards.
     public void Clear()
@@ -1025,23 +1039,40 @@ internal sealed partial class NoticeCenter : IDisposable
     {
         bool On() => _enabled && !_disposed;
         if (!On()) return (WindowsSyncStatus.Off, 0, 0);
-        IReadOnlyList<NoticeInput>? present;
-        try { present = await _windows.ReadCenterAsync(); }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or TimeoutException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException)
+        // Recorded before the reading begins: a removal (RemoveWindowsAsync) that ends while this reading is under way has its
+        // tombstone at a higher version, so this reading must not bring the key back (see the keeping filter below).
+        long version = _removalVersion;
+        _syncReads++;
+        try
         {
-            Log(ex);
-            return (WindowsSyncStatus.Failed, 0, 0);
+            IReadOnlyList<NoticeInput>? present;
+            try { present = await _windows.ReadCenterAsync(); }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or TimeoutException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException)
+            {
+                Log(ex);
+                return (WindowsSyncStatus.Failed, 0, 0);
+            }
+            if (present is null) return (WindowsSyncStatus.NoAccess, 0, 0);
+            if (!On()) return (WindowsSyncStatus.Off, 0, 0);
+            // The red bin may be removing some of the ones the center still lists (RemoveFromWindows), or one's removal may have
+            // ended while this reading was under way: a sync must not put a just deleted one back. A tombstone at a newer
+            // version says the removal ended after this reading began, so its (older) snapshot could still name the key.
+            var keeping = present.Where(input => !_removingWindows.Contains(input.InstanceKey)
+                && !(_removedWindows.TryGetValue(input.InstanceKey, out var endedAt) && endedAt > version)).ToList();
+            var sorted = keeping.Select(input => NoticeTimeSources.Classify(input, TimeZoneInfo.Local)).ToList();
+            var (removed, added) = Hub.SyncWindows(sorted, DateTimeOffset.UtcNow);
+            // A deleted notice that shows or waits to show goes too, as with Delete.
+            foreach (var id in removed) Withdraw(id);
+            return (WindowsSyncStatus.Done, removed.Count, added);
         }
-        if (present is null) return (WindowsSyncStatus.NoAccess, 0, 0);
-        if (!On()) return (WindowsSyncStatus.Off, 0, 0);
-        // The red bin may be removing some of the ones the center still lists (RemoveFromWindows): a sync must not put a just
-        // deleted one back while that removal is still running.
-        var keeping = present.Where(input => !_removingWindows.Contains(input.InstanceKey)).ToList();
-        var sorted = keeping.Select(input => NoticeTimeSources.Classify(input, TimeZoneInfo.Local)).ToList();
-        var (removed, added) = Hub.SyncWindows(sorted, DateTimeOffset.UtcNow);
-        // A deleted notice that shows or waits to show goes too, as with Delete.
-        foreach (var id in removed) Withdraw(id);
-        return (WindowsSyncStatus.Done, removed.Count, added);
+        finally
+        {
+            // No reading is under way any more: the tombstones only guard the snapshot of a reading that began before the
+            // removal ended, and none is reading now. Everything already applied, and a reading that starts afterwards reads
+            // after those removals ended; each removal's own tombstone is gone with its removal then.
+            _syncReads--;
+            if (_syncReads == 0) _removedWindows.Clear();
+        }
     }
 
     // A notice of BrimDeck's own, to try a level's look or an alignment (null takes the settings'). It is never sent to Windows,
