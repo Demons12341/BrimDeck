@@ -1,32 +1,28 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics.X86;
 using BrimDeck.Core;
 
 namespace BrimDeck.Native;
 
 // Per logical processor: usage, and the current frequency against the highest seen so far. Usage is the share of time
 // the processor was busy, which Task Manager shows on Windows 11 since 24H2; the processor utility it showed before
-// scales that by the frequency and reads well above it while the cores boost. Under Hyper-V, the hypervisor's own
-// logical-processor counter includes child partitions (WSL2, VMs), while Processor Information counts only the root.
-// Without performance counters the same busy time comes from the kernel.
+// scales that by the frequency and reads well above it while the cores boost. It includes WSL2 and virtual machines: on
+// Windows clients their processors are scheduled as threads of Windows (Hyper-V's root scheduler). Hyper-V's own counters
+// are not used: they count a processor as running whenever it is not asleep, so they read 100 % at rest under a power plan
+// that disables processor idle (#638). Without performance counters the same busy time comes from the kernel.
 internal sealed class CpuProvider
 {
     private const string BusyPath = @"\Processor Information(*)\% Processor Time";
-    private const string HypervisorBusyPath = @"\Hyper-V Hypervisor Logical Processor(*)\% Total Run Time";
-    private const string HvPrefix = "Hv LP ";
     private const string PerformancePath = @"\Processor Information(*)\% Processor Performance";
     private const string BasePath = @"\Processor Information(*)\Processor Frequency";
     private readonly ICounterSource? _pdh;
     private readonly Func<(long Idle, long Kernel, long User)[]?> _kernelTimes;
-    private readonly bool _checkHypervisor;
     // The counters join the query in Attach, later than the constructor: the first counter a process adds takes half a second of CPU,
     // which the first readings need not wait for while the kernel's times give the same busy time.
-    private bool _busy, _hypervisor, _frequency, _attached;
+    private bool _busy, _frequency, _attached;
     // Whether the busy-time counter gave readings last time; until it does, or once it stops, the kernel's times stand in.
-    private bool _busyReads, _usingHypervisor, _sharesFromHypervisor;
-    private readonly Dictionary<(int Group, int Number), CpuTopology.CoreKind> _kinds;
-    private readonly List<(int Group, int Number)> _topologyKeys;
+    private bool _busyReads;
+    private readonly Dictionary<(int Group, int Number), CpuTopology.CoreKind> _kinds = CpuTopology.Read();
     private readonly Dictionary<int, double> _highest = [];
     private ProcessorShares _shares = new();
     private (long Idle, long Kernel, long User)[] _previousTimes = [];
@@ -34,19 +30,14 @@ internal sealed class CpuProvider
     // Scratch collections reused across ticks (single-threaded owner).
     private readonly Dictionary<int, double> _timeUsage = [];
     private readonly Dictionary<(int Group, int Number), double> _performance = [], _nominal = [], _rawBusy = [];
-    private readonly List<(int Group, int Number)> _processors = [], _mapKeys = [];
-    private readonly List<(int Index, double Value)> _hvParsed = [];
+    private readonly List<(int Group, int Number)> _processors = [];
     private readonly Dictionary<int, int> _counters = [];
 
     // kernelTimes: where the kernel's times come from (the tests give their own).
-    public CpuProvider(ICounterSource? pdh, Func<(long Idle, long Kernel, long User)[]?>? kernelTimes = null,
-        bool? hypervisor = null, Dictionary<(int Group, int Number), CpuTopology.CoreKind>? kinds = null)
+    public CpuProvider(ICounterSource? pdh, Func<(long Idle, long Kernel, long User)[]?>? kernelTimes = null)
     {
         _pdh = pdh;
         _kernelTimes = kernelTimes ?? KernelTimes;
-        _checkHypervisor = hypervisor ?? (X86Base.IsSupported && (X86Base.CpuId(1, 0).Ecx & int.MinValue) != 0);
-        _kinds = kinds ?? CpuTopology.Read();
-        _topologyKeys = [.. _kinds.Keys.OrderBy(key => key)];
     }
 
     // Whether the counters have joined the query (Attach); until then the readings come from the kernel's times alone.
@@ -58,7 +49,6 @@ internal sealed class CpuProvider
     {
         if (_attached) return;
         _attached = true;
-        _hypervisor = _checkHypervisor && _pdh?.Add(HypervisorBusyPath) == true;
         _busy = _pdh?.Add(BusyPath) == true;
         _frequency = _pdh?.Add(PerformancePath) == true & _pdh?.Add(BasePath) == true;
         _pdh?.Collect();
@@ -81,33 +71,7 @@ internal sealed class CpuProvider
         Processors(nominalValues, _nominal);
 
         _rawBusy.Clear();
-        if (pdhCollected && _hypervisor)
-        {
-            IReadOnlyList<(int Group, int Number)> mapKeys;
-            if (_nominal.Count > 0)
-            {
-                _mapKeys.Clear();
-                foreach (var key in _nominal.Keys) _mapKeys.Add(key);
-                _mapKeys.Sort();
-                mapKeys = _mapKeys;
-            }
-            else mapKeys = _topologyKeys;
-            HypervisorProcessors(_pdh!.Read(HypervisorBusyPath), mapKeys, _hvParsed, _rawBusy);
-        }
-        bool fromHypervisor = _rawBusy.Count > 0;
-        if (fromHypervisor) _usingHypervisor = true;
-        else if (pdhCollected && _busy)
-        {
-            // If Hyper-V counters were giving readings and missed a single collection, hold _last once rather than dropping to root-only time;
-            // if they never gave readings (a guest VM) or stay empty on the next collection, read Processor Information.
-            if (_usingHypervisor) _usingHypervisor = false;
-            else Processors(_pdh!.Read(BusyPath), _rawBusy);
-        }
-        if (_rawBusy.Count > 0 && fromHypervisor != _sharesFromHypervisor)
-        {
-            _shares = new ProcessorShares();
-            _sharesFromHypervisor = fromHypervisor;
-        }
+        if (pdhCollected && _busy) Processors(_pdh!.Read(BusyPath), _rawBusy);
         var busy = _shares.Fill(_rawBusy);
         _busyReads = busy.Count > 0;
         // While the counters give the readings the kernel's times are not read, so the baseline would grow old: it is dropped, and the
@@ -180,13 +144,9 @@ internal sealed class CpuProvider
         _previousTimes = [];
         // The kernel's times were not read while the counters gave readings; this one sets their baseline whatever the counters say now.
         _busyReads = false;
-        _usingHypervisor = false;
-        _sharesFromHypervisor = false;
         Forget();
         Sample(pdhCollected);
         _shares = new ProcessorShares();
-        _usingHypervisor = false;
-        _sharesFromHypervisor = false;
         Forget();
     }
 
@@ -200,29 +160,6 @@ internal sealed class CpuProvider
             int comma = instance.IndexOf(',');
             if (comma > 0 && int.TryParse(instance.AsSpan(0, comma), out int group) && int.TryParse(instance.AsSpan(comma + 1), out int number))
                 result[(group, number)] = value;
-        }
-    }
-
-    // "Hv LP 0" is flat logical processor 0 under Hyper-V; "_Total" is the sum.
-    private static void HypervisorProcessors(
-        IReadOnlyList<(string Instance, double Value)> values, IReadOnlyList<(int Group, int Number)> orderedKeys,
-        List<(int Index, double Value)> parsed, Dictionary<(int Group, int Number), double> result)
-    {
-        parsed.Clear();
-        result.Clear();
-        for (int i = 0; i < values.Count; i++)
-        {
-            var (instance, value) = values[i];
-            if (instance.StartsWith(HvPrefix, StringComparison.Ordinal) && int.TryParse(instance.AsSpan(HvPrefix.Length), out int index) && index >= 0)
-                parsed.Add((index, value));
-        }
-        if (parsed.Count == 0) return;
-        bool useKeys = orderedKeys.Count > 0 && (orderedKeys.Count == parsed.Count || orderedKeys[^1].Group > 0);
-        for (int i = 0; i < parsed.Count; i++)
-        {
-            var (index, value) = parsed[i];
-            var key = useKeys && index < orderedKeys.Count ? orderedKeys[index] : (index / 64, index % 64);
-            result[key] = value;
         }
     }
 

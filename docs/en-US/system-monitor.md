@@ -38,7 +38,7 @@ Each mode keeps its own settings, and the grid is saved in the profile. A discon
 
 ## CPU and GPU
 
-- CPU usage is worked out from the time the processor is busy (including WSL2 and virtual machines when Hyper-V is on), as Task Manager does from Windows 11 24H2.
+- CPU usage is worked out from the time the processor is busy (including WSL2 and virtual machines), as Task Manager does from Windows 11 24H2.
 - With more than one graphics card, the discrete one shows by default. Click the large GPU reading on the page to show the next card, or choose one under General › GPU.
 - GPU usage comes from the graphics driver by default (NVIDIA, AMD, Intel), which matches nvidia-smi and HWiNFO; where the driver gives no reading, it is worked out as Task Manager does. If the driver's reading is wrong, choose Windows under Sources › GPU usage.
 - In the process list, each process's GPU is the same as in the GPU column of Task Manager's Processes tab: its busiest engine across all graphics cards.
