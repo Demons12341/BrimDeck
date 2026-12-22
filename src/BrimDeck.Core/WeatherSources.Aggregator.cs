@@ -338,10 +338,21 @@ public static class WeatherAggregator
         }
         var cityKey = WeatherKeys.CacheKey(city, requested);
         var historyKey = WeatherHourHistory.Key(city, sourceId);
+        // 字典合并后顺序不保证有序（本地历史与预报源交错插入），先按整点键排好序再找锚点，窗口切片才可靠。
+        string nowKey = HourKey(localStart);
+        // 实况与逐小时来自同一来源时，把这次的实况记成它所属的整点（Open-Meteo 自己给出过去的小时，不需要）。
+        bool sameOwner = owners.GetValueOrDefault(WeatherDomain.Current) is { } currentOwner && owners.GetValueOrDefault(WeatherDomain.Hourly) is { } hourlyOwner
+            && currentOwner.Info.Id == hourlyOwner.Info.Id;
+        if (sameOwner && sourceId != WeatherRoute.OpenMeteo && ObservedHour(current, zone, city, localStart) is { } observedPoint)
+            WeatherHourHistory.Observe(historyKey, observedPoint, nowKey);
         var local = WeatherHourHistory.Read(historyKey);
         if (local.Count == 0) local = WeatherHourHistory.Read(cityKey); // History saved by earlier versions.
+        // 今天有实况的小时用实况，不用预报：否则一个小时过去后，曲线会从当时显示的实况退回更早的预报，与前后两小时脱节。
+        // 昨天的小时仍以来源给出的（和风时光机）为准。
+        string todayStart = WeatherClock.DateKey(today);
         foreach (var (time, point) in local)
             if (!hours.TryGetValue(time, out var fresh) || !fresh.HasData()) hours[time] = point;
+            else if (point.ObservedAt is not null && string.CompareOrdinal(time, todayStart) >= 0) hours[time] = WeatherHourHistory.Overlay(point, fresh);
         // 今天已过去、本机也没有的小时：Open-Meteo 补上的（LoadEarlierHoursAsync）。
         bool filled = false;
         foreach (var point in earlier ?? [])
@@ -351,13 +362,10 @@ public static class WeatherAggregator
             if (!used.TryGetValue(WeatherDomain.Hourly, out var names)) used[WeatherDomain.Hourly] = names = [];
             names.Add(OpenMeteoDailySupplement.Name);
         }
-        // 字典合并后顺序不保证有序（本地历史与预报源交错插入），先按整点键排好序再找锚点，窗口切片才可靠。
-        string nowKey = HourKey(localStart);
-        // 当前小时：和风与小米的逐小时从下一整点开始，本机也没有记下这个小时的预报时，用同一来源一小时内的实况补上，
+        // 当前小时：和风与小米的逐小时从下一整点开始，本机也没有记下这个小时的数据时，用同一来源一小时内的实况补上，
         // 不改用其他来源。实况与逐小时来自不同来源时不补。
         if ((!hours.TryGetValue(nowKey, out var thisHour) || !thisHour.HasData())
-            && owners.GetValueOrDefault(WeatherDomain.Current) is { } currentOwner && owners.GetValueOrDefault(WeatherDomain.Hourly) is { } hourlyOwner
-            && currentOwner.Info.Id == hourlyOwner.Info.Id && current.ObservedAt is { } observed && (anchor - observed).Duration() <= TimeSpan.FromHours(1)
+            && sameOwner && current.ObservedAt is { } observed && (anchor - observed).Duration() <= TimeSpan.FromHours(1)
             && FromCurrent(nowKey, current) is { } observedHour && observedHour.HasData())
             hours[nowKey] = observedHour;
         if (air is not null && air.HourAqi.Count > 0)
@@ -496,18 +504,31 @@ public static class WeatherAggregator
     }
 
     // 天气页面不显示时，后台照常读取实况（岛上的温度、提醒），不取逐小时。和风与小米的逐小时不含当前小时，
-    // 所以把这次读到的实况（同一来源、一小时内）记成当前小时，本机历史已有这个小时的数据时不替换。之后打开天气页面，
-    // 收起期间的小时用的仍是这家来源的数据。整点按城市当地时钟算，不另发请求。
+    // 所以把这次读到的实况（同一来源）记成它所属的整点，替换这个小时的预报。之后打开天气页面，收起期间的小时
+    // 用的就是这家来源的实况。整点按城市当地时钟算，不另发请求。
     private static void RecordObserved(City city, WeatherSettings settings, string sourceId, WeatherPart? part)
     {
-        if (sourceId is not (HeFengSource.Id or XiaomiSource.Id) || part?.Current is not { ObservedAt: { } observed } current) return;
+        if (sourceId is not (HeFengSource.Id or XiaomiSource.Id) || part?.Current is not { } current) return;
         if (WeatherSources.Owner(WeatherDomain.Current, city, settings, sourceId)?.Info.Id != sourceId
             || WeatherSources.Owner(WeatherDomain.Hourly, city, settings, sourceId)?.Info.Id != sourceId) return;
         var now = DateTimeOffset.UtcNow;
-        if ((now - observed).Duration() > TimeSpan.FromHours(1)) return;
-        string hour = HourKey(now.ToOffset(WeatherClock.Offset(city.TimeZoneId ?? part.TimeZone, city, now)));
-        try { WeatherHourHistory.Fill(WeatherHourHistory.Key(city, sourceId), FromCurrent(hour, current), hour); }
+        string? zone = city.TimeZoneId ?? part.TimeZone;
+        var local = now.ToOffset(WeatherClock.Offset(zone, city, now));
+        if (ObservedHour(current, zone, city, local) is not { } point) return;
+        try { WeatherHourHistory.Observe(WeatherHourHistory.Key(city, sourceId), point, HourKey(local)); }
         catch { }
+    }
+
+    // 实况所属的整点：离观测时间最近的整点，还没有到的整点不算（11:45 的实况在 12 时之前属于 11 时）。没有观测时间或气温时为 null。
+    internal static HourPoint? ObservedHour(CurrentPart current, string? zone, City city, DateTimeOffset now)
+    {
+        if (current is not { ObservedAt: { } observed, Temperature: not null }) return null;
+        var at = observed.ToOffset(WeatherClock.Offset(zone, city, observed));
+        string nowKey = HourKey(now), nearest = HourKey(at.AddMinutes(30)), hour = string.CompareOrdinal(nearest, nowKey) <= 0 ? nearest : HourKey(at);
+        if (string.CompareOrdinal(hour, nowKey) > 0) return null;
+        var point = FromCurrent(hour, current);
+        point.ObservedAt = at;
+        return point;
     }
 
     // 实况换成当前小时的一项：只搬两边都有的字段。

@@ -120,6 +120,8 @@ public sealed class HourPoint
     public double? VisibilityKm { get; set; }
     // 该小时的 AQI，来自和风空气质量逐时预报；与天气逐时数据按时刻键合并。
     public int? Aqi { get; set; }
+    // 这个小时的读数取自实况时，实况的观测时间（城市当地时刻）；预报为 null。
+    public DateTimeOffset? ObservedAt { get; set; }
 }
 
 // 一天的预报/历史，日期统一为 yyyy-MM-dd。用字段而不是属性，合并时可以 ref 写入。
@@ -211,7 +213,7 @@ public sealed class WeatherSnapshot
     public CurrentPart Current {get;set;} = new();
     public AirPart? Air {get;set;}
     public HourPoint[] Hours {get;set;}=[];
-    // 今天已经过去的小时（当地 0 时到当前整点之前）：来源不提供过去的逐小时数据，取本机记下的逐小时历史（WeatherHourHistory）；
+    // 今天已经过去的小时（当地 0 时到当前整点之前）：来源不提供过去的逐小时数据，取本机记下的逐小时历史（WeatherHourHistory，有实况的小时用实况，否则用当时的预报）；
     // 没有记录的小时不列出。
     public HourPoint[] Earlier {get;set;}=[];
     public DayPoint[] Days {get;set;}=[];
