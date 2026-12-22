@@ -95,6 +95,9 @@ public partial class MainWindow
 
     private NoticeOffer OfferOf(Notice notice, DateTime now)
     {
+        // A coding agent's session is not a message: a time or a code in its name (often the first prompt) is about the work, not
+        // something to add to the planner or copy.
+        if (IsSession(notice)) return new(NoticeAgendaRead.None, [], null, null);
         var code = NoticeCodes.Code(notice, Settings.NoticeCodeCopy);
         // A strip the user closed is not offered again (StripClose); the verification code still is. A planner reminder is about an
         // event the planner has already; a rain alert's times are when it rains, nothing to plan. With the planner page off the notice

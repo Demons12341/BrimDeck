@@ -41,6 +41,7 @@ An ordinary notice with no time found has "Add event" and "Add to-do" among its 
 
 - Times are found only on this PC, without going online. With "Find event times in notices" off (Settings › Planner › Events and to-dos › Notices), no times are looked for, and the buttons still add items by hand.
 - While the planner page is off, the notices page offers no buttons for events and to-dos and finds no times.
+- No times are looked for in the coding agents' sessions on the notices page; a time in a session's name is not marked.
 
 ## On the island
 
