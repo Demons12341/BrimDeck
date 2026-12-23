@@ -121,7 +121,7 @@ public partial class MainWindow
         ForgetNoticeFamilies();
         _app.Notices.Hub.Changed += ForgetNoticeFamilies;
         _app.Notices.Changed += NoticesChanged;
-        _app.Notices.WindowsRemoveFailed += WindowsRemoveFailedHint;
+        _app.Notices.WindowsKeptNotices += WindowsKeptHint;
         // Hooks found installed or removed change whether the source filter offers "Agent".
         AgentHookPresence.Changed += NoticesChanged;
         SubscribeAgenda();
@@ -193,7 +193,7 @@ public partial class MainWindow
         {
             _app.Notices.Hub.Changed -= ForgetNoticeFamilies;
             _app.Notices.Changed -= NoticesChanged;
-            _app.Notices.WindowsRemoveFailed -= WindowsRemoveFailedHint;
+            _app.Notices.WindowsKeptNotices -= WindowsKeptHint;
             _app.Notices.Icons.Loaded -= NoticeIconLoaded;
             AgentHookPresence.Changed -= NoticesChanged;
         }
@@ -905,7 +905,15 @@ public partial class MainWindow
         HoldNoticeSaid();
     }
 
-    // What the page says in place of the count (a sync's or a clearing's result) stays for NoticeSyncSaidFor, then the count returns.
+    // A row was deleted and Windows kept its notification (NoticeCenter.DeleteEverywhere): the next sync may list it again.
+    private void WindowsKeptHint()
+    {
+        if (!_expanded || CurrentPage != DeckPage.Notices) return;
+        ShowNoticeSync(Loc.T("未能从 Windows 中删除", "Still in Windows notifications"));
+        HoldNoticeSaid();
+    }
+
+    // What the page says in place of the count (a sync's, a deletion's or a clearing's result) stays for NoticeSyncSaidFor, then the count returns.
     private void HoldNoticeSaid()
     {
         _noticeSyncTimer ??= new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal, Dispatcher) { Interval = NoticeSyncSaidFor };
@@ -1377,6 +1385,8 @@ public partial class MainWindow
         Grid.SetColumn(right, ListIndex);
         if (covered) right.Visibility = Visibility.Hidden;
         NoticesContent.Children.Add(right);
+        // Folded, the list has no count for the words to take the place of: they stand at the foot of the focus.
+        if (_builtCompact && _noticeSyncSaid is { } said) MessageHint(said, UI.Secondary);
         // Building the list may have closed a session's turns, which unfold a folded list while shown.
         FitListColumn();
         if (offset > 0 && _pageScroll is { } scroll) { scroll.UpdateLayout(); scroll.ScrollToVerticalOffset(offset); }
@@ -1877,11 +1887,9 @@ public partial class MainWindow
             // Delete takes the whole conversation the focus shows: left behind, its earlier messages would take the row again.
             string conversation = Conversation(notice);
             var members = center.Hub.Notices.Where(n => Conversation(n) == conversation).ToList();
-            bool merged = NoticeHub.FromWindowsCenter(notice);
-            string deleteName = merged ? RowEverywhereName(notice)
-                : members.Count > 1 ? Loc.T($"删除这个会话的 {members.Count} 条记录", $"Delete this conversation's {members.Count} notices") : Loc.T("删除这条记录", "Delete this notice");
-            var delete = PillButton("", deleteName, () => { if (merged) DeleteEverywhereRow(members); else DeleteRow(members); });
-            ((Border)delete.Content).Child = new BrowserLabel { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13, Foreground = UI.Brush(merged ? PanelTheme.Hex("danger") : UI.Primary), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            string deleteName = RowDeleteName(notice);
+            var delete = PillButton("", deleteName, () => DeleteRow(members));
+            ((Border)delete.Content).Child = new BrowserLabel { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13, Foreground = UI.Brush(UI.Primary), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             ((Border)delete.Content).Padding = new Thickness(0); delete.Width = 32; delete.ToolTip = deleteName;
             flow.Add(delete);
             if (CopyText(notice, members) is { Length: > 0 } text)
@@ -2519,17 +2527,13 @@ public partial class MainWindow
         if (rate is not null) texts.Children.Add(rate);
         // Under the pointer a bin stands at the right end of the title line, in the time's place: it deletes what the row stands
         // for, as the delete of its menu does. The title leaves it room (NoticeRowTexts.EndRoom), also where the time sits under it.
-        // A notice the notification center read is deleted red: what the gray one does, and tells Windows to take the notice out
-        // of its center too, so the next sync does not bring it back (NoticeCenter.DeleteEverywhere). A notice of another source
-        // is deleted gray, the record only.
-        bool merged = NoticeHub.FromWindowsCenter(notice);
-        var binGlyph = MenuGlyph(BinIcon, merged ? PanelTheme.Hex("danger") : UI.Secondary); binGlyph.Margin = new Thickness(0); binGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+        var binGlyph = MenuGlyph(BinIcon, UI.Secondary); binGlyph.Margin = new Thickness(0); binGlyph.HorizontalAlignment = HorizontalAlignment.Center;
         binGlyph.LayoutTransform = new ScaleTransform(13 / 16.0, 13 / 16.0);
         var bin = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(PanelTheme.Corner(6)), Child = binGlyph, Cursor = Cursors.Hand,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, (NoticeLines.RowTitleLine - 22) / 2, -3, 0),
             Visibility = Visibility.Collapsed };
         Grid.SetColumnSpan(bin, 2); grid.Children.Add(bin);
-        AutomationProperties.SetName(bin, merged ? RowEverywhereName(notice) : RowDeleteName(notice));
+        AutomationProperties.SetName(bin, Loc.T("删除", "Delete"));
         // The row's states: the chosen one has the selected fill, one under the pointer the hover fill, one being pressed the pressed
         // fill. Its time is drawn in the secondary text on any of them (the tertiary text is not held to 4.5:1 on those fills).
         bool over = false, down = false;
@@ -2545,19 +2549,19 @@ public partial class MainWindow
             bool shown = over && heldBy is null;
             bin.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
             bin.Background = bin.IsMouseOver ? UI.Brush(PanelTheme.Hex("pressed")) : Brushes.Transparent;
-            binGlyph.Stroke = UI.Brush(merged ? PanelTheme.Hex("danger") : (bin.IsMouseOver ? UI.Primary : UI.Secondary));
+            binGlyph.Stroke = UI.Brush(bin.IsMouseOver ? UI.Primary : UI.Secondary);
             texts.EndRoom = shown ? BinRoom : 0;
             BrowserLabel.RefreshBackground(texts);
         }
         Paint();
         bin.MouseEnter += (_, _) =>
         {
-            AutomationProperties.SetName(bin, merged ? RowEverywhereName(notice) : RowDeleteName(notice));
+            AutomationProperties.SetName(bin, RowDeleteName(notice));
             Paint();
         };
         bin.MouseLeave += (_, _) => Paint();
         bin.MouseLeftButtonDown += (_, e) => e.Handled = true;
-        bin.MouseLeftButtonUp += (_, e) => { e.Handled = true; if (merged) DeleteEverywhereFromRow(notice); else DeleteFromRow(notice); };
+        bin.MouseLeftButtonUp += (_, e) => { e.Handled = true; DeleteFromRow(notice); };
         row.MouseEnter += (_, _) => { over = true; Paint(); };
         row.MouseLeave += (_, _) => { over = heldBy is not null; down = false; Paint(); };
         row.PreviewMouseLeftButtonDown += (_, _) => { if (bin.IsMouseOver) return; down = true; Paint(); };
@@ -2610,15 +2614,13 @@ public partial class MainWindow
         return (fill is null ? surface : PanelTheme.Current[fill].Over(surface)).ToString();
     }
 
-    // Everything a row shows but its relative time (RowTime). MergeDelete: whether the row's bin is the merged red delete
-    // (always for a notice the notification center read), so a row of the same words stays distinct when the source differs.
+    // Everything a row shows but its relative time (RowTime).
     private readonly record struct NoticeRowKey(string Group, bool CodesHidden, string Title, string Body, string App, string? Icon,
         string? Picture, bool SourcePresent, NoticeCategory Category, bool Call, string? Live, (int Count, bool Fresh) Conversation,
-        string Agenda, string Query, bool MergeDelete);
+        string Agenda, string Query);
     private NoticeRowKey RowKey(Notice notice, DateTimeOffset now)
         => new(Conversation(notice), Settings.CodesHidden, notice.Title, notice.Body, notice.AppName, notice.IconRef, notice.Picture, notice.SourcePresent, notice.Category, notice.Call,
-            NoticeClock.Live(notice.Timing, now, DeckTime.Zone), ConversationOf(notice), NoticeAgendaRowKey(notice, now), NoticeQuery,
-            NoticeHub.FromWindowsCenter(notice));
+            NoticeClock.Live(notice.Timing, now, DeckTime.Zone), ConversationOf(notice), NoticeAgendaRowKey(notice, now), NoticeQuery);
 
     // The notice whose row last had the keyboard focus, to keep it there when the page is built again.
     private string? _focusedNotice;
@@ -2629,32 +2631,13 @@ public partial class MainWindow
         MessageHint(Loc.T("无法打开该应用；它可能不支持从通知启动。", "The application could not be opened; it may not support being started from a notice."));
     }
 
-    private void MessageHint(string text)
+    private void MessageHint(string text, string? color = null)
     {
-        var hint = UI.Line(text, 11, PanelTheme.Hex("danger"));
-        hint.TextWrapping = TextWrapping.Wrap;
-        hint.Margin = new Thickness(0, 6, 0, 0);
-        // The focus column of the two-column page holds the hint at its foot. With no notice at all the page is a single
-        // StackPanel (Empty), where the hint joins as its last line; the failure arrives when a row's deletion emptied the
-        // page (the last notice went, and Windows kept its notification), so the empty page must be able to say so too.
-        if (NoticesContent.Children.OfType<Grid>().FirstOrDefault()?.Children.OfType<DockPanel>().FirstOrDefault() is { } column)
-        {
-            DockPanel.SetDock(hint, System.Windows.Controls.Dock.Bottom);
-            column.Children.Insert(0, hint);
-            return;
-        }
-        if (_pageEmpty is StackPanel empty && NoticesContent.Children.Contains(empty))
-        {
-            hint.TextAlignment = TextAlignment.Center;
-            empty.Children.Add(hint);
-        }
+        if (NoticesContent.Children.OfType<Grid>().FirstOrDefault()?.Children.OfType<DockPanel>().FirstOrDefault() is not { } column) return;
+        var hint = UI.Line(text, 11, color ?? PanelTheme.Hex("danger")); hint.TextWrapping = TextWrapping.Wrap; hint.Margin = new Thickness(0, 6, 0, 0);
+        DockPanel.SetDock(hint, System.Windows.Controls.Dock.Bottom);
+        column.Children.Insert(0, hint);
     }
-
-    // The red bin of a row deleted the notice from BrimDeck's list, but Windows refused to take it out of the notification
-    // center (no access, or it was slow): the notice can come back with the next sync, so the notices page says so.
-    private void WindowsRemoveFailedHint()
-        => MessageHint(Loc.T("已从列表删除，但未能从 Windows 通知中心移除；它可能随下次同步再次出现。",
-            "Removed from the list, but could not be removed from Windows' notification center; it may return with the next sync."));
 
     // Plates on the notices page still waiting for their icon. An icon that arrives fills only its own plates: rebuilding the
     // page for it would ask again for icons the cache let go of, whose arrival would rebuild it again.
