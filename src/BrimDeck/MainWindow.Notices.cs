@@ -1125,8 +1125,20 @@ public partial class MainWindow
         _wordBatches?.Cancel(); _wordBatches = null;
         ForgetPageParts(old);
         NoticesContent.Children.RemoveAt(0);
-        NoticesContent.Children.Insert(0, FocusColumn(focus, center, now, allWords: keepPlace));
+        var column = FocusColumn(focus, center, now, allWords: keepPlace);
+        PlaceFocus(column, focus);
+        NoticesContent.Children.Insert(0, column);
         if (offset > 0) _focusScroll?.ScrollToVerticalOffset(offset);
+    }
+
+    // The focus stands in its column, right or left of the list (ListLeft). The planner's editor on a focus column too narrow
+    // for it takes the list's place as well (MainWindow.NoticeForm.cs): true.
+    private bool PlaceFocus(FrameworkElement column, Notice focus)
+    {
+        bool covers = NoticeFormOpen(focus) && FocusColumnWidth() < EditorColumn;
+        Grid.SetColumn(column, covers ? 0 : FocusIndex);
+        if (covers) { Grid.SetColumnSpan(column, 2); Panel.SetZIndex(column, 5); }
+        return covers;
     }
 
     // A part of the page is taken away: the icons it waits for and the live times it shows are no longer followed.
@@ -1356,13 +1368,11 @@ public partial class MainWindow
         // a title, a time and a header.
         AddNoticeColumns();
         var left = FocusColumn(focus, center, now);
-        // The planner's editor on a focus column too narrow for it takes the list's place as well (MainWindow.NoticeForm.cs); the
-        // list stays built, hidden, so its rows and scroll are there again when the editor closes.
-        bool covered = NoticeFormOpen(focus) && FocusColumnWidth() < EditorColumn;
-        if (covered) { Grid.SetColumnSpan(left, 2); Panel.SetZIndex(left, 5); }
+        // Covered by the planner's editor, the list stays built, hidden, so its rows and scroll are there again when the editor closes.
+        bool covered = PlaceFocus(left, focus);
         NoticesContent.Children.Add(left);
         var right = ListColumn(center, focus, now, refocus, offset > 0, holdHeight);
-        Grid.SetColumn(right, 1);
+        Grid.SetColumn(right, ListIndex);
         if (covered) right.Visibility = Visibility.Hidden;
         NoticesContent.Children.Add(right);
         // Building the list may have closed a session's turns, which unfold a folded list while shown.
@@ -1440,7 +1450,7 @@ public partial class MainWindow
         // The editor adding the notice to the planner, or changing what it added, takes the column's place.
         if (asSession is null && NoticeFormColumn(notice, out _) is { } editor) return editor;
         var accent = PanelTheme.Readable(center.Icons.AccentFor(notice, Settings.NoticeRule(notice.AppKey)));
-        var column = new Grid { Margin = new Thickness(0, 4, 20, 0), ClipToBounds = false };
+        var column = new Grid { Margin = FocusInset, ClipToBounds = false };
         // A faint glow in the color of the picture in front (the sender's avatar, or the application's icon) behind the column, as
         // the music page takes its color from the cover. As wide as the column (and 60 beyond it to the left), not a fixed 420: a glow
         // wider than its column is cut at the column's edge where it is still visible.
@@ -2155,8 +2165,8 @@ public partial class MainWindow
         bool compact = _builtCompact = ListCompact;
         var column = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
         var divider = NoticeListDivider(out var arrow);
-        var reveal = _listReveal = new NoticeListReveal { Child = column, Arrow = arrow };
-        var border = new Border { Padding = new Thickness(ListLead, 0, 0, 0), Child = new Grid { Children = { reveal, divider } } };
+        var reveal = _listReveal = new NoticeListReveal { Child = column, Arrow = arrow, Beyond = ListLeft ? 8 : 0 };
+        var border = new Border { Padding = ListInset, Child = new Grid { Children = { reveal, divider } } };
         // The title, its count and the tools on one line; when the column is too narrow for that the count goes under them (NoticeHead).
         var head = reveal.Head;
         if (!compact) { DockPanel.SetDock(head, System.Windows.Controls.Dock.Top); column.Children.Add(head); }
@@ -2257,9 +2267,10 @@ public partial class MainWindow
         };
         // The rows' fill reaches 8 beyond the title on the left, so that their icons line up with it. The scroll viewer itself reaches
         // out, not the list in it: the viewer clips what lies beyond its bounds, and cut the rows' rounded left edge flush to their icons.
+        // The strip at the page's left is as wide as its icons, so the viewer reaches 8 out on the right as well.
         // The space under the header lies outside the viewer too: inside it, the space scrolled away with the rows, and a scrolled
         // list was cut flush to the header. The strip's head holds that space itself, its word in it (RailHead).
-        var scroll = new ScrollViewer { Content = list, Margin = new Thickness(-8, compact ? 0 : sessionsHead ? 5 : NoticeListGap, 0, 0),
+        var scroll = new ScrollViewer { Content = list, Margin = new Thickness(-8, compact ? 0 : sessionsHead ? 5 : NoticeListGap, compact && ListLeft ? -8 : 0, 0),
             // The strip has no room for a scroll bar beside its icons, which it would cut: the wheel scrolls it all the same.
             VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, PanningMode = PanningMode.VerticalOnly };
         // With rows enough to scroll the list keeps the wheel; a short or empty list lets it through to the panel (PassWheel).
@@ -2637,7 +2648,7 @@ public partial class MainWindow
         {
             double total = NoticesContent.ActualWidth;
             if (total <= 0) return;
-            double unfolded = Math.Max(FocusMinimum, total - UnfoldedListWidth(total)) - column.Margin.Right;
+            double unfolded = Math.Max(FocusMinimum, total - UnfoldedListWidth(total)) - column.Margin.Left - column.Margin.Right;
             glow.Breadth = Math.Min(column.ActualWidth, unfolded) + GlowLeft;
         };
     }

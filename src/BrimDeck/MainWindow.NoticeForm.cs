@@ -161,7 +161,7 @@ public partial class MainWindow
         if (_noticeForm is not { } state || state.NoticeId != notice.Id) return null;
         Detach(state.Editor);
         wide = FocusColumnWidth() >= EditorColumn;
-        return new Grid { Margin = new Thickness(0, 4, wide ? 20 : 0, 0), Children = { state.Editor } };
+        return new Grid { Margin = wide ? FocusInset : new Thickness(0, 4, 0, 0), Children = { state.Editor } };
     }
 
     // The focus column's width as RenderNotices shares the page: by proportion, the list never under ListMinimum.
@@ -170,7 +170,7 @@ public partial class MainWindow
         double total = ContentCanvas.Width - PageMargin.Left - PageMargin.Right;
         if (!double.IsFinite(total) || total <= 0) return EditorColumn;
         double list = NoticeListWidth(total);
-        return Math.Max(FocusMinimum, total - list) - 20;
+        return Math.Max(FocusMinimum, total - list) - FocusInset.Left - FocusInset.Right;
     }
 
     private static void Detach(FrameworkElement form)

@@ -482,7 +482,7 @@ public partial class MainWindow
         _pageRows.Clear(); _noticeBatches?.Cancel(); _noticeBatches = null; _scrollToFocusPending = false;
         _noticesPrebuilt = false;
         var list = ListColumn(center, _rowsFocus!, DateTimeOffset.UtcNow, null, restoreScroll: false);
-        Grid.SetColumn(list, 1);
+        Grid.SetColumn(list, ListIndex);
         NoticesContent.Children.RemoveAt(1);
         NoticesContent.Children.Insert(1, list);
         FitListColumn();

@@ -1224,10 +1224,12 @@ public sealed class DeckSettings
     public NoticePopupStyle HiddenNoticeStyle { get; set; } = NoticePopupStyle.Auto;
     public double NoticesWidth { get; set; } = 460;
     public double NoticesHeight { get; set; } = 280;
-    // The notices page's list column, its share of the page's width in percent: set by dragging the line at its left edge, back
+    // The notices page's list column stands at the left of the notice in front, not at its right (NoticeLayoutPreview draws both).
+    public bool NoticeListLeft { get; set; }
+    // The notices page's list column, its share of the page's width in percent: set by dragging the line between the columns, back
     // to the default with a double-click on it.
     public double NoticeListShare { get; set; } = NoticeColumns.DefaultShare;
-    // The list column folded into a strip of icons, by the button on the line at its left edge; unfolded again by the same button.
+    // The list column folded into a strip of icons, by the button on the line between the columns; unfolded again by the same button.
     public bool NoticeListCollapsed { get; set; }
     public List<NoticeAppRule> NoticeApps { get; set; } = [];
     // The applications listed for a new user (DefaultNoticeApps) have been added: they are added once, so one the user removes
@@ -1853,4 +1855,12 @@ public static class NoticeColumns
     // The list's share in percent: about 308 of 760 by default, as the page was laid out before it could be dragged.
     public const double DefaultShare = 40.5, MinShare = 28, MaxShare = 60;
     public static double Clamp(double share) => double.IsFinite(share) ? Math.Clamp(Math.Round(share, 1), MinShare, MaxShare) : DefaultShare;
+
+    // The list's share with the line between the columns at this place across a page of this width: the list lies right of the
+    // line, or left of it (listLeft), and neither column gets less than its least width.
+    public static double ShareAt(double line, double total, bool listLeft, double leastList, double leastFocus)
+    {
+        double list = Math.Clamp(listLeft ? line : total - line, leastList, Math.Max(leastList, total - leastFocus));
+        return Clamp(list / total * 100);
+    }
 }

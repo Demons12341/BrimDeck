@@ -12,7 +12,7 @@ using BrimDeck.Native;
 namespace BrimDeck;
 
 // The two "通知" pages. General ("通用", NoticesSettingsPage), in this order: the collapsed widget of unread notices and agent
-// sessions, how the two levels look, 闪动 (level 2) and 常驻 (level 3) (level 1 is BrimDeck's own and fixed; the levels themselves
+// sessions, the side of the open page the list stands on, how the two levels look, 闪动 (level 2) and 常驻 (level 3) (level 1 is BrimDeck's own and fixed; the levels themselves
 // are fixed, NoticeLevels.Resolve), the sounds' volume, the quiet times and the history (verification codes are on the 邮箱 page); whether notices
 // show at all is each profile's notices page switch under 展开外观 ("显示通知"). Apps
 // (NoticeAppsSettingsPage, SettingsNotices.Apps.cs): the common apps, always listed, and the other Windows applications set
@@ -51,6 +51,7 @@ public sealed partial class SettingsWindow
         _noticeStatusLines.Clear();
         NoticesPageOffRow();
         NoticeStripSection();
+        NoticeLayoutSection();
         foreach (var level in Levels)
         {
             string sample = Loc.T("发送示例", "Send a sample");
@@ -107,6 +108,29 @@ public sealed partial class SettingsWindow
             Toggle(Loc.T("有通知时悬停不展开", "No hover expand during a notice"), S.NoticeHoverStays, value => Change(s => s.NoticeHoverStays = value, DeckRefresh.None), enabled: !S.ClickToExpand,
                 help: Loc.T("仅在悬停展开时生效。有通知时，鼠标移到刘海或胶囊上不会展开面板，可以直接点击上面的“打开”按钮打开应用。通知消失后恢复悬停展开。",
                     "Works only when the panel opens on hover. While a notice shows, hovering the notch or capsule does not open the panel, so its \"Open\" button can be clicked to open the app. Hovering opens the panel again once the notice is gone.")));
+    }
+
+    // The open notices page: which side its list stands on, chosen on two cards with a diagram of each. The diagrams stand still,
+    // whatever the list's width and folding are set to: they only say where the list goes.
+    private void NoticeLayoutSection()
+    {
+        SectionTitle(Loc.T("展开外观", "Expanded view"));
+        string name = Loc.T("列表位置", "List position");
+        var cards = new UniformGrid { Columns = 2, Margin = new Thickness(-6, 6, -6, 0) };
+        foreach (bool left in new[] { true, false })
+        {
+            string side = left ? Loc.T("左侧", "Left") : Loc.T("右侧", "Right");
+            var card = new RadioButton
+            {
+                Style = (Style)FindResource("SettingsChoice"), Content = NoticeLayoutPreview.Create(left, _palette), Margin = new Thickness(6, 3, 6, 0),
+                Tag = side, GroupName = "NoticeListSide", IsChecked = S.NoticeListLeft == left
+            };
+            AutomationProperties.SetName(card, name + " " + side);
+            card.Checked += (_, _) => { if (S.NoticeListLeft != left) Change(s => s.NoticeListLeft = left); };
+            cards.Children.Add(card);
+        }
+        var title = SettingLabel(name); title.Margin = new Thickness(0, 12, 0, 0);
+        Group(new StackPanel { Children = { title, cards } });
     }
 
     private bool _noticePopupOpen;

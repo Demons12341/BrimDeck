@@ -325,7 +325,7 @@ public partial class MainWindow
         if (!past && AskOf(session, center) is { } ask) return FocusColumn(ask, center, now, allWords, session);
 
         _focusScroll = null;
-        var column = new Grid { Margin = new Thickness(0, 4, 20, 0), ClipToBounds = false };
+        var column = new Grid { Margin = FocusInset, ClipToBounds = false };
         var glow = NewGlow();
         PaintGlow(glow, notice);
         FitGlow(column, glow);
@@ -660,8 +660,8 @@ public partial class MainWindow
     private FrameworkElement TurnsColumn(AgentSession session, DateTimeOffset now)
     {
         var column = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
-        // The hairline on its left can be dragged (NoticeListDivider).
-        var border = new Border { Padding = new Thickness(ListLead, 0, 0, 0), Child = new Grid { Children = { column, NoticeListDivider() } } };
+        // The hairline between it and the focus can be dragged (NoticeListDivider).
+        var border = new Border { Padding = ListInset, Child = new Grid { Children = { column, NoticeListDivider() } } };
         var turns = session.Turns;
         var head = new DroppingLine { Height = 22 };
         DockPanel.SetDock(head, System.Windows.Controls.Dock.Top); column.Children.Add(head);

@@ -375,6 +375,15 @@ internal static class NoticeCoreTests
             defaults.NoticeReceives("windows:QQ") && defaults.NoticeReceives("cli:make") && !defaults.NoticeReceives("flash:wecom")
             && odd.NoticeWslDistros.SequenceEqual(["Ubuntu", "Debian"]) && odd.NoticeApps.Count == 2 && !odd.NoticeReceives("windows:Off"));
 
+        // The list at the right by default, at the left as saved; a width of 720, the list at least 228 and the notice at least 170.
+        static double At(double line, bool left, double total = 720) => NoticeColumns.ShareAt(line, total, left, 228, 170);
+        check("Settings: the notice list's side is kept, and the dragged line gives the same share on either side within both least widths",
+            !defaults.NoticeListLeft && SettingsMigrations.Read("""{"NoticeListLeft":true}""").NoticeListLeft && !Profiles.IsProfileKey(nameof(DeckSettings.NoticeListLeft))
+            && At(288, true) == 40 && At(432, false) == 40
+            && At(0, true) == 31.7 && At(720, false) == 31.7 && At(-50, true) == 31.7
+            && At(720, true) == NoticeColumns.MaxShare && At(0, false) == NoticeColumns.MaxShare
+            && At(400, true, 420) == 59.5 && At(0, true, 300) == NoticeColumns.MaxShare);
+
         var older = new DeckSettings { NoticeApps = [new() { Key = "windows:QQ", Level = NoticeLevel.Silent }, new() { Key = "windows:Mail" }] };
         older.Normalize();
         bool populated = older.NoticeApps.Count == 5 && older.NoticeRule("windows:QQ")!.Level == NoticeLevel.Silent && older.NoticeAppsListed;
