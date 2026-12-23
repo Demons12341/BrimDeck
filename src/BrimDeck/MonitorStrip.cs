@@ -1045,9 +1045,10 @@ internal sealed class MonitorStrip : RasterTextElement
     // while there is no reading. The room is kept for the widest figure ("999W"; the font's 1 is narrower than its other digits).
     private void Power(DrawingContext drawing, double x, double center, PowerSample? power, double ppd)
     {
-        // The bolt is drawn in a square (PowerIcons draws in the shorter side) over the room kept for it; it is narrower than tall.
+        // The bolt is drawn in a square (PowerIcons draws in the shorter side) over the room kept for it; it is narrower than tall,
+        // in pixel art too, so it stays clear of the figure (CompactLineChecks.PixelBolt).
         double size = Math.Round(14 * _scale), slot = Math.Round(9 * _scale);
-        PowerIcons.Draw(drawing, PowerIcon.Bolt, new Rect(x + Math.Round((slot - size) / 2), center - size / 2, size, size), power is null ? Look.Tertiary : _powerStyle.Draw, _powerStyle, ppd);
+        PowerIcons.Draw(drawing, PowerIcon.Bolt, new Rect(x + Math.Round((slot - size) / 2), center - size / 2, size, size), power is null ? Look.Tertiary : _powerStyle.Draw, _powerStyle, ppd, least: x);
         string figure = power is { } p ? PowerFormat.Compact(p.Watts) + "W" : "—";
         Words(drawing, figure, _font, Look.Primary, x + slot + Math.Round(3 * _scale), center);
     }

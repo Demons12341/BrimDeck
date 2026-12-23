@@ -23,6 +23,8 @@ using BrimDeck.Core.Agenda;
 //     row cannot say how much of the row the stroke covers to subpixel precision. Half a pixel off either way, as ink an odd number
 //     of rows tall is on a line on a pixel's edge, it stands above the line, not below (CompactRaster.Higher), the clock's too.
 //   - A mark set in CompactMark has the middle of its box on the row's midline.
+//   - The power reading's bolt of the pixel theme, whose squares keep to whole device pixels, stands clear of the figure after it, with
+//     its middle on the midline (PixelBolt).
 //   - The pixel clock, whose blocks keep to whole device pixels, may stand half a pixel off: an odd number of rows cannot be
 //     centred on a line on a pixel's edge (Excepted). Then it stands above the line, as the text does.
 // Nothing is shown and no settings are read. With a folder given, each row is also saved enlarged with the midline drawn in.
@@ -151,6 +153,7 @@ internal static class CompactLineChecks
                 }
         }
         finally { CompactText.Drawn = null; Loc.Use(Loc.Chinese); main.Close(); }
+        if (share.Index == 0) failures.AddRange(PixelBolt(folder));
         foreach (var failure in failures.Take(Environment.GetEnvironmentVariable("BRIMDECK_LINE_ALL") is null ? 60 : int.MaxValue)) Console.WriteLine("FAIL " + failure);
         if (failures.Count > 60) Console.WriteLine($"... and {failures.Count - 60} more");
         Console.WriteLine($"{inkPieces} text ink measurements: >0.1 px {aboveTenth}, >0.2 px {aboveFifth}, >0.25 px {aboveQuarter}; about half a pixel above {halfAbove}, below {halfBelow}; {pixelBlocks} pixel-clock measurements counted separately");
@@ -160,6 +163,64 @@ internal static class CompactLineChecks
             ? "PASS: at 100 to 300 % and five heights, every piece of the collapsed row's text is drawn through CompactText, stands on the midline (or two about it), and has its ink within 0.52 of a pixel of its line"
             : $"{failures.Count} collapsed row line checks failed");
         return failures.Count == 0 ? 0 : 1;
+    }
+
+    public static int RunBolt(string? folder)
+    {
+        _ = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Motion.Enabled = false;
+        if (folder is not null) Directory.CreateDirectory(folder);
+        var failures = PixelBolt(folder);
+        foreach (var failure in failures) Console.WriteLine("FAIL " + failure);
+        Console.WriteLine(failures.Count == 0 ? "PASS: the pixel theme's power bolt stands on the midline, clear of the figure" : $"{failures.Count} pixel bolt checks failed");
+        return failures.Count == 0 ? 0 : 1;
+    }
+
+    // The power reading in the pixel theme, at every scale and size: the first run of inked columns is the bolt and the next one the
+    // figure, at least 2 DIP after it. The bolt begins within the part, where it would be cut off, and its middle is the midline.
+    // The figure begins with a 4, whose ink starts at once: a 1 would leave room of its own. 187.5 %: a scale between the usual ones,
+    // at which the bolt at 1.25 came out wider than its room.
+    private static List<string> PixelBolt(string? folder)
+    {
+        var failures = new List<string>();
+        PanelTheme.Main.Use(new DeckSettings { PanelTheme = PanelThemes.PixelBlocks });
+        try
+        {
+            var colors = MonitorThemeColors.Strip(new DeckSettings(), PanelTheme.Main);
+            var snapshot = new MonitorSnapshot(DateTimeOffset.Now, 2, Reading<CpuSample>.Unavailable("check"), Reading<MemorySample>.Unavailable("check"),
+                Reading<NetworkSample>.Unavailable("check"), Reading<GpuSample>.Unavailable("check"), Reading<ProcessList>.Unavailable("check"))
+                { Power = new PowerSample(403, PowerOrigin.Measured, PowerSource.Battery, []) };
+            foreach (double dpi in new[] { 1, 1.25, 1.5, 1.75, 1.875, 2, 2.25, 2.5, 3 })
+            {
+                foreach (double scale in new[] { 1, .875, 1.125, 1.25, 1.5 })
+                {
+                    double row = CompactMusicLayout.Calculate(2000, scale, true, 1, true, 0, 0, true, ring: QuotaRing.Single).RowHeight;
+                    var strip = new MonitorStrip([new CompactReading { Item = CompactMonitorItems.Power }], colors, scale, false, new StripPresence(), dpi);
+                    strip.Update(snapshot, false);
+                    strip.Width = strip.PreferredWidth;
+                    var (_, pixels, width, height) = Render(strip, row, dpi);
+                    if (folder is not null) Save([(pixels, width, height)], (int)Math.Round(CompactLine.Middle(row, dpi) * dpi), Path.Combine(folder, $"bolt-{dpi * 100:0}-x{scale}.png"));
+                    bool Inked(int x) => Enumerable.Range(0, height).Any(y => pixels[(y * width + x) * 4 + 3] > 5);
+                    int first = Enumerable.Range(0, width).FirstOrDefault(Inked, width), end = first;
+                    while (end < width && Inked(end)) end++;
+                    int next = end;
+                    while (next < width && !Inked(next)) next++;
+                    int left = (int)Math.Round(2 * dpi);
+                    string at = $"{dpi * 100:0}% x{scale} pixel bolt";
+                    if (first >= width) { failures.Add($"{at}: nothing drawn"); continue; }
+                    if (next >= width) { failures.Add($"{at}: no figure after the bolt"); continue; }
+                    // The whole bolt: an even number of rows, and the drawings' 7 columns to 12 rows or 5 to 8.
+                    int tall = Enumerable.Range(0, height).Count(y => Enumerable.Range(first, end - first).Any(x => pixels[(y * width + x) * 4 + 3] > 5)), wide = end - first;
+                    if (wide * 12 != tall * 7 && wide * 8 != tall * 5) failures.Add($"{at}: {wide} by {tall} px, not a whole bolt");
+                    if (first < left) failures.Add($"{at}: begins {left - first} px before the part, where it is cut off");
+                    if (next - end < 2 * dpi) failures.Add($"{at}: ends {next - end} px before the figure, less than 2 DIP");
+                    double off = Centre(pixels, width, height, first, end - 1, 0, height - 1) - CompactLine.Middle(row, dpi) * dpi;
+                    if (Math.Abs(off) > .1) failures.Add($"{at}: its middle lies {off:+0.00;-0.00} px off the midline");
+                }
+            }
+        }
+        finally { PanelTheme.Main.Use(new DeckSettings { PanelTheme = PanelThemes.Dark }); }
+        return failures;
     }
 
     // The pixel clock draws its blocks on whole device pixels, seven blocks tall: an odd number of pixels tall where its block is,
