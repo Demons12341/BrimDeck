@@ -35,6 +35,9 @@ internal static class Program
         var language = args.Length > 1 ? args[1] : Loc.Chinese;
         Directory.CreateDirectory(output);
         int exit = 0;
+        // Pictures taken of the visual tree hold nothing the row's layer draws: only its own check turns the layer on.
+        if (Environment.GetEnvironmentVariable("BRIMDECK_ROW_LAYER") is null && !(args.Length > 2 && args[2].Split(',').Contains("row-layer-check")))
+            Environment.SetEnvironmentVariable("BRIMDECK_ROW_LAYER", "0");
         var app = new App();
         app.InitializeComponent();
         // App raises Startup as soon as the dispatcher runs, even without Application.Run. BrimDeck's OnStartup would
@@ -181,6 +184,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("text-checks")) { await TextPages(folder, check: true); return; }
             if (scenes.Contains("notice-open-check")) { await CheckNoticeOpening(); return; }
             if (scenes.Contains("track-notice-check")) { await CheckTrackNotice(); return; }
+            if (scenes.Contains("row-layer-check")) { await CheckRowLayer(); return; }
             if (scenes.Contains("text-pages")) await TextPages(folder);
             if (scenes.Contains("text-frames") || scenes.Contains("text-settings-frames") || scenes.Contains("text-grid-frames") || scenes.Contains("text-calendar")) await TextFrames(folder);
             if (scenes.Contains("text-perf")) await TextPerf();

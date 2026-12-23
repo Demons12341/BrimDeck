@@ -536,6 +536,10 @@ internal sealed unsafe class RowLayer
         // In steps, so a piece that moves a little does not make the surface anew each time.
         left = (int)Math.Floor(left / 64.0) * 64; right = (int)Math.Ceiling(right / 64.0) * 64;
         top = (int)Math.Floor(top / 16.0) * 16; bottom = (int)Math.Ceiling(bottom / 16.0) * 16;
+        // The layer is about to hold a piece, so it is no longer empty. The piece is listed only after this, and Surface commits:
+        // counted as empty for longer than EmptyKeep, the surface just made for the piece was cut down again at once, and the
+        // piece was drawn nowhere until the panel moved (the bars after a long track notice, issue 642).
+        _emptySince = 0;
         return Surface(left, top, right - left, bottom - top);
     }
 
