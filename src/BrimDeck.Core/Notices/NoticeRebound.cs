@@ -68,18 +68,20 @@ public static class NoticeRebound
         => maxWidth < minWidth ? Math.Max(1, restWidth) : Math.Clamp(contentWidth, minWidth, maxWidth);
 
     // inward: the farthest it may go inside a narrower width (both ends together), so that its ends keep clear of the words.
-    public static NoticeSpring Enter(double from, double to, double velocity, double scale, double inward = double.PositiveInfinity)
-        => Spring(from, to, velocity, EnterSeconds, MaxEnterOvershootDip, scale, inward);
+    // least: the least it goes past a width it moves to, for a theme whose island moves by blocks (PixelNotice).
+    public static NoticeSpring Enter(double from, double to, double velocity, double scale, double inward = double.PositiveInfinity, double least = 0)
+        => Spring(from, to, velocity, EnterSeconds, MaxEnterOvershootDip, scale, inward, least);
 
-    public static NoticeSpring Return(double from, double to, double velocity, double scale)
-        => Spring(from, to, velocity, ReturnSeconds, MaxReturnOvershootDip, scale, double.PositiveInfinity);
+    public static NoticeSpring Return(double from, double to, double velocity, double scale, double least = 0)
+        => Spring(from, to, velocity, ReturnSeconds, MaxReturnOvershootDip, scale, double.PositiveInfinity, least);
 
-    public static NoticeSpring Glide(double from, double to, double velocity, double scale, double inward = double.PositiveInfinity)
-        => Spring(from, to, velocity, GlideSeconds, MaxUpdateOvershootDip, scale, inward);
+    public static NoticeSpring Glide(double from, double to, double velocity, double scale, double inward = double.PositiveInfinity, double least = 0)
+        => Spring(from, to, velocity, GlideSeconds, MaxUpdateOvershootDip, scale, inward, least);
 
-    public static NoticeSpring Spring(double from, double to, double velocity, double seconds, double maxOverDip, double scale, double inward)
+    public static NoticeSpring Spring(double from, double to, double velocity, double seconds, double maxOverDip, double scale, double inward, double least = 0)
     {
         double s = Math.Max(0.5, scale), over = Math.Min(maxOverDip * s, OvershootShare * Math.Abs(to - from));
+        if (to != from) over = Math.Max(over, least);
         if (to < from) over = Math.Min(over, Math.Max(0, inward));
         over = Math.Max(0, over);
         // Set off faster than the ease would start (three times its mean speed), it gets there sooner, keeping the speed it has.

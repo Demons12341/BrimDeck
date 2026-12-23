@@ -75,10 +75,24 @@ internal static class NoticeRenderingChecks
         if (first is null || !ReferenceEquals(first, shadow.TryGetReboundSlice(32, 1, out _, out _))
             || ReferenceEquals(first, shadow.TryGetReboundSlice(32, 1.25, out _, out _)))
             throw new InvalidOperationException("The rebound must reuse shadow images only at the same DPI.");
+        if (shadow.TryGetReboundSlice(64, 1.5, out _, out _) is null || shadow.TryGetReboundSlice(160, 1.5, out _, out _) is null)
+            throw new InvalidOperationException("A tall island loses its shadow under a notice.");
 
         foreach (var form in new[] { IslandForm.Notch, IslandForm.Capsule })
             foreach (var dpi in new[] { 1, 1.25, 1.5, 2 })
                 CheckOverlay(form, dpi);
+        foreach (var form in new[] { IslandForm.Notch, IslandForm.Capsule })
+            foreach (var dpi in new[] { 1, 1.25, 1.5, 1.75, 2 })
+                // The built-in theme, then other heights, other pixels and a rim in one see-through color.
+                foreach (var (height, pixel, plain) in new[] { (32, 2, false), (40, 2, true), (64, 2, false), (32, 3, false), (24, 4, true) })
+                    CheckPixels(form, dpi, height, pixel, plain);
+        foreach (var dpi in new[] { 1, 1.25, 1.5, 1.75, 2 })
+        {
+            foreach (var thickness in new[] { 3, 4, 8 }) CheckPixelLine(thickness, dpi);
+            CheckPixelBody(dpi);
+        }
+        CheckPixelRoom();
+        Console.WriteLine("PASS: a pixel theme's notice is the island's own picture at rest, before and after it plays");
         Console.WriteLine("PASS: notification frame pacing, shadow reuse and liquid frames at four display scales");
     }
 
@@ -115,6 +129,144 @@ internal static class NoticeRenderingChecks
         }
         finally { Loc.Use(language); }
         Console.WriteLine("PASS: session update ages, the figures' columns and the words over a session's name");
+    }
+
+    // A pixel theme's notice draws the island itself (IslandNotice.PixelSurface): at rest every pixel is the one the island shows,
+    // or the island would jump as a notice comes and goes.
+    private static void CheckPixels(IslandForm form, double dpi, int height, int pixel, bool plain)
+    {
+        var look = new PanelLook(null);
+        var palette = plain
+            ? PanelThemes.Build("plain", new PanelThemeFile { Base = PanelThemes.PixelBlocks, Colors = new() { ["rim"] = "#80FFFFFF" }, Effects = new() { Pixel = pixel, RimWidth = 1, RimGradient = [] } })
+            : PanelThemes.Build("pixel", new PanelThemeFile { Base = PanelThemes.PixelBlocks, Effects = new() { Pixel = pixel } });
+        if (look.BevelBrush(palette) is null != plain) throw new InvalidOperationException("The check's own theme has the wrong rim.");
+        int w = (int)Math.Round(240 * dpi) / 2 * 2, h = (int)Math.Round(height * dpi);
+        double shoulder = form == IslandForm.Notch ? 16 : 0;
+        var corners = form == IslandForm.Notch ? new CornerRadius(0, 0, 12, 12) : new CornerRadius(Math.Min(16, height / 2.0));
+        var surface = PanelTheme.ToColor(palette["surface"]);
+        var border = new IslandBorder { Width = w / dpi, Height = h / dpi, ShoulderRadius = shoulder, CornerRadius = corners, Background = new SolidColorBrush(surface), MaterialOpacity = 1 };
+        look.Dress(border, palette, dpi);
+        var host = new Canvas { Children = { border } };
+        VisualTreeHelper.SetRootDpi(host, new DpiScale(dpi, dpi));
+        host.Measure(new Size(w / dpi, h / dpi)); host.Arrange(new Rect(0, 0, w / dpi, h / dpi)); host.UpdateLayout();
+        var shown = new RenderTargetBitmap(w, h, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
+        shown.Render(host);
+        var island = new uint[w * h];
+        shown.CopyPixels(island, w * 4, 0);
+
+        int cell = (int)Math.Round(PixelStairs.Step(palette.Effects.Pixel, dpi) * dpi), at = PixelNoticeGrid.Pad * cell;
+        var outline = IslandBorder.StepPoints(w / dpi, h / dpi, shoulder, corners, palette.Effects.Pixel, dpi).Select(p => (p.X * dpi, p.Y * dpi)).ToList();
+        var notice = new IslandNotice.PixelSurface(new PixelNoticeGrid(form, outline, w, h, cell), dpi, surface, null, look.Texture(palette, dpi) as DrawingBrush, 1, (int)Math.Round(PixelStairs.Step(border.RimWidth, dpi) * dpi),
+            ((SolidColorBrush)look.RimBrush(palette)).Color, ((SolidColorBrush)(look.BevelBrush(palette) ?? look.RimBrush(palette))).Color);
+        var rest = new IslandNotice.PixelSurface.State(at, at, w, at, w + 2 * at, h + 2 * at, 0, false, Colors.Orange, default, default);
+        uint[] Draw(IslandNotice.PixelSurface.State state, double? time)
+        {
+            notice.Paint(state, time, force: false);
+            var image = notice.Image!;
+            var pixels = new uint[image.PixelWidth * image.PixelHeight];
+            image.CopyPixels(pixels, image.PixelWidth * 4, 0);
+            var box = new uint[(w + 2 * at) * (h + 2 * at)];
+            for (int y = 0; y < image.PixelHeight; y++)
+                for (int x = 0; x < image.PixelWidth; x++)
+                    if (x + notice.X < w + 2 * at) box[(y + notice.Y) * (w + 2 * at) + x + notice.X] = pixels[y * image.PixelWidth + x];
+            return box;
+        }
+        static bool Near(uint a, uint b) => Enumerable.Range(0, 4).All(i => Math.Abs((int)(a >> 8 * i & 255) - (int)(b >> 8 * i & 255)) <= 1);
+        bool Rests(uint[] box)
+        {
+            for (int y = 0; y < h + 2 * at; y++)
+                for (int x = 0; x < w + 2 * at; x++)
+                {
+                    bool inside = x >= at && x < at + w && y >= at && y < at + h;
+                    if (!Near(box[y * (w + 2 * at) + x], inside ? island[(y - at) * w + x - at] : 0)) return false;
+                }
+            return true;
+        }
+        if (!Rests(Draw(rest, null))) throw new InvalidOperationException($"The pixel notice is not the island's picture on {form} {height} high at {dpi} with pixels of {pixel}.");
+        // The ripples alone lift the outline, and the light alone lies round the outline at rest: each shows without the other.
+        int Solid(uint[] box) => box.Count(shows => shows >> 24 == 255);
+        if (Solid(Draw(rest, .3)) <= Solid(Draw(rest, null))) throw new InvalidOperationException($"No ripple on the pixel {form} at {dpi}.");
+        var glow = Draw(rest with { Flash = 4, Rings = true }, null);
+        if (Solid(glow) != Solid(Draw(rest, null)) || glow.Count(shows => (shows >> 24) is > 0 and < 255) < 100) throw new InvalidOperationException($"No light round the pixel {form} at {dpi}.");
+        var lit = Draw(rest with { Flash = 4, Rings = true }, .3);
+        if (Rests(lit) || lit.Count(pixel => (pixel >> 24) is > 0 and < 255) < 100) throw new InvalidOperationException($"No ripple or light on the pixel {form} at {dpi}.");
+        Draw(rest with { Left = at - 2 * cell, Width = w + 4 * cell }, null);
+        if (!Rests(Draw(rest, null)) || !lit.SequenceEqual(Draw(rest with { Flash = 4, Rings = true }, .3))) throw new InvalidOperationException($"The pixel notice left a trace on {form} at {dpi}.");
+    }
+
+    // The indicator at rest: the notice's outline is the one the island has, however thick it is. Playing, it is drawn again only
+    // when a block or a row has moved (a ripple's place may lie past the ends, so a few times more than it changes), not on all
+    // of the 231 frames.
+    private static void CheckPixelLine(int thickness, double dpi)
+    {
+        int w = (int)Math.Round(56 * dpi) / 2 * 2, h = (int)Math.Round(thickness * dpi), cell = (int)Math.Round(PixelStairs.Step(2, dpi) * dpi), at = 8 * cell;
+        var steps = IslandBorder.StepPoints(w / dpi, h / dpi, 0, new CornerRadius(thickness / 2.0), 2, dpi).Select(p => (X: p.X * dpi, Y: p.Y * dpi)).ToList();
+        var surface = new IslandNotice.PixelSurface(new PixelNoticeGrid(IslandForm.Line, steps, w, h, cell), dpi, Colors.Black, null, null, 1, 0, default, default);
+        var rest = new IslandNotice.PixelSurface.State(at, at, w, at, w + 2 * at, h + 2 * at, 0, false, Colors.Orange, Colors.White, Colors.Orange);
+        uint[] Draw(double? time)
+        {
+            surface.Paint(rest, time, force: false);
+            var pixels = new uint[surface.Image!.PixelWidth * surface.Image.PixelHeight];
+            surface.Image.CopyPixels(pixels, surface.Image.PixelWidth * 4, 0);
+            return pixels;
+        }
+        var shown = Draw(null);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                double top = double.PositiveInfinity, foot = double.NegativeInfinity;
+                for (int i = 0; i < steps.Count; i++)
+                {
+                    var (a, b) = (steps[i], steps[(i + 1) % steps.Count]);
+                    if (a.X <= x + .5 != b.X <= x + .5) { top = Math.Min(top, a.Y); foot = Math.Max(foot, a.Y); }
+                }
+                if (y + .5 > top && y + .5 < foot != shown[(y + at - surface.Y) * surface.Image!.PixelWidth + x + at - surface.X] > 0)
+                    throw new InvalidOperationException($"The pixel notice is not the indicator's own shape, {thickness} thick at {dpi}.");
+            }
+        int drawn = surface.Draws, changed = 0;
+        for (int i = 0; i <= 230; i++) { var now = Draw(i / 120.0); if (!now.SequenceEqual(shown)) changed++; shown = now; }
+        if (changed < 10 || surface.Draws - drawn < changed || surface.Draws - drawn > 2 * changed) throw new InvalidOperationException($"The indicator was drawn {surface.Draws - drawn} times for {changed} changes at {dpi}.");
+    }
+
+    // The notch as it opens from the indicator and goes back to it is, at rest, the island's own outline.
+    private static void CheckPixelBody(double dpi)
+    {
+        foreach (int height in new[] { 24, 32, 64 })
+        {
+            var corners = new CornerRadius(0, 0, 12, 12);
+            double w = Math.Round(240 * dpi) / dpi, h = Math.Round(height * dpi) / dpi;
+            var island = IslandBorder.SteppedOutline(w, h, 16, corners, 2, 2, dpi).Outline;
+            double stands = island.Bounds.X;
+            var body = IslandBorder.SteppedBody(w - 2 * stands, h, 16, IslandBorder.ShoulderReach(16, h) - stands, corners, 2, 2, dpi).Outline.Clone();
+            body.Transform = new TranslateTransform(stands, 0);
+            if (Geometry.Combine(island, body, GeometryCombineMode.Xor, null).GetArea() > 1e-3)
+                throw new InvalidOperationException($"The notch jumps as it opens, {height} high at {dpi}.");
+        }
+    }
+
+    // A rebound from a long island to a short notice and back: one picture on each way, and none much too wide once it stands.
+    private static void CheckPixelRoom()
+    {
+        const int dpi = 2, cell = 4, h = 64, around = PixelNoticeGrid.Pad * cell, most = 2 * 1380;
+        var outline = IslandBorder.StepPoints(1340, 32, 0, new CornerRadius(16), 2, dpi).Select(p => (p.X * dpi, p.Y * dpi)).ToList();
+        var surface = new IslandNotice.PixelSurface(new PixelNoticeGrid(IslandForm.Capsule, outline, 2680, h, cell), dpi, Colors.Black, null, null, 1, 0, default, default);
+        var pictures = new HashSet<System.Windows.Media.Imaging.WriteableBitmap>();
+        void Paint(int w)
+        {
+            surface.Paint(new(around + (most - w) / 2, around, w, around + (most - 2680) / 2, most + 2 * around, h + 2 * around, 0, false, default, default, default), null, force: false);
+            pictures.Add(surface.Image!);
+        }
+        Paint(2680);
+        surface.Room = 2680;
+        for (int w = 2680; w >= 552; w -= 16) Paint(w);
+        surface.Room = 0; Paint(552);
+        if (pictures.Count != 2 || surface.Image!.PixelWidth > 1000) throw new InvalidOperationException($"{pictures.Count} pictures for an island that narrows, the last {surface.Image!.PixelWidth} wide.");
+        surface.Room = 2744;
+        for (int w = 552; w <= 2744; w += 16) Paint(w);
+        surface.Room = 0; Paint(2680);
+        if (pictures.Count != 3) throw new InvalidOperationException($"{pictures.Count - 2} pictures for an island that widens again.");
+        surface.Release();
+        if (surface.Image is not null) throw new InvalidOperationException("The picture outlives its notice.");
     }
 
     private static void CheckOverlay(IslandForm form, double dpi)

@@ -34,6 +34,7 @@ try
     NoticeCoreTests.Run(root, Check);
     NoticeLevelTests.Run(root, Check);
     NoticeReboundTests.Run(Check);
+    PixelNoticeTests.Run(Check);
     AgentShowTests.Run(Check);
     NoticeSoundTests.Run(Check);
     BrimCliTests.Run(Check);

@@ -37,8 +37,6 @@ internal static class ReboundSlices
         BitmapSource Right,
         double CapDip,
         double HeightDip,
-        Geometry? LeftClip,
-        Geometry? RightClip,
         double MidTopRimDip,
         double MidBottomRimDip,
         Brush? MidFill,
@@ -67,14 +65,12 @@ internal static class ReboundSlices
         int BlQ,
         int BrQ,
         int DpiQ,
-        int PixelQ,
         int RimQ,
         int TopRimQ,
         uint SurfaceArgb,
         uint GradTopArgb,
         uint GradBotArgb,
         uint RimArgb,
-        uint BevelArgb,
         int SurfOpQ,
         int RimOpQ);
 
@@ -151,13 +147,11 @@ internal static class ReboundSlices
         double shoulderDip,
         CornerRadius corners,
         double dpi,
-        double pixelDip,
         double rimWidth,
         double topRimOpacity,
         Color surfaceColor,
         Brush? gradient,
         Brush rimBrush,
-        Brush? bevelBrush,
         double surfaceOpacity,
         double rimOpacity)
     {
@@ -181,7 +175,6 @@ internal static class ReboundSlices
         // Only solid rim brushes can be stretched horizontally as a 3-slice.
         if (rimWidth > 0 && rimBrush is not SolidColorBrush) return null;
         Color rimCol = rimBrush is SolidColorBrush rsb ? ScaleAlpha(rsb.Color, rsb.Opacity) : Colors.Transparent;
-        Color bevelCol = bevelBrush is SolidColorBrush bsb ? ScaleAlpha(bsb.Color, bsb.Opacity) : Colors.Transparent;
 
         int hPx = Math.Max(2, (int)Math.Round(hDip * dpi));
         int shQ = Math.Max(0, (int)Math.Round(shoulderDip * dpi));
@@ -190,77 +183,44 @@ internal static class ReboundSlices
         int blQ = Math.Max(0, (int)Math.Round(corners.BottomLeft * dpi));
         int brQ = Math.Max(0, (int)Math.Round(corners.BottomRight * dpi));
         int dpiQ = (int)Math.Round(dpi * 100);
-        int pixelQ = (int)Math.Round(pixelDip * 100);
         int rimQ = (int)Math.Round(rimWidth * 100);
         int topRimQ = (int)Math.Round(Math.Clamp(topRimOpacity, 0, 1) * 100);
         int surfOpQ = (int)Math.Round(Math.Clamp(surfaceOpacity, 0, 1) * 1000);
         int rimOpQ = (int)Math.Round(Math.Clamp(rimOpacity, 0, 1) * 1000);
 
         var key = new BodyKey(
-            form, hPx, shQ, tlQ, trQ, blQ, brQ, dpiQ, pixelQ, rimQ, topRimQ,
+            form, hPx, shQ, tlQ, trQ, blQ, brQ, dpiQ, rimQ, topRimQ,
             PackArgb(surfaceColor.A, surfaceColor.R, surfaceColor.G, surfaceColor.B),
             hasVGrad ? PackArgb(gradTop.A, gradTop.R, gradTop.G, gradTop.B) : 0u,
             hasVGrad ? PackArgb(gradBot.A, gradBot.R, gradBot.G, gradBot.B) : 0u,
             PackArgb(rimCol.A, rimCol.R, rimCol.G, rimCol.B),
-            PackArgb(bevelCol.A, bevelCol.R, bevelCol.G, bevelCol.B),
             surfOpQ, rimOpQ);
 
         if (BodyCache.TryGetValue(key, out var cached)) return cached;
         if (BodyCache.Count >= 16) BodyCache.Clear();
 
-        double step = PixelStairs.Step(pixelDip, dpi);
-        double sideCurve = SideCurve(form == IslandForm.Notch && step <= 0, hDip, shoulderDip, corners.TopLeft, corners.TopRight, corners.BottomLeft, corners.BottomRight);
-        int capPx = Math.Max(4, (int)Math.Ceiling((shoulderDip + sideCurve + Math.Max(2, rimWidth + 1) + (step > 0 ? step : 0)) * dpi));
+        double sideCurve = SideCurve(form == IslandForm.Notch, hDip, shoulderDip, corners.TopLeft, corners.TopRight, corners.BottomLeft, corners.BottomRight);
+        int capPx = Math.Max(4, (int)Math.Ceiling((shoulderDip + sideCurve + Math.Max(2, rimWidth + 1)) * dpi));
         double capDip = capPx / dpi;
         double hExact = hPx / dpi;
 
         BitmapSource leftBmp, rightBmp;
-        Geometry? leftClip = null, rightClip = null;
-        double midTopRim = rimWidth, midBotRim = rimWidth;
         Brush? topRimBrushOut = null, botRimBrushOut = null;
 
         double surfOp = Math.Clamp(surfaceOpacity, IslandBorder.LeastSurface, 1);
         double effRimOp = Math.Clamp(rimOpacity, 0, 1);
         double topRim = Math.Clamp(topRimOpacity, 0, 1);
 
-        if (step > 0)
+        // Smooth capsule or notch: exact SDF anti-aliased Left/Right caps.
+        var geom = new ShapeGeom(form == IslandForm.Notch, 2 * capPx + 8, hPx, shQ, tlQ, trQ, blQ, brQ);
+        double rimPx = rimWidth * dpi;
+        (leftBmp, rightBmp) = RasterizeSmoothBodyCaps(
+            geom, capPx, hPx, dpi, surfaceColor, hasVGrad ? (LinearGradientBrush)gradient! : null,
+            surfOp, rimCol, rimPx, effRimOp, topRim);
+        if (rimWidth > 0 && effRimOp > 0)
         {
-            // Pixel theme: stepped outline + bevel rendered once at small reference width, cropped to Left/Right caps.
-            double refW = 2 * capDip + Math.Max(8, 4 * step);
-            int refPxW = 2 * capPx + Math.Max(8, (int)Math.Ceiling(Math.Max(8, 4 * step) * dpi));
-            refW = refPxW / dpi;
-            var stairs = BuildPixelStairs(refW, hExact, shoulderDip, corners, step);
-            double bevelThick = PixelStairs.Step(rimWidth, dpi);
-            midTopRim = bevelThick;
-            midBotRim = bevelThick;
-            (leftBmp, rightBmp) = RasterizePixelBodyCaps(
-                stairs, refPxW, hPx, capPx, dpi, surfaceColor, hasVGrad ? (LinearGradientBrush)gradient! : null,
-                surfOp, rimWidth > 0 ? rimCol : Colors.Transparent, bevelBrush is not null ? bevelCol : Colors.Transparent,
-                bevelThick, effRimOp, topRim);
-            if (stairs.Count >= 3)
-            {
-                (leftClip, rightClip) = BuildCapClips(stairs, refW, capDip, hExact);
-            }
-            if (rimWidth > 0 && effRimOp > 0)
-            {
-                if (topRim > 0) topRimBrushOut = MakeSolid(ScaleAlpha(rimCol, effRimOp * topRim));
-                var botCol = bevelBrush is not null ? bevelCol : rimCol;
-                botRimBrushOut = MakeSolid(ScaleAlpha(botCol, effRimOp));
-            }
-        }
-        else
-        {
-            // Smooth capsule or notch: exact SDF anti-aliased Left/Right caps.
-            var geom = new ShapeGeom(form == IslandForm.Notch, 2 * capPx + 8, hPx, shQ, tlQ, trQ, blQ, brQ);
-            double rimPx = rimWidth * dpi;
-            (leftBmp, rightBmp) = RasterizeSmoothBodyCaps(
-                geom, capPx, hPx, dpi, surfaceColor, hasVGrad ? (LinearGradientBrush)gradient! : null,
-                surfOp, rimCol, rimPx, effRimOp, topRim);
-            if (rimWidth > 0 && effRimOp > 0)
-            {
-                if (topRim > 0) topRimBrushOut = MakeSolid(ScaleAlpha(rimCol, effRimOp * topRim));
-                botRimBrushOut = MakeSolid(ScaleAlpha(rimCol, effRimOp));
-            }
+            if (topRim > 0) topRimBrushOut = MakeSolid(ScaleAlpha(rimCol, effRimOp * topRim));
+            botRimBrushOut = MakeSolid(ScaleAlpha(rimCol, effRimOp));
         }
 
         // Middle fill brush (solid or vertical composite of surface + vertical gradient)
@@ -285,12 +245,12 @@ internal static class ReboundSlices
         }
 
         return BodyCache[key] = new BodySlice(
-            leftBmp, rightBmp, capDip, hExact, leftClip, rightClip,
-            midTopRim, midBotRim, midFill, topRimBrushOut, botRimBrushOut);
+            leftBmp, rightBmp, capDip, hExact,
+            rimWidth, rimWidth, midFill, topRimBrushOut, botRimBrushOut);
     }
 
     // How far the corners' curves reach in from the island's straight sides, which the caps have to hold: the notch's lower
-    // corners take more than their radius (CornerCurve), the capsule's ends and a pixel theme's steps just that.
+    // corners take more than their radius (CornerCurve), the capsule's ends just that.
     private static double SideCurve(bool gradual, double h, double shoulder, double tl, double tr, double bl, double br)
     {
         double bottom = Math.Max(bl, br);
@@ -642,171 +602,6 @@ internal static class ReboundSlices
         return (leftBmp, rightBmp);
     }
 
-    private static IReadOnlyList<Point> BuildPixelStairs(double w, double h, double shoulder, CornerRadius corners, double step)
-    {
-        var smooth = IslandBorder.BuildOutline(w, h, shoulder, corners, quarterCircles: true);
-        if (smooth.IsEmpty()) return [];
-        var flat = smooth.GetFlattenedPathGeometry(.02, ToleranceType.Absolute);
-        var matrix = flat.Transform?.Value ?? Matrix.Identity;
-        var edges = new List<((double X, double Y) A, (double X, double Y) B)>();
-        foreach (var figure in flat.Figures)
-        {
-            var pts = new List<Point> { figure.StartPoint };
-            foreach (var seg in figure.Segments)
-                if (seg is PolyLineSegment poly) pts.AddRange(poly.Points);
-                else if (seg is LineSegment line) pts.Add(line.Point);
-            for (int i = 0; i < pts.Count; i++)
-            {
-                Point a = matrix.Transform(pts[i]), b = matrix.Transform(pts[(i + 1) % pts.Count]);
-                edges.Add(((a.X, a.Y), (b.X, b.Y)));
-            }
-        }
-        var bounds = smooth.Bounds;
-        double curve = Math.Max(Math.Max(Math.Max(corners.TopLeft, corners.TopRight), Math.Max(corners.BottomLeft, corners.BottomRight)), shoulder);
-        return [.. PixelStairs.Build(edges, bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, curve, step).Select(p => new Point(p.X, p.Y))];
-    }
-
-    private static (Geometry? Left, Geometry? Right) BuildCapClips(IReadOnlyList<Point> stairs, double refW, double capDip, double hDip)
-    {
-        var poly = new StreamGeometry();
-        using (var g = poly.Open())
-        {
-            g.BeginFigure(stairs[0], true, true);
-            for (int i = 1; i < stairs.Count; i++) g.LineTo(stairs[i], true, false);
-        }
-        poly.Freeze();
-        var left = StreamedGeometry.From(Geometry.Combine(poly, new RectangleGeometry(new Rect(0, 0, capDip, hDip)), GeometryCombineMode.Intersect, null));
-        var rightRaw = Geometry.Combine(poly, new RectangleGeometry(new Rect(refW - capDip, 0, capDip, hDip)), GeometryCombineMode.Intersect, null);
-        var rightClone = rightRaw.Clone();
-        rightClone.Transform = new TranslateTransform(-(refW - capDip), 0);
-        var right = StreamedGeometry.From(rightClone);
-        return (left, right);
-    }
-
-    private static (BitmapSource Left, BitmapSource Right) RasterizePixelBodyCaps(
-        IReadOnlyList<Point> stairs, int refPxW, int hPx, int capPx, double dpi,
-        Color surface, LinearGradientBrush? vGrad, double surfOp,
-        Color rim, Color bevel, double bevelThickDip, double rimOp, double topRimOp)
-    {
-        var full = new byte[refPxW * hPx * 4];
-        if (stairs.Count >= 3)
-        {
-            // Fill orthogonal stepped polygon by horizontal scanlines
-            var xs = new List<double>(16);
-            for (int y = 0; y < hPx; y++)
-            {
-                double yd = (y + 0.5) / dpi;
-                xs.Clear();
-                for (int i = 0; i < stairs.Count; i++)
-                {
-                    Point a = stairs[i], b = stairs[(i + 1) % stairs.Count];
-                    if ((a.Y <= yd && b.Y > yd) || (b.Y <= yd && a.Y > yd))
-                        xs.Add(a.X + (yd - a.Y) / (b.Y - a.Y) * (b.X - a.X));
-                }
-                xs.Sort();
-                Color fillCol = vGrad is not null ? CompositeOver(surface, (y + 0.5) / hPx is var t ? SampleLinearGradient(vGrad, t) : default) : surface;
-                Color premul = ScaleAlpha(fillCol, surfOp);
-                byte pb = (byte)((premul.B * premul.A + 127) / 255);
-                byte pg = (byte)((premul.G * premul.A + 127) / 255);
-                byte pr = (byte)((premul.R * premul.A + 127) / 255);
-                byte pa = premul.A;
-                int row = y * refPxW * 4;
-                for (int k = 0; k + 1 < xs.Count; k += 2)
-                {
-                    int x0 = Math.Clamp((int)Math.Floor(xs[k] * dpi + 0.5), 0, refPxW);
-                    int x1 = Math.Clamp((int)Math.Floor(xs[k + 1] * dpi + 0.5), 0, refPxW);
-                    for (int x = x0; x < x1; x++)
-                    {
-                        int o = row + x * 4;
-                        full[o] = pb; full[o + 1] = pg; full[o + 2] = pr; full[o + 3] = pa;
-                    }
-                }
-            }
-
-            // Paint bevel strips matching IslandBorder.Bevel
-            if (bevelThickDip > 0 && rimOp > 0)
-            {
-                double top = stairs.Min(p => p.Y);
-                bool hasBevel = bevel.A > 0;
-                Color shadeCol = hasBevel ? bevel : rim;
-                for (int i = 0; i < stairs.Count; i++)
-                {
-                    Point a = stairs[i], b = stairs[(i + 1) % stairs.Count];
-                    Rect r;
-                    Color c;
-                    double op = rimOp;
-                    if (Math.Abs(a.Y - b.Y) < 1e-9)
-                    {
-                        if (a.X < b.X)
-                        {
-                            bool isTop = Math.Abs(a.Y - top) < 1e-6;
-                            if (isTop && topRimOp <= 0) continue;
-                            if (isTop) op *= topRimOp;
-                            r = new Rect(a.X, a.Y, b.X - a.X, bevelThickDip);
-                            c = rim;
-                        }
-                        else
-                        {
-                            r = new Rect(b.X, a.Y - bevelThickDip, a.X - b.X, bevelThickDip);
-                            c = shadeCol;
-                        }
-                    }
-                    else if (a.Y < b.Y)
-                    {
-                        r = new Rect(a.X - bevelThickDip, a.Y, bevelThickDip, b.Y - a.Y);
-                        c = shadeCol;
-                    }
-                    else
-                    {
-                        r = new Rect(a.X, b.Y, bevelThickDip, a.Y - b.Y);
-                        c = rim;
-                    }
-                    BlendRect(full, refPxW, hPx, r, dpi, ScaleAlpha(c, op));
-                }
-            }
-        }
-
-        var leftBmp = CropPbgra(full, refPxW, 0, capPx, hPx, dpi);
-        var rightBmp = CropPbgra(full, refPxW, refPxW - capPx, capPx, hPx, dpi);
-        return (leftBmp, rightBmp);
-    }
-
-    private static void BlendRect(byte[] buf, int w, int h, Rect rectDip, double dpi, Color src)
-    {
-        if (src.A == 0) return;
-        int x0 = Math.Clamp((int)Math.Round(rectDip.Left * dpi), 0, w);
-        int x1 = Math.Clamp((int)Math.Round(rectDip.Right * dpi), 0, w);
-        int y0 = Math.Clamp((int)Math.Round(rectDip.Top * dpi), 0, h);
-        int y1 = Math.Clamp((int)Math.Round(rectDip.Bottom * dpi), 0, h);
-        double sa = src.A / 255.0;
-        double sr = (src.R / 255.0) * sa, sg = (src.G / 255.0) * sa, sb = (src.B / 255.0) * sa;
-        double inv = 1.0 - sa;
-        for (int y = y0; y < y1; y++)
-        {
-            int row = y * w * 4;
-            for (int x = x0; x < x1; x++)
-            {
-                int o = row + x * 4;
-                double db = buf[o] / 255.0, dg = buf[o + 1] / 255.0, dr = buf[o + 2] / 255.0, da = buf[o + 3] / 255.0;
-                buf[o] = (byte)Math.Clamp(Math.Round((sb + db * inv) * 255), 0, 255);
-                buf[o + 1] = (byte)Math.Clamp(Math.Round((sg + dg * inv) * 255), 0, 255);
-                buf[o + 2] = (byte)Math.Clamp(Math.Round((sr + dr * inv) * 255), 0, 255);
-                buf[o + 3] = (byte)Math.Clamp(Math.Round((sa + da * inv) * 255), 0, 255);
-            }
-        }
-    }
-
-    private static BitmapSource CropPbgra(byte[] full, int fullW, int x0, int sw, int h, double dpi)
-    {
-        var dst = new byte[sw * h * 4];
-        int rowBytes = sw * 4;
-        for (int y = 0; y < h; y++)
-            Buffer.BlockCopy(full, (y * fullW + x0) * 4, dst, y * rowBytes, rowBytes);
-        var bmp = BitmapSource.Create(sw, h, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32, null, dst, rowBytes);
-        bmp.Freeze();
-        return bmp;
-    }
-
     // Exact signed distance and open-top distance for capsule or notch in device-pixel coordinates.
     private sealed class ShapeGeom
     {
@@ -1022,7 +817,7 @@ internal static class ReboundSlices
             (byte)Math.Clamp(Math.Round(ob), 0, 255));
     }
 
-    private static Color SampleLinearGradient(LinearGradientBrush brush, double pos)
+    internal static Color SampleLinearGradient(LinearGradientBrush brush, double pos)
     {
         var stops = brush.GradientStops;
         if (stops.Count == 0) return Colors.Transparent;

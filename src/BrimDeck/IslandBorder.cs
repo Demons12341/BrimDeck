@@ -172,17 +172,28 @@ public sealed class IslandBorder : Border
     {
         if (RimWidth <= 0) return;
         double topRim = EffectiveTopRim();
-        if (_bevel is { } bevel && BevelBrush is { } shade)
+        if (_bevel is { } bevel)
         {
-            drawingContext.DrawGeometry(RimBrush, null, bevel.Light);
-            if (topRim > 0 && !bevel.TopLight.IsEmpty())
+            // In one color the edges are one shape: drawn one over the other, a see-through color would show twice where they meet.
+            var light = bevel.Light;
+            if (BevelBrush is null)
+            {
+                var whole = new GeometryGroup { FillRule = FillRule.Nonzero, Children = { bevel.Light, bevel.Shade } };
+                if (topRim >= 1) whole.Children.Add(bevel.TopLight);
+                whole.Freeze();
+                light = whole;
+            }
+            drawingContext.DrawGeometry(RimBrush, null, light);
+            if (topRim > 0 && !(BevelBrush is null && topRim >= 1) && !bevel.TopLight.IsEmpty())
             {
                 if (topRim < 1) drawingContext.PushOpacity(topRim);
                 drawingContext.DrawGeometry(RimBrush, null, bevel.TopLight);
                 if (topRim < 1) drawingContext.Pop();
             }
-            drawingContext.DrawGeometry(shade, null, bevel.Shade);
+            if (BevelBrush is { } shade) drawingContext.DrawGeometry(shade, null, bevel.Shade);
         }
+        // Too small for steps: nothing is drawn.
+        else if (_made.Stairs is not null) return;
         else if (_usingRectClip)
         {
             if (topRim >= 1) drawingContext.DrawGeometry(RimBrush, null, InnerRing(outline, openTop: false));
@@ -222,9 +233,8 @@ public sealed class IslandBorder : Border
     private (Geometry Rim, Geometry Top) OpenRim()
     {
         if (_openRim is { } made) return made;
-        var (w, h, shoulder, corners, inset, stairs) = _made;
-        var open = stairs is not null ? OpenTopPolygon(stairs)
-            : (BuildOutline(w, h, shoulder, corners, inset, openTop: true), BuildTopEdge(w, h, shoulder, corners, inset));
+        var (w, h, shoulder, corners, inset, _) = _made;
+        var open = (BuildOutline(w, h, shoulder, corners, inset, openTop: true), BuildTopEdge(w, h, shoulder, corners, inset));
         _openRim = open;
         return open;
     }
@@ -360,17 +370,17 @@ public sealed class IslandBorder : Border
         return true;
     }
     // The rim's inner half as a filled ring, for the outline it was made from. Smooth shoulderless shapes build the ring
-    // analytically as a StreamGeometry with no Geometry.Combine so animated open-panel frames stay cheap; stepped shapes
-    // without a bevel and shapes with shoulders fall back to Geometry.Combine.
+    // analytically as a StreamGeometry with no Geometry.Combine so animated open-panel frames stay cheap; shapes with shoulders
+    // fall back to Geometry.Combine. Stepped shapes have their bevel instead.
     private Geometry? _ring, _ringOutline;
     private double _ringWidth;
     private bool _ringOpenTop;
     private Geometry InnerRing(Geometry outline, bool openTop)
     {
         if (_ring is not null && ReferenceEquals(_ringOutline, outline) && _ringWidth == RimWidth && _ringOpenTop == openTop) return _ring;
-        var (w, h, shoulder, corners, inset, stairs) = _made;
+        var (w, h, shoulder, corners, inset, _) = _made;
         Geometry ring;
-        if (stairs is null && shoulder <= 0 && (!openTop || corners.TopLeft <= 0 && corners.TopRight <= 0))
+        if (shoulder <= 0 && (!openTop || corners.TopLeft <= 0 && corners.TopRight <= 0))
             ring = BuildInnerRing(w, h, corners, inset, RimWidth, openTop);
         else
             ring = Ring(outline, openTop ? OpenRim().Rim : outline);
@@ -389,8 +399,8 @@ public sealed class IslandBorder : Border
     }
     private Geometry MakeInnerTopRim(Geometry outline)
     {
-        var (w, h, shoulder, corners, inset, stairs) = _made;
-        if (stairs is null && shoulder <= 0 && corners.TopLeft <= 0 && corners.TopRight <= 0
+        var (w, h, shoulder, corners, inset, _) = _made;
+        if (shoulder <= 0 && corners.TopLeft <= 0 && corners.TopRight <= 0
             && OutlineFrame.Of(w, h, 0, corners, inset) is { } f && RimWidth > 0)
         {
             double rw = Math.Min(RimWidth, f.H);
@@ -577,17 +587,39 @@ public sealed class IslandBorder : Border
     internal static bool IsTopDocked(double shoulder, CornerRadius corners)
         => shoulder > 0 || (corners.TopLeft <= 0 && corners.TopRight <= 0);
 
-    // The outline, stepped for a pixel theme (with its steps, for OpenRim), and its bevel split into the edges facing up or left
+    // The outline, stepped for a pixel theme (with its steps), and its bevel split into the edges facing up or left
     // other than the top edge, the top edge (so TopRimOpacity can fade or leave it out) and the edges facing down or right.
     private static (Geometry Outline, IReadOnlyList<Point>? Stairs, (Geometry Light, Geometry TopLight, Geometry Shade)? Bevel) Shape(double w, double h, double shoulder, CornerRadius corners, double inset, double step, double rimWidth, double dpi)
     {
         if (step <= 0) return (BuildOutline(w, h, shoulder, corners, inset), null, null);
         var stairs = BuildStairs(w, h, shoulder, corners, inset, step);
-        return (Polygon(stairs), stairs, rimWidth > 0 && stairs.Count >= 3 ? Bevel(stairs, PixelStairs.Step(rimWidth, dpi)) : null);
+        return (Polygon(stairs), stairs, BevelOf(stairs, rimWidth, dpi));
+    }
+    private static (Geometry Light, Geometry TopLight, Geometry Shade)? BevelOf(IReadOnlyList<Point> stairs, double rimWidth, double dpi)
+        => rimWidth > 0 && stairs.Count >= 3 ? Bevel(stairs, PixelStairs.Step(rimWidth, dpi)) : null;
+
+    // The stepped outline and its bevel as a pixel theme's island draws them at this size, for a notice drawn over it
+    // (IslandNotice) and its shadow (CompactShadowView). pixel: the theme's pixel size.
+    internal static IReadOnlyList<Point> StepPoints(double w, double h, double shoulder, CornerRadius corners, double pixel, double dpi)
+        => BuildStairs(w, h, shoulder, corners, 0, PixelStairs.Step(pixel, dpi));
+    internal static (Geometry Outline, (Geometry Light, Geometry TopLight, Geometry Shade)? Bevel) SteppedOutline(double w, double h, double shoulder, CornerRadius corners, double pixel, double rimWidth, double dpi)
+    {
+        var (outline, _, bevel) = Shape(w, h, shoulder, corners, 0, PixelStairs.Step(pixel, dpi), rimWidth, dpi);
+        return (outline, bevel);
+    }
+    // How far the shoulders reach in on an island so high (OutlineFrame).
+    internal static double ShoulderReach(double shoulder, double h) => Math.Min(shoulder, h / 2);
+    // The notch between its shoulders alone, w wide, while a notice opens from the indicator or goes back to it. shoulder: the
+    // shoulders' radius now, for the blocks' size; aside: how far inside the steps the smooth side they were counted from lies.
+    internal static (Geometry Outline, (Geometry Light, Geometry TopLight, Geometry Shade)? Bevel) SteppedBody(double w, double h, double shoulder, double aside, CornerRadius corners, double pixel, double rimWidth, double dpi)
+    {
+        var stairs = BuildStairs(w - 2 * aside, h, 0, corners, 0, PixelStairs.Step(pixel, dpi), aside, shoulder);
+        return (Polygon(stairs), BevelOf(stairs, rimWidth, dpi));
     }
 
-    // The smooth outline flattened into straight edges, turned into steps (PixelStairs.Build).
-    private static IReadOnlyList<Point> BuildStairs(double w, double h, double shoulderRadius, CornerRadius corners, double insetBy, double step)
+    // The smooth outline flattened into straight edges, turned into steps (PixelStairs.Build). aside: the steps are counted from
+    // that far outside it, and lie that far to the right. curveAtLeast: see PixelStairs.Build's curve.
+    private static IReadOnlyList<Point> BuildStairs(double w, double h, double shoulderRadius, CornerRadius corners, double insetBy, double step, double aside = 0, double curveAtLeast = 0)
     {
         var smooth = BuildOutline(w, h, shoulderRadius, corners, insetBy, quarterCircles: true);
         if (smooth.IsEmpty()) return [];
@@ -595,6 +627,7 @@ public sealed class IslandBorder : Border
         // is applied, as applying the smooth outline's as well would move the shadow's copy in twice.
         var flat = smooth.GetFlattenedPathGeometry(.02, ToleranceType.Absolute);
         var matrix = flat.Transform?.Value ?? Matrix.Identity;
+        matrix.Translate(aside, 0);
         var edges = new List<((double X, double Y) A, (double X, double Y) B)>();
         foreach (var figure in flat.Figures)
         {
@@ -608,8 +641,9 @@ public sealed class IslandBorder : Border
             }
         }
         var bounds = smooth.Bounds;
-        double curve = Math.Max(Math.Max(Math.Max(corners.TopLeft, corners.TopRight), Math.Max(corners.BottomLeft, corners.BottomRight)), shoulderRadius);
-        return [.. PixelStairs.Build(edges, bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, curve, step).Select(p => new Point(p.X, p.Y))];
+        double curve = Math.Max(Math.Max(Math.Max(corners.TopLeft, corners.TopRight), Math.Max(corners.BottomLeft, corners.BottomRight)), Math.Max(shoulderRadius, curveAtLeast));
+        double shoulder = OutlineFrame.Of(w, h, shoulderRadius, corners, insetBy)?.Shoulder ?? 0;
+        return [.. PixelStairs.Build(edges, bounds.Left, bounds.Top, bounds.Right + 2 * aside, bounds.Bottom, curve, step, shoulder).Select(p => new Point(p.X, p.Y))];
     }
 
     private static Geometry Polygon(IReadOnlyList<Point> points)
@@ -625,33 +659,6 @@ public sealed class IslandBorder : Border
         return geometry;
     }
 
-    // The stepped polygon split into an open stroke path (without the flat edge along y = top) and that top segment on its own,
-    // for pixel themes without a bevel brush.
-    private static (Geometry Rim, Geometry TopEdge) OpenTopPolygon(IReadOnlyList<Point> points)
-    {
-        if (points.Count < 3) return (Geometry.Empty, Geometry.Empty);
-        double top = points.Min(p => p.Y);
-        int topEdge = -1;
-        for (int i = 0; i < points.Count; i++)
-        {
-            Point a = points[i], b = points[(i + 1) % points.Count];
-            if (Math.Abs(a.Y - b.Y) < 1e-9 && Math.Abs(a.Y - top) < 1e-6 && a.X < b.X) { topEdge = i; break; }
-        }
-        if (topEdge < 0) return (Polygon(points), Geometry.Empty);
-        int start = (topEdge + 1) % points.Count;
-        var geometry = new StreamGeometry();
-        using (var path = geometry.Open())
-        {
-            path.BeginFigure(points[start], false, false);
-            for (int k = 1; k < points.Count; k++)
-                path.LineTo(points[(start + k) % points.Count], true, false);
-        }
-        geometry.Freeze();
-        var topLine = new LineGeometry(points[topEdge], points[start]);
-        topLine.Freeze();
-        return (geometry, topLine);
-    }
-
     // The bevel of a stepped outline: a band `thickness` DIP wide inside every edge, those facing up or left in one geometry and
     // those facing down or right in the other. The outline runs clockwise, so the inside lies to the right of each edge: an edge
     // running right faces up, one running down faces right, and so on. The top-most horizontal segment (y = top) is kept apart
@@ -659,7 +666,8 @@ public sealed class IslandBorder : Border
     private static (Geometry Light, Geometry TopLight, Geometry Shade) Bevel(IReadOnlyList<Point> points, double thickness)
     {
         double top = points.Count > 0 ? points.Min(p => p.Y) : double.NaN;
-        var light = new GeometryGroup(); var topLight = new GeometryGroup(); var shade = new GeometryGroup();
+        // Two bands meet in a corner: filled once, not left out (the group's default rule).
+        var light = new GeometryGroup { FillRule = FillRule.Nonzero }; var topLight = new GeometryGroup { FillRule = FillRule.Nonzero }; var shade = new GeometryGroup { FillRule = FillRule.Nonzero };
         for (int i = 0; i < points.Count; i++)
         {
             Point a = points[i], b = points[(i + 1) % points.Count];
