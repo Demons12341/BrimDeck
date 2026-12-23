@@ -174,7 +174,7 @@ static class StorageTests
             && !SettingsMigrations.Read("""{"AppVersion":"1.2.0","MonitorStorage":false}""").MonitorStorage);
 
         var width = CompactMonitor.Widths(CompactMonitor.Rings, 12, _ => 30, 14, 20, 50, 40);
-        var every = CompactMonitor.Every & ~CompactMonitorItems.Power & ~CompactMonitorItems.Charge & ~CompactMonitorItems.Battery & ~CompactMonitorItems.Frames & ~CompactMonitor.Traffic;
+        var every = CompactMonitor.Every & ~CompactMonitorItems.Power & ~CompactMonitorItems.Charge & ~CompactMonitorItems.Battery & ~CompactMonitorItems.Frames & ~CompactMonitor.Apart;
         double full = CompactMonitor.Width(every, width, 10);
         var snapshot = MonitorSnapshot.Empty(4, "test") with { Storage = Storage.Group([(Volume("C:", 100, 5), 0)], Disks) };
         var gauges = CompactMonitor.Normalize([new CompactReading { Item = Storage_, OnlyHighest = true }, new CompactReading { Item = CompactMonitorItems.Cpu, Gauge = DriveGauge.Activity, OnlyHighest = true }]);

@@ -146,11 +146,12 @@ internal static class CompactRaster
     }
 
     internal static double Draw(DrawingContext dc, Visual owner, LayoutRequest request, InkKind kind, Brush brush,
-        double x, double middle, PixelGrid grid, IReadOnlyList<(int Start, int Length, Brush Brush)>? ranges)
+        double x, double middle, PixelGrid grid, IReadOnlyList<(int Start, int Length, Brush Brush)>? ranges, bool level = false)
     {
         bool aliased = TextOptions.GetTextRenderingMode(owner) == TextRenderingMode.Aliased
             || (owner is not FrameworkElement && VisualTreeHelper.GetParent(owner) is DependencyObject parent && TextOptions.GetTextRenderingMode(parent) == TextRenderingMode.Aliased);
-        double baseline = CompactText.Place(request, kind, grid, x, middle, aliased);
+        // level: the baseline as for a text starting on a whole pixel, wherever this one starts (CompactText.DrawCentered).
+        double baseline = CompactText.Place(request, kind, grid, level ? -grid.PhaseX / grid.X : x, middle, aliased);
         var layout = DirectTextRenderer.Current.Layout(request);
         var solid = ranges is null ? brush as SolidColorBrush : null;
         var image = TextImage.At(layout, request, grid, x, baseline - layout.Baseline, solid?.Color ?? Colors.White, aliased, compact: true);

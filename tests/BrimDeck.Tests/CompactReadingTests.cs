@@ -5,13 +5,14 @@ using BrimDeck.Core;
 internal static class CompactReadingTests
 {
     private const CompactMonitorItems Cpu = CompactMonitorItems.Cpu, Memory = CompactMonitorItems.Memory, Gpu = CompactMonitorItems.Gpu,
-        Columns = CompactMonitorItems.Columns, Download = CompactMonitorItems.Download, Upload = CompactMonitorItems.Upload, All = CompactMonitorItems.All;
+        Columns = CompactMonitorItems.Columns, Download = CompactMonitorItems.Download, Upload = CompactMonitorItems.Upload, Engines = CompactMonitorItems.Engines, All = CompactMonitorItems.All;
 
     internal static void Run(Action<string, bool> check)
     {
         Migration(check);
         Presets(check);
         Layout(check);
+        EngineBoxes(check);
         LevelColors(check);
         ReplacedChildren(check);
         Copies(check);
@@ -47,7 +48,7 @@ internal static class CompactReadingTests
 
         var odd = Read("""{"AppVersion":"0.1.0","CompactMonitor":0,"CompactReadings":[{"Item":65536,"Visible":true},null,{"Item":16,"Visible":true,"ShowValue":false,"Color":"#12ab3c"},{"Item":2,"Visible":false,"Color":"red"},{"Item":16,"Visible":false}]}""");
         check("Compact readings: unknown and repeated readings are dropped, missing ones join hidden",
-            Same(odd.CompactReadings, Download, CompactMonitorItems.DownloadTotal, Cpu, Columns, Memory, Gpu, CompactMonitorItems.Storage, Upload, CompactMonitorItems.UploadTotal, CompactMonitorItems.Power, CompactMonitorItems.Charge, CompactMonitorItems.Frames) && odd.CompactReadings[0].Visible && !odd.CompactReadings[1].Visible
+            Same(odd.CompactReadings, Download, CompactMonitorItems.DownloadTotal, Cpu, Columns, Memory, Gpu, Engines, CompactMonitorItems.Storage, Upload, CompactMonitorItems.UploadTotal, CompactMonitorItems.Power, CompactMonitorItems.Charge, CompactMonitorItems.Frames) && odd.CompactReadings[0].Visible && !odd.CompactReadings[1].Visible
             && odd.CompactReadings.Skip(2).All(r => !r.Visible) && odd.CompactMonitorItems == Download && odd.CompactMonitor == CompactMonitorMode.Custom);
         check("Compact readings: an older own color moves into the custom scheme, normalized", odd.MonitorPalette == MonitorPalette.Custom
             && odd.MonitorCustomColors is { Base: MonitorPalette.Theme, Download: "#12AB3C", Cpu: null } && odd.CompactReadings.All(r => !r.HasOwnColors));
@@ -80,7 +81,7 @@ internal static class CompactReadingTests
 
         CompactMonitor.Apply(readings, CompactMonitorMode.Full);
         bool fullOk = readings.Select(r => r.Item).SequenceEqual(order) && readings[0].Color == "#112233"
-            && CompactMonitor.Preset(readings) == CompactMonitorMode.Full && CompactMonitor.Visible(readings) == (CompactMonitor.Every & ~CompactMonitor.Traffic)
+            && CompactMonitor.Preset(readings) == CompactMonitorMode.Full && CompactMonitor.Visible(readings) == (CompactMonitor.Every & ~CompactMonitor.Apart)
             && CompactMonitor.Values(readings) == CompactMonitor.Rings && readings.Where(r => CompactFigures.Has(r.Item)).All(r => CompactFigures.Of(r).SequenceEqual(r.Item == CompactMonitorItems.Storage
                 ? [CompactFigures.Speed] : [CompactFigures.Usage, CompactFigures.Temperature]));
         var before = readings.Select(r => (r.Item, r.Visible, r.ShowValue, r.Color)).ToArray();
@@ -90,9 +91,9 @@ internal static class CompactReadingTests
         var settings = new DeckSettings { CompactReadings = readings }; settings.Normalize();
         bool savedCustom = CompactMonitor.Preset(readings) is null && settings.CompactMonitor == CompactMonitorMode.Custom;
         CompactMonitor.Apply(settings.CompactReadings, CompactMonitorMode.Full); settings.Normalize();
-        check("Compact readings: Full applies all non-traffic readings, Custom is no-op, and Normalize syncs old CompactMonitor key",
+        check("Compact readings: Full applies every reading but those the presets leave alone, Custom is no-op, and Normalize syncs old CompactMonitor key",
             fullOk && customNoop && savedCustom
-            && settings.CompactMonitor == CompactMonitorMode.Full && settings.CompactMonitorItems == (CompactMonitor.Every & ~CompactMonitor.Traffic));
+            && settings.CompactMonitor == CompactMonitorMode.Full && settings.CompactMonitorItems == (CompactMonitor.Every & ~CompactMonitor.Apart));
 
         check("Compact readings: only the rings have a figure choice",
             CompactMonitor.HasValueChoice(Cpu) && CompactMonitor.HasValueChoice(Memory) && CompactMonitor.HasValueChoice(Gpu)
@@ -127,6 +128,32 @@ internal static class CompactReadingTests
             && CompactMonitor.RingsOnly(CompactMonitor.Rings, CompactMonitorItems.None) && !CompactMonitor.RingsOnly(CompactMonitor.Rings, Cpu) && !CompactMonitor.RingsOnly(All, CompactMonitorItems.None));
     }
 
+    // The graphics engines' boxes: hidden under the GPU until chosen, left alone by the presets, and which engines they show.
+    private static void EngineBoxes(Action<string, bool> check)
+    {
+        var saved = Read("""{"AppVersion":"1.4.3","CompactReadings":[{"Item":8},{"Item":2},{"Item":1}]}""").CompactReadings;
+        bool joins = saved[0].Item == Gpu && saved[1] is { Item: Engines, Visible: false, Sources: null } && saved[2].Item == Cpu;
+        saved[1].Visible = true;
+        bool kept = new[] { CompactMonitorMode.Full, CompactMonitorMode.Brief }.All(preset =>
+        {
+            CompactMonitor.Apply(saved, preset);
+            return saved[1].Visible && CompactMonitor.Preset(saved) == preset;
+        });
+        check("Engine boxes: join hidden under the GPU, carry no figure, and the presets neither change them nor break on them",
+            joins && kept && !CompactMonitor.HasValueChoice(Engines) && !CompactFigures.Has(Engines) && CompactMonitor.Role(Engines) == MonitorRole.Gpu);
+
+        var chosen = Read("""{"AppVersion":"1.4.3","CompactReadings":[{"Item":16384,"OnlyHighest":true,"Sources":["VR"," videoencode ","Compute_1","",null,"3D","VR"]}]}""").CompactReadings[0];
+        var none = CompactMonitor.Normalize([new CompactReading { Item = Engines, Sources = [" "] }])[0];
+        check("Engine boxes: a choice is kept in the page's order, each kind once, and an empty one is the default",
+            chosen.Sources!.SequenceEqual(["3D", "Compute", "VideoEncode", "VR"]) && chosen.Sources!.Select(GpuEngines.Short).SequenceEqual(["3D", "CMP", "ENC", "VR"]) && chosen.OnlyHighest && none.Sources is null && CompactEngines.Of(none).SequenceEqual(CompactEngines.Default));
+
+        var snapshot = MonitorSnapshot.Empty(2, "test") with { Gpu = new GpuSample(.1, 0UL) { Engines = [new("3D", .4), new("VideoEncode", 0)] } };
+        check("Engine boxes: only the kinds the adapter has show, and one asleep has no share",
+            CompactEngines.Shown(chosen, ["3D", "Copy", "VideoEncode"]).SequenceEqual(["3D", "VideoEncode"]) && CompactEngines.Shown(none, ["Copy"]).Length == 0
+            && CompactEngines.Share("3D", snapshot) == .4 && CompactEngines.Share("videoencode", snapshot) == 0
+            && CompactEngines.Share("Copy", snapshot) is null && CompactEngines.Share("3D", null) is null);
+    }
+
     // Custom colors, reading levels and older saved palettes.
     private static void LevelColors(Action<string, bool> check)
     {
@@ -158,7 +185,7 @@ internal static class CompactReadingTests
             && read is { CompactWarningColor: "#AABBCC", CompactCriticalColor: "#445566" });
         check("Older colors: migrated own colors are stripped from readings and not re-serialized",
             read.CompactReadings.All(r => !r.HasOwnColors) && !read.CompactReadings.First(r => r.Item == Columns).Visible
-            && Same(read.CompactReadings, Memory, Cpu, Columns, Download, CompactMonitorItems.DownloadTotal, Gpu, CompactMonitorItems.Storage, Upload, CompactMonitorItems.UploadTotal, CompactMonitorItems.Power, CompactMonitorItems.Charge, CompactMonitorItems.Frames)
+            && Same(read.CompactReadings, Memory, Cpu, Columns, Download, CompactMonitorItems.DownloadTotal, Gpu, Engines, CompactMonitorItems.Storage, Upload, CompactMonitorItems.UploadTotal, CompactMonitorItems.Power, CompactMonitorItems.Charge, CompactMonitorItems.Frames)
             && !JsonSerializer.Serialize(read.CompactReadings).Contains("Color"));
         var levelsOnly = Read("""{"AppVersion":"0.1.0","MonitorPalette":1,"CompactReadings":[{"Item":2,"WarningColor":"#112233"}]}""");
         var plain = Read("""{"AppVersion":"0.1.0","MonitorPalette":1,"CompactReadings":[{"Item":4}]}""");

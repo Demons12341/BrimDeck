@@ -877,7 +877,9 @@ public partial class App : Application
             // The drives' activity for the page's drives, which show it, and for a row that shows it.
             Page(ExpandedDemand.Storage) || stripActivity,
             // Per-process network speeds only while the process list is open and sorted by Network.
-            Page(ExpandedDemand.Processes) && (_presentingMonitor.Any(deck => deck.PanelSettings.MonitorSort == ProcessSort.Network) || _pageExtras && _pageProcessNetwork));
+            Page(ExpandedDemand.Processes) && (_presentingMonitor.Any(deck => deck.PanelSettings.MonitorSort == ProcessSort.Network) || _pageExtras && _pageProcessNetwork),
+            // The adapters' engines alone, for the row's engine boxes.
+            gpuEngines: (shown & CompactMonitorItems.Engines) != 0);
     }
     // The page reads the machine's power only where there may be something to read: not once the sampler knows there is neither a power
     // source nor a battery (a desktop with nothing), so such a page does not keep asking.

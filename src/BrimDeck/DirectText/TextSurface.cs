@@ -323,6 +323,8 @@ internal static class TextSurface
         siblingBounds ??= Pass(owner);
         // Only inspect sibling artwork when there is an opaque base to composite on.
         // Transparent panels and unknown surfaces need no geometry walk on resize.
+        // A drawing inside an element (MonitorStrip keeps one per reading) has no size of its own: its element's room stands for it.
+        while (owner is not FrameworkElement && VisualTreeHelper.GetParent(owner) is Visual holder) owner = holder;
         var localBounds = owner is FrameworkElement elementWithSize ? new Rect(elementWithSize.RenderSize) : Rect.Empty;
         var placement = Matrix.Identity;
         for (Visual? node = owner, child = null; node != null; child = node, node = VisualTreeHelper.GetParent(node) as Visual)

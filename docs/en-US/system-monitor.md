@@ -60,6 +60,25 @@ Set **Cores per matrix row** to 0 for automatic layout. Auto favors a complete r
 
 The squares are as large as the room allows, on whole device pixels at any display scale, with a one-pixel gap where there is room and touching where there is not. The frequency line of a column has no equivalent in the matrix; point at a square to see it.
 
+## GPU engines when collapsed
+
+The readings table under "When collapsed" has a "GPU engines" row, off by default. Turned on, the notch, the capsule and the side bar show the usage of the current graphics card's engines as boxes: the engine's short name inside, the outline showing the usage, without figures. They are drawn like the drive letters' boxes.
+
+Choose which engines show in the row's menu; 3D, video decode and video encode are chosen by default. With "Only the highest", only the busiest of the chosen engines shows, changing with the readings.
+
+| Short name | Engine |
+| --- | --- |
+| 3D | 3D rendering |
+| CMP | Compute |
+| CPY | Copy |
+| DEC | Video decode |
+| ENC | Video encode |
+| VP | Video processing |
+
+Other engines show the first three letters of their name. The menu lists only the engines the current card has, or those in the table and those already chosen before the card has been read and while it sleeps. The short names and the data are those of the GPU engine graph on the expanded page, and come from Windows. The outline takes the GPU color, or the warning or critical color once that engine's usage reaches the level.
+
+The boxes appear once the engines have first been read. While the card sleeps they stay, empty; a PC whose engines cannot be read does not show them. The Full and Brief presets leave this row as it is.
+
 ## Traffic
 
 On the expanded page, the network line shows the traffic over a period after the download and upload rates, such as "Today 2.31 GB"; with less room it shows the figure alone, and with less still only in the tooltip. In the collapsed row, the readings table has "Downloaded" and "Uploaded" rows of their own, shown with a double arrow; turn either on alongside the rates or without them.

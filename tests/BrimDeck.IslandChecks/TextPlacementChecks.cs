@@ -4,6 +4,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BrimDeck;
+using BrimDeck.Core;
 using BrimDeck.Native;
 
 // A text drawn by DirectWrite (CompactRaster) is rasterized at its device-pixel phase. When an ancestor moves it without laying it
@@ -93,6 +94,7 @@ internal static class TextPlacementChecks
             CheckEdges(window, Check);
             CheckGlow(window, Check);
             CheckMonitorClearType(window, Check);
+            CheckStripClearType(window, Check);
         }
         finally { window.Close(); }
         return failures == 0 ? 0 : 1;
@@ -378,6 +380,39 @@ internal static class TextPlacementChecks
         check("MonitorDraw falls back to grayscale without ClearType subpixels on translucent surfaces",
             probe.SeenGround == null && graySubpixel == 0);
         TextOptions.SetTextRenderingMode(root, TextRenderingMode.Auto);
+    }
+
+    // The collapsed row's readings are drawings inside their element. Another part before them in the row took their ClearType away, and
+    // letters first drawn while the row faded in stayed gray (a dial's letter changes with nothing).
+    private static void CheckStripClearType(Window window, Action<string, bool> check)
+    {
+        var strip = new MonitorStrip([new CompactReading { Item = CompactMonitorItems.Memory, ShowValue = false }],
+            new StripColors(MonitorColors.For(MonitorPalette.Sea)), 1, true, new StripPresence(), VisualTreeHelper.GetDpi(window).PixelsPerDip) { Width = 40, Margin = new Thickness(60, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var row = new Grid { Children = { new Border { Width = 40, Height = 20, Background = Brushes.Gray, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top }, strip } };
+        var root = new Border { Background = Brushes.Black, Child = row };
+        TextClarity.SetClearType(root, true);
+        row.Opacity = .5;
+        window.Content = root;
+        strip.Update(null, false);
+        Settle();
+        bool faded = Colored();
+        row.Opacity = 1;
+        strip.InvalidateVisual();
+        Settle();
+        check("the collapsed row's letters are gray while the row fades and take ClearType once it is opaque, with another part before them", !faded && Colored());
+
+        // Without a reading the dial is its gray track alone, so any color is the letter's.
+        bool Colored()
+        {
+            double dpi = VisualTreeHelper.GetDpi(root).PixelsPerDip;
+            int w = (int)Math.Ceiling(120 * dpi), h = (int)Math.Ceiling(28 * dpi);
+            var image = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
+            image.Render(root);
+            var pixels = new byte[w * h * 4];
+            image.CopyPixels(pixels, w * 4, 0);
+            for (int i = 0; i < pixels.Length; i += 4) if (Math.Abs(pixels[i] - pixels[i + 2]) > 24) return true;
+            return false;
+        }
     }
 
     // Long enough for the settled layout's timer (BrowserLabel.SettledLayout: 100 ms without a layout change).

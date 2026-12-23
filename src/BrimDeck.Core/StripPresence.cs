@@ -48,7 +48,7 @@ public sealed class StripPresence
 // stays (a figure missing for a moment shows a dash) until its sensor is known to be missing.
 public sealed class StripAdmission
 {
-    public const CompactMonitorItems Later = CompactMonitorItems.Storage | CompactMonitorItems.Power | CompactMonitorItems.Charge | CompactMonitorItems.Frames;
+    public const CompactMonitorItems Later = CompactMonitorItems.Storage | CompactMonitorItems.Power | CompactMonitorItems.Charge | CompactMonitorItems.Frames | CompactMonitorItems.Engines;
     // A part: a ring's temperature (Heat), the GPU's memory share (VideoMemory), a letter's box tracing its space ("C:") or its drive's
     // busy share ("C:" + Busy), its drive's rates ("C:" + Rates) or temperature ("C:" + Heat), or the devices' battery ("").
     public const string Heat = "°", Rates = "↕", Busy = "%";
@@ -61,6 +61,10 @@ public sealed class StripAdmission
     // reading is the machine's own and a desktop never shows one; the power reading stays away on a machine with no source). The frame
     // rate likewise: seen once counted, gone where Windows' frame events cannot be read.
     private bool _powerSeen, _chargeSeen, _framesSeen;
+    // The kinds of engine the adapter shown has, as last read: those chosen among them take a box each. An adapter asleep lists none
+    // and keeps its own last (by GpuSample.Key), never another's; none until its first reading, and where Windows cannot count them.
+    public IReadOnlyList<string> Engines { get; private set; } = [];
+    private readonly Dictionary<string, string[]> _engines = new(StringComparer.Ordinal);
     // The readings left out of the row as it was last built; the drives and the devices' battery until their first figures.
     public CompactMonitorItems Hidden { get; private set; } = Later;
     // The parts showing, as text: when it changes, the row is built again for the new widths.
@@ -134,6 +138,10 @@ public sealed class StripAdmission
         if ((pending & CompactMonitorItems.Power) != 0 && states.Power != SensorState.None) return true;
         if ((pending & CompactMonitorItems.Charge) != 0 && states.Charge != SensorState.None) return true;
         if ((pending & CompactMonitorItems.Frames) != 0 && states.Frames != SensorState.None) return true;
+        // The engines: not read yet, or read and now chosen among those the adapter has. With no snapshot, the reading has stopped and the
+        // adapter to show may be another since: one more reading tells.
+        if ((pending & CompactMonitorItems.Engines) != 0 && states.Engines != SensorState.None && (latest is null || Engines.Count == 0
+            || CompactEngines.Shown(readings.First(reading => reading.Item == CompactMonitorItems.Engines), Engines).Length > 0)) return true;
         if ((pending & CompactMonitorItems.Storage) == 0) return false;
         return Wanted(readings.Where(reading => reading.Item == CompactMonitorItems.Storage), latest, states).Any(part => !part.Missing);
     }
@@ -156,11 +164,24 @@ public sealed class StripAdmission
         if (latest?.Power.HasValue == true || states.Power == SensorState.Found) _powerSeen = true; else if (states.Power == SensorState.None) _powerSeen = false;
         if (latest?.Battery.HasValue == true || states.Charge == SensorState.Found) _chargeSeen = true; else if (states.Charge == SensorState.None) _chargeSeen = false;
         if (latest?.Frames.HasValue == true) _framesSeen = true; else if (states.Frames == SensorState.None) _framesSeen = false;
+        if (latest?.Gpu.OrDefault is { } adapter)
+        {
+            var known = _engines.GetValueOrDefault(adapter.Key) ?? [];
+            if (adapter.Engines.Count > 0 && !adapter.Engines.Select(engine => engine.Kind).SequenceEqual(known)) _engines[adapter.Key] = known = [.. adapter.Engines.Select(engine => engine.Kind)];
+            Engines = known;
+        }
+        else if (states.Engines == SensorState.None) Engines = [];
         // Only for readings the row chooses: one it does not show must not rebuild the row when its first figure comes.
         var chosen = CompactMonitor.Shown(readings);
         if (_powerSeen && (chosen & CompactMonitorItems.Power) != 0) { hidden &= ~CompactMonitorItems.Power; layout.Append((int)CompactMonitorItems.Power).Append(' '); }
         if (_chargeSeen && (chosen & CompactMonitorItems.Charge) != 0) { hidden &= ~CompactMonitorItems.Charge; layout.Append((int)CompactMonitorItems.Charge).Append(' '); }
         if (_framesSeen && (chosen & CompactMonitorItems.Frames) != 0) { hidden &= ~CompactMonitorItems.Frames; layout.Append((int)CompactMonitorItems.Frames).Append(' '); }
+        // With their names, so the row is built again for another adapter's.
+        if ((chosen & CompactMonitorItems.Engines) != 0 && CompactEngines.Shown(readings.First(reading => reading.Item == CompactMonitorItems.Engines), Engines) is { Length: > 0 } engines)
+        {
+            hidden &= ~CompactMonitorItems.Engines;
+            layout.Append((int)CompactMonitorItems.Engines).Append(string.Join(',', engines)).Append(' ');
+        }
         // The drive each chosen letter lies on, once read; the row is built again when a letter joins another's drive.
         foreach (var letter in readings.Where(reading => reading.Item == CompactMonitorItems.Storage).SelectMany(CompactSources.Of))
         {

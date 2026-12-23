@@ -195,9 +195,9 @@ internal sealed class FigureGauge : RasterTextElement
     }
     private bool Step(double now) { InvalidateVisual(); return _share.Moving(now) || _hover.Moving(now); }
     // A dial's ring and letter for its size, in the collapsed strip's proportions (a ring an eighth of the dial thinned a little,
-    // as the page's dials are larger; a letter seven sixteenths of it).
+    // as the page's dials are larger; a letter half of it).
     public static double DialRing(double size) => Math.Max(1.2, size * .1);
-    public static double DialLetter(double size) => Math.Max(1, size * 7 / 16);
+    public static double DialLetter(double size) => Math.Max(1, size / 2);
     private void Hover(bool on) { if (_hover.Fade(on, Motion.Enabled)) Motion.Start(this, Step); else InvalidateVisual(); }
 
     protected override Size MeasureOverride(Size availableSize) => new(0, Height);
@@ -284,7 +284,9 @@ internal sealed class FigureGauge : RasterTextElement
             drawing.DrawEllipse(UI.Brush(_pressed ? Look.Hex("pressed") : Look.Hex("hover")), null, center, badge / 2 + 2, badge / 2 + 2);
             drawing.Pop();
         }
-        MonitorDraw.Dial(drawing, center, badge, DialRing(badge), DialLetter(badge), _hasShare ? _share.At(now) : null, _color, _letter, ppd, look: Look);
+        // The letter stands over the pointer's fill, not the page's ground; while the fill fades there is no one color behind it.
+        using (hover > .01 ? MonitorDraw.WithGround(hover >= 1 ? MonitorDraw.Over(MonitorDraw.CurrentGround, Look.Hex(_pressed ? "pressed" : "hover")) : null) : new MonitorDraw.GridScope(null, null, false))
+            MonitorDraw.Dial(drawing, center, badge, DialRing(badge), DialLetter(badge), _hasShare ? _share.At(now) : null, _color, _letter, ppd, look: Look);
         if (_history.Count >= 3 && !_right)
         {
             var area = new Rect(lend, Math.Round(h * .2), Math.Max(0, w - lend - 6), Math.Round(h * .6));

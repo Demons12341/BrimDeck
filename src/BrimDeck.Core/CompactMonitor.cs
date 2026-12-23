@@ -37,12 +37,15 @@ public enum CompactMonitorItems
     Frames = 2048,
     // The traffic downloaded and uploaded over the period chosen (TrafficPeriods), from Windows' record: a reading each, beside the
     // rates, with a double arrow. The presets neither show nor hide them (CompactMonitor.Traffic).
-    DownloadTotal = 4096, UploadTotal = 8192
+    DownloadTotal = 4096, UploadTotal = 8192,
+    // The graphics adapter's engines (3D, video decode, ...), a box each with its short name inside (CompactEngines): hidden until
+    // chosen, without figures, and left alone by the presets (CompactMonitor.Apart).
+    Engines = 16384
 }
 
 // One reading of the collapsed strip as set in the settings' table; its place there is its place in the strip, left to right.
 // ShowValue: a dial (CPU, memory, GPU) shows its percentage after it, or, off, the dial alone with its letter inside, which is
-// narrower; the core columns carry no figure and the rates and the temperature are always text, so it means nothing for them.
+// narrower; the core columns and the engines carry no figure and the rates and the temperature are always text, so it means nothing for them.
 // The readings take their colors from the color scheme (CompactMonitor.Roles), as the expanded page does, and at the warning
 // and critical levels the collapsed readings' level colors (DeckSettings.CompactWarningColor). Color, ExtraColors,
 // WarningColor and CriticalColor are the reading's own colors from before the custom scheme: "#RRGGBB" in place of the
@@ -52,11 +55,11 @@ public enum CompactMonitorItems
 // Figures: what CPU, GPU and the drives show after their glyph, the share in use and the temperature, and for the GPU also its
 // memory's share (CompactFigures), and what the
 // frame rate shows of its program, its icon or not (CompactFrames); Sources:
-// the drive letters the drives show (CompactSources). Both chosen in the table's menus, null for the default. FiguresInLine:
+// the drive letters the drives show (CompactSources), or the kinds of engine the engines show (CompactEngines). Both chosen in the table's menus, null for the default. FiguresInLine:
 // both figures side by side in the row's type rather than one above the other in two smaller lines. Gauge: what the drives' boxes
 // trace (DriveGauge), set on the drives only; a file without it is from before the boxes (SettingsMigrations.DriveBoxes).
 // OnlyHighest: the drives show one letter alone, of those chosen the one whose box traces the most (the space in use or the busy
-// share), its drive's figures after it.
+// share), its drive's figures after it. The engines likewise show the busiest of those chosen alone.
 public sealed class CompactReading
 {
     public CompactMonitorItems Item { get; set; }
@@ -89,16 +92,18 @@ public static class CompactMonitor
 {
     // Left to right by default; the settings' table can reorder them.
     public static readonly IReadOnlyList<CompactMonitorItems> Order =
-        [CompactMonitorItems.Columns, CompactMonitorItems.Cpu, CompactMonitorItems.Memory, CompactMonitorItems.Gpu, CompactMonitorItems.Storage, CompactMonitorItems.Download,
+        [CompactMonitorItems.Columns, CompactMonitorItems.Cpu, CompactMonitorItems.Memory, CompactMonitorItems.Gpu, CompactMonitorItems.Engines, CompactMonitorItems.Storage, CompactMonitorItems.Download,
             CompactMonitorItems.DownloadTotal, CompactMonitorItems.Upload, CompactMonitorItems.UploadTotal, CompactMonitorItems.Power, CompactMonitorItems.Charge, CompactMonitorItems.Frames];
     public const CompactMonitorItems Every = CompactMonitorItems.All | CompactMonitorItems.Storage | CompactMonitorItems.Power | CompactMonitorItems.Charge | CompactMonitorItems.Frames
-        | Traffic;
-    // The traffic over a period, which the presets leave as it is: Full and Brief neither show nor hide it, and it does not keep a table
-    // from matching them.
+        | Apart;
+    // The traffic over a period.
     public const CompactMonitorItems Traffic = CompactMonitorItems.DownloadTotal | CompactMonitorItems.UploadTotal;
+    // The readings the presets leave as they are: Full and Brief neither show nor hide them, and they do not keep a table from matching
+    // them.
+    public const CompactMonitorItems Apart = Traffic | CompactMonitorItems.Engines;
     // When the row is too short, readings leave in this order.
     public static readonly IReadOnlyList<CompactMonitorItems> LeaveOrder =
-        [CompactMonitorItems.Frames, CompactMonitorItems.Power, CompactMonitorItems.Storage, CompactMonitorItems.Charge, CompactMonitorItems.UploadTotal, CompactMonitorItems.DownloadTotal, CompactMonitorItems.Upload, CompactMonitorItems.Gpu, CompactMonitorItems.Download, CompactMonitorItems.Columns, CompactMonitorItems.Memory, CompactMonitorItems.Cpu];
+        [CompactMonitorItems.Frames, CompactMonitorItems.Engines, CompactMonitorItems.Power, CompactMonitorItems.Storage, CompactMonitorItems.Charge, CompactMonitorItems.UploadTotal, CompactMonitorItems.DownloadTotal, CompactMonitorItems.Upload, CompactMonitorItems.Gpu, CompactMonitorItems.Download, CompactMonitorItems.Columns, CompactMonitorItems.Memory, CompactMonitorItems.Cpu];
 
     // The readings with a figure that can be hidden.
     public const CompactMonitorItems Rings = CompactMonitorItems.Cpu | CompactMonitorItems.Memory | CompactMonitorItems.Gpu;
@@ -110,7 +115,7 @@ public static class CompactMonitor
     public static readonly IReadOnlyDictionary<CompactMonitorItems, MonitorRole[]> Roles = new Dictionary<CompactMonitorItems, MonitorRole[]>
     {
         [CompactMonitorItems.Columns] = [MonitorRole.Cpu, MonitorRole.Efficiency], [CompactMonitorItems.Cpu] = [MonitorRole.Cpu],
-        [CompactMonitorItems.Memory] = [MonitorRole.Memory], [CompactMonitorItems.Gpu] = [MonitorRole.Gpu],
+        [CompactMonitorItems.Memory] = [MonitorRole.Memory], [CompactMonitorItems.Gpu] = [MonitorRole.Gpu], [CompactMonitorItems.Engines] = [MonitorRole.Gpu],
         [CompactMonitorItems.Download] = [MonitorRole.Download], [CompactMonitorItems.Upload] = [MonitorRole.Upload],
         // The traffic takes its rate's color.
         [CompactMonitorItems.DownloadTotal] = [MonitorRole.Download], [CompactMonitorItems.UploadTotal] = [MonitorRole.Upload],
@@ -165,7 +170,7 @@ public static class CompactMonitor
     }
 
     // Every reading once, in the saved order: unknown and repeated readings are dropped, missing ones join hidden at the end (the
-    // traffic over a period under its rate, where the table has it), a color that is not "#RRGGBB" follows the palette, and colors for
+    // traffic over a period under its rate and the engines under the GPU, where the table has it), a color that is not "#RRGGBB" follows the palette, and colors for
     // channels a reading does not have are dropped.
     public static List<CompactReading> Normalize(IEnumerable<CompactReading?>? readings)
     {
@@ -180,10 +185,11 @@ public static class CompactMonitor
                 ExtraColors = Extra(reading), WarningColor = Valid(reading.WarningColor), CriticalColor = Valid(reading.CriticalColor),
                 Figures = reading.Item == CompactMonitorItems.Frames ? CompactFrames.Normalize(reading.Figures) : CompactFigures.Normalize(reading.Item, reading.Figures), FiguresInLine = CompactFigures.Has(reading.Item) && reading.FiguresInLine, Sources = CompactSources.Normalize(reading.Item, reading.Sources),
                 Gauge = reading.Gauge is DriveGauge.Space or DriveGauge.Activity ? reading.Gauge : null,
-                OnlyHighest = reading.Item == CompactMonitorItems.Storage && reading.OnlyHighest }).ToList();
-        foreach (var (rate, traffic) in new[] { (CompactMonitorItems.Download, CompactMonitorItems.DownloadTotal), (CompactMonitorItems.Upload, CompactMonitorItems.UploadTotal) })
-            if (list.All(reading => reading.Item != traffic) && list.FindIndex(reading => reading.Item == rate) is var at and >= 0)
-                list.Insert(at + 1, new CompactReading { Item = traffic, Visible = false });
+                OnlyHighest = reading.Item is CompactMonitorItems.Storage or CompactMonitorItems.Engines && reading.OnlyHighest }).ToList();
+        foreach (var (above, joining) in new[] { (CompactMonitorItems.Download, CompactMonitorItems.DownloadTotal), (CompactMonitorItems.Upload, CompactMonitorItems.UploadTotal),
+            (CompactMonitorItems.Gpu, CompactMonitorItems.Engines) })
+            if (list.All(reading => reading.Item != joining) && list.FindIndex(reading => reading.Item == above) is var at and >= 0)
+                list.Insert(at + 1, new CompactReading { Item = joining, Visible = false });
         list.AddRange(Order.Where(item => list.All(reading => reading.Item != item)).Select(item => new CompactReading { Item = item, Visible = false }));
         // The drives always say what their boxes trace, so a saved file tells itself from one written before the boxes.
         foreach (var reading in list) reading.Gauge = reading.Item == CompactMonitorItems.Storage ? reading.Gauge ?? DriveGauge.Space : null;
@@ -204,11 +210,11 @@ public static class CompactMonitor
     public static CompactMonitorMode? Preset(IEnumerable<CompactReading> readings)
     {
         var all = readings.ToList();
-        var (shown, values) = (Visible(all) & ~Traffic, Values(all));
+        var (shown, values) = (Visible(all) & ~Apart, Values(all));
         bool figures = all.All(reading => (!CompactFigures.Has(reading.Item) || CompactFigures.Of(reading).SequenceEqual(FullFigures(reading.Item)))
             && (reading.Item != CompactMonitorItems.Frames || CompactFrames.Shows(reading, CompactFrames.Icon))
             && (reading.Item != CompactMonitorItems.Storage || reading.ShowValue));
-        return shown == (Every & ~Traffic) && values == Rings && figures ? CompactMonitorMode.Full
+        return shown == (Every & ~Apart) && values == Rings && figures ? CompactMonitorMode.Full
             : shown == Rings && values == CompactMonitorItems.None ? CompactMonitorMode.Brief : null;
     }
     private static string[] FullFigures(CompactMonitorItems item) => item == CompactMonitorItems.Storage
@@ -222,7 +228,7 @@ public static class CompactMonitor
         bool full = preset == CompactMonitorMode.Full;
         foreach (var reading in readings)
         {
-            if ((reading.Item & Traffic) != 0) continue;
+            if ((reading.Item & Apart) != 0) continue;
             bool ring = HasValueChoice(reading.Item);
             reading.Visible = full || ring;
             if (ring) reading.ShowValue = full;
@@ -234,11 +240,12 @@ public static class CompactMonitor
     }
 
     // The width of each reading: a ring with its figure (the ring and the room after it) or alone, the core columns, a rate, the
-    // drives, power, the machine's battery, the frame rate, the traffic over a period. figure: the room after a ring, by ring (a ring
+    // drives, power, the machine's battery, the frame rate, the traffic over a period, the engines. figure: the room after a ring, by ring (a ring
     // showing its temperature too takes more).
-    public static Func<CompactMonitorItems, double> Widths(CompactMonitorItems values, double ring, Func<CompactMonitorItems, double> figure, double bareRing, double columns, double rate, double storage = 0, double power = 0, double charge = 0, double frames = 0, double traffic = 0) => item => item switch
+    public static Func<CompactMonitorItems, double> Widths(CompactMonitorItems values, double ring, Func<CompactMonitorItems, double> figure, double bareRing, double columns, double rate, double storage = 0, double power = 0, double charge = 0, double frames = 0, double traffic = 0, double engines = 0) => item => item switch
     {
         CompactMonitorItems.Columns => columns,
+        CompactMonitorItems.Engines => engines,
         CompactMonitorItems.Cpu or CompactMonitorItems.Memory or CompactMonitorItems.Gpu => (values & item) != 0 ? ring + figure(item) : bareRing,
         CompactMonitorItems.Download or CompactMonitorItems.Upload => rate,
         CompactMonitorItems.Storage => storage,

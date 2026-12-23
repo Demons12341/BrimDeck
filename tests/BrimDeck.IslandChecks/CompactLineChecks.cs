@@ -166,7 +166,7 @@ internal static class CompactLineChecks
     // so its middle lies half a pixel off a midline between two pixels; centred exactly, every block's edges would be blurred.
     private static bool Excepted(string name) => name.StartsWith("clock Pixel", StringComparison.Ordinal);
     // The parts that show words: all but the marks alone (the planner's last level shows its marks with a dot).
-    private static bool Texted(string name) => name is not ("Columns" or "quota" or "equalizer") && !name.EndsWith("as a dial alone", StringComparison.Ordinal)
+    private static bool Texted(string name) => name is not ("Columns" or "quota" or "equalizer")
         && !name.EndsWith($"level {AgendaStripView.Levels - 1}", StringComparison.Ordinal);
 
     private static IEnumerable<FrameworkElement> Tree(DependencyObject root)
@@ -211,7 +211,9 @@ internal static class CompactLineChecks
                 {
                     double left = piece.Owner.TransformToAncestor(host).Transform(new Point(piece.Left, piece.Middle)).X;
                     double x = (Math.Ceiling(4 * dpi) + PixelGrid.Phase(left * dpi)) / dpi;
-                    advance = CompactText.Draw(dc, visual, sample, face, size, Brushes.White, x, middle, dpi);
+                    // A label's baseline does not follow its phase (CompactText.DrawCentered).
+                    advance = piece.Level ? CompactRaster.Draw(dc, visual, CompactRaster.Request(sample, face, size), kind, Brushes.White, x, middle, CompactRaster.Grid(visual, dpi), null, level: true)
+                        : CompactText.Draw(dc, visual, sample, face, size, Brushes.White, x, middle, dpi);
                 }
             }
             int width = (int)Math.Ceiling((advance + 8) * dpi), height = (int)Math.Ceiling((middle + 2 * size) * dpi);
@@ -260,7 +262,8 @@ internal static class CompactLineChecks
             SolidState = true, Temperature = new DiskTemperature("check", 41), Activity = new DiskActivity(.23, 12_400_000, 3_100_000)
         };
         var snapshot = new MonitorSnapshot(DateTimeOffset.Now, 2, new CpuSample([core, core with { Id = 1 }], 3000d) { Temperature = 63 }, new MemorySample(100, 81, 10, 100),
-            new NetworkSample(118_000, 181_000) { DownTotalBytes = 3.4e9, UpTotalBytes = 2.1e8 }, new GpuSample(.5, 4_000_000_000UL) { Temperature = 58, DedicatedTotal = 8_000_000_000 },
+            new NetworkSample(118_000, 181_000) { DownTotalBytes = 3.4e9, UpTotalBytes = 2.1e8 }, new GpuSample(.5, 4_000_000_000UL)
+                { Temperature = 58, DedicatedTotal = 8_000_000_000, Engines = [.. new[] { "3D", "Compute", "Copy", "VideoDecode", "VideoEncode", "VideoProcessing" }.Select(kind => new GpuEngine(kind, 1))] },
             Reading<ProcessList>.Unavailable("check"))
         {
             Storage = [drive],
@@ -279,6 +282,8 @@ internal static class CompactLineChecks
         {
             if (item is CompactMonitorItems.None or CompactMonitorItems.All or CompactMonitorItems.Temperature or CompactMonitorItems.Battery) continue;
             yield return ($"{item}", Strip(new CompactReading { Item = item }));
+            if (item == CompactMonitorItems.Engines)
+                yield return ($"{item}, every kind", Strip(new CompactReading { Item = item, Sources = ["3D", "Compute", "Copy", "VideoDecode", "VideoEncode", "VideoProcessing", "LegacyOverlay", "Security", "VR"] }));
             if (!CompactFigures.Has(item)) continue;
             var every = CompactFigures.Offered(item).ToList();
             yield return ($"{item} with every figure", Strip(new CompactReading { Item = item, Figures = every }));
