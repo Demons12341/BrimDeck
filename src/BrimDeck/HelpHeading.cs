@@ -4,10 +4,11 @@ using System.Windows.Media;
 
 namespace BrimDeck;
 
-// A label followed by its info icon. The label is centered in the height the panel is given, and the icon's center goes on
-// the middle of the label's glyphs. The glyphs sit at a different height in the label's box at each display scale (more so
-// in Display mode, which snaps the baseline to device pixels), and a fixed offset cannot follow them: at 150% a 1 DIP nudge
-// measured at another scale left the icon 1.5 pixels low. The baseline is measured in the label's own formatting mode.
+// A label followed by its info icon, or by a bare icon button. The label is centered in the height the panel is given, and the
+// icon's center goes on the middle of the label's glyphs, by their weight (StepLine.Weight). The glyphs sit at a different
+// height in the label's box at each display scale (more so in Display mode, which snaps the baseline to device pixels), and a
+// fixed offset cannot follow them: at 150% a 1 DIP nudge measured at another scale left the icon 1.5 pixels low. The baseline
+// is measured in the label's own formatting mode.
 internal sealed class HelpHeading : Panel
 {
     private readonly TextBlock _label;
@@ -43,12 +44,16 @@ internal sealed class HelpHeading : Panel
         double ink = _label.Margin.Top + StepLine.Middle(_label, scale);
         double top = Math.Round((final.Height / 2 - (InkCentred ? ink : _label.DesiredSize.Height / 2)) * scale) / scale;
         _label.Arrange(new Rect(0, top, _label.DesiredSize.Width, _label.DesiredSize.Height));
-        double middle = top + ink;
+        // To the nearest half of a device pixel, where a round mark is drawn the same above its middle as below it.
+        double middle = top + _label.Margin.Top + Math.Round(StepLine.Weight(_label, scale) * scale * 2, MidpointRounding.AwayFromZero) / (scale * 2);
         _icon.Arrange(new Rect(_label.DesiredSize.Width, middle - _icon.DesiredSize.Height / 2, _icon.DesiredSize.Width, _icon.DesiredSize.Height));
         // Layout rounding moves the icon's box, and again the mark inside it, to whole device pixels; at 150% the two
         // together left the mark half a pixel low. The shift takes the remainder back.
-        var mark = (_icon as Decorator)?.Child as FrameworkElement ?? _icon;
-        double center = VisualTreeHelper.GetOffset(_icon).Y + mark.TranslatePoint(new Point(0, mark.RenderSize.Height / 2), _icon).Y;
+        var mark = (_icon as Decorator)?.Child as FrameworkElement ?? (_icon as ContentControl)?.Content as FrameworkElement ?? _icon;
+        // A path is drawn from the top of its box at the size it was given, also where rounding made the box larger (14.4 for 14
+        // at 125%).
+        double half = (mark is System.Windows.Shapes.Path { Stretch: Stretch.None } && double.IsFinite(mark.Height) ? mark.Height : mark.RenderSize.Height) / 2;
+        double center = VisualTreeHelper.GetOffset(_icon).Y + mark.TranslatePoint(new Point(0, half), _icon).Y;
         _shift.Y = middle - center;
         return final;
     }

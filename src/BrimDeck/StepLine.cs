@@ -52,7 +52,7 @@ internal sealed class StepLine : Panel
     {
         double pixels = UI.PixelsPerDip(this);
         if (_text.Text.Length == 0 || double.IsNaN(_size)) { _top = 0; return; }
-        var (first, last) = Ink(_text, pixels);
+        var (first, last, _) = Ink(_text, pixels);
         double padding = _text.Padding.Top;
         if (_number is not null)
         {
@@ -73,7 +73,7 @@ internal sealed class StepLine : Panel
         if (_number is not null)
         {
             double pixels = UI.PixelsPerDip(this);
-            var (top, bottom) = Ink(_number, pixels);
+            var (top, bottom, _) = Ink(_number, pixels);
             var margin = new Thickness(0, Math.Max(0, _mark.DesiredSize.Height / 2 - (top + bottom) / 2.0 / pixels), 0, 0);
             if (_number.Margin != margin) _number.Margin = margin;
         }
@@ -91,19 +91,23 @@ internal sealed class StepLine : Panel
     // A collapsed mark takes no room.
     private double MarkWidth() => _mark.Visibility == Visibility.Collapsed ? 0 : _mark.DesiredSize.Width + _gap;
 
-    private static readonly Dictionary<(string Text, string Font, double Size, int Weight, FontStyle Style, TextFormattingMode Mode, double Line, double Pixels, Color Color), (int First, int Last)> Spans = [];
+    private static readonly Dictionary<(string Text, string Font, double Size, int Weight, FontStyle Style, TextFormattingMode Mode, double Line, double Pixels, Color Color), (int First, int Last, double Weight)> Spans = [];
 
     internal static double Middle(TextBlock text, double pixels)
     {
-        var (first, last) = Ink(text, pixels);
+        var (first, last, _) = Ink(text, pixels);
         return text.Padding.Top + (first + last) / (2 * pixels);
     }
+    // Where the weight of the letters lies, each row counted by how much is drawn in it. It is where the eye puts the middle of
+    // a title: in one whose first row is only the tips of two strokes ("其他播放器") the middle between the outermost rows is
+    // half a pixel above it, and a mark placed there looks too high.
+    internal static double Weight(TextBlock text, double pixels) => text.Padding.Top + Ink(text, pixels).Weight / pixels;
 
     // The rows of device pixels where text's letters start and end (the row after the last) below the top of its first line
     // when drawn at pixels device pixels per DIP. The letters are drawn in their own color on a background as dark or light as
     // the window's opposite: WPF draws light text on dark thinner than dark text on light, and drawn white on nothing the
     // letters measured a row shorter than the same gray letters on the light settings window.
-    private static (int First, int Last) Ink(TextBlock text, double pixels)
+    private static (int First, int Last, double Weight) Ink(TextBlock text, double pixels)
     {
         var mode = TextOptions.GetTextFormattingMode(text);
         double line = text.LineStackingStrategy == LineStackingStrategy.BlockLineHeight && double.IsFinite(text.LineHeight) ? text.LineHeight : double.NaN;
@@ -137,13 +141,20 @@ internal sealed class StepLine : Panel
         // A pixel is the letters' where it is at least halfway from the background to their color.
         double reach = Math.Abs(back - ink) / 2;
         int first = -1, last = -1;
+        double drawn = 0, moment = 0;
         for (int y = 0; y < height; y++)
+        {
+            double row = 0;
             for (int x = 0; x < width; x++)
             {
                 int i = (y * width + x) * 4;
-                if (Math.Abs(Light(bytes[i + 2], bytes[i + 1], bytes[i]) - back) >= reach) { if (first < 0) first = y; last = y; break; }
+                double part = Math.Abs(Light(bytes[i + 2], bytes[i + 1], bytes[i]) - back);
+                row += part;
+                if (part >= reach) { if (first < 0) first = y; last = y; }
             }
-        span = first < 0 ? (height / 2, height / 2) : (first, last + 1);
+            drawn += row; moment += row * (y + .5);
+        }
+        span = first < 0 ? (height / 2, height / 2, height / 2.0) : (first, last + 1, moment / drawn);
         if (Spans.Count >= 256) Spans.Clear();
         Spans[key] = span;
         return span;

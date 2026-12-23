@@ -8,6 +8,8 @@ public sealed record MediaTrack
 {
     public string Id { get; init; } = "";
     public string Source { get; init; } = "";
+    // The id of the application that plays it, as the settings store it for a player (MediaSessions.AppIdOf).
+    public string AppId { get; init; } = "";
     public string Title { get; init; } = "";
     public string Artist { get; init; } = "";
     public string Album { get; init; } = "";

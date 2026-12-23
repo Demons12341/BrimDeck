@@ -439,6 +439,7 @@ public sealed partial class SettingsWindow
         Group(
             PlayerRow(MusicPlayerKind.Netease), PlayerRow(MusicPlayerKind.Cloudy), PlayerRow(MusicPlayerKind.Kugou),
             PlayerRow(MusicPlayerKind.AppleMusic), PlayerRow(MusicPlayerKind.Bodian), PlayerRow(MusicPlayerKind.QqMusic), PlayerRow(MusicPlayerKind.SodaMusic));
+        LyricPlayersSection();
     }
     // The player rows whose settings are open, kept while the page is rebuilt after a change.
     private readonly HashSet<MusicPlayerKind> _playerOpen = [];
@@ -463,42 +464,7 @@ public sealed partial class SettingsWindow
     // control switch at the right; a player that needs nothing set carries the word there instead.
     private FrameworkElement PlayerRow(MusicPlayerKind kind)
     {
-        string name = MusicLauncher.FullName(kind);
-        var row = PlayerGrid();
-        FrameworkElement icon;
-        if (MusicLauncher.Art(kind) is { } art)
-        {
-            var picture = new Image { Source = art, Width = 20, Height = 20, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
-            // As with the notices' application icons, drawn at 20 DIP with the best downscale filter, so its edges stay crisp.
-            RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
-            icon = picture;
-        }
-        else icon = new Border { Child = MusicVisuals.Icon("music", 20, UI.Brush(TextSecondary)), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
-        row.Children.Add(icon);
-        bool details = kind is MusicPlayerKind.Netease or MusicPlayerKind.Kugou;
-        bool open = details && _playerOpen.Contains(kind);
-        // Expand in place: a page rebuild here would discard the switch's in-flight restore and its busy state, leaving the
-        // toggle stuck on the old file state until the next rebuild.
-        FrameworkElement? detailView = null;
-        Button? arrow = null;
-        void Show(bool shown)
-        {
-            if (detailView is not null) detailView.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
-            if (arrow is not null) PointArrow(arrow, shown);
-        }
-        void Flip() { if (!_playerOpen.Remove(kind)) _playerOpen.Add(kind); Show(_playerOpen.Contains(kind)); }
-        var title = TextLine(name, 13, TextPrimary); title.TextTrimming = TextTrimming.CharacterEllipsis; title.VerticalAlignment = VerticalAlignment.Center; title.ToolTip = name;
-        var heading = new DockPanel { LastChildFill = false };
-        title.MaxWidth = 200;
-        heading.Children.Add(title);
-        if (details)
-        {
-            arrow = ChevronButton(Loc.T("展开：", "Open: ") + name, Flip);
-            PointArrow(arrow, open); arrow.Margin = new Thickness(2, 0, 0, 0);
-            heading.Children.Add(arrow);
-        }
-        var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 7, 12, 7) };
-        labels.Children.Add(heading);
+        string name = MusicLauncher.FullName(kind), key = kind.ToString();
         CheckBox? toggle; TextBlock? status;
         switch (kind)
         {
@@ -512,30 +478,71 @@ public sealed partial class SettingsWindow
                 toggle = null; status = null;
                 break;
         }
-        if (status is not null) labels.Children.Add(status);
-        Grid.SetColumn(labels, 1); row.Children.Add(labels);
         if (toggle is not null)
         {
             toggle.HorizontalAlignment = HorizontalAlignment.Right;
             toggle.Margin = new Thickness(0, 0, 20, 0);
-            Grid.SetColumn(toggle, 2); row.Children.Add(toggle);
         }
-        else
-        {
-            var note = SettledNote();
-            Grid.SetColumn(note, 2); row.Children.Add(note);
-        }
-        if (!details) return row;
+        return PlayerShell(PlayerIcon(MusicLauncher.Art(kind)), name, _playerOpen.Contains(kind),
+            open => { if (open) _playerOpen.Add(kind); else _playerOpen.Remove(kind); }, status, toggle ?? SettledNote(),
+            () => LyricLeads.Of(S, key), LyricLeads.Default(key), changed => PlayerDetails(kind, changed), show => _playerRows[kind] = show);
+    }
+    // Opens a listed player's row and brings it into view (AddLyricPlayer).
+    private readonly Dictionary<MusicPlayerKind, Action> _playerRows = [];
+    private FrameworkElement PlayerIcon(ImageSource? art)
+    {
+        var margin = new Thickness(0, 0, 12, 0);
+        if (art is null) return new Border { Child = MusicVisuals.Icon("music", 20, UI.Brush(TextSecondary)), Margin = margin, VerticalAlignment = VerticalAlignment.Center };
+        var picture = new Image { Source = art, Width = 20, Height = 20, Stretch = Stretch.Uniform, Margin = margin, VerticalAlignment = VerticalAlignment.Center };
+        // As with the notices' application icons, drawn at 20 DIP with the best downscale filter, so its edges stay crisp.
+        RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
+        return picture;
+    }
+    // A player's row and what opens under it. While it is closed, lyrics moved from the player's default are told beside the
+    // name. details builds the settings the first time the row opens and is given what to call after the lyrics are moved.
+    // Expand in place: a page rebuild here would discard the switch's in-flight restore and its busy state, leaving the
+    // toggle stuck on the old file state until the next rebuild.
+    private FrameworkElement PlayerShell(FrameworkElement icon, string name, bool open, Action<bool> opened, TextBlock? status, FrameworkElement right,
+        Func<double> lead, double standard, Func<Action, FrameworkElement> details, Action<Action>? reveal = null)
+    {
+        var row = PlayerGrid();
+        row.Children.Add(icon);
         var stack = new StackPanel(); stack.Children.Add(row);
-        detailView = PlayerDetails(kind);
-        detailView.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        stack.Children.Add(detailView);
+        var title = TextLine(name, 13, TextPrimary); title.TextTrimming = TextTrimming.CharacterEllipsis; title.VerticalAlignment = VerticalAlignment.Center; title.ToolTip = name;
+        title.MaxWidth = 200;
+        var moved = TextLine("", 11.5, TextTertiary); moved.VerticalAlignment = VerticalAlignment.Center; moved.Margin = new Thickness(7, 0, 0, 0); moved.TextTrimming = TextTrimming.CharacterEllipsis;
+        FrameworkElement? view = null;
+        Button arrow = null!;
+        arrow = ChevronButton(Loc.T("展开：", "Open: ") + name, () => Show(!open)); arrow.Margin = new Thickness(2, 0, 0, 0);
+        var heading = new DockPanel { LastChildFill = false, Background = Brushes.Transparent };
+        heading.Children.Add(title); heading.Children.Add(arrow); heading.Children.Add(moved);
+        heading.MouseLeftButtonDown += (_, e) => { Show(!open); e.Handled = true; };
+        var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 7, 12, 7) };
+        labels.Children.Add(heading);
+        if (status is not null) labels.Children.Add(status);
+        Grid.SetColumn(labels, 1); row.Children.Add(labels);
+        Grid.SetColumn(right, 2); row.Children.Add(right);
+        void Note()
+        {
+            double seconds = lead();
+            moved.Text = seconds == standard ? "" : Loc.T("歌词", "Lyrics ") + LeadText(seconds);
+            moved.Visibility = open || moved.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+        void Show(bool shown)
+        {
+            open = shown; opened(shown);
+            if (shown && view is null) using (OwnFonts()) stack.Children.Add(view = details(Note));
+            if (view is not null) view.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+            PointArrow(arrow, shown); Note();
+        }
+        Show(open);
+        reveal?.Invoke(() => { Show(true); Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => stack.BringIntoView()); });
         return stack;
     }
-    // The words for a player that needs nothing set, plain text in the switches' column, its right edge on theirs.
+    // The words for a player that has no full control to switch on, plain text in the switches' column, its right edge on theirs.
     private FrameworkElement SettledNote()
     {
-        var note = TextLine(Loc.T("无需设置", "No setup required"), 12, TextSecondary);
+        var note = TextLine(Loc.T("无需开启", "Not needed"), 12, TextSecondary);
         note.HorizontalAlignment = HorizontalAlignment.Right; note.VerticalAlignment = VerticalAlignment.Center;
         note.Margin = new Thickness(0, 0, 20, 0);
         return note;
@@ -578,9 +585,9 @@ public sealed partial class SettingsWindow
         toggle.Unchecked += (_, _) => { Change(s => s.BodianFullControl = false, DeckRefresh.None); _app.StartMedia(); };
         return (toggle, null);
     }
-    // The settings under a player's row: NetEase's extra switch, or KuGou's note. Indented under the name, divided like the
+    // The settings under a player's row: NetEase's extra switch or KuGou's note, then the lyrics timing. Indented under the name, divided like the
     // page's rows.
-    private FrameworkElement PlayerDetails(MusicPlayerKind kind)
+    private FrameworkElement PlayerDetails(MusicPlayerKind kind, Action changed)
     {
         var holder = new Border { Margin = new Thickness(32, 0, 0, 8) };
         var panel = new StackPanel();
@@ -601,6 +608,7 @@ public sealed partial class SettingsWindow
                     "Check \"支持系统播放控件，如锁屏界面\" in KuGou's 设置 › 常规设置 › 播放 to show the track and control playback. Full control also shows the actual progress and a sharper cover, and the lyrics follow the song, but changes KuGou's libcef.dll; it then starts in full control mode every time.")));
                 break;
         }
+        Add(PlayerLyricTiming(kind, changed));
         holder.Child = panel;
         return holder;
     }
@@ -628,8 +636,7 @@ public sealed partial class SettingsWindow
     private Border? _ignoredHost;
 
     // The applications whose playback the panel leaves out. The menu offers the apps that report playback now, and any
-    // executable. An executable is added under its file name, the id most players report; a player that reports an id of
-    // its own choosing is matched only while it plays and can be added from the menu then.
+    // executable, which is added under the id its media session reports (MediaSessions.ForExecutableAsync).
     private FrameworkElement IgnoredAppsRow() => _ignoredHost = new Border { Child = IgnoredAppsContent() };
     private void RefreshIgnoredApps() { if (_ignoredHost is not null) _ignoredHost.Child = IgnoredAppsContent(); }
 
@@ -645,7 +652,7 @@ public sealed partial class SettingsWindow
     private FrameworkElement IgnoredAppLine(IgnoredMediaApp app)
     {
         string name = app.Name.Length > 0 ? app.Name : app.AppId;
-        return AppLine(name, IgnoredAppDetail(app), app.Path, app.Path.Length > 0 ? app.Path : app.AppId, () =>
+        return AppLine(name, IgnoredAppDetail(app), Native.AppIdentity.FindImage(app.AppId, app.Path), app.Path.Length > 0 ? app.Path : app.AppId, () =>
         {
             Change(s => s.IgnoredMediaApps.RemoveAll(entry => string.Equals(entry.AppId, app.AppId, StringComparison.OrdinalIgnoreCase)));
             RefreshIgnoredApps();
@@ -658,7 +665,8 @@ public sealed partial class SettingsWindow
     private void IgnoredAppMenu(Button anchor)
     {
         var menu = AppMenu(anchor);
-        var apps = (((App)Application.Current).Media?.DetectedApps() ?? [])
+        var playing = ((App)Application.Current).Media?.DetectedApps() ?? [];
+        var apps = playing
             .Where(app => !S.IgnoredMediaApps.Any(entry => string.Equals(entry.AppId, app.AppId, StringComparison.OrdinalIgnoreCase)))
             .OrderBy(IsCloudyApp).ThenBy(app => app.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         foreach (var app in apps)
@@ -668,9 +676,9 @@ public sealed partial class SettingsWindow
                 RefreshIgnoredApps();
             }));
         if (apps.Count == 0) menu.Items.Add(new MenuItem { Header = Loc.T("没有正在播放的应用", "No app is playing"), IsEnabled = false });
-        AddBrowseItem(menu, Loc.T("选择要忽略的应用", "Choose an app to ignore"), path =>
+        AddBrowseItem(menu, Loc.T("选择要忽略的应用", "Choose an app to ignore"), async path =>
         {
-            var app = new IgnoredMediaApp(System.IO.Path.GetFileName(path), AppName(System.IO.Path.GetFileNameWithoutExtension(path), path), path);
+            var app = await Native.MediaSessions.ForExecutableAsync(playing, path, AppName(System.IO.Path.GetFileNameWithoutExtension(path), path));
             if (S.IgnoredMediaApps.Any(entry => string.Equals(entry.AppId, app.AppId, StringComparison.OrdinalIgnoreCase))) return;
             Change(s => s.IgnoredMediaApps.Add(app));
             RefreshIgnoredApps();

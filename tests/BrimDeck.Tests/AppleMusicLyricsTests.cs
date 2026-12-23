@@ -21,9 +21,9 @@ internal static class AppleMusicLyricsTests
             && parsed.Following(2) is { Text: "♪" } pause && pause.In > 0 && pause.In <= 1);
 
         var reported = Track with { PositionKnown = true, ReportedPosition = TimeSpan.FromSeconds(1.35) };
-        check("Apple Music lines lead by 0.2s for Apple Music only",
-            parsed.At(reported, DateTimeOffset.UtcNow).Current == "前一句"
-            && parsed.At(reported with { Source = "网易云音乐" }, DateTimeOffset.UtcNow).Current == "♪");
+        string Shown(MediaTrack track) => parsed.At(track, DateTimeOffset.UtcNow, null, LyricLeads.For(new DeckSettings(), track)).Current;
+        check("Apple Music lines lead by 0.2s by default, for Apple Music only",
+            Shown(reported) == "前一句" && Shown(reported with { Source = "网易云音乐" }) == "♪");
 
         var plain = LyricsService.ParseAppleTtml("<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p>第一行</p><p>第二行</p></div></body></tt>");
         bool rejected = false;

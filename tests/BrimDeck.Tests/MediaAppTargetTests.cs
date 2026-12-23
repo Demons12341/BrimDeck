@@ -57,6 +57,11 @@ internal static class MediaAppTargetTests
             && !MediaAppTarget.Ignores(ignored, "", "QQMusic") && !MediaAppTarget.Ignores([], "Chrome", "chrome")
             && MediaAppTarget.Ignores([new("BroNekoX.QueMusic")], "BroNekoX.QueMusic", "") && !MediaAppTarget.Ignores([new("BroNekoX.QueMusic")], "", "BroNekoX"));
 
+        IgnoredMediaApp[] chosen = [new("top.izuna.foliamajor", "Folia", @"D:\Program Files\Folia\Folia.exe")];
+        check("Ignores knows an application kept under an id of its own by its executable too",
+            MediaAppTarget.Ignores(chosen, "top.izuna.foliamajor", "") && MediaAppTarget.Ignores(chosen, "Folia.exe", "Folia")
+            && !MediaAppTarget.Ignores(chosen, "Other.exe", "Other") && !MediaAppTarget.Ignores([new("a.b.c")], "x.y.z", ""));
+
         var settings = new DeckSettings { IgnoredMediaApps = [new(" Chrome ", "Google Chrome"), new("chrome", "Again"), new(""), null!] };
         settings.Normalize();
         var copy = settings.Copy(); copy.IgnoredMediaApps.Add(new("kugou"));

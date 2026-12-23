@@ -100,6 +100,7 @@ try
     DisplayLayoutTests.Run(Check);
     ProfileTests.Run(Check);
     MediaAppTargetTests.Run(Check);
+    LyricLeadsTests.Run(Check);
     CollapsedHoverTests.Run(Check);
     EdgeFrameTests.Run(Check);
     CollapsedMoveTests.Run(Check);

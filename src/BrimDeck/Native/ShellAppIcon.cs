@@ -108,7 +108,7 @@ internal static class ShellAppIcon
     }
 
     // What the Start menu entry's shortcut runs, when that is on a local drive; null for a packaged application, which has none.
-    private static string? Target(string parsingName)
+    internal static string? Target(string parsingName)
     {
         var itemId = typeof(IShellItem2).GUID;
         if (SHCreateItemFromParsingName2(parsingName, IntPtr.Zero, ref itemId, out var item) != 0 || item is null) return null;

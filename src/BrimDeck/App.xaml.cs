@@ -13,7 +13,9 @@ namespace BrimDeck;
 // resize the layered window or replace the collapsed row and its running animations.
 // PanelOnly: the window's own settings (whether a recording app may capture it), taken by ApplySettings without building the row.
 // ClickThrough: pass-through switches, applied by ClickThroughChanged without building the row.
-internal enum DeckRefresh { All, MusicPage, InstrumentalTitle, Clipboard, Notices, AgentStrip, PanelOnly, ClickThrough, None }
+// LyricLead: how far a player's lyrics are moved (LyricLeads), and the players added by hand; only the line on show, its sweep
+// and the players the empty music page opens follow it.
+internal enum DeckRefresh { All, MusicPage, InstrumentalTitle, LyricLead, Clipboard, Notices, AgentStrip, PanelOnly, ClickThrough, None }
 
 public partial class App : Application
 {

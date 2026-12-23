@@ -236,6 +236,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("music-wash-edges")) await MusicWashEdgesScene();
             // The empty music page's player tiles and the players' settings; for checking, not for the README.
             if (scenes.Contains("music-launchers")) await MusicLaunchersScene();
+            if (scenes.Contains("lyric-timing")) await LyricTimingScene();
+            if (scenes.Contains("media-apps")) await MediaApps();
             // The row of the notices' "Apps" settings that says brim is not on PATH, in each of its states; for checking.
             if (scenes.Contains("brim-path")) await BrimPathScene();
             // The AI coding tools' settings page with its switches for answering on the island; for checking.
@@ -2514,7 +2516,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
         }
     }
 
-    private async Task SettingsPage(string name, int page, double height = 640, bool tips = false, Action<SettingsWindow>? prepare = null, double width = 960, SettingsTheme theme = SettingsTheme.Dark, double scale = 1.5, bool setDpi = false)
+    private async Task SettingsPage(string name, int page, double height = 640, bool tips = false, Action<SettingsWindow>? prepare = null, double width = 960, SettingsTheme theme = SettingsTheme.Dark, double scale = 1.5, bool setDpi = false, Action<DependencyObject>? shown = null)
     {
         _settings.Theme = theme;
         var window = new SettingsWindow(app);
@@ -2528,6 +2530,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
         TextOptions.SetTextFormattingMode(root, TextFormattingMode.Ideal);
         root.Measure(new Size(width, height)); root.Arrange(new Rect(0, 0, width, height));
         await Settle();
+        if (shown is not null) { shown(root); root.UpdateLayout(); await Settle(); }
         root.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)(width * scale), (int)(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bitmap.Render(root); bitmap.Freeze();

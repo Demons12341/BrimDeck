@@ -470,6 +470,12 @@ public partial class MainWindow : Window
         {
             if (CompactLyrics && _lyrics.Instrumental) RenderCompact();
         }
+        else if (refresh == DeckRefresh.LyricLead)
+        {
+            if (RefreshLyricLead()) UpdateMusicPosition();
+            // A player added or removed there is one the empty music page opens; a page that has not asked yet asks when shown.
+            if (_musicLaunchers is not null) _ = RefreshMusicLaunchersAsync();
+        }
         else if (refresh == DeckRefresh.Notices)
         {
             // NoticeCenter.ApplySettings raises Changed for the list, badge and collapsed summary.
@@ -518,7 +524,7 @@ public partial class MainWindow : Window
         if (ClearBeforeMoving(animatePage)) return;
         bool wasVisible = IsVisible;
         var shapeBefore = Collapsed; double dipBefore = _pixelsPerDip;
-        if (!pageOnly) ApplyLanguage();
+        if (!pageOnly) { ApplyLanguage(); RefreshLyricLead(); }
         ApplyTheme();
         _fx?.Check();
         ApplySurface();

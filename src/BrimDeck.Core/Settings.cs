@@ -443,6 +443,7 @@ public static class AppPresets
     // A long list would be hard to review, and the exceptions are meant for a few shell-level apps.
     public const int MaximumFullscreenExceptions = 32;
     public const int MaximumIgnoredMediaApps = 32;
+    public const int MaximumLyricPlayers = 32;
     public const string WarningColor = "#E5C890", CriticalColor = "#E78284";
     // Painted half hours give at most 24 periods a day, and days with the same periods share them.
     public const int MaximumOffPeakPeriods = 7 * 24;
@@ -815,6 +816,10 @@ public sealed class DeckSettings
     public bool BodianFullControl { get; set; }
     // Applications whose playback is not shown: their songs stay off the panel and out of the source menu.
     public List<IgnoredMediaApp> IgnoredMediaApps { get; set; } = [];
+    // How many seconds before the reported position each listed player's lyrics are shown, by LyricLeads.Players; a player at
+    // its default is not kept. LyricPlayers are the players added by hand, each with its own.
+    public Dictionary<string, double> PlayerLyricLeads { get; set; } = [];
+    public List<LyricPlayer> LyricPlayers { get; set; } = [];
     public DefaultDeckPage DefaultPage { get; set; }
     // A right click on the expanded panel opens the settings window.
     public bool RightClickSettings { get; set; } = true;
@@ -1399,6 +1404,8 @@ public sealed class DeckSettings
         copy.NoticeApps = (NoticeApps ?? []).Select(rule => rule.Copy()).ToList();
         copy.NoticeStyles = (NoticeStyles ?? new()).Copy();
         copy.IgnoredMediaApps = [.. IgnoredMediaApps ?? []];
+        copy.PlayerLyricLeads = new(PlayerLyricLeads ?? [], StringComparer.Ordinal);
+        copy.LyricPlayers = [.. LyricPlayers ?? []];
         copy.DeviceChoices = [.. (DeviceChoices ?? []).Select(device => device.Copy())];
         copy.WeatherCities = [.. (WeatherCities ?? []).Select(city => city with { })];
         copy.Weather = (Weather ?? new()).Copy();
@@ -1619,6 +1626,8 @@ public sealed class DeckSettings
         IgnoredMediaApps = (IgnoredMediaApps ?? []).OfType<IgnoredMediaApp>().Where(app => !string.IsNullOrWhiteSpace(app.AppId))
             .Select(app => new IgnoredMediaApp(app.AppId.Trim(), (app.Name ?? "").Trim(), (app.Path ?? "").Trim()))
             .DistinctBy(app => app.AppId, StringComparer.OrdinalIgnoreCase).Take(AppPresets.MaximumIgnoredMediaApps).ToList();
+        PlayerLyricLeads = LyricLeads.Normalize(PlayerLyricLeads);
+        LyricPlayers = LyricLeads.Normalize(LyricPlayers);
         DisplayMonitors = (DisplayMonitors ?? []).OfType<ChosenDisplay>().Where(d => !string.IsNullOrWhiteSpace(d.Id))
             .Select(d => d with { Id = d.Id.Trim(), Name = (d.Name ?? "").Trim() }).DistinctBy(d => d.Id).ToList();
         if (Display == DisplayPlacement.Chosen && DisplayMonitors.Count == 0) Display = DisplayPlacement.Primary;

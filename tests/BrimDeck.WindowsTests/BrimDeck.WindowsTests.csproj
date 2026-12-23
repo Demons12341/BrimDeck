@@ -67,6 +67,7 @@
     <Compile Include="..\..\src\BrimDeck\Native\PipeOwner.cs" Link="PipeOwner.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\PhoneLinkBatteries.cs" Link="PhoneLinkBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\AppIdentity.cs" Link="AppIdentity.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\NoticeSenderIds.cs" Link="NoticeSenderIds.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\ShellAppIcon.cs" Link="ShellAppIcon.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\ProviderSecrets.cs" Link="ProviderSecrets.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\AppWindowSystem.cs" Link="AppWindowSystem.cs" />
