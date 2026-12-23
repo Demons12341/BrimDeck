@@ -75,6 +75,7 @@ internal static class Program
             if (hosted) Console.WriteLine("EXCLUDED on a hosted runner: window capture (not yet known to work on a virtual display).");
             else CaptureChecks.Run(Check);
             CheckSettledClip();
+            CheckGradualCorners();
             CheckStreamedGeometry();
             CheckDockedTopRim();
             CheckPageToolTips();
@@ -293,6 +294,27 @@ internal static class Program
                 Check($"the {name} at rest draws nothing past its rounded outline at {scale * 100:0}% ({outside} faint edge pixels, strongest alpha {strongest})",
                     strongest <= 64 && outside <= 16);
             }
+    }
+
+    // The notch's lower corners and the open panel's leave their sides gradually (CornerCurve): the outline lies within the one with
+    // quarter circles and takes a little off it. A capsule has no straight side to take from, so its ends stay half circles.
+    private static void CheckGradualCorners()
+    {
+        foreach (var (name, w, h, corners, shoulder, gradual) in new[]
+        {
+            ("notch", 238d, 32d, new CornerRadius(0, 0, 12, 12), 16d, true), ("docked panel", 600d, 300d, new CornerRadius(0, 0, 24, 24), 0d, true),
+            ("floating panel", 600d, 300d, new CornerRadius(24), 0d, true), ("capsule", 238d, 32d, new CornerRadius(16), 0d, false)
+        })
+        {
+            var outline = BrimDeck.IslandBorder.BuildOutline(w, h, shoulder, corners);
+            var round = BrimDeck.IslandBorder.BuildOutline(w, h, shoulder, corners, quarterCircles: true);
+            const System.Windows.Media.ToleranceType exact = System.Windows.Media.ToleranceType.Absolute;
+            double outside = System.Windows.Media.Geometry.Combine(outline, round, System.Windows.Media.GeometryCombineMode.Exclude, null, .001, exact).GetArea(.001, exact);
+            double taken = round.GetArea(.001, exact) - outline.GetArea(.001, exact);
+            bool open = !BrimDeck.IslandBorder.BuildOutline(w, h, shoulder, corners, openTop: true).IsEmpty();
+            Check($"the {name}'s corners are {(gradual ? "gradual" : "half circles")} (takes {taken:0.00} square DIPs, {outside:0.000} outside)",
+                open && outside < .05 && (gradual ? taken > .5 : Math.Abs(taken) < .01));
+        }
     }
 
     // A surface docked flush to a screen edge (the notch and an expanded panel whose top corners are square) must omit the rim

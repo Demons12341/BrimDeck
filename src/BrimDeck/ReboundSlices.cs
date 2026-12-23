@@ -209,7 +209,7 @@ internal static class ReboundSlices
         if (BodyCache.Count >= 16) BodyCache.Clear();
 
         double step = PixelStairs.Step(pixelDip, dpi);
-        double sideCurve = Math.Max(Math.Max(corners.BottomLeft, corners.BottomRight), shoulderDip > 0 ? 0 : Math.Max(corners.TopLeft, corners.TopRight));
+        double sideCurve = SideCurve(form == IslandForm.Notch && step <= 0, hDip, shoulderDip, corners.TopLeft, corners.TopRight, corners.BottomLeft, corners.BottomRight);
         int capPx = Math.Max(4, (int)Math.Ceiling((shoulderDip + sideCurve + Math.Max(2, rimWidth + 1) + (step > 0 ? step : 0)) * dpi));
         double capDip = capPx / dpi;
         double hExact = hPx / dpi;
@@ -289,6 +289,15 @@ internal static class ReboundSlices
             midTopRim, midBotRim, midFill, topRimBrushOut, botRimBrushOut);
     }
 
+    // How far the corners' curves reach in from the island's straight sides, which the caps have to hold: the notch's lower
+    // corners take more than their radius (CornerCurve), the capsule's ends and a pixel theme's steps just that.
+    private static double SideCurve(bool gradual, double h, double shoulder, double tl, double tr, double bl, double br)
+    {
+        double bottom = Math.Max(bl, br);
+        if (gradual && shoulder > 0) return Math.Max(bottom, CornerCurve.For(bottom, h - shoulder * 7 / 16).Reach);
+        return Math.Max(bottom, shoulder > 0 ? 0 : Math.Max(tl, tr));
+    }
+
     private static ShapeKey MakeShapeKey(IslandForm form, double hDip, double shoulderDip, CornerRadius corners, double k, double dpi)
         => new(
             form,
@@ -325,7 +334,7 @@ internal static class ReboundSlices
         int glowPad = glowR * 3 + (int)Math.Ceiling(wideHalf) + 2;
         int glowTopPad = notch ? 0 : glowPad;
 
-        double sideCurve = Math.Max(Math.Max(key.BlQ, key.BrQ), key.ShQ > 0 ? 0 : Math.Max(key.TlQ, key.TrQ));
+        double sideCurve = SideCurve(notch, hPx, key.ShQ, key.TlQ, key.TrQ, key.BlQ, key.BrQ);
         // Cap width needs enough horizontal span for curves + lateral fade from 0.6 at outer end to 1.0 at middle.
         int capShape = Math.Max(8, (int)Math.Ceiling(key.ShQ + sideCurve + 4 * dpi));
         int maxPad = Math.Max(shadePad, glowPad);
@@ -635,7 +644,7 @@ internal static class ReboundSlices
 
     private static IReadOnlyList<Point> BuildPixelStairs(double w, double h, double shoulder, CornerRadius corners, double step)
     {
-        var smooth = IslandBorder.BuildOutline(w, h, shoulder, corners);
+        var smooth = IslandBorder.BuildOutline(w, h, shoulder, corners, quarterCircles: true);
         if (smooth.IsEmpty()) return [];
         var flat = smooth.GetFlattenedPathGeometry(.02, ToleranceType.Absolute);
         var matrix = flat.Transform?.Value ?? Matrix.Identity;
@@ -804,6 +813,9 @@ internal static class ReboundSlices
         private readonly bool _notch;
         private readonly double _w, _h, _sh, _depth, _tl, _tr, _bl, _br;
         private readonly (double X, double Y)[] _leftShoulder = [];
+        // The notch's lower left corner (IslandBorder.OutlineFrame gives it the same room), as a line of points.
+        private readonly CornerCurve _corner;
+        private readonly (double X, double Y)[] _leftCorner = [];
 
         public ShapeGeom(bool notch, double w, double h, double sh, double tl, double tr, double bl, double br)
         {
@@ -832,6 +844,11 @@ internal static class ReboundSlices
                 {
                     double t = i / (double)N;
                     _leftShoulder[N + i] = Cubic(_sh * .82, _depth * .18, _sh, _depth * .36, _sh, _depth * .72, _sh, _depth, t);
+                }
+                if (_bl > 0)
+                {
+                    _corner = CornerCurve.For(_bl, Math.Min(h - _depth, (right - left) * _bl / (_bl + _br)));
+                    _leftCorner = [.. _corner.Points(1).Select(p => (_sh + p.U, _h - p.V))];
                 }
             }
         }
@@ -883,33 +900,21 @@ internal static class ReboundSlices
                 double d2 = SegDistSq(mx, y, _leftShoulder[i].X, _leftShoulder[i].Y, _leftShoulder[i + 1].X, _leftShoulder[i + 1].Y);
                 if (d2 < minSq) minSq = d2;
             }
-            // 2) Vertical left wall: x = _sh, y in [_depth, _h - _bl]
-            if (_h - _bl > _depth)
+            // 2) Vertical left wall: x = _sh, from the shoulder to the corner
+            if (_h - _corner.Reach > _depth)
             {
-                double d2 = SegDistSq(mx, y, _sh, _depth, _sh, _h - _bl);
+                double d2 = SegDistSq(mx, y, _sh, _depth, _sh, _h - _corner.Reach);
                 if (d2 < minSq) minSq = d2;
             }
-            // 3) Bottom-left corner arc: center (_sh + _bl, _h - _bl), radius _bl, third quadrant
-            if (_bl > 0)
+            // 3) Bottom-left corner polyline
+            for (int i = 0; i < _leftCorner.Length - 1; i++)
             {
-                double acx = _sh + _bl, acy = _h - _bl;
-                double dx = mx - acx, dy = y - acy;
-                if (dx <= 0 && dy >= 0)
-                {
-                    double dist = Math.Abs(Math.Sqrt(dx * dx + dy * dy) - _bl);
-                    if (dist * dist < minSq) minSq = dist * dist;
-                }
-                else
-                {
-                    double d1 = (mx - _sh) * (mx - _sh) + (y - acy) * (y - acy);
-                    double d2 = (mx - acx) * (mx - acx) + (y - _h) * (y - _h);
-                    if (d1 < minSq) minSq = d1;
-                    if (d2 < minSq) minSq = d2;
-                }
+                double d2 = SegDistSq(mx, y, _leftCorner[i].X, _leftCorner[i].Y, _leftCorner[i + 1].X, _leftCorner[i + 1].Y);
+                if (d2 < minSq) minSq = d2;
             }
-            // 4) Bottom straight edge: y = _h, x in [_sh + _bl, _w / 2]
+            // 4) Bottom straight edge: y = _h, from the corner to the middle
             {
-                double d2 = SegDistSq(mx, y, _sh + _bl, _h, _w * 0.5, _h);
+                double d2 = SegDistSq(mx, y, _sh + _corner.Reach, _h, _w * 0.5, _h);
                 if (d2 < minSq) minSq = d2;
             }
 
@@ -937,13 +942,7 @@ internal static class ReboundSlices
                 }
                 return mx >= sx;
             }
-            if (mx < _sh) return false;
-            if (_bl > 0 && mx < _sh + _bl && y > _h - _bl)
-            {
-                double dx = (_sh + _bl) - mx, dy = y - (_h - _bl);
-                return dx * dx + dy * dy <= _bl * _bl;
-            }
-            return true;
+            return mx >= _sh && _corner.Contains(mx - _sh, _h - y);
         }
 
         private static double SegDistSq(double px, double py, double ax, double ay, double bx, double by)

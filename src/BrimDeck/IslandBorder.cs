@@ -326,18 +326,10 @@ public sealed class IslandBorder : Border
         else
         {
             if (lx0 < 0 || ly0 < 0 || lx1 > f.W || ly1 > f.H) return false;
-            if (!CornerClears(f.Tl, lx0, ly0, aa) || !CornerClears(f.Tr, f.W - lx1, ly0, aa)) return false;
+            if (!f.TopLeft.Contains(lx0, ly0, aa) || !f.TopRight.Contains(f.W - lx1, ly0, aa)) return false;
         }
-        return CornerClears(f.Bl, lx0 - f.Left, f.H - ly1, aa)
-            && CornerClears(f.Br, f.Right - lx1, f.H - ly1, aa);
-    }
-    private static bool CornerClears(double radius, double insetX, double insetY, double clearance)
-    {
-        if (radius <= 0) return true;
-        double dx = radius - insetX, dy = radius - insetY;
-        if (dx <= 0 || dy <= 0) return true;
-        double limit = radius - clearance;
-        return limit > 0 && dx * dx + dy * dy <= limit * limit;
+        return f.BottomLeft.Contains(lx0 - f.Left, f.H - ly1, aa)
+            && f.BottomRight.Contains(f.Right - lx1, f.H - ly1, aa);
     }
     // Exact containment of [x0, y0, x1, y1] inside the clockwise rectilinear polygon produced by PixelStairs.Build.
     private static bool StairsContain(IReadOnlyList<Point> stairs, double x0, double y0, double x1, double y1)
@@ -415,45 +407,33 @@ public sealed class IslandBorder : Border
         double rw = rimWidth;
         if (rw * 2 >= o.W || (openTop ? rw >= o.H : rw * 2 >= o.H))
             return BuildOutline(w, h, 0, corners, insetBy);
-        const double k = .5522847498307936;
         var geometry = new StreamGeometry();
         if (!openTop)
         {
             geometry.FillRule = FillRule.EvenOdd;
             double iw = o.W - 2 * rw, ih = o.H - 2 * rw, lim = Math.Min(iw, ih) / 2;
-            double itl = Math.Clamp(o.Tl - rw, 0, lim), itr = Math.Clamp(o.Tr - rw, 0, lim);
-            double ibr = Math.Clamp(o.Br - rw, 0, lim), ibl = Math.Clamp(o.Bl - rw, 0, lim);
+            var inner = new OutlineFrame(iw, ih, 0, 0, 0, 0, 0, iw, Math.Clamp(o.Bl - rw, 0, lim), Math.Clamp(o.Br - rw, 0, lim),
+                Math.Clamp(o.Tl - rw, 0, lim), Math.Clamp(o.Tr - rw, 0, lim));
             using (var path = geometry.Open())
             {
-                WriteRoundedRect(path, 0, 0, o.W, o.H, o.Tl, o.Tr, o.Br, o.Bl, k);
-                WriteRoundedRect(path, rw, rw, iw, ih, itl, itr, ibr, ibl, k);
+                WriteRoundedRect(path, 0, 0, o);
+                WriteRoundedRect(path, rw, rw, inner);
             }
         }
         else
         {
             double iw = o.W - 2 * rw, ih = o.H - rw, lim = Math.Min(iw / 2, ih);
-            double ibr = Math.Clamp(o.Br - rw, 0, lim), ibl = Math.Clamp(o.Bl - rw, 0, lim);
+            var inner = new OutlineFrame(iw, ih, 0, 0, 0, 0, 0, iw, Math.Clamp(o.Bl - rw, 0, lim), Math.Clamp(o.Br - rw, 0, lim), 0, 0);
+            Vector up = new(0, -1), left = new(-1, 0), right = new(1, 0);
             using (var path = geometry.Open())
             {
                 path.BeginFigure(new Point(o.W, 0), true, true);
-                path.LineTo(new Point(o.W, o.H - o.Br), true, false);
-                if (o.Br > 0)
-                    path.BezierTo(new Point(o.W, o.H - o.Br * (1 - k)), new Point(o.W - o.Br * (1 - k), o.H),
-                        new Point(o.W - o.Br, o.H), true, true);
-                path.LineTo(new Point(o.Bl, o.H), true, false);
-                if (o.Bl > 0)
-                    path.BezierTo(new Point(o.Bl * (1 - k), o.H), new Point(0, o.H - o.Bl * (1 - k)),
-                        new Point(0, o.H - o.Bl), true, true);
+                Corner(path, new Point(o.W, o.H), up, left, o.BottomRight);
+                Corner(path, new Point(0, o.H), right, up, o.BottomLeft);
                 path.LineTo(new Point(0, 0), true, false);
                 path.LineTo(new Point(rw, 0), true, false);
-                path.LineTo(new Point(rw, o.H - rw - ibl), true, false);
-                if (ibl > 0)
-                    path.BezierTo(new Point(rw, o.H - rw - ibl * (1 - k)), new Point(rw + ibl * (1 - k), o.H - rw),
-                        new Point(rw + ibl, o.H - rw), true, true);
-                path.LineTo(new Point(o.W - rw - ibr, o.H - rw), true, false);
-                if (ibr > 0)
-                    path.BezierTo(new Point(o.W - rw - ibr * (1 - k), o.H - rw), new Point(o.W - rw, o.H - rw - ibr * (1 - k)),
-                        new Point(o.W - rw, o.H - rw - ibr), true, true);
+                Corner(path, new Point(rw, o.H - rw), up, right, inner.BottomLeft);
+                Corner(path, new Point(o.W - rw, o.H - rw), left, up, inner.BottomRight);
                 path.LineTo(new Point(o.W - rw, 0), true, false);
             }
         }
@@ -461,26 +441,26 @@ public sealed class IslandBorder : Border
         geometry.Freeze();
         return geometry;
     }
-    private static void WriteRoundedRect(StreamGeometryContext path, double x, double y, double w, double h,
-        double tl, double tr, double br, double bl, double k)
+    private static void WriteRoundedRect(StreamGeometryContext path, double x, double y, OutlineFrame f)
     {
-        path.BeginFigure(new Point(x + tl, y), true, true);
-        path.LineTo(new Point(x + w - tr, y), true, false);
-        if (tr > 0)
-            path.BezierTo(new Point(x + w - tr * (1 - k), y), new Point(x + w, y + tr * (1 - k)),
-                new Point(x + w, y + tr), true, true);
-        path.LineTo(new Point(x + w, y + h - br), true, false);
-        if (br > 0)
-            path.BezierTo(new Point(x + w, y + h - br * (1 - k)), new Point(x + w - br * (1 - k), y + h),
-                new Point(x + w - br, y + h), true, true);
-        path.LineTo(new Point(x + bl, y + h), true, false);
-        if (bl > 0)
-            path.BezierTo(new Point(x + bl * (1 - k), y + h), new Point(x, y + h - bl * (1 - k)),
-                new Point(x, y + h - bl), true, true);
-        path.LineTo(new Point(x, y + tl), true, false);
-        if (tl > 0)
-            path.BezierTo(new Point(x, y + tl * (1 - k)), new Point(x + tl * (1 - k), y),
-                new Point(x + tl, y), true, true);
+        Vector up = new(0, -1), down = new(0, 1), left = new(-1, 0), right = new(1, 0);
+        path.BeginFigure(new Point(x + f.TopLeft.Reach, y), true, true);
+        Corner(path, new Point(x + f.W, y), left, down, f.TopRight);
+        Corner(path, new Point(x + f.W, y + f.H), up, left, f.BottomRight);
+        Corner(path, new Point(x, y + f.H), right, up, f.BottomLeft);
+        Corner(path, new Point(x, y), down, right, f.TopLeft);
+    }
+    // A line to where the corner at a point leaves its first side, and the corner to where it meets its second. first and second:
+    // the directions from the corner along the two sides. there: the path already stands where the corner starts.
+    private static void Corner(StreamGeometryContext path, Point at, Vector first, Vector second, CornerCurve curve, bool there = false)
+    {
+        Point On(double u, double v) => at + first * u + second * v;
+        if (!there) path.LineTo(On(curve.Reach, 0), true, false);
+        if (curve.Radius <= 0) return;
+        if (curve.Turn > 0) path.BezierTo(On(curve.U1, 0), On(curve.U2, 0), On(curve.ArcU, curve.ArcV), true, true);
+        var (u, v) = curve.ArcControl;
+        path.BezierTo(On(u, v), On(v, u), On(curve.ArcV, curve.ArcU), true, true);
+        if (curve.Turn > 0) path.BezierTo(On(0, curve.U2), On(0, curve.U1), On(0, curve.Reach), true, true);
     }
     private Geometry Ring(Geometry outline, Geometry rimOutline)
     {
@@ -508,10 +488,10 @@ public sealed class IslandBorder : Border
         if (!(dpi > 0) || !double.IsFinite(dpi)) dpi = 1;
         if (OutlineFrame.Of(w, h, ShoulderRadius, CornerRadius, 0) is not { } f) return false;
         // Each cap must hold every curve of its side. With shoulders the side edge stands at x = Shoulder and the bottom corner
-        // curves from there, so the curves reach Shoulder + Bl, not the larger of the two: a cap of only the larger left the
-        // rectangle's square corner showing past the rounded bottom corner.
-        double capL = f.Left + Math.Max(f.Bl, f.Shoulder > 0 ? 0 : f.Tl) + Math.Max(0, RimWidth);
-        double capR = (f.W - f.Right) + Math.Max(f.Br, f.Shoulder > 0 ? 0 : f.Tr) + Math.Max(0, RimWidth);
+        // curves from there, so the curves reach Shoulder + the corner's reach, not the larger of the two: a cap of only the
+        // larger left the rectangle's square corner showing past the rounded bottom corner.
+        double capL = f.Left + Math.Max(f.BottomLeft.Reach, f.Shoulder > 0 ? 0 : f.TopLeft.Reach) + Math.Max(0, RimWidth);
+        double capR = (f.W - f.Right) + Math.Max(f.BottomRight.Reach, f.Shoulder > 0 ? 0 : f.TopRight.Reach) + Math.Max(0, RimWidth);
         // Snap cap boundaries up to exact whole device pixels so there is zero subpixel seam against the center rect.
         capL = Math.Ceiling(capL * dpi) / dpi;
         capR = Math.Ceiling(capR * dpi) / dpi;
@@ -609,7 +589,7 @@ public sealed class IslandBorder : Border
     // The smooth outline flattened into straight edges, turned into steps (PixelStairs.Build).
     private static IReadOnlyList<Point> BuildStairs(double w, double h, double shoulderRadius, CornerRadius corners, double insetBy, double step)
     {
-        var smooth = BuildOutline(w, h, shoulderRadius, corners, insetBy);
+        var smooth = BuildOutline(w, h, shoulderRadius, corners, insetBy, quarterCircles: true);
         if (smooth.IsEmpty()) return [];
         // The flattened copy keeps the inset as its own transform (or has it applied already, leaving none): only that transform
         // is applied, as applying the smooth outline's as well would move the shadow's copy in twice.
@@ -699,13 +679,16 @@ public sealed class IslandBorder : Border
     // The island's smooth outline for a size, shoulder and corners; insetBy draws it that far inside the bounds (Inset). Dynamic
     // notices draw the same outline (IslandNotice), so that they start and end exactly on the island. openTop leaves out the
     // top edge between the shoulders or the top corners, as a line for the rim to be drawn along: it starts where that edge
-    // ends and stops where it began (BuildTopEdge gives the edge alone). Frozen.
-    internal static Geometry BuildOutline(double w, double h, double shoulderRadius, CornerRadius corners, double insetBy = 0, bool openTop = false)
+    // ends and stops where it began (BuildTopEdge gives the edge alone). quarterCircles: with plain round corners rather than
+    // CornerCurve's, for a pixel theme's steps, which were drawn for them. Frozen.
+    internal static Geometry BuildOutline(double w, double h, double shoulderRadius, CornerRadius corners, double insetBy = 0, bool openTop = false,
+        bool quarterCircles = false)
     {
         if (OutlineFrame.Of(w, h, shoulderRadius, corners, insetBy) is not { } f) return Geometry.Empty;
+        f = f with { QuarterCircles = quarterCircles };
         (w, h) = (f.W, f.H);
-        double shoulder = f.Shoulder, shoulderDepth = f.Depth, left = f.Left, right = f.Right, bl = f.Bl, br = f.Br, tl = f.Tl, tr = f.Tr;
-        const double k = .5522847498307936; // Cubic approximation of a circular quadrant.
+        double shoulder = f.Shoulder, shoulderDepth = f.Depth, left = f.Left, right = f.Right;
+        Vector toLeft = new(-1, 0), toRight = new(1, 0), up = new(0, -1), down = new(0, 1);
         var geometry = new StreamGeometry();
         using (var path = geometry.Open())
         {
@@ -724,28 +707,21 @@ public sealed class IslandBorder : Border
                 path.BezierTo(new Point(right, shoulderDepth * .36), new Point(right, shoulderDepth * .72),
                     new Point(right, shoulderDepth), true, true);
             }
-            // A square corner has no curve: an open outline would otherwise start on a curve of no length, which gives its
-            // end no direction.
-            else if (tr > 0)
-                path.BezierTo(new Point(w - tr * (1 - k), 0), new Point(w, tr * (1 - k)),
-                    new Point(w, tr), true, true);
-            path.LineTo(new Point(right, h - br), true, false);
-            path.BezierTo(new Point(right, h - br * (1 - k)), new Point(right - br * (1 - k), h),
-                new Point(right - br, h), true, true);
-            path.LineTo(new Point(left + bl, h), true, false);
-            path.BezierTo(new Point(left + bl * (1 - k), h), new Point(left, h - bl * (1 - k)),
-                new Point(left, h - bl), true, true);
-            path.LineTo(new Point(left, shoulder > 0 ? shoulderDepth : tl), true, false);
+            // The path stands where this corner starts, and a square corner has no curve: an open outline would otherwise start
+            // on a line or a curve of no length, which gives its end no direction.
+            else if (f.Tr > 0) Corner(path, new Point(w, 0), toLeft, down, f.TopRight, there: true);
+            Corner(path, new Point(right, h), up, toLeft, f.BottomRight);
+            Corner(path, new Point(left, h), toRight, up, f.BottomLeft);
             if (shoulder > 0)
             {
+                path.LineTo(new Point(left, shoulderDepth), true, false);
                 path.BezierTo(new Point(left, shoulderDepth * .72), new Point(left, shoulderDepth * .36),
                     new Point(shoulder * .82, shoulderDepth * .18), true, true);
                 path.BezierTo(new Point(shoulder * .64, 0), new Point(shoulder * .28, 0),
                     new Point(0, 0), true, true);
             }
-            else if (tl > 0)
-                path.BezierTo(new Point(0, tl * (1 - k)), new Point(tl * (1 - k), 0),
-                    new Point(tl, 0), true, true);
+            else if (f.Tl > 0) Corner(path, new Point(0, 0), down, toRight, f.TopLeft);
+            else path.LineTo(new Point(0, 0), true, false);
         }
         if (f.Inset > 0) geometry.Transform = new TranslateTransform(f.Inset, f.Top);
         geometry.Freeze();
@@ -767,8 +743,18 @@ public sealed class IslandBorder : Border
     private readonly record struct OutlineFrame(double W, double H, double Shoulder, double Depth, double Inset, double Top,
         double Left, double Right, double Bl, double Br, double Tl, double Tr)
     {
-        public double TopFrom => Shoulder > 0 ? 0 : Tl;
-        public double TopTo => Shoulder > 0 ? W : W - Tr;
+        public double TopFrom => Shoulder > 0 ? 0 : TopLeft.Reach;
+        public double TopTo => Shoulder > 0 ? W : W - TopRight.Reach;
+
+        // The corners' curves. Two corners on one side share it by their radii, so one alone on its side has all of it, and two
+        // that fill it, as a capsule's do, have no more than their radii and stay quarter circles.
+        public bool QuarterCircles { get; init; }
+        public CornerCurve BottomLeft => Curve(Bl, Tl, Br, Right - Left);
+        public CornerCurve BottomRight => Curve(Br, Tr, Bl, Right - Left);
+        public CornerCurve TopLeft => Curve(Tl, Bl, Tr, W);
+        public CornerCurve TopRight => Curve(Tr, Br, Tl, W);
+        private CornerCurve Curve(double radius, double onSide, double onEnd, double end) => CornerCurve.For(radius, QuarterCircles ? radius
+            : Math.Min((H - Depth) * radius / (radius + (Shoulder > 0 ? 0 : onSide)), end * radius / (radius + onEnd)));
 
         public static OutlineFrame? Of(double w, double h, double shoulderRadius, CornerRadius corners, double insetBy)
         {

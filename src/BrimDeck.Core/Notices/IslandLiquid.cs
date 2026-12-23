@@ -196,7 +196,9 @@ public sealed class IslandLiquid
     {
         const double Step = 1.5;
         double T = 0, B = Height, l = 0, r = Width, sh = _shoulder, sd = sh * 7 / 16, br = _corner, wl = l + sh, wr = r - sh;
-        double s = 0;
+        var curve = CornerCurve.For(br, Math.Min(B - T - sd, (wr - wl) / 2));
+        var corner = curve.Points(Step);
+        double s = 0, reach = curve.Reach;
         void Push(double x, double y, double nx, double ny)
         {
             if (_outline.Count > 0) { var last = _outline[^1]; s += Math.Sqrt((x - last.X) * (x - last.X) + (y - last.Y) * (y - last.Y)); }
@@ -206,11 +208,6 @@ public sealed class IslandLiquid
         {
             int n = Math.Max(1, (int)Math.Ceiling(Math.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)) / Step));
             for (int i = _outline.Count > 0 ? 1 : 0; i <= n; i++) Push(x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n, nx, ny);
-        }
-        void Arc(double cx, double cy, double a1, double a2)
-        {
-            int n = Math.Max(1, (int)Math.Ceiling(br * Math.Abs(a2 - a1) / Step));
-            for (int i = 1; i <= n; i++) { double a = a1 + (a2 - a1) * i / n; Push(cx + br * Math.Cos(a), cy + br * Math.Sin(a), Math.Cos(a), Math.Sin(a)); }
         }
         // Outward is the tangent turned a quarter to the left, (ty, -tx): the outline runs clockwise on screen.
         void Cubic((double X, double Y) p0, (double X, double Y) p1, (double X, double Y) p2, (double X, double Y) p3)
@@ -229,11 +226,13 @@ public sealed class IslandLiquid
         }
         Cubic((r, T), (r - sh * .28, T), (r - sh * .64, T), (r - sh * .82, T + sd * .18));
         Cubic((r - sh * .82, T + sd * .18), (wr, T + sd * .36), (wr, T + sd * .72), (wr, T + sd));
-        Line(wr, T + sd, wr, B - br, 1, 0);
-        double s0 = s; Arc(wr - br, B - br, 0, Math.PI / 2); _cornerRight = (s0 + s) / 2;
-        Line(wr - br, B, wl + br, B, 0, 1);
-        s0 = s; Arc(wl + br, B - br, Math.PI / 2, Math.PI); _cornerLeft = (s0 + s) / 2;
-        Line(wl, B - br, wl, T + sd, -1, 0);
+        Line(wr, T + sd, wr, B - reach, 1, 0);
+        double s0 = s; for (int i = 1; i < corner.Count; i++) Push(wr - corner[i].V, B - corner[i].U, -corner[i].Nv, -corner[i].Nu);
+        _cornerRight = (s0 + s) / 2;
+        Line(wr - reach, B, wl + reach, B, 0, 1);
+        s0 = s; for (int i = 1; i < corner.Count; i++) Push(wl + corner[i].U, B - corner[i].V, corner[i].Nu, -corner[i].Nv);
+        _cornerLeft = (s0 + s) / 2;
+        Line(wl, B - reach, wl, T + sd, -1, 0);
         Cubic((wl, T + sd), (wl, T + sd * .72), (wl, T + sd * .36), (l + sh * .82, T + sd * .18));
         Cubic((l + sh * .82, T + sd * .18), (l + sh * .64, T), (l + sh * .28, T), (l, T));
         OutlineLength = s;
