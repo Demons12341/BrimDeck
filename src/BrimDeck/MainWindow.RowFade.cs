@@ -40,6 +40,22 @@ public partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, SnapsToDevicePixels = true };
     }
 
+    // Where each part stands along the row and its room; for a column (RenderCompactColumn) its lines, down it.
+    private List<(object Part, double At, double Room)> _columnPlaces = [];
+    private List<(object Part, double At, double Room)> RowPlaces()
+        => _columnPlaces.Count > 0 ? _columnPlaces : [.. _compactSlots.Select(slot => (slot.Key, slot.Value.Element.Margin.Left, slot.Value.Room))];
+
+    // Whether the row just built has the same parts at the same places as before. It then takes the old row's place at once: two
+    // copies of the same row dissolving into each other cover less than one between them, so the whole row dimmed and came back
+    // though nothing in it had changed (2026-12-24).
+    private bool RowKeptPlaces(List<(object Part, double At, double Room)> before)
+    {
+        var now = RowPlaces();
+        return before.Count > 0 && before.Count == now.Count
+            && before.Zip(now).All(pair => Equals(pair.First.Part, pair.Second.Part)
+                && Math.Abs(pair.First.At - pair.Second.At) < .5 && Math.Abs(pair.First.Room - pair.Second.Room) < .5);
+    }
+
     // The row is built: the picture of the old one dissolves over it.
     private void RowFadeRun(FrameworkElement? ghost)
     {

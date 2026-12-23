@@ -1060,7 +1060,8 @@ public partial class MainWindow : Window
                 ApplyCollapsedLayout();
                 return;
             }
-            _compactSlots.Clear();
+            var places = RowPlaces();
+            _compactSlots.Clear(); _columnPlaces = [];
             // For deferred work the old grid itself can dissolve. Capturing it here would synchronously
             // flush the layout that we just waited to get out of the way of.
             var outgoing = _compactDeferred && fade is null && Animates && SurfaceOnScreen && !_expanded && !_islandCovered
@@ -1078,7 +1079,7 @@ public partial class MainWindow : Window
             // A notch on a side edge stands its content in a column (MainWindow.CompactColumn.cs).
             if (CompactColumnMode) RenderCompactColumn(); else RenderCompactMusic();
             ApplyCollapsedLayout();
-            RowFadeRun(fade ?? outgoing);
+            RowFadeRun(fade ?? (RowKeptPlaces(places) ? null : outgoing));
         }
         finally
         {

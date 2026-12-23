@@ -2293,7 +2293,6 @@ public partial class MainWindow
         Canvas.SetTop(child, CompactLine.Top(region.Height, child.Height, dpi));
         region.Children.Clear();
         region.Children.Add(child);
-        ArriveCompactPart(child);
         return true;
     }
 
@@ -2617,7 +2616,7 @@ public partial class MainWindow
             var element = next[shown[i].Part].Element;
             if (element.Parent is not null) continue;
             grid.Children.Insert(i, element);
-            if (retained is not null) ArriveCompactPart(element);
+            if (retained is not null && !_compactSlots.ContainsKey(shown[i].Part)) ArriveCompactPart(element);
         }
         _compactSlots = next;
         if (retained is null) CompactRings.Children.Add(grid);
@@ -2626,6 +2625,8 @@ public partial class MainWindow
         if (previousStrip != _compactStrip) _stripShowing = false;
         UpdateMonitorDemand();
     }
+    // A part the row did not show before fades in. One that was there and is only built again takes the old one's place at once:
+    // fading in from nothing, the agents' and the notices' icons blinked at each change that had waited for a motion to end.
     private void ArriveCompactPart(FrameworkElement element)
     {
         if (_compactDeferred && !_contentResize && Animates && SurfaceOnScreen && !_expanded && !_islandCovered)

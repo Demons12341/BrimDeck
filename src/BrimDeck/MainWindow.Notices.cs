@@ -415,6 +415,10 @@ public partial class MainWindow
         SetImmediate(Compact, OpacityProperty, 0d);
     }
 
+    // The row is out of sight or a still picture of it is on show (a notice coming, over the island or leaving). _compactFaded alone
+    // does not say so: a fade broken off by a layout (LayoutExpansion) leaves it set with the row back in sight.
+    private bool RowPictured => !_expanded && (_islandCovered || _compactSnapshotFading || _compactFaded && Compact.Opacity <= 0);
+
     private Image? _compactFadeImage;
     private int _compactFadeGen;
     private bool _compactSnapshotFading;

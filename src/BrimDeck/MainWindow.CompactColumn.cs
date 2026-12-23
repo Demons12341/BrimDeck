@@ -203,9 +203,14 @@ public partial class MainWindow
         { _compactWanted = wanted; _compactRequired = required; _compactColumn = wantedColumn; QueueCompactFit(); }
 
         var panel = new StackPanel { Width = column };
+        // The column itself, then its lines (RowKeptPlaces).
+        _columnPlaces = [("column", column, room)];
+        double at = 0;
         for (int i = 0; i < lines.Count; i++)
         {
-            if (i > 0) lines[i].Element.Margin = new Thickness(0, gap, 0, 0);
+            if (i > 0) { lines[i].Element.Margin = new Thickness(0, gap, 0, 0); at += gap; }
+            _columnPlaces.Add((lines[i].Element.GetValue(CompactPartOfProperty), at, lines[i].Height));
+            at += lines[i].Height;
             panel.Children.Add(lines[i].Element);
         }
         var (_, travel) = CompactColumn.Place(stack.Length, room);
