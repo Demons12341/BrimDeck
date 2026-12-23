@@ -1084,6 +1084,10 @@ public sealed class DeckSettings
     // user's own. AgentStyleOf names the style of each tool that does not use the default, by AgentHarnesses id.
     public List<BrimDeck.Core.Agents.AgentStyle> AgentStyles { get; set; } = [BrimDeck.Core.Agents.AgentStyle.Default()];
     public Dictionary<string, string> AgentStyleOf { get; set; } = new(StringComparer.Ordinal);
+    // The figures of a turn shown in a session's focus on the notices page (AgentFigures), none for no figures there, and whether
+    // they are laid out as a table rather than as cells.
+    public List<BrimDeck.Core.Agents.AgentFigure> AgentFiguresShown { get; set; } = [.. BrimDeck.Core.Agents.AgentFigures.Default];
+    public bool AgentFiguresTable { get; set; }
 
     // The style a tool's moments show with: its own choice, else the default. A tool the settings do not know (one connected
     // by hand) uses the default.
@@ -1384,6 +1388,7 @@ public sealed class DeckSettings
         copy.AgentHarnessesSeen = [.. AgentHarnessesSeen ?? []];
         copy.AgentStyles = [.. (AgentStyles ?? []).Select(style => style.Copy())];
         copy.AgentStyleOf = new(AgentStyleOf ?? [], StringComparer.Ordinal);
+        copy.AgentFiguresShown = [.. AgentFiguresShown ?? []];
         copy.MailAccounts = (MailAccounts ?? []).Select(account => account.Copy()).ToList();
         copy.ThemeChoices = (ThemeChoices ?? []).ToDictionary(pair => pair.Key, pair => pair.Value.Copy());
         copy.FullscreenRules = FullscreenRules.Select(rule => rule with { }).ToList();
@@ -1409,6 +1414,7 @@ public sealed class DeckSettings
         AgentQuestionsHeld = [.. (AgentQuestionsHeld ?? []).Where(id => id is { Length: > 0 }).Distinct(StringComparer.Ordinal)];
         AgentHarnessesSeen = [.. (AgentHarnessesSeen ?? []).Where(id => id is { Length: > 0 }).Distinct(StringComparer.Ordinal)];
         AgentStyles = BrimDeck.Core.Agents.AgentStyle.Normalize(AgentStyles);
+        AgentFiguresShown = BrimDeck.Core.Agents.AgentFigures.Normalize(AgentFiguresShown);
         // A tool keeps its choice only while that style exists and is not the default, which needs no entry.
         AgentStyleOf = (AgentStyleOf ?? []).Where(pair => pair.Key is { Length: > 0 } && pair.Value != BrimDeck.Core.Agents.AgentStyle.DefaultId && AgentStyles.Any(style => style.Id == pair.Value))
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);

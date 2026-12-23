@@ -1448,7 +1448,7 @@ public partial class MainWindow
         notice.Timing?.Kind == NoticeTimeKind.Mail && Settings.MailLoadImages,
         notice.Timing?.Kind == NoticeTimeKind.Mail && Settings.MailPreferRichText,
         notice.Progress, NoticeClock.IsLive(notice.Timing, now), _app.Notices.CanOpen(notice), AgendaKey(notice),
-        IsSession(notice) && SessionOf(notice) is { } session ? SessionMeta(session, now) + SessionSpeed(session)?.Text : "");
+        IsSession(notice) && SessionOf(notice) is { } session ? SessionMeta(session, now) + Settings.AgentFiguresTable + string.Join(',', Settings.AgentFiguresShown) : "");
 
     // ----- The focus column -----
 
@@ -1492,7 +1492,7 @@ public partial class MainWindow
             string merged = group.Count > 1 ? Loc.T($"{group.Count} 条合并", $"{group.Count} merged") : "";
             string aside = !ShownPresent(notice) ? Loc.T("来源已关闭", "Closed at the source") + (merged.Length > 0 ? " · " + merged : "")
                 : merged.Length > 0 ? merged : NoticeText.OriginName(notice.Origin, notice.Distro);
-            meta.Children.Add(mailStatus ?? StatusAside(aside, null));
+            meta.Children.Add(mailStatus ?? StatusAside(aside));
         }
         bool latest = center.Hub.Notices.FirstOrDefault() == notice;
         if (asSession is null)
@@ -1531,7 +1531,7 @@ public partial class MainWindow
         // A session's approval or question names the session; what it asks ("请求运行命令") is the third line. Any other notice has
         // two lines, as a session's focus has (SessionHero): its kind ("消息") on a third said nothing the status line does not.
         string SourceWords(DateTimeOffset at) => notice.AppName + (notice.Context.Length > 0 ? " · " + notice.Context : "") + " · " + NoticeText.Relative(notice.ReceivedAt, at);
-        var source = SelectableWords(asSession is not null ? asSession.Name + (asSession.Project.Length > 0 ? " · " + asSession.Project : "") : SourceWords(now), 12, 17, UI.Secondary, line: true);
+        var source = SelectableWords(asSession is not null ? SessionSource(asSession, SessionSpeed(asSession)) : SourceWords(now), 12, 17, UI.Secondary, line: true);
         who.Children.Add(TrimmedLine(source));
         // A selection in the line is kept while its time has not moved on: setting its text clears it.
         if (asSession is null) _focusTimes.Add(at => { if (SourceWords(at) is var words && source.Text != words) source.Text = words; });
@@ -1567,8 +1567,10 @@ public partial class MainWindow
         string? MailText() => richView is { Showing: true } ? richView.Text : mailBody?.Text;
         var buttons = FocusButtons(notice, center, asSession, MailText);
         DockPanel.SetDock(buttons, System.Windows.Controls.Dock.Bottom); stack.Children.Add(buttons);
+        // What a session asks comes first; its turn's figures stand under it.
+        var figures = asSession is null ? null : FiguresOf(asSession, SessionSpeed(asSession), below: true);
         // A sender's questions take the place of the strip and the words: the questions are the words.
-        if (QuestionFormFor(notice, center) is { } questions) { stack.Children.Add(questions); return column; }
+        if (QuestionFormFor(notice, center, figures) is { } questions) { stack.Children.Add(questions); return column; }
         // Above them, what BrimDeck read from the notice: a time to add to the planner, what was added, a verification code.
         // A WeChat chat can be answered here, right above the buttons.
         // A session's approval offers neither (its session's focus shows what it asks and the answers only).
@@ -1602,6 +1604,7 @@ public partial class MainWindow
         }
         if (notice.Code.Length > 0) words.Children.Add(NoticeCodeBlock(notice.Code));
         if (notice.Progress is { } progress) words.Children.Add(ProgressTrack(progress, accent));
+        if (figures is not null) words.Children.Add(figures);
         if (group.Count > 1)
         {
             // The other messages in full, wrapped and selectable like the newest: a chat's messages are put together here, so cutting

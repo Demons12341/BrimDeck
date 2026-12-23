@@ -19,8 +19,8 @@ public partial class MainWindow
 {
     private readonly Dictionary<string, QuestionForm> _questionForms = new(StringComparer.Ordinal);
 
-    // The form for the notice in front, or null when it asks nothing or nobody waits for the answers any more.
-    private FrameworkElement? QuestionFormFor(Notice notice, NoticeCenter center)
+    // The form for the notice in front, with below under it; null when it asks nothing or nobody waits for the answers any more.
+    private FrameworkElement? QuestionFormFor(Notice notice, NoticeCenter center, FrameworkElement? below)
     {
         foreach (var id in _questionForms.Keys.Where(id => center.Hub.Find(id) is not { Awaited: true }).ToList()) _questionForms.Remove(id);
         if (notice.Questions.Count == 0 || !notice.Awaited || !center.Awaits(notice)) return null;
@@ -28,7 +28,7 @@ public partial class MainWindow
             _questionForms[notice.Id] = form = new QuestionForm(notice, Look, AgendaKeyboard, answers => SubmitAnswers(notice, answers));
         if (form.Parent is Panel panel) panel.Children.Remove(form);
         else if (form.Parent is ContentControl holder) holder.Content = null;
-        return PassWheel(Glide(new ScrollViewer { Content = form, Margin = new Thickness(0, 12, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        return PassWheel(Glide(new ScrollViewer { Content = below is null ? form : new StackPanel { Children = { form, below } }, Margin = new Thickness(0, 12, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Focusable = false, PanningMode = PanningMode.VerticalOnly, Background = Brushes.Transparent }));
     }
 

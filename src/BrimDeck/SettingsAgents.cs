@@ -11,7 +11,7 @@ namespace BrimDeck;
 // "Agent" (AgentsSettingsPage): finds the coding agents installed on this PC and turns each on or off, which adds BrimDeck's
 // hooks to its settings or takes them out again. The tools' table says where each tool's approvals and questions are answered,
 // and what is still to do once one is on (SettingsAgents.Tools.cs); the styles of the tools' notices and the way to connect a
-// tool that is not listed follow (AgentStylesSection, OtherToolsSection).
+// tool that is not listed follow (AgentStylesSection, OtherToolsSection), and last what a session shows of its usage (AgentFiguresSection).
 public sealed partial class SettingsWindow
 {
     internal const int AgentsSettingsPage = 21;
@@ -171,6 +171,7 @@ public sealed partial class SettingsWindow
         _refreshAgentStyles();
         AgentStylesSection(active);
         OtherToolsSection();
+        AgentFiguresSection();
     }
 
     // Probes only currently running WSL distributions on page open so stopped distributions are never woken by

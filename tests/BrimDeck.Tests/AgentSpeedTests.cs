@@ -101,7 +101,7 @@ internal static class AgentSpeedTests
         check("AgentSpeed: the shortest and longest response times", timed.Count == 1 && TranscriptSpeed.Of(timed) is { Millis: 500 });
 
         // Codex: from the input it sends (the user's message, a tool's output) to the usage record; the tool's 16 seconds between
-        // are not counted; a repeated record counts once; the cached part of the input is a cache read.
+        // are not counted; a repeated record counts once; the input holds what was read from the cache and what was written to it.
         var codex = Read(TranscriptSpeed.Form.Codex,
             CodexLine(0, 0, "session_meta", "{\"id\":\"t1\"}"),
             CodexLine(0, 0.1, "event_msg", "{\"type\":\"task_started\"}"),
@@ -115,7 +115,40 @@ internal static class AgentSpeedTests
             CodexLine(0, 24.3, "token_usage_record", "{\"response_id\":\"r2\",\"usage\":{\"output_tokens\":120}}"),
             CodexLine(0, 25, "event_msg", "{\"type\":\"task_complete\"}"));
         check("AgentSpeed: Codex times each response from its input to its usage record",
-            codex.Between(Time(0, 0), Time(1, 0)) is { Input: 1500, CacheWrite: 7, CacheRead: 17000, Output: 320, Millis: 8000, Responses: 2 });
+            codex.Between(Time(0, 0), Time(1, 0)) is { Input: 1493, CacheWrite: null, CacheRead: 17000, Output: 320, Millis: 8000, Responses: 2 });
+
+        check("AgentSpeed: Codex's cache writes are a part of its input, unknown where a record leaves them out",
+            codex.Timed().Last() is { Input: 493, CacheWrite: 7, CacheRead: 9000, NoCacheWrite: false } && codex.Timed().First() is { Input: 1000, NoCacheWrite: true });
+        var spoken = new AgentSpeed(1, 0, 0, 80, 1000, 1);
+        check("AgentSpeed: thinking or its time that comes late improves a speed, and never the other way",
+            TranscriptSpeed.Improves(spoken, spoken with { Thinking = new(20, 1) }) && TranscriptSpeed.Improves(spoken with { Thinking = new(20, 1) }, spoken with { Thinking = new(20, 1, 500) })
+            && TranscriptSpeed.Improves(spoken, spoken with { Effort = "high" }) && !TranscriptSpeed.Improves(spoken with { Thinking = new(20, 1, 500) }, spoken)
+            && !TranscriptSpeed.Improves(spoken with { Thinking = new(20, 1) }, spoken with { Output = 79, Thinking = new(20, 1, 500) }));
+
+        // Thinking: Claude Code counts it in the usage and times it on the lines of its blocks (a response may have two); a response
+        // that did not think counts in no average. One response without the counts leaves the turn without them.
+        static string Block(double second, string id, long output, long thinking, string extra)
+            => ClaudeLine("assistant", 0, second, $",\"effort\":\"high\"{extra},\"message\":{{\"id\":\"{id}\",\"model\":\"m\",\"stop_reason\":\"tool_use\",\"usage\":{{\"output_tokens\":{output},\"output_tokens_details\":{{\"thinking_tokens\":{thinking}}}}}}}");
+        string[] thinks = [ClaudeLine("api-request", 0, 0), Block(1, "a", 900, 300, ",\"thinkingDurationMs\":1500"), Block(2, "a", 900, 300, ",\"thinkingDurationMs\":500"), Block(3, "a", 900, 300, ""),
+            ClaudeLine("api-request", 0, 4), Block(5, "b", 100, 0, ""), ClaudeLine("api-request", 0, 6), Block(8, "c", 200, 100, ",\"thinkingDurationMs\":1000")];
+        var thought = Read(TranscriptSpeed.Form.Claude, thinks).Between(Time(0, 0), Time(1, 0));
+        check("AgentSpeed: a turn's thinking tokens, how many responses thought and for how long, and the effort, over the wire and saved",
+            thought is { Output: 1200, Responses: 3, Effort: "high", Thinking: { Tokens: 400, Responses: 2, Ms: 3000, AverageTokens: 200, AverageMs: 1500 } }
+            && NoticeProtocol.TurnSpeedValid(thought.ToWire()) && AgentSpeed.FromWire(thought.ToWire()) == thought
+            && JsonSerializer.Deserialize<AgentSpeed>(JsonSerializer.Serialize(thought)) == thought);
+        var some = new TimedResponse(Time(0, 0), Time(0, 1), 1, 0, 0, 50) { ThinkingTokens = 20, ThinkingMs = 400, Effort = "high" };
+        check("AgentSpeed: thinking, its time, the effort and the cache counts are left out when one response does not say or differs",
+            TranscriptSpeed.Of([some, some with { ThinkingTokens = null }]) is { Thinking: null, Effort: "high", CacheWrite: 0 }
+            && TranscriptSpeed.Of([some, some with { ThinkingMs = null, Effort = "low", NoCacheWrite = true, NoCacheRead = true }]) is { Thinking: { Tokens: 40, Responses: 2, Ms: null }, Effort: null, CacheWrite: null, CacheRead: null }
+            && TranscriptSpeed.Of([some with { ThinkingTokens = 0, ThinkingMs = null }]) is { Thinking: { Tokens: 0, Responses: 0, Ms: null, AverageTokens: null } }
+            && TranscriptSpeed.Of([some with { ThinkingTokens = 70 }]) is { Thinking.Tokens: 50 });
+        static bool Valid(AgentThinking thinking) => NoticeProtocol.TurnSpeedValid(new NoticeTurnSpeed { Output = 100, Ms = 1000, Responses = 2, Thinking = thinking });
+        check("AgentSpeed: a reported thinking must fit its turn",
+            Valid(new(100, 2, 0)) && Valid(new(0, 0)) && !Valid(new(101, 1)) && !Valid(new(10, 3)) && !Valid(new(10, 0)) && !Valid(new(0, 1)) && !Valid(new(-1, 1)) && !Valid(new(10, 1, -1)) && !Valid(new(10, 1, double.NaN)));
+        check("AgentSpeed: Codex's thinking tokens need every response's count, its effort comes from the turn's settings",
+            codex.Between(Time(0, 0), Time(0, 10)) is { Thinking: { Tokens: 50, Responses: 1, Ms: null }, Effort: null } && codex.Between(Time(0, 0), Time(1, 0)) is { Thinking: null }
+            && Read(TranscriptSpeed.Form.Codex, CodexLine(0, 0, "turn_context", "{\"model\":\"gpt\",\"effort\":\"high\"}"), CodexLine(0, 1, "event_msg", "{\"type\":\"user_message\"}"),
+                CodexLine(0, 3, "token_usage_record", "{\"response_id\":\"r\",\"usage\":{\"output_tokens\":9}}")).Between(Time(0, 0), Time(1, 0)) is { Model: "gpt", Effort: "high" });
 
         // Older Codex: the usage only in token_count lines; a count repeated with the same total is the same response.
         var legacy = Read(TranscriptSpeed.Form.Codex,
@@ -384,22 +417,22 @@ internal static class AgentSpeedTests
             prices.TrySetManual("test-turn", new BrimDeck.Core.TokenPrices(1, 2, 0.5m, 1, 2), false, out _);
             var local = Read(TranscriptSpeed.Form.Claude, File.ReadAllLines(pricedFile));
             var turn = new AgentTurn("go", t0, Time(0, 5), AgentTurnEnd.Done, "");
-            var localCost = AgentTurnUsage.Measure(local.Timed(), turn, null, Time(0, 6), prices, "claude")?.CostUsd;
+            var localCost = AgentTurnUsage.Measure(local.Timed(), turn, null, Time(0, 6), prices)?.CostUsd;
             check("WslSpeed: fast mode and hour-long writes survive the wire and use the local pricing rules",
                 fromWsl.Request is { Fast: true, CacheWriteHour: 7 } && fromWsl.Request.End == Time(0, 4)
                 && NoticeProtocol.TurnSpeedValid(fromWsl) && localCost > 0
-                && AgentTurnUsage.ReportCost(fromWsl, Time(0, 6), prices, "claude") == localCost);
+                && AgentTurnUsage.ReportCost(fromWsl, Time(0, 6), prices) == localCost);
             fromWsl.Request = new(Time(0, 4), 11, false);
             check("WslSpeed: hourly cache writes cannot exceed the total", !NoticeProtocol.TurnSpeedValid(fromWsl));
             var peak = new DateTimeOffset(2026, 12, 16, 3, 59, 59, TimeSpan.Zero);
             var offPeak = peak.AddSeconds(2);
             var timedCost = new NoticeTurnSpeed { Responses = 1, Model = "deepseek-flash", Output = 100, Ms = 1000, Request = new(peak, 0, false) };
-            var cost = AgentTurnUsage.ReportCost(timedCost, offPeak, prices, "dsh");
+            var cost = AgentTurnUsage.ReportCost(timedCost, offPeak, prices);
             timedCost.Request = null;
             check("WslSpeed: use the completion time across peak boundaries, fall back for older senders",
-                cost > 0 && cost == 2 * AgentTurnUsage.ReportCost(timedCost, offPeak, prices, "dsh"));
+                cost > 0 && cost == 2 * AgentTurnUsage.ReportCost(timedCost, offPeak, prices));
             timedCost.Responses = 2;
-            check("WslSpeed: no per-request price for aggregate counts", AgentTurnUsage.ReportCost(timedCost, offPeak, prices, "dsh") is null);
+            check("WslSpeed: no per-request price for aggregate counts", AgentTurnUsage.ReportCost(timedCost, offPeak, prices) is null);
 
             // CodexRollouts.Find timezone midnight crossover (UTC brimdeck-agent vs UTC+8 user shell).
             string tzCodexHome = Path.Combine(folder, "codex-tz");
@@ -501,8 +534,8 @@ internal static class AgentSpeedTests
                 && multiNotices.Any(n => n.Message is { AppId: "qoder", TurnSpeed: { Output: 160, Ms: 3000, Model: "qwen3-coder" } }));
 
             var unix = new CopilotLineSpeed();
-            unix.Add($$$$"""{"type":"session.usage_record","id":"ms","timestamp":{{{{Time(0, 5).ToUnixTimeMilliseconds()}}}},"data":{"usage":{"outputTokens":100,"duration":2500}}}""");
-            check("Copilot speed reads numeric Unix milliseconds", unix.Timed().SingleOrDefault().End == Time(0, 5));
+            unix.Add($$$$"""{"type":"session.usage_record","id":"ms","timestamp":{{{{Time(0, 5).ToUnixTimeMilliseconds()}}}},"data":{"usage":{"outputTokens":100,"duration":2500,"reasoningTokens":25,"reasoningEffort":"medium"}}}""");
+            check("Copilot speed reads numeric Unix milliseconds, the thinking tokens and the effort", unix.Timed().SingleOrDefault() is { ThinkingTokens: 25, Effort: "medium" } one && one.End == Time(0, 5));
 
             // Protocol symmetry: AgentHook.TurnSpeedOf and BrimCommandLine support model, cost_usd, ttft_ms, stream_ms,
             // and default Responses=1 when timing is provided without an explicit response count.

@@ -9,7 +9,8 @@ namespace ReadmeMedia;
 // The coding agents' sessions on the notices page, for checking: "Agent" with the sessions in each state and the focus on each of
 // them (an approval, a question, working, finished, stopped), a session's turns and an earlier turn in the focus, "全部" with the
 // sessions among the notices, many sessions with long names, none, a narrow page and the English words. No notice source is
-// started: the sessions are made from invented reports, and the notices go straight to the hub.
+// started: the sessions are made from invented reports, and the notices go straight to the hub. Also the turn's figures in the
+// focus (SessionFigures) in both layouts, with every one ticked, none, and only a session's totals, and their settings.
 internal sealed partial class Renderer
 {
     private async Task NoticeSessionsScene()
@@ -27,7 +28,7 @@ internal sealed partial class Renderer
         {
             var center = Activator.CreateInstance(Type.GetType("BrimDeck.NoticeCenter, BrimDeck")!, Program.Any, null, [app], null)!;
             Program.SetProperty(app, "Notices", center);
-            agents = Activator.CreateInstance(Type.GetType("BrimDeck.AgentCenter, BrimDeck")!, Program.Any, null, [center], null)!;
+            agents = Activator.CreateInstance(Type.GetType("BrimDeck.AgentCenter, BrimDeck")!, Program.Any, null, [center, Program.GetProperty(app, "Prices")], null)!;
             Program.SetProperty(app, "Agents", agents);
             sessions = (AgentSessions)agents.GetType().GetField("_sessions", Program.Any)!.GetValue(agents)!;
             hub = (NoticeHub)center.GetType().GetProperty("Hub", Program.Any)!.GetValue(center)!;
@@ -82,12 +83,18 @@ internal sealed partial class Renderer
             Report("opencode", "OpenCode", "d2", "done", 12, body: Loc.T("已按中文、英文两段整理 releases/1.3.4.md，合并了重复的条目。", "Wrote releases/1.3.4.md in two parts and merged the repeated items."));
             Report("antigravity", "Antigravity", "i1", "working", 37, Loc.T("检查 brim 转发程序现在指向哪个版本。", "Check which version the brim router points to."), project: "brim-router");
             sessions.Interrupted("antigravity", "i1", now.AddMinutes(-35));
-            // How fast the model wrote in each turn (AgentTurn.Speed), with figures taken from this PC's own transcripts (2026-12-16);
-            // the Cursor, OpenCode and Antigravity sessions have none, as their transcripts are not read.
-            Speed("claude", "d1", new(48, 129568, 2658075, 26582, 249100, 23), new(6, 2005, 544407, 933, 11100, 2), new(10, 15568, 698804, 3392, 34500, 4), new(6, 7073, 553580, 541, 7100, 2));
-            Speed("claude", "a", new AgentSpeed(8, 2761, 549209, 2480, 25100, 3));
-            Speed("codex", "r1", new AgentSpeed(14924, 0, 323841, 2851, 112200, 15));
-            Speed("claude", "r2", new AgentSpeed(46, 87028, 5334168, 13965, 131500, 22));
+            // How fast the model wrote in each turn (AgentTurn.Speed), with figures taken from this PC's own transcripts (2026-12-23).
+            // OpenCode reports its session's totals only, Cursor nothing.
+            AgentSpeed Opus(long input, long write, long read, long output, long ms, int responses, decimal cost, AgentThinking thinking)
+                => new(input, write, read, output, ms, responses) { Model = "claude-opus-5-5", Effort = "high", CostUsd = cost, Thinking = thinking };
+            Speed("claude", "d1", Opus(32, 25286, 3171200, 18552, 168323, 14, 1.2077m, new(5452, 11, 53687)), Opus(4, 1186, 260173, 1365, 12867, 1, .0888m, new(0, 0)),
+                Opus(12, 12427, 2656326, 2184, 26945, 6, .6744m, new(336, 3, 3306)), Opus(16, 4455, 1595310, 3388, 36636, 7, .4225m, new(886, 5, 9078)));
+            Speed("claude", "a", Opus(8, 4731, 620545, 1553, 17158, 3, .193m, new(656, 2, 10442)));
+            Speed("codex", "r1", new AgentSpeed(9540, 0, 237170, 1185, 43440, 8) { Model = "gpt-6.3-astra", Effort = "high", CostUsd = .2186m, Timing = new(2145, null, 1), Thinking = new(62, 3) });
+            Speed("claude", "r2", Opus(302, 359331, 44434763, 143739, 1385078, 145, 14.6376m, new(54000, 103, 612743)));
+            Speed("antigravity", "i1", new AgentSpeed(1204331, 0, 9562974, 51222, 414381, 22) { Model = "gemini-4-neon-high / claude-opus-5-5-high", Timing = new(35200, null, 22), Thinking = new(20114, 19) });
+            sessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "opencode", AppName = "OpenCode", Session = "d2", State = "done", Context = "BrimDeck", Model = "kimi-k3", TokenInput = 14924, TokenOutput = 2851, CostUsd = .0412,
+                Body = Loc.T("已按中文、英文两段整理 releases/1.3.4.md，合并了重复的条目。", "Wrote releases/1.3.4.md in two parts and merged the repeated items.") }, now.AddMinutes(-12));
             // The hub lists the newest arrival first, as notices arrive in time.
             Windows("QQ", "QQ", Loc.T("随想AI中转站交流群2群", "AI relay group 2"), Loc.T("好：[动画表情]", "Hao: [sticker]"), 0.2);
         }
@@ -102,6 +109,8 @@ internal sealed partial class Renderer
             await Settle();
             await Save(name, 2);
         }
+        // The page's key of a session (MainWindow.SessionNoticeKey).
+        string K(string harness, string id) => "agent-session:" + sessions.Find(harness, id)!.Key;
         void Focus(string? key) { Set("_noticeFocus", key); Set("_turnsOf", null); Set("_turnShown", 0); }
 
         Fill();
@@ -109,13 +118,13 @@ internal sealed partial class Renderer
         Set("_noticeFamily", NoticeFamily.Agents);
         Focus(null);
         await Shot("sessions-agents");
-        foreach (var (key, name) in new[] { ("agent-session:cursor:q", "question"), ("agent-session:codex:r1", "running"), ("agent-session:claude:d1", "done"), ("agent-session:antigravity:i1", "stopped") })
+        foreach (var (key, name) in new[] { (K("cursor", "q"), "question"), (K("codex", "r1"), "running"), (K("claude", "d1"), "done"), (K("antigravity", "i1"), "stopped") })
         {
             Focus(key);
             await Shot("sessions-" + name);
         }
-        Focus("agent-session:claude:d1");
-        Set("_turnsOf", "agent-session:claude:d1");
+        Focus(K("claude", "d1"));
+        Set("_turnsOf", K("claude", "d1"));
         await Shot("sessions-turns");
         // Narrow: the time since the first turn does not fit after the total and is left out.
         await Shot("sessions-turns-520", 520, 300);
@@ -123,9 +132,40 @@ internal sealed partial class Renderer
         await Shot("sessions-turn-stopped");
         Set("_turnShown", 3);
         await Shot("sessions-turn-earliest");
-        Focus("agent-session:claude:a");
-        Set("_turnsOf", "agent-session:claude:a");
+        Focus(K("claude", "a"));
+        Set("_turnsOf", K("claude", "a"));
         await Shot("sessions-turns-waiting");
+        // The figures: each layout, at the default eight, with all of them and with none, on a usual, a wide and the narrowest page.
+        foreach (bool table in new[] { false, true })
+        {
+            _settings.AgentFiguresTable = table;
+            string layout = table ? "table" : "cells";
+            foreach (var (key, name) in new[] { (K("claude", "d1"), "done"), (K("claude", "a"), "approval"), (K("codex", "r1"), "codex"), (K("opencode", "d2"), "totals"), (K("antigravity", "i1"), "models") })
+            {
+                Focus(key);
+                await Shot($"figures-{layout}-{name}", 791, 395);
+            }
+            Focus(K("claude", "d1"));
+            await Shot($"figures-{layout}-440", 440, 420);
+            _settings.AgentFiguresShown = [.. AgentFigures.Order];
+            await Shot($"figures-{layout}-all", 791, 480);
+            await Shot($"figures-{layout}-all-1000", 1000, 480);
+            _settings.AgentFiguresShown = [.. AgentFigures.Default];
+        }
+        _settings.AgentFiguresTable = false; _settings.AgentFiguresShown = [];
+        Focus(K("claude", "d1"));
+        await Shot("figures-none", 791, 395);
+        _settings.AgentFiguresShown = [.. AgentFigures.Default];
+        // A question whose sender waits: the form, with the figures under it.
+        Notice(new NoticeInput { Origin = NoticeOrigin.Cli, AppKey = "cli:Codex", AppName = "Codex", InstanceKey = "", ReplaceKey = AgentKeys.For("codex", "r1"), IconRef = "agent:codex",
+            Title = Loc.T("需要你选择", "Needs your choice"), Category = NoticeCategory.Info, Context = "BrimDeck", Awaited = true,
+            Questions = [new() { Id = "1", Question = Loc.T("修复后是否合并到 mofeng？", "Merge into mofeng after the fix?"), Options = [new() { Key = "y", Label = Loc.T("合并", "Merge") }, new() { Key = "n", Label = Loc.T("先不合并", "Not yet") }] }] }, 0.1);
+        Report("codex", "Codex", "r1", "question", 0.1, Loc.T("需要你选择", "Needs your choice"));
+        var waits = (System.Collections.IDictionary)Program.GetProperty(app, "Notices")!.GetType().GetField("_waits", Program.Any)!.GetValue(Program.GetProperty(app, "Notices"))!;
+        waits[hub.Notices.First(n => n.ReplaceKey == AgentKeys.For("codex", "r1")).Id] = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(waits.GetType().GetGenericArguments()[1]);
+        Focus(K("codex", "r1"));
+        await Shot("figures-question", 791, 480);
+        waits.Clear();
         Focus(null);
         Set("_noticeFamily", NoticeFamily.All);
         await Shot("sessions-all");
@@ -161,7 +201,7 @@ internal sealed partial class Renderer
         Speed("claude", "m0", new AgentSpeed(0, 0, 0, 124020, 100000, 40));
         Speed("codex", "m1", new AgentSpeed(0, 0, 0, 64, 10000, 1));
         Speed("claude", "m5", new AgentSpeed(0, 0, 0, 1200, 12000, 3));
-        Focus("agent-session:claude:m0");
+        Focus(K("claude", "m0"));
         await Shot("sessions-many");
         Focus(null);
         Set("_noticeFamily", NoticeFamily.All);
@@ -181,10 +221,25 @@ internal sealed partial class Renderer
         Focus(null);
         await Shot("sessions-en");
         await Shot("sessions-en-440", 440, 300);
-        Focus("agent-session:claude:d1");
-        Set("_turnsOf", "agent-session:claude:d1");
+        Focus(K("claude", "d1"));
+        Set("_turnsOf", K("claude", "d1"));
         await Shot("sessions-turns-en");
+        Focus(K("claude", "d1"));
+        _settings.AgentFiguresShown = [.. AgentFigures.Order];
+        await Shot("figures-en-all", 791, 480);
+        _settings.AgentFiguresTable = true;
+        await Shot("figures-en-table", 791, 480);
+        _settings.AgentFiguresTable = false; _settings.AgentFiguresShown = [.. AgentFigures.Default];
+        async Task Settings(string name, SettingsTheme theme) => await SettingsPage(name, 21, height: 2740, theme: theme, prepare: window =>
+        {
+            Program.SetField(window, "AgentHookState", (Func<AgentHarness, HookState>)(_ => HookState.Installed));
+            Program.SetField(window, "AgentBrimPresent", (Func<bool>)(() => true));
+            Program.SetField(window, "BrimFindable", (Func<bool>)(() => true));
+        });
+        await Settings("figures-settings-en", SettingsTheme.Light);
         Loc.Use(language);
+        await Settings("figures-settings", SettingsTheme.Light);
+        await Settings("figures-settings-dark", SettingsTheme.Dark);
 
         presence.GetField("s_present", Program.Any)!.SetValue(null, false);
         Set("_noticeFamily", NoticeFamily.All);

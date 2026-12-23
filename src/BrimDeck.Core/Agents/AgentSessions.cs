@@ -549,7 +549,9 @@ public sealed class AgentSessions
             Model = string.IsNullOrWhiteSpace(message.Model) ? session.Model : message.Model.Trim(),
             TokenInput = message.TokenInput ?? session.TokenInput,
             TokenOutput = message.TokenOutput ?? session.TokenOutput,
-            CostUsd = message.CostUsd ?? session.CostUsd,
+            // A tool's own records give the whole session each time: totals that moved on without a price leave the old price a part.
+            CostUsd = message.CostUsd ?? (message.SourceKind == AgentSourceKinds.LocalState
+                && ((message.TokenInput ?? session.TokenInput) != session.TokenInput || (message.TokenOutput ?? session.TokenOutput) != session.TokenOutput) ? null : session.CostUsd),
             ContextPercent = message.ContextPercent ?? session.ContextPercent
         };
     }

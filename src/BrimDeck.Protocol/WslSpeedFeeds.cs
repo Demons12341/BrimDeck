@@ -231,7 +231,10 @@ public sealed class CopilotLineSpeed : ILineSpeed
             _recent.Enqueue((dedupKey, new TimedResponse(time.AddMilliseconds(-ms), time, Math.Max(0, inputTotal - read - write), write, read, output)
             {
                 Model = model.Length is > 0 and <= 128 ? model : "unknown",
-                Timing = timing
+                Timing = timing,
+                Effort = u.Prop("reasoningEffort").Str() is { Length: > 0 } effort ? effort : null,
+                ThinkingTokens = u.Prop("reasoningTokens").Num() is >= 0 ? u.Prop("reasoningTokens").Count() : null,
+                NoCacheRead = u.Prop("cacheReadTokens").Num() is null, NoCacheWrite = u.Prop("cacheWriteTokens").Num() is null
             }));
             if (_recent.Count > TranscriptSpeed.Kept) _seen.Remove(_recent.Dequeue().Key);
         }
@@ -492,7 +495,10 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
         public DateTimeOffset? Start;
         public DateTimeOffset End;
         public long Input, CacheWrite, CacheRead, Output;
+        public long? Thinking;
         public bool ExactDuration;
+        // A raw usage came, which counts the cache writes; the other form does not.
+        public bool Raw;
         public AgentTiming? Timing;
         public string? Model;
     }
@@ -528,6 +534,8 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
             if (!hasRaw && !hasUsage) return;
 
             long totalIn, read, write, output;
+            long? thinking = null;
+            void Thought(JsonElement counts, string name) { if (counts.Prop(name).Num() is >= 0) thinking = Math.Max(thinking ?? 0, counts.Prop(name).Count()); }
             if (hasRaw)
             {
                 totalIn = WslSpeedFeeds.Tokens(raw, "prompt_tokens");
@@ -536,6 +544,8 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
                 read = Math.Max(detailCached, Math.Max(WslSpeedFeeds.Tokens(raw, "prompt_cache_hit_tokens"), WslSpeedFeeds.Tokens(raw, "cache_read_input_tokens")));
                 write = Math.Max(WslSpeedFeeds.Tokens(raw, "cache_creation_input_tokens"), WslSpeedFeeds.Tokens(raw, "prompt_cache_write_tokens"));
                 output = WslSpeedFeeds.Tokens(raw, "completion_tokens");
+                Thought(raw, "completion_thinking_tokens");
+                Thought(raw.Prop("completion_tokens_details"), "reasoning_tokens");
             }
             else
             {
@@ -546,6 +556,8 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
                         if (detail.ValueKind == JsonValueKind.Object) read = Math.Max(read, WslSpeedFeeds.Tokens(detail, "cached_tokens"));
                 write = 0;
                 output = WslSpeedFeeds.Tokens(usage, "outputTokens");
+                if (usage.Prop("outputTokensDetails") is { ValueKind: JsonValueKind.Array } parts)
+                    foreach (var part in parts.EnumerateArray()) Thought(part, "reasoning_tokens");
             }
             read = Math.Min(read, totalIn);
             write = Math.Min(write, totalIn - read);
@@ -597,6 +609,8 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
             response.CacheWrite = Math.Max(response.CacheWrite, write);
             response.CacheRead = Math.Max(response.CacheRead, read);
             response.Output = Math.Max(response.Output, output);
+            response.Raw |= hasRaw;
+            if (thinking is not null) response.Thinking = Math.Max(response.Thinking ?? 0, thinking.Value);
         }
         catch (JsonException) { }
     }
@@ -605,7 +619,7 @@ public sealed class CodeBuddyLineSpeed : ILineSpeed
     {
         foreach (var r in _responses)
             if (r.Start is { } start && r.End >= start && r.End - start <= TranscriptSpeed.Longest)
-                yield return new TimedResponse(start, r.End, r.Input, r.CacheWrite, r.CacheRead, r.Output) { Model = r.Model, Timing = r.Timing };
+                yield return new TimedResponse(start, r.End, r.Input, r.CacheWrite, r.CacheRead, r.Output) { Model = r.Model, Timing = r.Timing, ThinkingTokens = r.Thinking, NoCacheWrite = !r.Raw };
     }
 
     private Response Keep(Response response)

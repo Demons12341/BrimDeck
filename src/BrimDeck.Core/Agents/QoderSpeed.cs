@@ -122,7 +122,7 @@ internal static class QoderSpeed
                 var tokens = doc.RootElement;
                 long prompt = tokens.Get("prompt_tokens").Count(), cached = Math.Min(prompt, tokens.Get("cached_tokens").Count());
                 long output = tokens.Get("completion_tokens").Count();
-                return output > 0 ? new TimedResponse(default, DateTimeOffset.FromUnixTimeMilliseconds(time), prompt - cached, 0, cached, output) : null;
+                return output > 0 ? new TimedResponse(default, DateTimeOffset.FromUnixTimeMilliseconds(time), prompt - cached, 0, cached, output) { NoCacheWrite = true, NoCacheRead = tokens.Get("cached_tokens").ValueKind != JsonValueKind.Number } : null;
             }
             catch (JsonException) { return null; }
         }

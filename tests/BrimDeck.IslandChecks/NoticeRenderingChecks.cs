@@ -93,30 +93,28 @@ internal static class NoticeRenderingChecks
                 if (MainWindow.SessionUpdated(TimeSpan.FromSeconds(seconds)) != text)
                     throw new InvalidOperationException($"Wrong session update age at {seconds} seconds.");
 
-            var line = (Panel)MainWindow.StatusAside("用时 2 分钟", new AgentSpeed(100, 0, 0, 350, 10000, 1));
-            var bitmap = new RenderTargetBitmap(400, 20, 96, 96, PixelFormats.Pbgra32);
-            void Draw(double width)
+            // The figures' table: the columns' lengths differ by one line at most, the first ones the longer.
+            foreach (var (count, columns, lengths) in new[] { (8, 3, "3,3,2"), (14, 3, "5,5,4"), (7, 3, "3,2,2"), (8, 2, "4,4"), (1, 3, "1"), (2, 3, "1,1"), (3, 1, "3") })
             {
-                line.Measure(new Size(width, 20));
-                line.Arrange(new Rect(line.DesiredSize));
-                bitmap.Render(line);
+                var places = Enumerable.Range(0, count).Select(i => SessionFigures.TablePlace(i, count, columns)).ToList();
+                if (string.Join(',', places.GroupBy(place => place.Column).Select(column => column.Count())) != lengths
+                    || !places.SequenceEqual(places.OrderBy(place => place.Column).ThenBy(place => place.Row)) || places.Distinct().Count() != count)
+                    throw new InvalidOperationException($"Wrong columns for {count} figures in {columns}.");
             }
-            Draw(400);
-            double time = line.Children[0].DesiredSize.Width;
-            bool Hit(double x) => VisualTreeHelper.HitTest(line, new Point(x, 10)) is not null;
-            if (line.ToolTip is null || line.DesiredSize.Width <= time || !Hit(time / 2) || !Hit(time + 12))
-                throw new InvalidOperationException("The duration and rate should share a tooltip.");
-            Draw(time + 1);
-            if (Math.Abs(line.DesiredSize.Width - time) > .01 || !Hit(time / 2))
-                throw new InvalidOperationException("The duration must still show usage when the rate is hidden.");
-            if (MainWindow.StatusAside("用时 2 分钟", null).ToolTip is not null)
-                throw new InvalidOperationException("No empty usage tooltip when the turn has no data.");
+            // The line over a session's name: an effort only beside the one model it was asked of.
+            var sessions = new BrimDeck.Core.Agents.AgentSessions();
+            sessions.Apply(new NoticeMessage { Type = NoticeTypes.Agent, AppId = "claude", AppName = "Claude Code", Session = "s", State = "working", Context = "BrimDeck", Model = "kept" }, DateTimeOffset.UtcNow);
+            var one = new AgentSpeed(1, 0, 0, 1, 1000, 1) { Model = "opus", Effort = "high" };
+            if (MainWindow.SessionSource(sessions.All[0], one) != "Claude Code · opus high · BrimDeck"
+                || MainWindow.SessionSource(sessions.All[0], one with { Model = "opus / gpt" }) != "Claude Code · opus / gpt · BrimDeck"
+                || MainWindow.SessionSource(sessions.All[0], null) != "Claude Code · kept · BrimDeck" || MainWindow.SessionSource(sessions.All[0], null, past: true) != "Claude Code · BrimDeck")
+                throw new InvalidOperationException("Wrong words over a session's name.");
             Loc.Use(Loc.English);
             if (MainWindow.SessionUpdated(TimeSpan.FromMinutes(120)) != "Updated 2 h ago")
                 throw new InvalidOperationException("Wrong English session update age.");
         }
         finally { Loc.Use(language); }
-        Console.WriteLine("PASS: session update ages and shared duration/rate tooltip");
+        Console.WriteLine("PASS: session update ages, the figures' columns and the words over a session's name");
     }
 
     private static void CheckOverlay(IslandForm form, double dpi)

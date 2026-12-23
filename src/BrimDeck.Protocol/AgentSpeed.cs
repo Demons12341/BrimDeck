@@ -24,17 +24,35 @@ public sealed record AgentTiming(double FirstTokenMs, double? StreamMs, int? Sam
     }
 }
 
+// What a turn's responses thought: their thinking tokens together (part of the output), how many of the responses thought at all,
+// and the time those took to think, null when the tool's records do not say it for each of them.
+public sealed record AgentThinking(long Tokens, int Responses, double? Ms = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double? AverageTokens => Responses > 0 ? (double)Tokens / Responses : null;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double? AverageMs => Responses > 0 ? Ms / Responses : null;
+
+    internal bool ValidFor(long output, int? responses)
+        => Tokens >= 0 && Tokens <= output && Responses >= 0 && Responses <= (responses ?? int.MaxValue) && (Tokens > 0) == (Responses > 0)
+            && (Ms is not { } ms || Responses > 0 && ms >= 0 && ms <= Responses * TranscriptSpeed.Longest.TotalMilliseconds);
+}
+
 // Output tokens divided by streaming time when every response has a first-token measurement.
 // Millis retains request-to-end time for old data and incomplete measurements. The time between responses, while tools
 // run or the session waits for the user, is not in it. Thinking tokens are part of the output (Claude Code writes no thinking
 // text, yet counts it in output_tokens; Codex too). The input of those responses is kept beside, split as the token statistics
 // split it (LogReader): new input, written to the cache, read from the cache. A speed a sender reported (NoticeTurnSpeed) may
-// leave out the input and the count of responses: they are null then, and shown nowhere.
+// leave out the input and the count of responses: they are null then, as is each count the tool's records do not hold.
 public sealed record AgentSpeed(long? Input, long? CacheWrite, long? CacheRead, long Output, long Millis, int? Responses)
 {
     public string? Model { get; init; }
+    // How hard the model was asked to think ("high"), when every response was asked the same.
+    public string? Effort { get; init; }
     public decimal? CostUsd { get; init; }
     public AgentTiming? Timing { get; init; }
+    // Null when the records do not count the thinking of every response.
+    public AgentThinking? Thinking { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public double? AverageFirstTokenMs => Timing is { } t && (t.Samples ?? Responses) is int count && count > 0 ? t.FirstTokenMs / count : null;
     [System.Text.Json.Serialization.JsonIgnore]
@@ -48,7 +66,7 @@ public sealed record AgentSpeed(long? Input, long? CacheWrite, long? CacheRead, 
         => (perSecond < 9.95 ? perSecond.ToString("0.0", CultureInfo.InvariantCulture) : Math.Round(perSecond).ToString("#,0", CultureInfo.InvariantCulture)) + " tok/s";
 
     // As a report carries it (NoticeMessage.TurnSpeed).
-    public NoticeTurnSpeed ToWire() => new() { Output = Output, Ms = Millis, Responses = Responses, Input = Input, CacheWrite = CacheWrite, CacheRead = CacheRead, Model = Model, CostUsd = CostUsd, Timing = Timing };
+    public NoticeTurnSpeed ToWire() => new() { Output = Output, Ms = Millis, Responses = Responses, Input = Input, CacheWrite = CacheWrite, CacheRead = CacheRead, Model = Model, Effort = Effort, CostUsd = CostUsd, Timing = Timing, Thinking = Thinking };
 
     // A reported speed (checked by NoticeProtocol.Validate). Its time is at least TranscriptSpeed.Shortest for each response, as a
     // speed read from a transcript is, so that a few tokens said to be written at once give no absurd speed.
@@ -56,7 +74,7 @@ public sealed record AgentSpeed(long? Input, long? CacheWrite, long? CacheRead, 
     {
         long floor = (long)TranscriptSpeed.Shortest.TotalMilliseconds * (wire.Responses ?? 1);
         return new(wire.Input, wire.CacheWrite, wire.CacheRead, wire.Output, Math.Max(wire.Ms, floor), wire.Responses)
-            { Model = wire.Model, CostUsd = wire.CostUsd, Timing = wire.Timing };
+            { Model = wire.Model, Effort = wire.Effort, CostUsd = wire.CostUsd, Timing = wire.Timing, Thinking = wire.Thinking };
     }
 }
 
@@ -64,6 +82,13 @@ public sealed record AgentSpeed(long? Input, long? CacheWrite, long? CacheRead, 
 public readonly record struct TimedResponse(DateTimeOffset Start, DateTimeOffset End, long Input, long CacheWrite, long CacheRead, long Output)
 {
     public AgentTiming? Timing { get; init; }
+    // The part of Output that is thinking, null when the record does not say; and the time spent on it, likewise.
+    public long? ThinkingTokens { get; init; }
+    public double? ThinkingMs { get; init; }
+    // The record does not say what was written to the cache, or read from it: the count is 0 then.
+    public bool NoCacheWrite { get; init; }
+    public bool NoCacheRead { get; init; }
+    public string? Effort { get; init; }
     public string? Model { get; init; }
     public decimal? ReportedCostUsd { get; init; }
     public long CacheWriteHour { get; init; }
@@ -75,7 +100,8 @@ public readonly record struct TimedResponse(DateTimeOffset Start, DateTimeOffset
 //
 // - Claude Code writes {"type":"api-request","timestamp":…} as it sends each request, then its response as "assistant" lines,
 //   one per content block, each with the message's id, its usage so far and its stop_reason once it ended. A response ends with
-//   the last of its lines. Where no api-request line comes (older versions), a "user" line (the prompt, a tool's result) starts
+//   the last of its lines. Its usage counts the thinking tokens (output_tokens_details.thinking_tokens), and the line of each
+//   thinking block says how long it took (thinkingDurationMs); "effort" stands on every line. Where no api-request line comes (older versions), a "user" line (the prompt, a tool's result) starts
 //   the next request.
 // - Codex starts a request with the input it sends (a user message, a tool's output: task_started, user_message, a response_item
 //   ending in "_output" or a message from the user, developer or system) and ends it with a token_usage_record carrying the
@@ -97,9 +123,11 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
         public DateTimeOffset? Start;
         public DateTimeOffset End;
         public long Input, CacheWrite, CacheRead, Output;
-        public bool Final;
+        public bool Final, NoCacheWrite;
         public AgentTiming? Timing;
-        public string? Model;
+        public string? Model, Effort;
+        public long? Thinking;
+        public double? ThinkingMs;
         public long CacheWriteHour;
         public bool Fast;
     }
@@ -112,7 +140,7 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
     // Codex: output of the current response has been written; a usage record without a token_usage_record before (older versions).
     private bool _streaming, _modern;
     private string _lastTotal = "";
-    private string? _codexModel;
+    private string? _codexModel, _codexEffort;
     private bool _fast;
     private DateTimeOffset? _taskStart;
     private string? _taskId;
@@ -165,6 +193,9 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
                 }
                 if (time > response.End) response.End = time;
                 response.Model = Word(message, "model") ?? response.Model;
+                response.Effort = Word(root, "effort") ?? response.Effort;
+                if (root.TryGetProperty("thinkingDurationMs", out var thought) && thought.ValueKind == JsonValueKind.Number && thought.TryGetDouble(out double ms) && ms >= 0)
+                    response.ThinkingMs = (response.ThinkingMs ?? 0) + ms;
                 if (message.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                 {
                     response.Fast |= Word(usage, "speed") == "fast";
@@ -174,6 +205,8 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
                     response.CacheWrite = Math.Max(response.CacheWrite, Tokens(usage, "cache_creation_input_tokens"));
                     response.CacheRead = Math.Max(response.CacheRead, Tokens(usage, "cache_read_input_tokens"));
                     response.Output = Math.Max(response.Output, Tokens(usage, "output_tokens"));
+                    if (usage.TryGetProperty("output_tokens_details", out var details) && CountOf(details, "thinking_tokens") is { } thinking)
+                        response.Thinking = Math.Max(response.Thinking ?? 0, thinking);
                 }
                 if (message.TryGetProperty("stop_reason", out var stop) && stop.ValueKind == JsonValueKind.String) response.Final = true;
                 break;
@@ -185,7 +218,7 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
         string? type = Word(root, "type");
         var payload = root.TryGetProperty("payload", out var p) && p.ValueKind == JsonValueKind.Object ? p : default;
         string kind = payload.ValueKind == JsonValueKind.Object ? Word(payload, "type") ?? "" : "";
-        if (type == "turn_context") { _codexModel = Word(payload, "model"); return; }
+        if (type == "turn_context") { _codexModel = Word(payload, "model"); _codexEffort = Word(payload, "effort"); return; }
         if (kind == "thread_settings_applied" && payload.TryGetProperty("thread_settings", out var settings))
             _fast = Word(settings, "service_tier") is "priority" or "fast";
         if (type == "token_usage_record")
@@ -249,14 +282,17 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
         else if (output) _streaming = true;
     }
 
-    // Codex's input_tokens holds the cached part (cached_input_tokens); the cache writes are counted apart.
+    // Codex's input_tokens holds both what was read from the cache and what was written to it (LogReader): the rest is
+    // the new input.
     private void Ended(string key, DateTimeOffset time, JsonElement usage, string? model = null)
     {
         long input = Tokens(usage, "input_tokens"), cached = Math.Min(input, Tokens(usage, "cached_input_tokens"));
+        long? told = CountOf(usage, "cache_write_input_tokens");
+        long written = Math.Min(input - cached, told ?? 0);
         if (!_byKey.ContainsKey(key))
         {
             _taskResponses++;
-            var response = Keep(new Response { Key = key, Start = _pending, End = time, Input = input - cached, CacheWrite = Tokens(usage, "cache_write_input_tokens"), CacheRead = cached, Output = Tokens(usage, "output_tokens"), Final = true, Model = model ?? _codexModel, Fast = _fast });
+            var response = Keep(new Response { Key = key, Start = _pending, End = time, Input = input - cached - written, CacheWrite = written, NoCacheWrite = told is null, CacheRead = cached, Output = Tokens(usage, "output_tokens"), Final = true, Model = model ?? _codexModel, Effort = _codexEffort, Thinking = CountOf(usage, "reasoning_output_tokens"), Fast = _fast });
             if (_taskStart is not null && _taskResponses == 1) _firstResponse = response;
         }
         _pending = time; _streaming = false;
@@ -280,7 +316,7 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
         foreach (var r in _responses)
             if (r.Final && r.Start is { } start && r.End >= start && r.End - start <= Longest)
                 yield return new TimedResponse(start, r.End, r.Input, r.CacheWrite, r.CacheRead, r.Output)
-                    { Model = r.Model, CacheWriteHour = Math.Min(r.CacheWrite, r.CacheWriteHour), Fast = r.Fast, Timing = r.Timing };
+                    { Model = r.Model, CacheWriteHour = Math.Min(r.CacheWrite, r.CacheWriteHour), NoCacheWrite = r.NoCacheWrite, Fast = r.Fast, Timing = r.Timing, Effort = r.Effort, ThinkingTokens = r.Thinking, ThinkingMs = r.ThinkingMs };
     }
 
     // How long before a turn's start its responses may have been requested (its prompt's hook is heard just after the tool may
@@ -296,7 +332,10 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
         if (updated.Output < old.Output || updated.Responses < old.Responses) return false;
         return updated.Responses > old.Responses || updated.Output > old.Output
             || (updated.Timing?.Samples ?? 0) > (old.Timing?.Samples ?? 0)
-            || old.Timing?.StreamMs is null && updated.Timing?.StreamMs is not null;
+            || old.Timing?.StreamMs is null && updated.Timing?.StreamMs is not null
+            || (updated.Thinking?.Tokens ?? -1) > (old.Thinking?.Tokens ?? -1)
+            || old.Thinking?.Ms is null && updated.Thinking?.Ms is not null
+            || old.Effort is null && updated.Effort is not null;
     }
 
     // The responses of a turn that started at `started` and ended at `ended` (null while it runs), the turn before it having ended
@@ -319,7 +358,13 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
     {
         long input = 0, write = 0, read = 0, output = 0, millis = 0;
         double wait = 0, stream = 0;
-        int count = 0, waits = 0, streams = 0;
+        int count = 0, waits = 0, streams = 0, thoughts = 0;
+        // Null once a response does not say: a part of the turn is never given as the whole.
+        long? thinking = 0;
+        double? thinkingMs = 0;
+        bool noWrite = false, noRead = false;
+        string? effort = null;
+        bool sameEffort = true;
         List<string>? models = null;
         decimal? reportedCost = 0;
         foreach (var r in responses)
@@ -330,6 +375,15 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
             {
                 models ??= [];
                 if (!models.Contains(model, StringComparer.Ordinal)) models.Add(model);
+            }
+            noWrite |= r.NoCacheWrite; noRead |= r.NoCacheRead;
+            string? asked = r.Effort?.Trim() is { Length: > 0 and <= NoticeProtocol.MaxEffort } word && !word.Any(char.IsControl) ? word : null;
+            if (count == 1) effort = asked; else sameEffort &= effort == asked;
+            thinking += r.ThinkingTokens is { } tokens ? Math.Clamp(tokens, 0, r.Output) : null;
+            if (r.ThinkingTokens > 0 && r.Output > 0)
+            {
+                thoughts++;
+                thinkingMs += r.ThinkingMs is { } ms && ms >= 0 && ms <= Longest.TotalMilliseconds ? ms : null;
             }
             if (reportedCost is not null)
             {
@@ -353,9 +407,11 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
         }
         if (count == 0) return null;
         string? modelNames = models is { Count: > 0 } && string.Join(" / ", models) is { Length: > 0 and <= 256 } joined ? joined : null;
-        return new AgentSpeed(input, write, read, output, millis, count)
+        return new AgentSpeed(input, noWrite ? null : write, noRead ? null : read, output, millis, count)
         {
             Model = modelNames,
+            Effort = sameEffort ? effort : null,
+            Thinking = thinking is { } total ? new AgentThinking(total, thoughts, thoughts > 0 ? thinkingMs : null) : null,
             CostUsd = reportedCost,
             Timing = waits > 0 ? new AgentTiming(wait, streams == count ? stream : null, waits) : null
         };
@@ -367,8 +423,12 @@ public sealed class TranscriptSpeed(TranscriptSpeed.Form form) : ILineSpeed
     private static string? Word(JsonElement element, string name)
         => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private static long Tokens(JsonElement element, string name)
-        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long n) ? Math.Clamp(n, 0, 1_000_000_000_000) : 0;
+    private static long Tokens(JsonElement element, string name) => CountOf(element, name) ?? 0;
+
+    // Null when the element has no such count.
+    private static long? CountOf(JsonElement element, string name)
+        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long n)
+            ? Math.Clamp(n, 0, 1_000_000_000_000) : null;
 }
 
 // Where Codex keeps a session's transcript: %CODEX_HOME% (else ~/.codex)\sessions\<yyyy>\<MM>\<dd>\rollout-<time>-<id>.jsonl, in

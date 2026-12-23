@@ -25,9 +25,27 @@ Answer questions and review requests from Cline, Roo Code and Kilo Code in the e
 
 ### Checking usage and returning to a window
 
-Hover over the output speed at the top right of a session to see the turn's token counts, average time to first token, model and estimated cost. BrimDeck uses reported costs when available and estimates the rest from model prices. If only session totals are available, hover over “Session usage”.
+Open a session on the notices page: the line over its title names the model and its reasoning effort, and the turn's figures stand under the title. While the session waits for an approval or an answer, the figures stand under the command or the question.
 
-Each model response counts as one step. When every step has complete timing, BrimDeck divides total output tokens by the sum of streaming times. Otherwise it keeps the original speed calculation. The average time to first token includes only steps with a recorded wait. It shows “—” when no step has one.
+Set them under "Session figures", at the end of Settings › Notices › Agents:
+
+- **Layout**: "Cells" puts each name over its number; "Table" puts the name at the left and the number at the right.
+- **Items shown**: choose from the items below. Sessions show them in the same order. With none chosen, no figures are shown.
+
+| Kind | Item | Meaning |
+| --- | --- | --- |
+| Cost | Turn cost | The cost the tool recorded when there is one, otherwise estimated from model prices |
+| | Session cost | The cost the tool reported when there is one, otherwise the turns BrimDeck recorded added together; "—" when a turn's cost cannot be worked out |
+| Tokens | Input, Cache write, Cache read, Output | Totals of the turn's responses; output includes thinking |
+| | Cache hits | Cache read ÷ (input + cache write + cache read) |
+| | Total thinking, Avg. thinking | The turn's thinking tokens, and the average for each time it thought; responses without thinking are not in the average |
+| Response | Speed, Responses, Generating | Each model response counts as one; the speed is the output over the generation time |
+| | First token time | The average time from sending a request to its first token |
+| | Avg. think time | The average time spent each time it thought |
+
+A chosen item the tool does not record shows "—": Codex records no thinking time, for example, and Cursor no thinking tokens. For a tool that reports only the session's totals, the places of the cost, input and output show the whole session's numbers. A session with no usage data shows no figures.
+
+When every response of the turn has complete timing, the generation time counts only the time spent writing; otherwise it starts when the request is sent. The first token time covers only responses that recorded it.
 
 Choose the Open button at the bottom right of the session details (for example, “Open Codex”) to return to the original application window. When space is limited, the button shows only the Open icon. If the window contains several conversations or terminal tabs, select the tab in the app.
 
@@ -247,7 +265,7 @@ brim agent report --tool "Tool name" --session SESSION_ID --turn TURN_ID --outpu
 
 - `--output-tokens` is the turn's output tokens so far, `--gen-ms` the milliseconds the model spent writing them (from sending each request to the end of its response; time spent running tools or waiting for the user is not counted). Both are needed.
 - Each report gives the turn's whole count so far, not what was added; a report sent twice or lost counts nothing wrong.
-- Optional: `--responses` for the number of responses, `--input-tokens`, `--cache-write` and `--cache-read` for the input, cache write and cache read tokens. The figures given are listed in the speed's tooltip; those not given are left out.
+- Optional: `--responses` for the number of responses, `--input-tokens`, `--cache-write` and `--cache-read` for the input, cache write and cache read tokens. The figures given are shown in the session's figures; those not given show "—".
 - `--turn` names the turn: a report that starts a turn (`--state working` with `--title`) and gives `--turn` names that turn so; a speed reported without `--turn` goes to the session's last turn.
 - A report of the speed alone may leave out `--state`, and the session's state stays as it was; the speed may also go with a state, such as `--state done` with the turn's final speed.
 - When the session or the turn is not known, the command ends with exit code 2 and says why.

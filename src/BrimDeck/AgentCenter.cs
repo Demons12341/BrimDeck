@@ -480,7 +480,7 @@ internal sealed class AgentCenter
         if (localRecord && message.CreatedAt is { } recorded && recorded < now) now = recorded;
 
         if (!fromLog && message.TurnSpeed is { CostUsd: null } wire)
-            wire.CostUsd = AgentTurnUsage.ReportCost(wire, now, _prices, harness);
+            wire.CostUsd = AgentTurnUsage.ReportCost(wire, now, _prices);
 
         // A report of a turn's speed alone changes nothing else (AgentSessions.Speed); one that names no session or turn BrimDeck
         // knows is refused, so that the sender hears it went nowhere.
