@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Text.Json;
@@ -82,7 +81,7 @@ public sealed class InstallerUpdateBackend : IAppUpdateBackend
     private UpdateManifest? _available;
 
     // appPath is the running executable; a portable copy replaces the folder it is in. betaManifest is the newest beta's
-    // update.json, read only when betas are asked for. routes picks the addresses a package is downloaded from; the manifests
+    // update.json, read only when betas are asked for. routes are the ways a package can be downloaded; the manifests
     // are always read from their own address, since they carry the size and SHA-256 every download is checked against.
     public InstallerUpdateBackend(HttpClient http, Uri manifest, Func<UpdateManifest, UpdatePackage, Uri> package, string currentVersion,
         string directory, UpdateMode mode, Func<ProcessStartInfo, bool>? launch = null, string? appPath = null, Uri? betaManifest = null,
@@ -162,45 +161,79 @@ public sealed class InstallerUpdateBackend : IAppUpdateBackend
         value?.Delta ?? (value?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
 
     private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
-    // Each address is tried in turn until the package is complete and intact. The next address goes on from the bytes the last
-    // one delivered, since the SHA-256 covers the whole file; after a wrong size or checksum it starts again from 0. A file that
-    // cannot be written (a full disk) ends the download at once: another address would not help.
-    public async Task DownloadAsync(AppRelease release, Action<int> progress, CancellationToken cancellation)
+    public DownloadRoutes? Routes => _routes;
+
+    // Tests the routes that have no recent measurement, one after another, except the one a running download uses.
+    public async Task MeasureRoutesAsync(AppRelease release, string? except, CancellationToken cancellation)
+    {
+        if (_routes is null || _available is not { } manifest || manifest.Version != release.Version || manifest.Package(Mode) is not { } package) return;
+        foreach (var route in _routes.All)
+            if (route.Id != except) await _routes.MeasureAsync(route, _package(manifest, package), package.Size, KeepSpeeds, cancellation).ConfigureAwait(false);
+    }
+    private static readonly TimeSpan KeepSpeeds = TimeSpan.FromMinutes(10);
+
+    public Task DownloadAsync(AppRelease release, Action<int> progress, CancellationToken cancellation) =>
+        DownloadAsync(release, new UpdateDownload("", progress), cancellation);
+
+    // The package is asked for by one route at a time (RouteSteering) until it is complete and intact. The next route goes on from
+    // the bytes the last one delivered, since the SHA-256 covers the whole file; after a wrong size or checksum it starts again
+    // from 0. A file that cannot be written (a full disk) ends the download at once: another route would not help.
+    public async Task DownloadAsync(AppRelease release, UpdateDownload run, CancellationToken cancellation)
     {
         var manifest = _available is { } available && available.Version == release.Version ? available
             : throw new InvalidOperationException("Update selection changed.");
         // A release published before portable packages existed has nothing a portable copy can apply.
         var package = manifest.Package(Mode) ?? throw new InvalidDataException("The release has no package for this copy.");
-        Directory.CreateDirectory(_directory);
+        Writing(() => Directory.CreateDirectory(_directory));
         var target = Path.Combine(_directory, package.File); var partial = target + ".partial";
-        var direct = _package(manifest, package);
-        var routes = _routes is null ? [direct] : await _routes.OrderAsync(direct, package.Size, cancellation).ConfigureAwait(false);
         try
         {
-            await using var download = new PackageDownload(partial, package, progress);
-            ExceptionDispatchInfo? failure = null;
-            for (int i = 0; i < routes.Count;)
-            {
-                try { await DownloadFromAsync(routes[i], download, i == routes.Count - 1, cancellation).ConfigureAwait(false); failure = null; break; }
-                catch (Exception ex) when (ex is not UpdateWriteException && (ex is not OperationCanceledException || !cancellation.IsCancellationRequested))
-                {
-                    failure = ExceptionDispatchInfo.Capture(ex);
-                    if (ex is InvalidDataException)
-                    {
-                        bool inheritedPrefix = download.FirstSource is { } first && first != routes[i];
-                        download.Restart();
-                        if (inheritedPrefix) continue; // Try this address alone before moving on.
-                    }
-                    i++;
-                }
-            }
-            failure?.Throw();
+            await using var download = new PackageDownload(partial, package, run.Progress);
+            var steering = new RouteSteering(_routes, run, _package(manifest, package), package.Size, () => download.Total);
+            using var watching = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            var watch = steering.WatchAsync(watching.Token);
+            try { await DownloadByRoutesAsync(steering, download, cancellation).ConfigureAwait(false); }
+            finally { watching.Cancel(); await watch.ConfigureAwait(false); }
+            // Cancelled up to here, nothing is kept; from here on the update is ready.
+            cancellation.ThrowIfCancellationRequested();
         }
         catch { TryDelete(partial); throw; }
-        File.Move(partial, target, true);
-        var pending = Path.Combine(_directory, PendingFile);
-        File.WriteAllText(pending + ".tmp", manifest.ToJson());
-        File.Move(pending + ".tmp", pending, true);
+        try
+        {
+            Writing(() =>
+            {
+                File.Move(partial, target, true);
+                var pending = Path.Combine(_directory, PendingFile);
+                File.WriteAllText(pending + ".tmp", manifest.ToJson());
+                File.Move(pending + ".tmp", pending, true);
+                return true;
+            });
+        }
+        catch { TryDelete(partial); TryDelete(target); throw; }
+    }
+
+    private async Task DownloadByRoutesAsync(RouteSteering steering, PackageDownload download, CancellationToken cancellation)
+    {
+        while (true)
+        {
+            var (uri, token) = steering.Begin(cancellation);
+            try { await DownloadFromAsync(uri, download, steering, token).ConfigureAwait(false); return; }
+            catch (Exception ex) when (ex is not UpdateWriteException && !cancellation.IsCancellationRequested && steering.Moving)
+            {
+                if (ex is InvalidDataException) download.Restart();
+            }
+            catch (Exception ex) when (ex is not UpdateWriteException && !cancellation.IsCancellationRequested)
+            {
+                if (ex is InvalidDataException)
+                {
+                    // Another route sent a part of it: this one is tried alone before moving on.
+                    bool mixed = !download.SentOnlyBy(uri);
+                    download.Restart();
+                    if (mixed) continue;
+                }
+                if (!steering.Fail()) throw;
+            }
+        }
     }
 
     // How long one address is tried. A request that breaks off after delivering bytes is resumed after ResumeWait, at most
@@ -212,18 +245,19 @@ public sealed class InstallerUpdateBackend : IAppUpdateBackend
     internal static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(30);
     internal TimeSpan ResumeWait { get; init; } = TimeSpan.FromSeconds(2);
 
-    private async Task DownloadFromAsync(Uri uri, PackageDownload download, bool last, CancellationToken cancellation)
+    private async Task DownloadFromAsync(Uri uri, PackageDownload download, RouteSteering steering, CancellationToken cancellation)
     {
         var buffer = new byte[81920]; var size = download.Package.Size;
         int breaks = 0, idle = 0;
         while (download.Total < size)
         {
             long before = download.Total;
-            try { await ReceiveAsync(uri, download, buffer, cancellation).ConfigureAwait(false); }
+            try { await ReceiveAsync(uri, download, steering, buffer, cancellation).ConfigureAwait(false); }
             catch (Exception ex) when (!cancellation.IsCancellationRequested && Resumable(ex))
             {
                 // Every byte arrived before the connection broke: the checksum decides, and no range past the end is asked for.
                 if (download.Total == size) break;
+                steering.Broke();
                 idle = download.Total > before ? 0 : idle + 1;
                 var wait = ResumeWait * Math.Max(idle, 1);
                 if (ex is PackageRequestException { RetryAfter: { } after })
@@ -231,7 +265,7 @@ public sealed class InstallerUpdateBackend : IAppUpdateBackend
                     if (after > MaxRetryAfter) throw;
                     if (after > wait) wait = after;
                 }
-                if (++breaks > MaxBreaks || idle > (last ? MaxIdle : 0)) throw;
+                if (++breaks > MaxBreaks || idle > (steering.Last ? MaxIdle : 0)) throw;
                 await Task.Delay(wait, cancellation).ConfigureAwait(false);
             }
         }
@@ -242,7 +276,7 @@ public sealed class InstallerUpdateBackend : IAppUpdateBackend
     // asked for next; it must start at the bytes already received and stay within the package, whose length it gives or leaves
     // unknown ("*"). A server that ignores the range sends the whole file, and the bytes received are dropped for it. A request
     // that returns has delivered at least one byte.
-    private async Task ReceiveAsync(Uri uri, PackageDownload download, byte[] buffer, CancellationToken cancellation)
+    private async Task ReceiveAsync(Uri uri, PackageDownload download, RouteSteering steering, byte[] buffer, CancellationToken cancellation)
     {
         long size = download.Package.Size;
         download.Trim();
@@ -250,6 +284,7 @@ public sealed class InstallerUpdateBackend : IAppUpdateBackend
         if (download.Total > 0) request.Headers.Range = new RangeHeaderValue(download.Total, null);
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) throw new PackageRequestException(response.StatusCode, RetryAfter(response.Headers.RetryAfter));
+        steering.Answered();
         var headers = response.Content.Headers;
         long end;
         if (response.StatusCode == HttpStatusCode.PartialContent)
@@ -315,14 +350,15 @@ public sealed class InstallerUpdateBackend : IAppUpdateBackend
 
         public UpdatePackage Package { get; }
         public long Total { get; private set; }
-        public Uri? FirstSource { get; private set; }
+        private readonly HashSet<Uri> _sources = [];
+        public bool SentOnlyBy(Uri source) => _sources.All(sent => sent == source);
 
         // What a broken write may have left past the bytes counted is cut off.
         public void Trim() => Writing(() => { _file.SetLength(Total); _file.Position = Total; return 0; });
 
         public void Restart()
         {
-            FirstSource = null; Total = 0; _hash.Dispose(); _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            _sources.Clear(); Total = 0; _hash.Dispose(); _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             Trim();
         }
 
@@ -331,7 +367,7 @@ public sealed class InstallerUpdateBackend : IAppUpdateBackend
             try { await _file.WriteAsync(data, cancellation).ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new UpdateWriteException(ex); }
             _hash.AppendData(data.Span);
-            FirstSource ??= source;
+            _sources.Add(source);
             Total += data.Length;
             var percent = (int)(Total * 100 / Package.Size);
             if (percent != _reported) { _reported = percent; _progress(percent); }
@@ -349,12 +385,12 @@ public sealed class InstallerUpdateBackend : IAppUpdateBackend
             try { await _file.DisposeAsync().ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new UpdateWriteException(ex); }
         }
+    }
 
-        private static T Writing<T>(Func<T> write)
-        {
-            try { return write(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new UpdateWriteException(ex); }
-        }
+    private static T Writing<T>(Func<T> write)
+    {
+        try { return write(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new UpdateWriteException(ex); }
     }
 
     // The file is hashed again right before it is run or extracted, so a download changed after verification is never used.
