@@ -13,6 +13,7 @@ internal static class NoticeWindowsAppTests
         try
         {
             Names(check);
+            Telegram(check);
             WebAppsAndSites(check);
             CategoriesAndCalls(check);
             Replacements(check);
@@ -37,6 +38,24 @@ internal static class NoticeWindowsAppTests
             && Who("BiliBiliPC", "", "t").AppName == "哔哩哔哩" && Who("com.squirrel.Discord.Discord", null, "t").AppName == "Discord"
             && hostile.AppName.Length == 256 && !hostile.AppName.Contains('\u202E') && !hostile.AppName.Contains('\u0007')
             && lines is { Title: "群聊", Body: "第一行\n第二行", AppKey: "windows:QQ" });
+    }
+
+    // Telegram Desktop 7.5's notifications: the chat, in a group the sender, then the message (which may have lines of its own).
+    private static void Telegram(Action<string, bool> check)
+    {
+        const string portable = TelegramApp.InstalledId + ".5d41402abc4b2a76";
+        var group = Who(TelegramApp.InstalledId, "Telegram", "产品群", "小林", "评审改到三点\n五楼");
+        check("Telegram: a group's sender joins the message's first line, a private chat stays as sent, and words about a call do not ring",
+            group is { AppName: "Telegram", Title: "产品群", Body: "小林：评审改到三点\n五楼", Call: false } && NoticeText.Summary(group.Body) == "小林：评审改到三点"
+            && Who(TelegramApp.StoreId, "Telegram Desktop", "Alice", "来电") is { Title: "Alice", Body: "来电", Call: false }
+            && Who(portable, null, "Alice", "hi").AppName == "Telegram"
+            && Who(TelegramApp.InstalledId + "X", null, "群", "a", "b").Body == "a\nb");
+        check("Telegram: its settings row stands for the copy that sent a notice last, else the installed one",
+            TelegramApp.Listed(["windows:QQ", "windows:" + portable, "windows:" + TelegramApp.InstalledId], _ => true) == portable
+            && TelegramApp.Listed(["cli:" + TelegramApp.InstalledId], id => id == TelegramApp.StoreId) == TelegramApp.StoreId
+            && TelegramApp.Listed([], _ => true) == TelegramApp.InstalledId && TelegramApp.Listed([], _ => false) == TelegramApp.InstalledId);
+        check("Telegram: every copy's open window is found by its program",
+            new[] { TelegramApp.InstalledId, portable }.All(id => NoticeAppWindows.Hint(id, null).Matches(@"D:\Programs\Telegram Desktop\Telegram.exe")));
     }
 
     private static void WebAppsAndSites(Action<string, bool> check)

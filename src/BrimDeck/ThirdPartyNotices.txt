@@ -1943,7 +1943,7 @@ Copyright 2019 The gRPC Authors
 Licensed under the Apache License, Version 2.0, reproduced above.
 
 
-Application icons in Assets\Apps (WeChat, QQ, DingTalk, Feishu)
+Application icons in Assets\Apps (WeChat, QQ, DingTalk, Feishu, Telegram)
 These icons and the names they stand for are trademarks of their respective owners. They are shown only to identify these
 applications in BrimDeck's settings and notices, and are not covered by BrimDeck's license.
 

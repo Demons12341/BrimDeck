@@ -107,11 +107,12 @@ While it shows, other notices go to the notice history and wait as usual; a norm
 
 ### Common chat apps
 
-BrimDeck reads the notifications apps send to Windows, so a chat app's messages reach the island only while its desktop notifications are on. WeChat, DingTalk and Feishu send no Windows notifications and are noticed in other ways. "Common apps" on the "Apps" page always lists WeChat, QQ, DingTalk and Feishu, each saying under its name whether it is being received; opening a row shows the settings to turn on.
+BrimDeck reads the notifications apps send to Windows, so a chat app's messages reach the island only while its desktop notifications are on. WeChat, DingTalk and Feishu send no Windows notifications and are noticed in other ways. "Common apps" on the "Apps" page always lists WeChat, QQ, DingTalk, Feishu and Telegram, each saying under its name whether it is being received; opening a row shows the settings to turn on.
 
 | App | What to turn on |
 |---|---|
 | QQ | Sends Windows notifications by default. If nothing shows, check that message notifications are on in QQ's settings and that Windows allows QQ's notifications under Settings › System › Notifications. |
+| Telegram | By default it only shows popups of its own and sends no Windows notifications, so BrimDeck receives nothing. In Telegram, open Settings › Notifications and Sounds, scroll down to "System integration" and turn on "Use Windows notifications"; then check that "Desktop notifications" at the top of the same page is on, with "Name" and "Text" ticked. Notices then show the chat's name and the message, with the sender in groups. Telegram's incoming calls are not shown. |
 | DingTalk | Sends no Windows notifications. By default its flashing taskbar button tells of a new message; it can read message content instead, see [DingTalk](#dingtalk-two-ways-of-being-noticed) below. |
 | Feishu | Sends no Windows notifications. By default its flashing taskbar button tells of a new message; it can read message content instead, see [Feishu](#feishu-two-ways-of-being-noticed) below. |
 | WeChat | WeChat for PC sends no Windows notifications. By default its flashing taskbar button shows "WeChat has new messages"; it can read message content instead, see [WeChat](#wechat-reading-message-content) below. |

@@ -96,9 +96,11 @@ public static partial class WindowsNoticeApps
             name = SiteName(site) + " · " + name;
         }
         string title = texts.Count > 0 ? texts[0] : "";
-        string body = string.Join("\n", texts.Skip(1));
+        bool telegram = TelegramApp.Is(appId);
+        string body = telegram ? TelegramApp.Body(texts) : string.Join("\n", texts.Skip(1));
         name = Clip(name, maxName);
-        return new Identity(appKey, name, title, body, Category(appId), ReadsAsCall(appKey, name, title, body));
+        // Telegram's notifications are messages only (TelegramApp): one that reads "来电" is a message about a call.
+        return new Identity(appKey, name, title, body, Category(appId), !telegram && ReadsAsCall(appKey, name, title, body));
     }
 
     // The application's name: Windows' display name, else the registered one, else something better than the raw id.
@@ -110,6 +112,7 @@ public static partial class WindowsNoticeApps
         if (appId.StartsWith(TrayPrefix, StringComparison.OrdinalIgnoreCase)) return Loc.T("托盘程序", "Tray app");
         foreach (var (id, known, english) in KnownApps)
             if (string.Equals(appId, id, StringComparison.OrdinalIgnoreCase)) return english is null ? known : Loc.T(known, english);
+        if (TelegramApp.Is(appId)) return "Telegram";
         // Squirrel installs Electron apps (Discord, Slack, GitHub Desktop, the classic Teams) as "com.squirrel.<package>.<exe>".
         if (appId.StartsWith("com.squirrel.", StringComparison.OrdinalIgnoreCase) && appId.LastIndexOf('.') is int dot && dot < appId.Length - 1
             && appId[(dot + 1)..] is { } exe && exe.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))

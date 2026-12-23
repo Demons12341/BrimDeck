@@ -64,6 +64,7 @@ public static partial class NoticeAppWindows
         {
             var known = Known.FirstOrDefault(entry => string.Equals(entry.Id, appId, StringComparison.OrdinalIgnoreCase));
             if (known.Names is not null) names.AddRange(known.Names);
+            else if (TelegramApp.Is(appId)) names.Add("Telegram");
             else if (OfficeId().Match(appId) is { Success: true } office) names.Add(office.Groups["name"].Value);
             else if (appId.Contains('\\') || appId.Contains('/') || appId.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             {
