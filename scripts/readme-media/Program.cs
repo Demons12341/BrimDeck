@@ -211,6 +211,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("shelf-layout")) { await ShelfLayouts(); await SettingsPage("shelf-layout-settings", 17); }
             // Every way the two columns show their entries, with their states; for checking, not for the README.
             if (scenes.Contains("shelf-views")) await ShelfViews();
+            if (scenes.Contains("shelf-names")) { await ShelfViews(names: true); await SettingsPage("shelf-names-settings", 14); }
             // What the pictures do not show, measured: see ShelfMeasures.
             if (scenes.Contains("shelf-measures")) await ShelfMeasures();
             // The clipboard sync page and its connecting windows in each state; for checking, not for the README.
@@ -1920,7 +1921,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
     // Every way the clipboard and the file transfer show their entries (ClipView, FileView), at three sizes; then, at the default
     // size, entries under the pointer, several chosen, a file that is gone, one column alone, the stacked cards, an empty category
     // and an empty page; and the settings' cards. For checking the layout, not for the README.
-    private async Task ShelfViews()
+    private async Task ShelfViews(bool names = false)
     {
         const double scale = 1.5;
         var data = (ShelfData)_shelf.GetType().GetProperty("Data", Program.Any)!.GetValue(_shelf)!;
@@ -1959,6 +1960,20 @@ internal sealed partial class Renderer(App app, string output, string language, 
             Refresh(); Build();
             if (then is not null) await then();
             await Save(name, scale);
+        }
+        // The names without their extensions (ShelfFileExtensions), in every way of showing the files.
+        if (names)
+        {
+            string version = Path.Combine(folder, "v1.2");
+            Directory.CreateDirectory(version);
+            data.Files.Insert(1, new TransferFile { Path = version, Added = _now });
+            foreach (bool shown in new[] { true, false })
+            {
+                _settings.ShelfFileExtensions = shown;
+                string tag = shown ? "on" : "off";
+                foreach (var view in Enum.GetValues<FileView>()) await Shot($"names-{tag}-{view}", 620, 220, ClipView.Single, view, view == FileView.Column ? 20 : 40);
+            }
+            return;
         }
         foreach (var (width, height) in new (double, double)[] { (440, 140), (620, 220), (860, 320) })
         {

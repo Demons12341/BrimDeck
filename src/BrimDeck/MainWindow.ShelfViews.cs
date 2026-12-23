@@ -258,10 +258,11 @@ public partial class MainWindow
     // the extension kept (Shelf.TileName). The second line gives way: to the buttons under the pointer, to "已粘贴" after a paste,
     // and for good to "已不存在" when the file is gone; the name then stands on the first line alone. `width` is the cell's width,
     // which says how many buttons it has room for; in the one row it is also the tile's own width.
-    private readonly Dictionary<(string Name, double Width, int Lines, double Size, int Font, double Dpi, string Culture), Shelf.TileLines> _tileNames = [];
+    private readonly Dictionary<(string Name, bool Extensions, double Width, int Lines, double Size, int Font, double Dpi, string Culture), Shelf.TileLines> _tileNames = [];
     private Border FileTile(TransferFile file, ShelfLayout layout, double width, bool across)
     {
         bool exists = ShelfFiles.Exists(file.Path), picked = _picked.Contains(file.Id);
+        bool extensions = Settings.ShelfFileExtensions || exists && ShelfFiles.IsFolder(file.Path);
         double line = layout.TileLine, size = layout.TileText;
         var frame = new Border
         {
@@ -316,11 +317,11 @@ public partial class MainWindow
         void Lay()
         {
             if (laid <= 0) return;
-            var key = (file.Name, laid, lines, size, Fonts.Version, VisualTreeHelper.GetDpi(this).PixelsPerDip,
+            var key = (file.Name, extensions, laid, lines, size, Fonts.Version, VisualTreeHelper.GetDpi(this).PixelsPerDip,
                 System.Globalization.CultureInfo.CurrentUICulture.Name);
             if (!_tileNames.TryGetValue(key, out var split))
             {
-                split = Shelf.TileName(file.Name, laid - 1, lines, value => TextWidth(value, size, FontWeights.Normal));
+                split = Shelf.TileName(file.Name, laid - 1, lines, value => TextWidth(value, size, FontWeights.Normal), extensions);
                 if (_tileNames.Count >= 256) _tileNames.Clear();
                 _tileNames[key] = split;
             }
@@ -484,7 +485,7 @@ public partial class MainWindow
             if (ShelfFiles.Modified(file.Path) is { } modified) facts += (facts.Length > 0 ? " · " : "") + modified.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             return facts;
         }
-        var (stemText, extension) = Shelf.SplitName(file.Name);
+        var (stemText, extension) = Shelf.ShownName(file.Name, Settings.ShelfFileExtensions || folder);
         var stem = Label(stemText, layout.Body, Look.Primary, HorizontalAlignment.Left);
         var ext = Label(extension, layout.Body, Look.Primary, HorizontalAlignment.Left);
         ext.ClipToBounds = true;
@@ -499,7 +500,7 @@ public partial class MainWindow
         name.Children.Add(ext); name.Children.Add(stem);
         // The row's end keeps room for one button (AuxSlot), as the one-line row's does.
         double room = Math.Max(20, layout.FileColumn - layout.TileIcon - 10 - 34);
-        if (TextWidth(file.Name, layout.Body, FontWeights.Normal) > room) WholeNameTip(name, () => file.Name);
+        if (TextWidth(stemText + extension, layout.Body, FontWeights.Normal) > room) WholeNameTip(name, () => file.Name);
         var facts = Label(Facts(), layout.Aux, exists ? Look.Tertiary : WarnColor, HorizontalAlignment.Left);
         Typography.SetNumeralAlignment(facts, FontNumeralAlignment.Tabular);
         // The row's end as the one-line row has it: empty at rest, the buttons under the pointer, "已粘贴" after a paste.

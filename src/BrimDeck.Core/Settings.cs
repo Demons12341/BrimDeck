@@ -937,6 +937,8 @@ public sealed class DeckSettings
     // entry, and the file transfer two, under a larger icon.
     public ClipView ShelfClipView { get; set; } = ClipView.Single;
     public FileView ShelfFileView { get; set; } = FileView.Two;
+    // The file transfer's names end in their extension (Shelf.ShownName).
+    public bool ShelfFileExtensions { get; set; } = true;
     public double MonitorHeight { get; set; } = MonitorSizes.Default.Height;
     public MonitorPalette MonitorPalette { get; set; } = MonitorPalette.Theme;
     // The Custom scheme's colors; kept while another scheme is chosen.

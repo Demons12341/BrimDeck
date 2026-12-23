@@ -126,7 +126,8 @@ public partial class SettingsWindow
     {
         WatchShelf();
         // One choice for both buttons: the right button always does what the left does not.
-        Group(MusicChoice(Loc.T("拖出文件", "Drag files out"), S.TransferDragOut,
+        Group(Toggle(Loc.T("显示文件扩展名", "Show file extensions"), S.ShelfFileExtensions, value => Change(s => s.ShelfFileExtensions = value)),
+            MusicChoice(Loc.T("拖出文件", "Drag files out"), S.TransferDragOut,
                 [(TransferDragOut.Copy, Loc.T("左键复制，右键移动", "Left copies, right moves")), (TransferDragOut.Move, Loc.T("左键移动，右键复制", "Left moves, right copies"))],
                 value => Change(s => s.TransferDragOut = value, DeckRefresh.None), width: Loc.IsEnglish ? 344 : 292,
                 // The last Chinese sentence is two characters wider than the description's width and would leave them alone on a

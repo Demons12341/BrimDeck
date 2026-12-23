@@ -950,13 +950,13 @@ public partial class MainWindow
         string facts = Facts();
         bool showFacts = !exists || layout.FileSize;
         // Short of room, the name is cut at the end of its stem; an extension of up to four letters (.docx) always shows after it.
-        string extension = Shelf.SplitName(file.Name).Extension;
-        var stem = Label(file.Name[..^extension.Length], layout.Body, Look.Primary, HorizontalAlignment.Left);
+        var (stemText, extension) = Shelf.ShownName(file.Name, Settings.ShelfFileExtensions || folder);
+        var stem = Label(stemText, layout.Body, Look.Primary, HorizontalAlignment.Left);
         var ext = Label(extension, layout.Body, Look.Primary, HorizontalAlignment.Left);
         ext.ClipToBounds = true;
         if (Searching)
         {
-            stem.Inlines.Clear(); AddHighlighted(stem.Inlines, file.Name[..^extension.Length], Look.Primary);
+            stem.Inlines.Clear(); AddHighlighted(stem.Inlines, stemText, Look.Primary);
             ext.Inlines.Clear(); AddHighlighted(ext.Inlines, extension, Look.Primary);
         }
         var name = new ClipDockPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Opacity = exists ? 1 : .45 };
@@ -968,7 +968,7 @@ public partial class MainWindow
         {
             double factsWidth = showFacts ? TextWidth(shown, layout.Aux, FontWeights.Normal) + 10 : 0;
             double nameRoom = Math.Max(20, layout.FileColumn - layout.Icon - 8 - 12 - Math.Max(factsWidth, 22));
-            if (!tipped && TextWidth(file.Name, layout.Body, FontWeights.Normal) > nameRoom) { tipped = true; WholeNameTip(name, () => file.Name); }
+            if (!tipped && TextWidth(stemText + extension, layout.Body, FontWeights.Normal) > nameRoom) { tipped = true; WholeNameTip(name, () => file.Name); }
         }
         NameTip(facts);
         Grid.SetColumn(name, 1); grid.Children.Add(name);

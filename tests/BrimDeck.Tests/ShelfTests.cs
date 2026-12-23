@@ -228,6 +228,12 @@ internal static class ShelfTests
             && Shelf.TileName("Release notes 1.3.0.docx", 16, 2, NameUnits) == new Shelf.TileLines("Release notes", "1.3.0", ".docx", true)
             && Shelf.TileName("第三季度华东区销售数据汇总.xlsx", 8, 2, NameUnits) == new Shelf.TileLines("第三季度华东区销", "售数…", ".xlsx", true)
             && Shelf.SplitName(".gitignore") == (".gitignore", "") && Shelf.SplitName("a.tar.gz") == ("a.tar", ".gz") && Shelf.SplitName("notes") == ("notes", ""));
+        check("Shelf.ShownName hides extensions of any length and keeps version numbers, spaces and dot files",
+            Shelf.ShownName("a.tar.gz", false) == ("a.tar", "") && Shelf.ShownName("film.torrent", false) == ("film", "") && Shelf.ShownName("song.mp3", false) == ("song", "")
+            && Shelf.ShownName("v1.2", false) == ("v1.2", "") && Shelf.ShownName("Dr. Smith", false) == ("Dr. Smith", "") && Shelf.ShownName(".gitignore", false) == (".gitignore", "")
+            && Shelf.ShownName("notes.", false) == ("notes.", "") && Shelf.ShownName("report.pdf", true) == ("report", ".pdf")
+            && Shelf.TileName("report.pdf", 6, 2, NameUnits, extensions: false) == new Shelf.TileLines("report", "", "", false)
+            && Shelf.TileName("quarterly-report-final.pdf", 12, 2, NameUnits, extensions: false) == new Shelf.TileLines("quarterly-re", "port-final", "", true));
 
         // Settings normalization, migration defaults, and exclusion matching.
         var badEnums = new DeckSettings { ShelfClipView = (ClipView)9, ShelfFileView = (FileView)9, TransferDragOut = (TransferDragOut)7,
@@ -240,7 +246,7 @@ internal static class ShelfTests
                 ShelfArrangement: ShelfArrangement.Split, ShelfShown: ShelfShown.Both, ShelfFileShare: 80 }
             && nanShare.ShelfFileShare == 40
             && emptySettings is { ShelfClipView: ClipView.Single, ShelfFileView: FileView.Two, TransferDragOut: TransferDragOut.Copy,
-                ClipboardClickCopyOnly: false, TransferRemoveAfterCopyDrop: false, ShelfShown: ShelfShown.Both }
+                ClipboardClickCopyOnly: false, TransferRemoveAfterCopyDrop: false, ShelfFileExtensions: true, ShelfShown: ShelfShown.Both }
             && System.Text.Json.JsonSerializer.Deserialize<DeckSettings>("{\"TransferDragOut\":1,\"TransferRightDragOut\":1}")!.TransferDragOut == TransferDragOut.Move
             && !Profiles.IsProfileKey(nameof(DeckSettings.ClipboardClickCopyOnly)));
 

@@ -340,6 +340,17 @@ public static class Shelf
         if (extension.Length is < 2 or > 5 || extension.Length == name.Length) extension = "";
         return (name[..^extension.Length], extension);
     }
+    // The name's parts as the file transfer shows them. With the extensions hidden (DeckSettings.ShelfFileExtensions) an extension
+    // of any length goes, and what is left is one part. Only letters, digits, "-" and "_" with at least one letter count as one
+    // there: "v1.2", "archive.001" and "Dr. Smith" keep their whole name. A folder has no extension: its caller asks for them shown.
+    public static (string Stem, string Extension) ShownName(string name, bool extensions)
+    {
+        if (extensions) return SplitName(name);
+        string extension = Path.GetExtension(name);
+        bool hidden = extension.Length > 1 && extension.Length < name.Length && extension.Any(char.IsAsciiLetter)
+            && extension.Skip(1).All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+        return (hidden ? name[..^extension.Length] : name, "");
+    }
 
     // A file's name under a large icon (FileView.Grid, Row and Column), on one or two lines of `width` as `measure` measures text.
     // The first line takes as much of the name as fits; where that would break a word or a number written in Latin letters and
@@ -350,10 +361,10 @@ public static class Shelf
     {
         public bool Cut => First.EndsWith('…') || Second.EndsWith('…');
     }
-    public static TileLines TileName(string name, double width, int lines, Func<string, double> measure)
+    public static TileLines TileName(string name, double width, int lines, Func<string, double> measure, bool extensions = true)
     {
-        var (stem, extension) = SplitName(name);
-        if (measure(name) <= width) return new(stem, "", extension, false);
+        var (stem, extension) = ShownName(name, extensions);
+        if (measure(stem + extension) <= width) return new(stem, "", extension, false);
         // The longest start of `text` that fits `room` with `tail` after it; at least one character, and never half of a pair.
         string Fit(string text, double room, string tail)
         {
