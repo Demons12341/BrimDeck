@@ -352,6 +352,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("hover-frame")) await HoverFrames();
             // The model details' usage trend chart and its button; for checking.
             if (scenes.Contains("usage-trend")) await UsageTrendScene();
+            // The model details' table at each of its width tiers, with one row, many rows, extremes and no records; for checking.
+            if (scenes.Contains("usage-table")) await UsageTableScene();
             if (scenes.Contains("line-capsule")) { await LineCapsule(); _settings.Style = CompactStyle.Line; await SettingsPage("line-capsule-settings", 1, 1300, tips: true); }
         }
         finally
