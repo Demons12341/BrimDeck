@@ -104,15 +104,15 @@ internal sealed partial class NoticeCenter
     // Whether the notices page offers to answer the notice: it names a chat and the list of the WeChat it came from is read now.
     public bool CanReply(Notice notice) => WeChatRows.ChatOf(notice) is not null && _wechat is { } source && source.Reads(WeChatRows.AccountOf(notice));
 
-    // Sends the words to a chat in the WeChat the notice came from, with its window left where it is. When the chat cannot be
-    // opened so (the window is minimized, say), that WeChat is brought forward and it is tried once more. The chat's notices
-    // from that WeChat are done with once it is sent.
+    // Sends the words to a chat in the WeChat the notice came from, with its window left in the background, minimized or not.
+    // Only when the chat cannot be opened there is that WeChat brought forward and the reply tried once more (nothing was sent
+    // by then). The chat's notices from that WeChat are done with once it is sent.
     public async Task<WeChatSend> ReplyAsync(Notice notice, string text)
     {
         if (_wechat is not { } source || WeChatRows.ChatOf(notice) is not { } chat) return WeChatSend.NoWeChat;
         int account = WeChatRows.AccountOf(notice);
         var result = await source.SendAsync(account, chat, text);
-        if (result is WeChatSend.NotOpened or WeChatSend.Minimized && RaiseWeChat(notice))
+        if (result is WeChatSend.NotOpened or WeChatSend.Minimized && !_disposed && _wechat == source && RaiseWeChat(notice))
             result = await source.SendAsync(account, chat, text, raised: true);
         if (result == WeChatSend.Sent && !_disposed)
             foreach (var same in Hub.Notices.Where(n => WeChatRows.ChatOf(n) == chat && WeChatRows.AccountOf(n) == account && n.SourcePresent).ToList()) { Withdraw(same.Id); Hub.SourceRemoved(same.InstanceKey); }

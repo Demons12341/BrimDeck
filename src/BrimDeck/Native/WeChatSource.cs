@@ -26,12 +26,16 @@ internal sealed class WeChatSource : IDisposable
     // A flash and the list's change belong together when they are this close; the list is read again this long after a flash.
     private static readonly TimeSpan FlashSpan = TimeSpan.FromSeconds(3);
     private static readonly int[] FlashReads = [0, 400, 1200];
+    // WeChat goes on asking for the front for a moment after a chat was opened by a click (measured on 4.2.1.11, 2026-12-23).
+    private const int SettleMs = 500;
     private readonly Dispatcher _dispatcher;
     private readonly string _folder;
     private readonly Action<NoticeInput> _received;
     private readonly Action<string> _read;
     private readonly Action _changed;
     private readonly SemaphoreSlim _busy = new(1, 1);
+    // Held by the reply being sent: _answering and the ForegroundLock are of one reply at a time.
+    private readonly SemaphoreSlim _replying = new(1, 1);
     // Held by whatever talks to WeChat on a worker thread, so that Dispose can wait for it without needing the UI thread.
     private readonly object _work = new();
     // By process; used under _work only.
@@ -47,13 +51,15 @@ internal sealed class WeChatSource : IDisposable
     // What the last reading found, for the UI thread: every main window, and the processes whose list was read.
     private IReadOnlyList<WeChatReader.Window> _windows = [];
     private IReadOnlySet<int> _reading = new HashSet<int>();
+    // The WeChat a reply is being sent in, and until when the flashes of its taskbar button come from that (Flashed).
+    private (int Account, DateTime Until) _answering;
     private bool _disposed;
 
-    private sealed class Account(int pid)
+    private sealed class Account(int pid, CancellationToken stop)
     {
         public readonly int Pid = pid;
         public WeChatReader.Window Window;
-        public readonly WeChatReader Reader = new();
+        public readonly WeChatReader Reader = new() { Stop = stop };
         public readonly WeChatWatch Watch = new(Loc.T("微信", "WeChat"), pid);
         public WeChatGateResult Gate = WeChatGateResult.Open;
         public DateTime GateTried;
@@ -87,6 +93,9 @@ internal sealed class WeChatSource : IDisposable
     public bool Flashed(NoticeInput plain, int pid)
     {
         if (_disposed) return false;
+        // A reply being sent: WeChat asked for the front and was refused. No message came, and what changes in the open chat is
+        // the reply itself.
+        if (DateTime.UtcNow < _answering.Until && (_answering.Account == 0 || _answering.Account == pid)) return true;
         if (State != WeChatState.Reading) { _plain.Told(plain.InstanceKey); return false; }
         var at = DateTime.UtcNow;
         _flashes[_windows.Any(window => window.Pid == pid) ? pid : 0] = at;
@@ -196,7 +205,11 @@ internal sealed class WeChatSource : IDisposable
         foreach (int gone in _accounts.Keys.Where(pid => windows.All(window => window.Pid != pid)).ToList()) _accounts.Remove(gone);
         foreach (var window in windows)
         {
-            if (!_accounts.TryGetValue(window.Pid, out var account)) _accounts[window.Pid] = account = new Account(window.Pid);
+            if (!_accounts.TryGetValue(window.Pid, out var account))
+            {
+                _accounts[window.Pid] = account = new Account(window.Pid, _stop.Token);
+                QuietWindow.Mend(window.Handle);
+            }
             account.Window = window;
         }
         return windows;
@@ -239,9 +252,28 @@ internal sealed class WeChatSource : IDisposable
     public Task<bool> OpenAsync(int account, string chat)
         => OnWindowAsync(account, (reader, window) => reader.Open(window, chat) is null, false, true);
 
-    // Sends the words to a chat in the WeChat a notice came from. raised: the caller has just asked WeChat to bring its window forward.
-    public Task<WeChatSend> SendAsync(int account, string chat, string text, bool raised = false)
-        => OnWindowAsync(account, (reader, window) => reader.Send(window, chat, text), WeChatSend.NoWeChat, raised);
+    // Sends the words to a chat in the WeChat a notice came from, without bringing its window forward. WeChat itself asks for the
+    // front about ten times when a chat is opened by a click, and may be granted it, so nothing may take the front meanwhile
+    // (ForegroundLock). raised: the caller has just asked WeChat to bring its window forward. Called on the UI thread.
+    public async Task<WeChatSend> SendAsync(int account, string chat, string text, bool raised = false)
+    {
+        if (raised) return await OnWindowAsync(account, (reader, window) => reader.Send(window, chat, text), WeChatSend.NoWeChat, true);
+        try { await _replying.WaitAsync(_stop.Token); }
+        catch (OperationCanceledException) { return WeChatSend.NoWeChat; }
+        using var held = ForegroundLock.Take();
+        _answering = (account, DateTime.MaxValue);
+        try
+        {
+            return await OnWindowAsync(account, (reader, window) =>
+            {
+                var result = reader.Send(window, chat, text);
+                Thread.Sleep(SettleMs);
+                if (result == WeChatSend.Sent) reader.StopFlash(window, text);
+                return result;
+            }, WeChatSend.NoWeChat, false);
+        }
+        finally { _answering = (account, DateTime.UtcNow.AddMilliseconds(SettleMs)); _replying.Release(); }
+    }
 
     // Does something with the main window of one WeChat on a worker thread: the one of process `account`, or for a notice from
     // before several WeChats were read (account 0), the only one. After the window was asked to come forward it may take a
@@ -263,7 +295,7 @@ internal sealed class WeChatSource : IDisposable
                         var main = account > 0 ? mains.FirstOrDefault(window => window.Pid == account) : mains.Count == 1 ? mains[0] : default;
                         if (main.Handle != 0 && WeChatReader.TreeOpen(main.Handle))
                         {
-                            var reader = _accounts.TryGetValue(main.Pid, out var known) ? known.Reader : new WeChatReader();
+                            var reader = _accounts.TryGetValue(main.Pid, out var known) ? known.Reader : new WeChatReader { Stop = _stop.Token };
                             if (!raised || WeChatReader.Shown(main.Handle) && reader.Rows(main.Handle) is { Count: > 0 }) return act(reader, main.Handle);
                         }
                     }
@@ -284,6 +316,8 @@ internal sealed class WeChatSource : IDisposable
         _disposed = true;
         _stop.Cancel();
         bool free = Monitor.TryEnter(_work, TimeSpan.FromSeconds(4));
+        // A reply that did not end in time: its window is not left transparent.
+        if (!free) QuietWindow.EndShown();
         try { WeChatGate.Restore(_folder); }
         finally { if (free) Monitor.Exit(_work); }
         State = WeChatState.Off;
