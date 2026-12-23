@@ -1246,6 +1246,9 @@ public sealed class DeckSettings
     // The Windows Clock row that versions before 1.3.3 listed for a new user has been taken out (OldDefaultClock). It goes once, and
     // only while still as it was listed, so a Clock row the user changed or adds again stays.
     public bool NoticeClockUnlisted { get; set; }
+    // WeCom has been added to a list made before BrimDeck knew it, so that it is received like the other common chats. It is added
+    // once: switched off afterwards, it stays off.
+    public bool NoticeWeComListed { get; set; }
     // The mailboxes whose new mail comes as notices (MailCenter); what signs each in is kept in secrets.dat, not here.
     public List<BrimDeck.Core.Mail.MailAccount> MailAccounts { get; set; } = [];
     public bool MailPreferRichText { get; set; } = true;
@@ -1651,6 +1654,12 @@ public sealed class DeckSettings
             foreach (var listed in DefaultNoticeApps()) if (NoticeRule(listed.Key) is null) NoticeApps.Add(listed);
             NoticeAppsListed = true;
         }
+        if (!NoticeWeComListed)
+        {
+            // First, so that a list already at its limit of 500 does not lose it again at the next load.
+            if (NoticeRule(WeComApp.AppKey) is null) NoticeApps.Insert(0, DefaultNoticeApps().First(rule => rule.Key == WeComApp.AppKey));
+            NoticeWeComListed = true;
+        }
         foreach (var rule in NoticeApps)
         {
             rule.Name = (rule.Name ?? "").Trim();
@@ -1673,14 +1682,15 @@ public sealed class DeckSettings
     // Whether a source's notices are received: a taskbar-flash chat while it is listed, any other source (a Windows application
     // included) unless switched off.
     public bool NoticeReceives(string appKey) => NoticeRule(appKey) is { } rule ? rule.Enabled : !NoticeKeys.ListedOnly(appKey);
-    // What a new user's list of applications holds: QQ (its notifications' application id is "QQ") and WeChat's, DingTalk's
-    // and Feishu's taskbar flash (ChatFlash). The Windows Clock was listed too while an unlisted Windows application's notices were not
+    // What a new user's list of applications holds: QQ (its notifications' application id is "QQ") and WeChat's, WeCom's,
+    // DingTalk's and Feishu's taskbar flash (ChatFlash). The Windows Clock was listed too while an unlisted Windows application's notices were not
     // received; they are now, so it is no longer listed, and a file listed then loses it once (NoticeClockUnlisted).
     private const string OldDefaultClock = "windows:Microsoft.WindowsAlarms_8wekyb3d8bbwe!App";
     public static IReadOnlyList<NoticeAppRule> DefaultNoticeApps() =>
     [
         new() { Key = NoticeKeys.Windows("QQ"), Name = "QQ" },
         new() { Key = "flash:wechat", Name = Loc.T("微信", "WeChat") },
+        new() { Key = WeComApp.AppKey, Name = Loc.T("企业微信", "WeCom") },
         new() { Key = "flash:dingtalk", Name = Loc.T("钉钉", "DingTalk") },
         new() { Key = "flash:feishu", Name = Loc.T("飞书", "Feishu") }
     ];

@@ -45,7 +45,7 @@ public sealed partial class SettingsWindow
     }
 
     // A common app. AppId is the id its notifications carry and its Start menu entry is registered under, by which it is known to be
-    // installed; WeChat sends no notifications and has none.
+    // installed; those noticed another way have none.
     private sealed record CommonApp(string Key, string Name, string? AppId);
 
     private CommonApp[] CommonApps()
@@ -54,6 +54,7 @@ public sealed partial class SettingsWindow
         return
         [
             new(WeChatRows.AppKey, Loc.T("微信", "WeChat"), null),
+            new(WeComApp.AppKey, Loc.T("企业微信", "WeCom"), null),
             new(NoticeKeys.Windows("QQ"), "QQ", "QQ"),
             new(DingTalkPopups.AppKey, Loc.T("钉钉", "DingTalk"), null),
             new(FeishuBanners.AppKey, Loc.T("飞书", "Feishu"), null),
@@ -81,8 +82,8 @@ public sealed partial class SettingsWindow
 
     private void CommonAppsSection(NoticeCenter center)
     {
-        SectionTitle(Loc.T("常用应用", "Common apps"), help: () => Loc.T("这些应用的消息可以在岛上提示。QQ 和 Telegram 需要在各自的设置中改用 Windows 通知；微信、钉钉、飞书可以选择提示方式。展开一行可以看到方法。",
-            "These apps' messages can show on the island. QQ and Telegram need to be switched to Windows notifications in their own settings; for WeChat, DingTalk and Feishu, choose how their messages are noticed. Open a row to see how."));
+        SectionTitle(Loc.T("常用应用", "Common apps"), help: () => Loc.T("这些应用的消息可以在岛上提示。QQ 和 Telegram 需要在各自的设置中改用 Windows 通知；微信、钉钉、飞书可以选择提示方式；企业微信按任务栏闪烁提示。展开一行可以看到方法。",
+            "These apps' messages can show on the island. QQ and Telegram need to be switched to Windows notifications in their own settings; for WeChat, DingTalk and Feishu, choose how their messages are noticed; WeCom is noticed by its taskbar flash. Open a row to see how."));
         var rows = new List<FrameworkElement> { AppColumns(windows: true) };
         foreach (var app in CommonApps()) rows.Add(NoticeAppRow(center, app.Key, app.Name, windows: true, app));
         GroupShown([.. rows]);
@@ -308,6 +309,9 @@ public sealed partial class SettingsWindow
             if (center.ChatFlashError is { } error) return (NoteDot.Problem, Loc.T("无法监视任务栏：", "Could not watch the taskbar: ") + error, null, null);
             return S.NoticeRule(app.Key)?.ReadContent == true ? WeChatShort(center) : (NoteDot.Good, Loc.T("按任务栏闪烁提示", "Noticed by its taskbar flash"), null, null);
         }
+        if (app.Key == WeComApp.AppKey)
+            return center.ChatFlashError is { } refused ? (NoteDot.Problem, Loc.T("无法监视任务栏：", "Could not watch the taskbar: ") + refused, null, null)
+                : (NoteDot.Good, Loc.T("按任务栏闪烁提示", "Noticed by its taskbar flash"), null, null);
         if (app.Key == DingTalkPopups.AppKey) return DingTalkShort(center, show);
         if (app.Key == FeishuBanners.AppKey) return FeishuShort(center, show);
         string appId = app.Key["windows:".Length..];
@@ -329,6 +333,7 @@ public sealed partial class SettingsWindow
     {
         var panel = new StackPanel { Margin = new Thickness(32, 0, 0, 0) };
         if (app.Key == WeChatRows.AppKey) panel.Children.Add(WeChatModes(center, rule, app.Name, changed));
+        else if (app.Key == WeComApp.AppKey) panel.Children.Add(WeComNote());
         else if (app.Key == DingTalkPopups.AppKey) panel.Children.Add(DingTalkModes(center, rule, app.Name, changed));
         else if (app.Key == FeishuBanners.AppKey) panel.Children.Add(FeishuModes(center, rule, app.Name, changed));
         else
@@ -338,6 +343,14 @@ public sealed partial class SettingsWindow
             if (center.Hub.KnownApps.All(known => known.Key != app.Key) && CommonSteps(app.Key) is { } steps) panel.Children.Add(Steps(steps.Heading, steps.Steps));
         }
         return panel;
+    }
+
+    // WeCom has one way of being noticed (WeComApp): what it shows, in place of a choice.
+    private FrameworkElement WeComNote()
+    {
+        var text = TextLine(Loc.T("企业微信图标闪烁时提示“有新消息”，无法显示具体消息内容。", "\"New message\" when WeCom's taskbar button flashes. The message's content cannot be shown."), 12.5, TextPrimary);
+        text.TextWrapping = TextWrapping.Wrap; text.TextTrimming = TextTrimming.None; text.Margin = new Thickness(0, 12, 0, 12);
+        return new Border { Child = text, BorderBrush = UI.Brush(_palette.RowDivider), BorderThickness = new Thickness(0, 1, 0, 0) };
     }
 
     // While the application's notifications are off in Windows: that, and the way to Windows Settings to turn them on.

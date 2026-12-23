@@ -86,14 +86,15 @@ public static partial class NoticeAppWindows
 
     // Brings the application's existing main window to the foreground. False when there is none, or the system would not
     // bring it forward; nothing was started or changed then except possibly a restored window (the caller launches the app).
-    public static bool TryFocus(AppProcessHint hint, IAppWindowSystem system, int selfPid)
+    // onlyPid: when given, only a window of that process.
+    public static bool TryFocus(AppProcessHint hint, IAppWindowSystem system, int selfPid, int onlyPid = 0)
     {
         if (hint.IsEmpty) return false;
         var paths = new Dictionary<int, bool>();
         foreach (var handle in system.TopLevelWindows())
         {
             var info = system.Inspect(handle);
-            if (!Usable(info, selfPid)) continue;
+            if (!Usable(info, selfPid) || onlyPid != 0 && info!.Pid != onlyPid) continue;
             if (!paths.TryGetValue(info!.Pid, out bool runs)) paths[info.Pid] = runs = hint.Matches(system.ImagePath(info.Pid));
             if (!runs) continue;
             // The window list is a moment old: read the window and its process once more, so a handle that was closed or

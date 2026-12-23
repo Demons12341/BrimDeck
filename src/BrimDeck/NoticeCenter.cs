@@ -899,7 +899,7 @@ internal sealed partial class NoticeCenter : IDisposable
         if (NoticeProtocol.ToAgent(NoticeTypes.Dismissed, notice.InstanceKey) is { } message) _wsl.Send(distro, message);
     }
 
-    public bool CanOpen(Notice notice) => notice.AppKey is WeChatRows.AppKey or FeishuBanners.AppKey || notice.Origin == NoticeOrigin.Windows && (notice.Capabilities & NoticeCapabilities.OpenApp) != 0
+    public bool CanOpen(Notice notice) => notice.AppKey is WeChatRows.AppKey or WeComApp.AppKey or FeishuBanners.AppKey || notice.Origin == NoticeOrigin.Windows && (notice.Capabilities & NoticeCapabilities.OpenApp) != 0
         || notice.Actions.Any(action => action.Key == "default") && (notice.Capabilities & NoticeCapabilities.Actions) != 0;
 
     // The watch of the call window a call's notice was read from, while that call still rings; else null.
@@ -943,6 +943,7 @@ internal sealed partial class NoticeCenter : IDisposable
     {
         Hub.MarkViewed(notice.Id);
         if (notice.AppKey == WeChatRows.AppKey) return await OpenWeChatAsync(notice);
+        if (notice.AppKey == WeComApp.AppKey) return await OpenWeComAsync(notice);
         // Feishu's notices name no toast to replay: its open window is brought forward, else its Start menu entry starts it.
         if (notice.AppKey == FeishuBanners.AppKey) return await _windows.LaunchAsync(FeishuBanners.StartMenuId);
         if (notice.Origin == NoticeOrigin.Windows)

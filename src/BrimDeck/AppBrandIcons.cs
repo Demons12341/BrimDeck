@@ -5,8 +5,8 @@ using BrimDeck.Native;
 
 namespace BrimDeck;
 
-// The icons the settings show for an application before it has sent a notice. The common chats (WeChat, QQ, DingTalk, Feishu,
-// Telegram) have their official icons built in ("brand:<name>", Assets\Apps), so they show one whether installed or not; any other Windows
+// The icons the settings show for an application before it has sent a notice. The common chats (WeChat, WeCom, QQ, DingTalk,
+// Feishu, Telegram) have their official icons built in ("brand:<name>", Assets\Apps), so they show one whether installed or not; any other Windows
 // application, the Clock among them, has the icon of its Start menu entry ("aumid:<id>", read by NoticeIcons). An icon its
 // notices brought, or for WeChat its installed program's, comes first. The mail services' icons are built in the same way
 // ("brand:mail-<id>", Assets\Mail, MailProviders.IconRef), and the coding tools' that may be installed as a command line alone
@@ -16,6 +16,7 @@ internal static class AppBrandIcons
     private static readonly Dictionary<string, string> s_byKey = new(StringComparer.Ordinal)
     {
         ["flash:wechat"] = "wechat",
+        [WeComApp.AppKey] = "wecom",
         ["flash:dingtalk"] = "dingtalk",
         ["flash:feishu"] = "feishu",
         [NoticeKeys.Windows("QQ")] = "qq",

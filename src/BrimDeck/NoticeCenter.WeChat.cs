@@ -44,7 +44,7 @@ internal sealed partial class NoticeCenter
     private void OnFlash(NoticeInput input, int pid)
     {
         if (!_enabled || _disposed) return;
-        if (input.AppKey == WeChatRows.AppKey) KeepFlashWeChat(input.InstanceKey, pid);
+        if (input.AppKey is WeChatRows.AppKey or WeComApp.AppKey) KeepFlashProcess(input.InstanceKey, pid);
         if (input.AppKey == WeChatRows.AppKey && (_wechatCalls is { Ringing: true } || _wechat is { } source && source.Flashed(input, pid))) return;
         if (input.AppKey == DingTalkStore.AppKey && DingTalkCovers()) return;
         if (input.AppKey == FeishuBanners.AppKey && (_feishuCalls is { Ringing: true } || _feishu is { } feishu && feishu.Flashed(input))) return;
@@ -64,25 +64,25 @@ internal sealed partial class NoticeCenter
         return true;
     }
 
-    // The process of the WeChat whose taskbar button flashed for each plain "有新消息" notice, by its instance key, while BrimDeck
+    // The process of the WeChat (or WeCom) whose taskbar button flashed for each plain "有新消息" notice, by its instance key, while BrimDeck
     // runs (a notice kept from an earlier run is opened through WeChat's own address). The oldest are let go past FlashKept.
-    private readonly Dictionary<string, int> _flashWeChats = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _flashProcesses = new(StringComparer.Ordinal);
     private readonly Queue<string> _flashOrder = new();
     private const int FlashKept = 200;
 
-    private void KeepFlashWeChat(string instanceKey, int pid)
+    private void KeepFlashProcess(string instanceKey, int pid)
     {
         if (pid == 0) return;
-        if (!_flashWeChats.ContainsKey(instanceKey)) _flashOrder.Enqueue(instanceKey);
-        _flashWeChats[instanceKey] = pid;
-        while (_flashOrder.Count > FlashKept) _flashWeChats.Remove(_flashOrder.Dequeue());
+        if (!_flashProcesses.ContainsKey(instanceKey)) _flashOrder.Enqueue(instanceKey);
+        _flashProcesses[instanceKey] = pid;
+        while (_flashOrder.Count > FlashKept) _flashProcesses.Remove(_flashOrder.Dequeue());
     }
 
     // The main window of the WeChat a notice came from (a message read from its list, or a flash of its taskbar button), when
     // more than one WeChat runs and that window is on the desktop (minimized or not, but not closed to the tray); else 0.
     private nint OwnWeChatWindow(Notice notice)
     {
-        int pid = WeChatRows.AccountOf(notice) is > 0 and var account ? account : _flashWeChats.GetValueOrDefault(notice.InstanceKey);
+        int pid = WeChatRows.AccountOf(notice) is > 0 and var account ? account : _flashProcesses.GetValueOrDefault(notice.InstanceKey);
         if (pid == 0) return 0;
         var mains = WeChatReader.FindMains();
         return mains.Count > 1 && mains.FirstOrDefault(window => window.Pid == pid) is { Handle: not 0, Visible: true } own ? own.Handle : 0;

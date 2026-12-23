@@ -81,8 +81,11 @@ internal static class NoticeFlashTests
             var store = new SettingsStore(folder);
             store.Save(new DeckSettings { NoticeAppsListed = true, NoticeApps = [] });
             check("Flash table & settings: validates catalog, parses InstalledPath safely, and respects user removal",
-                ChatFlashApps.All.Where(a => a.Enabled).Select(a => a.Id).SequenceEqual(["wechat", "feishu", "dingtalk"])
+                ChatFlashApps.All.Where(a => a.Enabled).Select(a => a.Id).SequenceEqual(["wechat", "wecom", "feishu", "dingtalk"])
                 && ChatFlashApps.Find(@"D:\x\Weixin.exe")?.Id == "wechat" && ChatFlashApps.Find(null) is null
+                && ChatFlashApps.Find(@"D:\Program Files (x86)\WXWork\WXWork.exe") is { } wecom && "flash:" + wecom.Id == WeComApp.AppKey
+                && ChatFlashApps.InstalledPath(wecom, [@"D:\Program Files (x86)\WXWork\WXWork.exe"]) == @"D:\Program Files (x86)\WXWork\WXWork.exe"
+                && ChatFlashApps.InstalledPath(wecom, [@"C:\Old\WXWork.exe", @"D:\New\WXWork.exe"], path => path[0] == 'D') == @"D:\New\WXWork.exe"
                 && ChatFlashApps.InstalledPath(wechat, [null, "\"D:\\Tencent\\Weixin\\Weixin.exe\""]) == @"D:\Tencent\Weixin\Weixin.exe"
                 && ChatFlashApps.InstalledPath(wechat, [@"C:\Program Files\Tencent\WeChat\WeChat.exe,0"]) == @"C:\Program Files\Tencent\WeChat\WeChat.exe"
                 && ChatFlashApps.InstalledPath(wechat, [@"\\server\share\Weixin.exe", "Weixin.exe", @"D:\x\..\Weixin.exe"]) is null
