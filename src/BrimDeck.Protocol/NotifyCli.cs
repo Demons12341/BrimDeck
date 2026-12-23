@@ -314,10 +314,10 @@ public static class NotifyCli
         return 0;
     }
 
-    // One notice on one line: its id, when it came, where from, its key and state, and its words.
+    // One notice on one line: its id, when it came (in the time zone BrimDeck shows, which it is sent in), where from, its key and state, and its words.
     private static string Line(NoticeEntry notice)
     {
-        var line = new StringBuilder(notice.Id).Append("  ").Append(notice.ReceivedAt.ToLocalTime().ToString("MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture))
+        var line = new StringBuilder(notice.Id).Append("  ").Append(notice.ReceivedAt.ToString("MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture))
             .Append("  ").Append(notice.Source);
         if (notice.Origin != "cli") line.Append(" (").Append(notice.Origin).Append(')');
         if (notice.Key is { Length: > 0 } key) line.Append("  key=").Append(key);

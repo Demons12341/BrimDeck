@@ -23,9 +23,9 @@ public partial class MainWindow
     // Below this width the strip puts its buttons under its words (StackStrip); the verification code's strip shortens its words.
     private const double CompactStripWidth = 300;
 
-    // What NoticeAgenda read from each notice, by its revision and whether times were looked for (DeckSettings.AgendaFromNotices):
+    // What NoticeAgenda read from each notice, by its revision, whether times were looked for (DeckSettings.AgendaFromNotices) and the time zone:
     // the page is built again every second while a time moves, and a notice is read only once. Its words are only held here in memory.
-    private readonly Dictionary<string, (int Revision, bool Times, NoticeAgendaRead Read)> _agendaReads = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (int Revision, bool Times, string Zone, NoticeAgendaRead Read)> _agendaReads = new(StringComparer.Ordinal);
     private const int AgendaReadsKept = 512;
     // The items added from each notice, as of the book's revision.
     private Dictionary<string, AgendaFromNotice>? _agendaAdded;
@@ -72,10 +72,11 @@ public partial class MainWindow
     {
         // Off, no time is looked for: no strip offers one, and the notice can still be added by hand as one of plain words.
         bool times = AgendaCenter.Habits.AgendaFromNotices;
-        if (_agendaReads.TryGetValue(notice.Id, out var kept) && kept.Revision == notice.Revision && kept.Times == times) return kept.Read;
+        var zone = DeckTime.Zone;
+        if (_agendaReads.TryGetValue(notice.Id, out var kept) && kept.Revision == notice.Revision && kept.Times == times && kept.Zone == zone.Id) return kept.Read;
         if (_agendaReads.Count >= AgendaReadsKept) _agendaReads.Clear();
-        var read = NoticeAgenda.Read(notice, TimeZoneInfo.Local, times);
-        _agendaReads[notice.Id] = (notice.Revision, times, read);
+        var read = NoticeAgenda.Read(notice, zone, times, TimeZoneInfo.Local);
+        _agendaReads[notice.Id] = (notice.Revision, times, zone.Id, read);
         return read;
     }
 
@@ -113,7 +114,7 @@ public partial class MainWindow
     // What the strip, the to-do button and the row's mark show for the notice, for FocusKey and RowKey.
     private string AgendaKey(Notice notice)
     {
-        var offer = OfferOf(notice, DateTime.Now);
+        var offer = OfferOf(notice, DeckTime.Clock);
         var (item, todo) = offer.Added is { } added ? NoticeAgenda.Latest(added) : (null, null);
         return string.Join('\u0002', offer.Code is not null, Settings.CodesHidden, offer.Open.Kind, offer.Todo,
             string.Join(',', offer.Open.Times.Select(time => time.Moment.Start.Ticks + (offer.Added is { } from && NoticeAgenda.Added(time.Moment, from) is not null ? "+" : ""))),
@@ -125,7 +126,7 @@ public partial class MainWindow
     // Between the words and the buttons; null when there is nothing to offer.
     private FrameworkElement? NoticeAgendaStrip(Notice notice)
     {
-        var now = DateTime.Now;
+        var now = DeckTime.Clock;
         var offer = OfferOf(notice, now);
         if (offer.Code is { } code) return CodeStrip(code);
         if (offer.NotAdded is [var first, ..]) return TimesStrip(notice, offer, first, now);
@@ -183,7 +184,7 @@ public partial class MainWindow
         {
             title = Loc.T("已加入待办", "Added as a to-do");
             string todoId = todo!.Id;
-            chip = _stripChip = new AgendaDayChip(Look, () => DateOnly.FromDateTime(DateTime.Now), 20, Look.FillSelected, 11.5) { Day = todo.Day, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            chip = _stripChip = new AgendaDayChip(Look, () => DateOnly.FromDateTime(DeckTime.Clock), 20, Look.FillSelected, 11.5) { Day = todo.Day, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
             chip.Picked += picked => _app.Agenda.Book.SetTodoDay(todoId, picked);
             day = todo.Day ?? today;
             undo = () => _app.Agenda.Book.RemoveTodo(todo.Id);
@@ -253,7 +254,7 @@ public partial class MainWindow
         button.Click += (_, _) =>
         {
             var menu = NewMenu();
-            var today = DateTime.Today;
+            var today = DeckTime.Today;
             var added = AddedFrom(notice.Id);
             foreach (var time in offer.Open.Times)
             {
@@ -274,7 +275,7 @@ public partial class MainWindow
         // A title too long to take as it is is for the user to confirm: the editor opens with it selected (NoticeAgenda.EventText).
         var text = NoticeAgenda.EventText(notice, time);
         if (text.Confirm) { OpenNoticeForm(notice, time, select: true); return; }
-        _app.Agenda.Book.AddEvent(text.Title, moment.Start, end, moment.AllDay, DateTime.Now, text.Body, AgendaSource.From(notice), remind: habits.AgendaRemind(moment.AllDay));
+        _app.Agenda.Book.AddEvent(text.Title, moment.Start, end, moment.AllDay, DeckTime.Clock, text.Body, AgendaSource.From(notice), remind: habits.AgendaRemind(moment.AllDay));
     }
 
     // ----- The event and to-do buttons -----
@@ -294,10 +295,10 @@ public partial class MainWindow
     // The words of the to-do a notice offers to add, the event's being made of the same notice; null when it offers none, and
     // while the form is open for it: its own buttons add it then.
     private string? NoticeTodoOffer(Notice notice)
-        => !NoticeFormOpen(notice) && OfferOf(notice, DateTime.Now).Todo && NoticeAgenda.TodoText(notice) is { Length: > 0 } text ? text : null;
+        => !NoticeFormOpen(notice) && OfferOf(notice, DeckTime.Clock).Todo && NoticeAgenda.TodoText(notice) is { Length: > 0 } text ? text : null;
 
     private void AddNoticeTodo(Notice notice, string text)
-        => _app.Agenda.Book.AddTodo(text, DateOnly.FromDateTime(DateTime.Today), DateTime.Now, source: AgendaSource.From(notice));
+        => _app.Agenda.Book.AddTodo(text, DateOnly.FromDateTime(DeckTime.Today), DeckTime.Clock, source: AgendaSource.From(notice));
 
     private Button RoundGlyphButton(string icon, string name, Action click)
     {
@@ -327,13 +328,13 @@ public partial class MainWindow
 
     private void AddNoticeAgendaMark(TextBlock line, Notice notice, DateTimeOffset now)
     {
-        if (NoticeAgendaMark(notice, now.ToLocalTime().DateTime) is not var (mark, color, then)) return;
+        if (NoticeAgendaMark(notice, now.Wall()) is not var (mark, color, then)) return;
         line.Inlines.Add(new Run(mark + " · ") { Foreground = UI.Brush(color) });
         if (then is not null) line.Inlines.Add(new Run(then + " · "));
     }
 
     private string NoticeAgendaRowKey(Notice notice, DateTimeOffset now)
-        => NoticeAgendaMark(notice, now.ToLocalTime().DateTime) is var (mark, _, then) ? mark + "\u0002" + then : "";
+        => NoticeAgendaMark(notice, now.Wall()) is var (mark, _, then) ? mark + "\u0002" + then : "";
 
     // ----- Parts of the strip -----
 

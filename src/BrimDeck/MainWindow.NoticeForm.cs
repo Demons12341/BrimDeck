@@ -41,7 +41,7 @@ public partial class MainWindow
     // "加入日程" on a notice without a time: a new event at the next half hour, to set its time; a to-do of today once switched.
     private void OpenNoticeForm(Notice notice, bool typing = true)
     {
-        var now = DateTime.Now;
+        var now = DeckTime.Clock;
         var habits = AgendaCenter.Habits;
         var start = AgendaCalendar.NewEventStart(DateOnly.FromDateTime(now), now);
         var text = NoticeAgenda.EventText(notice, null);
@@ -58,7 +58,7 @@ public partial class MainWindow
                 item.Title, item.FirstDay, typing, false);
         else if (todo is not null)
         {
-            var start = AgendaCalendar.NewEventStart(todo.Day ?? DateOnly.FromDateTime(DateTime.Now), DateTime.Now);
+            var start = AgendaCalendar.NewEventStart(todo.Day ?? DateOnly.FromDateTime(DeckTime.Clock), DeckTime.Clock);
             ShowNoticeForm(notice, null, todo.Id, AgendaEditor.Kind.Todo, NoticeAgenda.Untitled(todo.Text), start, AgendaCalendar.NewEventEnd(start, habits.AgendaEventMinutes), false,
                 AgendaRepeat.None, habits.AgendaRemind(false), todo.Text, todo.Day, typing, false);
         }
@@ -73,7 +73,7 @@ public partial class MainWindow
         CloseNoticeForm();
         bool existing = eventId is not null || todoId is not null;
         var source = AgendaSource.From(notice);
-        var editor = new AgendaEditor(Look, AgendaKeyboard, () => DateOnly.FromDateTime(DateTime.Now), kind, null,
+        var editor = new AgendaEditor(Look, AgendaKeyboard, () => DateOnly.FromDateTime(DeckTime.Clock), kind, null,
             existing ? Loc.T("保存", "Save") : Loc.T("加入日程", "Add event"), existing ? Loc.T("保存", "Save") : Loc.T("加入待办", "Add to-do"),
             source: () => NoticeSourceLine(source));
         editor.FillEvent(text.Title, text.Body, start, end, allDay, repeat, remind);
@@ -109,7 +109,7 @@ public partial class MainWindow
         var notice = _app.Notices.Hub.Notices.FirstOrDefault(n => n.Id == state.NoticeId);
         CloseNoticeForm();
         var book = _app.Agenda.Book;
-        var now = DateTime.Now;
+        var now = DeckTime.Clock;
         if (state.EventId is { } eventId && book.FindEvent(eventId) is not null)
         {
             if (asTodo) { if (book.EventToTodo(eventId, todo!.Value.Day) is { } made) book.SetTodoText(made.Id, todo.Value.Text); }

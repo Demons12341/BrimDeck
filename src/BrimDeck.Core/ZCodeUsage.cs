@@ -210,7 +210,7 @@ public static class ZCodeUsage
             && (cached.NextFuture is null || now < cached.NextFuture))
         {
             snapshot.Entries = cached.Entries;
-            snapshot.UsageNote = Loc.T($"本机 ZCode {start.LocalDateTime:yyyy-MM-dd} 起 · {cached.Entries.Count} 次模型请求", $"Local ZCode since {start.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(cached.Entries.Count, "model request", "model requests"));
+            snapshot.UsageNote = Loc.T($"本机 ZCode {start.Wall():yyyy-MM-dd} 起 · {cached.Entries.Count} 次模型请求", $"Local ZCode since {start.Wall():yyyy-MM-dd} · " + Loc.Count(cached.Entries.Count, "model request", "model requests"));
             return;
         }
         var rows = desktop.QueryDatabase(database,
@@ -228,7 +228,7 @@ public static class ZCodeUsage
         entries.Sort((a, b) => a.Time.CompareTo(b.Time));
         if (cache is not null && stamp is { } st) cache.Set(ProviderId.ZCode, slot, (st, start), new CachedZCode(entries, nextFuture));
         snapshot.Entries = entries;
-        snapshot.UsageNote = Loc.T($"本机 ZCode {start.LocalDateTime:yyyy-MM-dd} 起 · {entries.Count} 次模型请求", $"Local ZCode since {start.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(entries.Count, "model request", "model requests"));
+        snapshot.UsageNote = Loc.T($"本机 ZCode {start.Wall():yyyy-MM-dd} 起 · {entries.Count} 次模型请求", $"Local ZCode since {start.Wall():yyyy-MM-dd} · " + Loc.Count(entries.Count, "model request", "model requests"));
     }
 
     public static IEnumerable<TokenEntry> Parse(IEnumerable<string?[]> rows)
@@ -239,7 +239,7 @@ public static class ZCodeUsage
             long Count(int i) => long.TryParse(row[i], out var value) ? Math.Max(0, value) : 0;
             long input = Count(3), read = Math.Min(input, Count(5)), write = Math.Min(input - read, Count(6));
             DateTimeOffset time;
-            try { time = DateTimeOffset.FromUnixTimeMilliseconds(millis).ToLocalTime(); }
+            try { time = DateTimeOffset.FromUnixTimeMilliseconds(millis).Here(); }
             catch (ArgumentOutOfRangeException) { continue; }
             yield return new TokenEntry("zcode:" + row[0], time, row[1] ?? "", input - read - write, read, write, 0, Count(4));
         }

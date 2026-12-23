@@ -193,7 +193,7 @@ public partial class MainWindow : Window
         Island.Background = _surface;
         _refresh.Tick += async (_, _) => await RefreshAutomaticallyAsync();
         _clock.Tick += (_, _) => { UpdateClock(); ScheduleClock(); if (_expanded) RenderUsage(); else if (OffPeakChanged() || CompactResetsChanged()) RenderCompact(); if (_lead is null) _app.CheckUpdatesIfDue(); };
-        _seconds.Tick += (_, _) => { if (_compactClock is not null) _compactClock.Time = DateTime.Now; _seconds.Interval = SecondDelay(DateTime.Now); };
+        _seconds.Tick += (_, _) => { if (_compactClock is not null) _compactClock.Time = DeckTime.Clock; _seconds.Interval = SecondDelay(DeckTime.Clock); };
         // An open panel closes as a closing, after the new context is laid out, so the notices' coordinator and the hotkey hear
         // of it (DeckExpanded, HotkeyPanelCollapsed) and what follows a closing is done (PanelClosed); clearing _expanded first
         // made it a relayout in place.
@@ -404,7 +404,7 @@ public partial class MainWindow : Window
 
     // Closes a panel whose monitor no longer shows one.
     internal void Retire() { _retiring = true; SetExpanded(false, true); Close(); }
-    private void ScheduleClock() => _clock.Interval = ClockDelay(DateTime.Now);
+    private void ScheduleClock() => _clock.Interval = ClockDelay(DeckTime.Clock);
     // The rings take the off-peak color, so the collapsed island is drawn again when an application enters or leaves an off-peak period.
     private string _offPeakState = "";
     private bool OffPeakChanged()
@@ -422,7 +422,7 @@ public partial class MainWindow : Window
         bool run = !_expanded && Settings.ClockSeconds && Settings.ShowsClock(EffectiveStyle) && SurfaceOnScreen;
         if (run && !_seconds.IsEnabled)
         {
-            var now = DateTime.Now;
+            var now = DeckTime.Clock;
             if (_compactClock is not null) _compactClock.Time = now;
             _seconds.Interval = SecondDelay(now); _seconds.Start();
         }
@@ -452,7 +452,7 @@ public partial class MainWindow : Window
     }
     private void UpdateClock()
     {
-        var now = DateTime.Now;
+        var now = DeckTime.Clock;
         ClockLabel.Text = now.ToString("HH:mm");
         if (_compactClock is not null) _compactClock.Time = now;
     }

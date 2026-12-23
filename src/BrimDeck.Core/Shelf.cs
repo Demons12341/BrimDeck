@@ -599,7 +599,7 @@ public static class Shelf
         var span = now - time;
         if (span < TimeSpan.FromMinutes(1)) return Loc.T("刚刚", "Now");
         if (span < TimeSpan.FromHours(1)) return Loc.T($"{(int)span.TotalMinutes} 分钟前", $"{(int)span.TotalMinutes} min");
-        var local = time.ToLocalTime(); var today = now.ToLocalTime().Date;
+        var local = time.Here(); var today = now.Here().Date;
         if (local.Date == today) return local.ToString("HH:mm", CultureInfo.InvariantCulture);
         if (local.Date == today.AddDays(-1)) return Loc.T("昨天", "Yesterday");
         return local.Year == today.Year ? local.ToString(Loc.T("M月d日", "MMM d"), CultureInfo.CurrentCulture) : local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -610,7 +610,7 @@ public static class Shelf
     public static string WhenExact(DateTimeOffset time, DateTimeOffset now)
     {
         string when = When(time, now);
-        var local = time.ToLocalTime(); var today = now.ToLocalTime().Date;
+        var local = time.Here(); var today = now.Here().Date;
         string clock = local.ToString("HH:mm", CultureInfo.InvariantCulture);
         if (when == clock) return when;
         return now - time < TimeSpan.FromHours(1) || local.Year == today.Year ? when + " · " + clock : when;

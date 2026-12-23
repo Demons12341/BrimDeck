@@ -176,7 +176,7 @@ public partial class App : Application
         // lazily when estimates or devices are actually used so startup stays free of disk I/O while the setting is off.
         DeviceBatteryPaceStore.Start(folder);
         if (Settings.DeviceBatteryEstimates) { EnsureDevicePaceLoaded(); SyncDevicePaceTick(); }
-        UseLanguage(); UseFont();
+        UseLanguage(); UseFont(); UseTimeZone();
         PanelTheme.Use(Settings);
         ScheduleDaylight();
         // "跟随系统" follows the Windows app theme while BrimDeck runs.
@@ -497,6 +497,9 @@ public partial class App : Application
         // Statuses and notes are worded when the data is read, so a new language reads the data again.
         bool languageChanged = Loc.Normalize(settings.Language) != Loc.Language;
         if (languageChanged) UseLanguage();
+        // The statistics' days begin at another midnight in another time zone, so the data is read again for it too.
+        DeckTime.Use(settings.TimeZone);
+        bool zoneChanged = TimeZoneChanged();
         PanelTheme.Use(settings);
         ScheduleDaylight();
         AssignDisplays();
@@ -521,7 +524,7 @@ public partial class App : Application
         CollapsedChanged();
         ApplyProfileRules();
         if (profileChanged) _settingsWindow?.ProfilesChanged();
-        if (dataChanged || syncEnabled || languageChanged) _ = Deck.RefreshAutomaticallyAsync(queueIfBusy: true);
+        if (dataChanged || syncEnabled || languageChanged || zoneChanged) _ = Deck.RefreshAutomaticallyAsync(queueIfBusy: true);
     }
     // The settings window's size group follows changes made on the panel (a drag, or content that changed the auto width).
     internal void CollapsedChanged() => _settingsWindow?.CollapsedChanged();
@@ -973,7 +976,7 @@ public partial class App : Application
 #if MEM_BENCH
         MemBench.Uninstall();
 #endif
-        DisplayPower.Uninstall(); UninstallMemorySessionWatch(); Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemThemeChanged; _tray?.Dispose(); DisposeHotkeys(); WindowDrags?.Dispose(); _listener?.Unregister(null); _settingsEvent?.Dispose();
+        DisplayPower.Uninstall(); UninstallMemorySessionWatch(); ReleaseTimeZone(); Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemThemeChanged; _tray?.Dispose(); DisposeHotkeys(); WindowDrags?.Dispose(); _listener?.Unregister(null); _settingsEvent?.Dispose();
         ClipboardSync?.Dispose(); DropHelper?.Dispose();
         if (Shelf is not null) { if (_clipboardNotices is not null) Shelf.CopyCaptured -= _clipboardNotices.Observe; Shelf.Exit(); Shelf.Dispose(); }
         Media?.Dispose(); _restingMedia?.Dispose(); Monitor?.Dispose(); SensorGuard.Finish(); Devices?.Dispose(); DeviceReadStore.Finish();

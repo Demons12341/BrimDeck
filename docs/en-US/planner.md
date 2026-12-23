@@ -20,6 +20,14 @@ The planner page is on by default. Turn it off or resize it under Settings › E
 - **Repeat**: does not repeat, daily, every weekday, weekly, monthly or yearly. Deleting a repeating event offers "This one only", "This one and later ones" or "All of them".
 - **Reminders**: choose how long before the event to be reminded; the reminder arrives as a notice on the island, from which you can view the event or be reminded later. How much later is chosen in settings. A reminder missed while BrimDeck was not running or the PC was asleep is listed as an unread notice until the event ends, and not after.
 
+### Time zone
+
+The planner follows Settings › General › Time zone, which is Windows' own by default.
+
+- Events made in BrimDeck name no zone: one at 8:00 stays at 8:00 in the new zone, and reminds by the clock there.
+- Events another calendar app wrote with a time zone are converted to the chosen one.
+- To-dos and notes have a date only. It does not change; "today" is the day in the chosen zone.
+
 ## To-dos
 
 - Type in the box at the bottom and press Enter to add a to-do to the day you are viewing; the date button at the end of the box picks another day, or "Anytime". Anytime to-dos have no date and are listed under every day's to-dos.

@@ -514,7 +514,7 @@ internal sealed class AgendaDateField : ContentControl
     private DateOnly _date;
     public event Action? Changed;
     // The day "today" is for the year shown and the month's mark.
-    public Func<DateOnly> Today { get; set; } = () => DateOnly.FromDateTime(DateTime.Now);
+    public Func<DateOnly> Today { get; set; } = () => DateOnly.FromDateTime(DeckTime.Clock);
     // While the month is open, so the panel stays open with the pointer over it (AgendaDatePopup.IsOpen).
     public AgendaDatePopup Popup { get; }
 

@@ -29,7 +29,7 @@ public static class NoticeEntries
             Id = notice.Id, Origin = Origin(notice), Source = notice.AppName, Distro = notice.Distro, Key = notice.ReplaceKey,
             Title = words.Title, Body = words.Body, Context = notice.Context.Length > 0 ? notice.Context : null,
             Category = notice.Category.ToString().ToLowerInvariant(), Kind = notice.TimeKind == NoticeTimeKind.None ? null : notice.TimeKind.ToString().ToLowerInvariant(),
-            ReceivedAt = notice.ReceivedAt, Unread = !notice.Viewed, Shown = shown, Waiting = waiting, Closed = !notice.SourcePresent
+            ReceivedAt = notice.ReceivedAt.Here(), Unread = !notice.Viewed, Shown = shown, Waiting = waiting, Closed = !notice.SourcePresent
         };
     }
 

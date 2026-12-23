@@ -184,7 +184,7 @@ public partial class MainWindow
     // it, as the rows show how long ago each copy was made.
     // The day is part of it, and the minute while the details show (they say when an entry was added); the rows' times change in
     // place (ShelfRowsCurrent).
-    private sealed record ShelfBuild(double Width, double Height, object Settings, int Theme, string Language, DateTime Day, long DetailMinute, double Dpi, double Scale);
+    private sealed record ShelfBuild(double Width, double Height, object Settings, int Theme, string Language, string Zone, DateTime Day, long DetailMinute, double Dpi, double Scale);
     private ShelfBuild? _shelfBuilt;
 
     // lazy: asked for with the data or the settings (RenderUsage) rather than by a change of the page itself. The usage is read every
@@ -205,7 +205,7 @@ public partial class MainWindow
         // In the lowest panels the toolbar leaves 2 DIP under the page switch (PanelHeader); the page keeps 4 more below it.
         // Stacked keeps the exact same page margins as side by side (only the collapsed sidebar protrudes StripOutset into the side margin).
         ShelfContent.Margin = new Thickness(layout.Side, height < 150 ? 4 : 0, layout.Side, layout.Tier == ShelfTier.Compact ? 8 : 12);
-        var build = new ShelfBuild(width, height, Settings, Look.Generation, Loc.Language, DateTime.Today, showingDetail ? DateTime.Now.Ticks / TimeSpan.TicksPerMinute : 0,
+        var build = new ShelfBuild(width, height, Settings, Look.Generation, Loc.Language, DeckTime.Zone.Id, DeckTime.Today, showingDetail ? DeckTime.Clock.Ticks / TimeSpan.TicksPerMinute : 0,
             VisualTreeHelper.GetDpi(this).DpiScaleY, _scale);
         bool keep = lazy && !_shelfStale && build == _shelfBuilt && ShelfContent.Children.Count > 0 && (showingDetail || ShelfRowsCurrent(files: _expanded || _preview));
         if (lazy && !keep && !_expanded && !_preview) { _shelfStale = true; return; }

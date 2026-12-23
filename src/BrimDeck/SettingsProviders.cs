@@ -1203,7 +1203,7 @@ public sealed partial class SettingsWindow
             return grid;
         }
 
-        string Summary(OffPeakWeek painted) => Loc.T("低峰：", "Off-peak: ") + painted.Describe() + Loc.T("。其余时间为高峰。", ". Other times are peak.");
+        string Summary(OffPeakWeek painted) => Loc.T("低峰：", "Off-peak: ") + painted.Describe() + Loc.T("。其余时间为高峰。", ". Other times are peak.") + WindowsZoneNote;
         var painting = new OffPeakGrid(week)
         {
             Off = UI.Brush(entry.OffPeakColor.Length > 0 ? PanelTheme.Readable(entry.OffPeakColor) : PanelTheme.AppTheme(entry)), Peak = UI.Brush(_palette.Divider),

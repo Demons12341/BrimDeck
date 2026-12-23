@@ -11,7 +11,7 @@ public sealed record UsageDateRange
         if (start.Date > end.Date) throw new ArgumentException(Loc.T("开始日期不能晚于结束日期。", "The start date cannot be later than the end date."));
         Start = start.Date; End = end.Date;
     }
-    public bool Contains(DateTimeOffset time) => time.LocalDateTime.Date >= Start && time.LocalDateTime.Date <= End;
+    public bool Contains(DateTimeOffset time) => time.Wall().Date >= Start && time.Wall().Date <= End;
     public static UsageDateRange Recent(int days, DateTime today)
     {
         if (days is not (1 or 7 or 30)) throw new ArgumentOutOfRangeException(nameof(days));

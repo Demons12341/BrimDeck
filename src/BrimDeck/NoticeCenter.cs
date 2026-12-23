@@ -145,6 +145,7 @@ internal sealed partial class NoticeCenter : IDisposable
         _windows.Received += input => _dispatcher.BeginInvoke(() =>
         {
             if (!_enabled || _disposed) return;
+            // Other programs word their times in Windows' zone.
             Receive(NoticeTimeSources.Classify(input, TimeZoneInfo.Local));
         });
         _windows.Missed += input => _dispatcher.BeginInvoke(() => OnMissed(input));
@@ -356,7 +357,7 @@ internal sealed partial class NoticeCenter : IDisposable
 
     private async Task<NoticePipeServer.Answer> HandlePipeAsync(NoticeMessage message)
     {
-        if (NoticeProtocol.Validate(message) is { } problem) return new(NoticeProtocol.Reply(NoticeResults.Rejected, problem, message.EventId));
+        if (NoticeProtocol.Validate(message, DeckTime.Zone) is { } problem) return new(NoticeProtocol.Reply(NoticeResults.Rejected, problem, message.EventId));
         // A removal that takes a notice out of Windows' notification center too is answered once Windows has done it.
         if (message.Type == NoticeTypes.Remove)
         {
@@ -1174,15 +1175,15 @@ internal sealed partial class NoticeCenter : IDisposable
     }
 
     // The clock was set or the PC woke: what is due is worked out again from the clock, not from the timer's wait. The time
-    // zone may have changed too, which .NET does not notice by itself: times are read and shown in the new one (core-M6).
+    // zone may have changed too (App.ClockMoved): times are read and shown in the new one (core-M6).
     private void ClockMoved(object? sender, EventArgs e) => _dispatcher.BeginInvoke(() =>
     {
         if (_disposed) return;
-        TimeZoneInfo.ClearCachedData();
         _dueFor = null; _timeDue.Stop(); ScheduleDue();
-        Epoch++;
-        Changed?.Invoke();
+        TimeZoneChanged();
     });
+    // The time zone BrimDeck shows may be another one now: every view words its notices again.
+    internal void TimeZoneChanged() { Epoch++; Changed?.Invoke(); }
     private void PowerChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e) { if (e.Mode == Microsoft.Win32.PowerModes.Resume) ClockMoved(sender, e); }
 
     // The shared second tick for live words. Views subscribe while they show such words and unsubscribe when they stop; the

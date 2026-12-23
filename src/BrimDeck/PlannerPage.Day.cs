@@ -632,6 +632,15 @@ internal sealed partial class PlannerPage
         return new Rect(rect.X - at.X, rect.Y - at.Y, rect.Width, rect.Height);
     }
 
+    // The events' times moved with the time zone (AgendaCenter.Rezoned): so do those of the one in the editor.
+    internal void Rezoned(IReadOnlyDictionary<string, TimeSpan> moved)
+    {
+        if (_editor is not { } editor || _editorFor is not { } what || !what.StartsWith("event:", StringComparison.Ordinal)
+            || !moved.TryGetValue(what[6..], out var by) || Book.FindEvent(what[6..]) is not { } series) return;
+        _editorTime = DateOnly.FromDateTime(AgendaTime.Midnight(_editorTime) + (series.Start - by).TimeOfDay + by);
+        editor.MoveTimes(by);
+    }
+
     private void SubmitEditor(AgendaEditor editor)
     {
         if (!ReferenceEquals(_editor, editor) || _editorFor is not { } what) return;

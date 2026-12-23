@@ -279,7 +279,7 @@ internal sealed class ModelDatePicker : Border
 
     internal void ChooseDate(DateTime date)
     {
-        if (date.Date > DateTime.Today) return;
+        if (date.Date > DeckTime.Today) return;
         if (_editingEnd) _end = date.Date;
         else { _start = date.Date; _editingEnd = true; }
         Refresh(Moves, false);
@@ -331,7 +331,7 @@ internal sealed class ModelDatePicker : Border
     private void FillMonth()
     {
         var first = DatePickerMotion.FirstShown(_month);
-        var today = DateTime.Today;
+        var today = DeckTime.Today;
         for (int i = 0; i < DatePickerMotion.Cells; i++)
         {
             var day = first.AddDays(i);
@@ -381,7 +381,7 @@ internal sealed class ModelDatePicker : Border
         _messageOpen.Set(error ? 1 : 0, motion, now);
         _apply.IsEnabled = SelectedRange is not null;
         _previous.IsEnabled = _month > DateTime.MinValue.AddMonths(1);
-        _next.IsEnabled = _month.AddMonths(1) <= DateTime.Today;
+        _next.IsEnabled = _month.AddMonths(1) <= DeckTime.Today;
         _applyFade.Set(_apply.IsEnabled ? 1 : Unavailable, motion, now);
         _previousFade.Set(_previous.IsEnabled ? 1 : Unavailable, motion, now);
         _nextFade.Set(_next.IsEnabled ? 1 : Unavailable, motion, now);

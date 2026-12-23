@@ -25,7 +25,7 @@ internal sealed partial class PlannerPage : ClipGrid
     private AgendaCenter Center => _deck.AgendaData;
     private AgendaBook Book => Center.Book;
     // The clock the page reads; the README renderer gives it a fixed time.
-    public Func<DateTime> Clock { get; set; } = () => DateTime.Now;
+    public Func<DateTime> Clock { get; set; } = () => DeckTime.Clock;
     private DateTime Now => AgendaTime.Minute(Clock());
     private DateOnly Today => DateOnly.FromDateTime(Clock());
 

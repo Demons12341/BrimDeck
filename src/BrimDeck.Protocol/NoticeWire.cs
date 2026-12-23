@@ -459,8 +459,8 @@ public static class NoticeProtocol
     }
 
     // Checks a message received from outside BrimDeck and trims its texts to the limits. Returns null when it can be used,
-    // or the reason it is refused.
-    public static string? Validate(NoticeMessage message)
+    // or the reason it is refused. zone: the one its wall-clock times are in; this system's own when not given.
+    public static string? Validate(NoticeMessage message, TimeZoneInfo? zone = null)
     {
         if (message.Version < 1 || message.Version > Version) return "unsupported-version";
         if (message.Type is not (NoticeTypes.Notify or NoticeTypes.Close or NoticeTypes.Status or NoticeTypes.Action or NoticeTypes.Dismissed or NoticeTypes.Reply or NoticeTypes.Result
@@ -479,7 +479,7 @@ public static class NoticeProtocol
             return "empty";
         if ((message.Kind?.Length ?? 0) > NoticeTimes.MaxText || (message.At?.Length ?? 0) > NoticeTimes.MaxText || (message.Until?.Length ?? 0) > NoticeTimes.MaxText)
             return "bad-time";
-        if (NoticeTimes.Check(message, DateTimeOffset.UtcNow, TimeZoneInfo.Local) is { } timeProblem) return timeProblem;
+        if (NoticeTimes.Check(message, DateTimeOffset.UtcNow, zone ?? TimeZoneInfo.Local) is { } timeProblem) return timeProblem;
         if (message.Progress is { } progress && !(double.IsFinite(progress) && progress >= 0 && progress <= 1)) return "bad-progress";
         if (message.CostUsd is { } cost && !(double.IsFinite(cost) && cost >= 0 && cost <= 1_000_000)) return "bad-cost";
         if (message.ContextPercent is { } ctx && !(double.IsFinite(ctx) && ctx >= 0 && ctx <= 100)) return "bad-context";

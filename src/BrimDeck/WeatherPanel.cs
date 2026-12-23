@@ -125,8 +125,8 @@ public partial class MainWindow
         var badge = CompactWeatherBadge.Build(reading.Name, reading.Temperature, reading.Feels, reading.Code, reading.Day, Settings.Weather, scale, Look.Primary, Look.Secondary, WeatherInks.For(Look),
             System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX, Look, reading.Warning, phen, CollapsedSurfaceOpacity);
         string help = reading.Warning is { } warn
-            ? $"{reading.Name} · {warn.Summary} · {reading.At.ToLocalTime():g}"
-            : $"{reading.Name} · {reading.At.ToLocalTime():g}";
+            ? $"{reading.Name} · {warn.Summary} · {reading.At.Here():g}"
+            : $"{reading.Name} · {reading.At.Here():g}";
         System.Windows.Automation.AutomationProperties.SetHelpText(badge, help);
         badge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         badge.Width = Math.Ceiling(badge.DesiredSize.Width);
@@ -146,8 +146,8 @@ public partial class MainWindow
         var lines = CompactWeatherBadge.Column(reading.Name, reading.Temperature, reading.Feels, reading.Code, reading.Day, Settings.Weather, scale, column, Look.Primary, Look.Secondary, WeatherInks.For(Look),
             System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX, Look, reading.Warning, phen, CollapsedSurfaceOpacity);
         string help = reading.Warning is { } warn
-            ? $"{reading.Name} · {warn.Summary} · {reading.At.ToLocalTime():g}"
-            : $"{reading.Name} · {reading.At.ToLocalTime():g}";
+            ? $"{reading.Name} · {warn.Summary} · {reading.At.Here():g}"
+            : $"{reading.Name} · {reading.At.Here():g}";
         System.Windows.Automation.AutomationProperties.SetHelpText(lines[0], help);
         return lines;
     }

@@ -84,8 +84,8 @@ public sealed class KimiSessions
         var merged = _merged.Value;
         snapshot.Entries = merged.Entries;
         snapshot.UsageComplete = errors == 0;
-        snapshot.UsageNote = Loc.T($"本机 Kimi Code {start.LocalDateTime:yyyy-MM-dd} 起 · {merged.Sessions} 个会话 · {snapshot.Entries.Count} 次模型请求",
-            $"Local Kimi Code since {start.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(merged.Sessions, "session", "sessions") + " · " + Loc.Count(snapshot.Entries.Count, "model request", "model requests"));
+        snapshot.UsageNote = Loc.T($"本机 Kimi Code {start.Wall():yyyy-MM-dd} 起 · {merged.Sessions} 个会话 · {snapshot.Entries.Count} 次模型请求",
+            $"Local Kimi Code since {start.Wall():yyyy-MM-dd} · " + Loc.Count(merged.Sessions, "session", "sessions") + " · " + Loc.Count(snapshot.Entries.Count, "model request", "model requests"));
         if (errors > 0) snapshot.UsageNote += Loc.T($" · {errors} 处记录未能读取", " · " + Loc.Count(errors, "record", "records") + " could not be read");
     }
 
@@ -114,7 +114,7 @@ public sealed class KimiSessions
             var usage = obj.Get("usage");
             if (usage.ValueKind != JsonValueKind.Object || obj.Get("time").Number() is not { } millis) return;
             DateTimeOffset time;
-            try { time = DateTimeOffset.FromUnixTimeMilliseconds((long)millis).ToLocalTime(); }
+            try { time = DateTimeOffset.FromUnixTimeMilliseconds((long)millis).Here(); }
             catch (ArgumentOutOfRangeException) { return; }
             if (time < item.Cutoff) return;
             long input = usage.Get("inputOther").Count(), output = usage.Get("output").Count();

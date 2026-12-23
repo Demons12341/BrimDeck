@@ -606,7 +606,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             followRow = Toggle(Loc.T("字体应用到设置窗口", "Apply font to settings window"), S.SettingsFollowsFont,
                 on => { Change(s => s.SettingsFollowsFont = on); RebuildTheme(); });
         }
-        Group(Row(Loc.T("主题", "Theme"),SegmentBorder(themes)),Row(Loc.T("语言", "Language"),language),Row(Loc.T("缩放", "Scale"),scale),BackgroundTransparencyRow(),ContentTransparencyRow(),
+        Group(Row(Loc.T("主题", "Theme"),SegmentBorder(themes)),Row(Loc.T("语言", "Language"),language),TimeZoneRow(),Row(Loc.T("缩放", "Scale"),scale),BackgroundTransparencyRow(),ContentTransparencyRow(),
             fontRow,followRow,Row(Loc.T("字体预览", "Font preview"),fontSample));
         Interaction(); WindowRules();
     }
@@ -812,7 +812,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         {
             switch(_page)
             {
-                case 0:s.StartupMode=Native.StartupRegistration.Mode();s.FullSpeed=defaults.FullSpeed;s.ShowTrayIcon=defaults.ShowTrayIcon;s.MemoryMode=defaults.MemoryMode;s.Theme=defaults.Theme;s.Language=Loc.SystemLanguage();s.OpenDelay=defaults.OpenDelay;s.ClickToExpand=defaults.ClickToExpand;s.CloseDelay=defaults.CloseDelay;s.Animations=defaults.Animations;s.AnimationDuration=defaults.AnimationDuration;s.AlwaysOnTop=defaults.AlwaysOnTop;s.ForceTopmost=defaults.ForceTopmost;s.Maximized=defaults.Maximized;s.Borderless=defaults.Borderless;s.Exclusive=defaults.Exclusive;s.Occupied=defaults.Occupied;s.FullscreenRules=[];s.PanelScale=defaults.PanelScale;s.CompactSurfaceTransparency=defaults.CompactSurfaceTransparency;s.ExpandedSurfaceTransparency=defaults.ExpandedSurfaceTransparency;s.CompactRimTransparency=defaults.CompactRimTransparency;s.ExpandedRimTransparency=defaults.ExpandedRimTransparency;s.CompactContentTransparency=defaults.CompactContentTransparency;s.ExpandedContentTransparency=defaults.ExpandedContentTransparency;s.UiFont=defaults.UiFont;s.SettingsFollowsFont=defaults.SettingsFollowsFont;
+                case 0:s.StartupMode=Native.StartupRegistration.Mode();s.FullSpeed=defaults.FullSpeed;s.ShowTrayIcon=defaults.ShowTrayIcon;s.MemoryMode=defaults.MemoryMode;s.Theme=defaults.Theme;s.Language=Loc.SystemLanguage();s.TimeZone=defaults.TimeZone;s.OpenDelay=defaults.OpenDelay;s.ClickToExpand=defaults.ClickToExpand;s.CloseDelay=defaults.CloseDelay;s.Animations=defaults.Animations;s.AnimationDuration=defaults.AnimationDuration;s.AlwaysOnTop=defaults.AlwaysOnTop;s.ForceTopmost=defaults.ForceTopmost;s.Maximized=defaults.Maximized;s.Borderless=defaults.Borderless;s.Exclusive=defaults.Exclusive;s.Occupied=defaults.Occupied;s.FullscreenRules=[];s.PanelScale=defaults.PanelScale;s.CompactSurfaceTransparency=defaults.CompactSurfaceTransparency;s.ExpandedSurfaceTransparency=defaults.ExpandedSurfaceTransparency;s.CompactRimTransparency=defaults.CompactRimTransparency;s.ExpandedRimTransparency=defaults.ExpandedRimTransparency;s.CompactContentTransparency=defaults.CompactContentTransparency;s.ExpandedContentTransparency=defaults.ExpandedContentTransparency;s.UiFont=defaults.UiFont;s.SettingsFollowsFont=defaults.SettingsFollowsFont;
                     s.ClickThrough=defaults.ClickThrough;s.ClickThroughPanel=defaults.ClickThroughPanel;s.ClickThroughKeyboard=defaults.ClickThroughKeyboard;s.WindowCapture=defaults.WindowCapture;break;
                 case HotkeysPage:foreach(var kind in Enum.GetValues<HotkeyKind>())s.SetHotkey(kind,defaults.Hotkey(kind));break;
                 case 1:s.Style=defaults.Style;s.LineOpens=defaults.LineOpens;s.NotchSummary=defaults.NotchSummary;s.NotchMusic=defaults.NotchMusic;s.CapsuleSummary=defaults.CapsuleSummary;s.CapsuleMusic=defaults.CapsuleMusic;s.MusicIndicatorProgress=defaults.MusicIndicatorProgress;
@@ -1117,12 +1117,8 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     // The lists have dozens of buttons each. Only the selector itself is needed until the list opens.
     private Action BuildSourceMenu(DropDownButton select, AppEntry entry, bool quota, ProviderId selected, Func<ProviderId, string> label)
     {
-        var layer = _sourceLayer;
-        var scroll = _scroll;
         var sources = quota ? ProviderCatalog.Sources : ProviderCatalog.UsageSources;
         var search = new SourceSearch(sources, label);
-        var field = SearchField(quota ? Loc.T("搜索配额来源", "Search quota sources") : Loc.T("搜索统计应用", "Search usage apps"), out var input);
-        field.Margin = new Thickness(2, 2, 2, 5);
         var items = new StackPanel();
         var options = new Dictionary<ProviderId, Button>();
         Button? current = null;
@@ -1165,6 +1161,19 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             }
             AutomationProperties.SetName(item, Loc.T("选择 ", "Select ") + label(id)); items.Children.Add(item);
         }
+        // Rank across quota groups while searching.
+        return SearchMenu(select, quota ? Loc.T("搜索配额来源", "Search quota sources") : Loc.T("搜索统计应用", "Search usage apps"), 224, items, current,
+            text => search.Find(text).Select(id => options[id]));
+    }
+
+    // The list of a DropDownButton, with a search field over it: items as they stand while nothing is typed, and what find gives
+    // for the words typed. current is brought into view as it opens. A list wider than the button ends where the button does.
+    private Action SearchMenu(DropDownButton select, string hint, double width, StackPanel items, Button? current, Func<string, IEnumerable<Button>> find)
+    {
+        var layer = _sourceLayer;
+        var scroll = _scroll;
+        var field = SearchField(hint, out var input);
+        field.Margin = new Thickness(2, 2, 2, 5);
         var original = items.Children.Cast<UIElement>().ToArray();
         var empty = TextLine(Loc.T("没有匹配的结果", "No matches"), 12, TextSecondary);
         empty.Margin = new Thickness(10, 8, 10, 8);
@@ -1175,7 +1184,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         // Keep the field the same width when filtering removes the scroll bar.
-        var panel = new DockPanel { Width = 224 };
+        var panel = new DockPanel { Width = width };
         DockPanel.SetDock(field, Dock.Top);
         panel.Children.Add(field);
         panel.Children.Add(list);
@@ -1187,12 +1196,12 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         KeyboardNavigation.SetTabNavigation(surface, KeyboardNavigationMode.Cycle);
         input.TextChanged += (_, _) =>
         {
-            // Rank across quota groups while searching. Restore their headings and original order when cleared.
+            // Headings and the original order come back when the field is cleared.
             items.Children.Clear();
             if (string.IsNullOrWhiteSpace(input.Text))
                 foreach (var row in original) items.Children.Add(row);
             else
-                foreach (var id in search.Find(input.Text)) items.Children.Add(options[id]);
+                foreach (var item in find(input.Text)) items.Children.Add(item);
             if (items.Children.Count == 0) items.Children.Add(empty);
             list.ScrollToTop();
         };
@@ -1280,7 +1289,8 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             surface.MaxHeight = Math.Max(0, Math.Min(surface.MaxHeight, down ? below : above));
             // Keep the field still when an upward-opening list gets shorter.
             if (!down) surface.Height = Math.Min(surface.DesiredSize.Height, surface.MaxHeight);
-            Canvas.SetLeft(surface, Math.Clamp(at.X, 0, Math.Max(0, layer.ActualWidth - surface.DesiredSize.Width)));
+            double left = surface.DesiredSize.Width > select.ActualWidth && at.X + surface.DesiredSize.Width > layer.ActualWidth - 24 ? at.X + select.ActualWidth - surface.DesiredSize.Width : at.X;
+            Canvas.SetLeft(surface, Math.Clamp(left, 0, Math.Max(0, layer.ActualWidth - surface.DesiredSize.Width)));
             Canvas.SetTop(surface, down ? at.Y + select.ActualHeight : at.Y - surface.Height);
             select.CloseMenu = CloseMenu;
             _shownPopups.Add(surface);

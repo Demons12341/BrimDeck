@@ -204,9 +204,9 @@ public sealed partial class SettingsWindow
     {
         if (_app.Agenda is not { } agenda) return;
         var dialog = new SaveFileDialog { Title = Loc.T("导出日程与待办", "Export events and to-dos"), Filter = ExportFilter, DefaultExt = "ics", AddExtension = true,
-            OverwritePrompt = true, FileName = "BrimDeck-agenda-" + DateTime.Today.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".ics" };
+            OverwritePrompt = true, FileName = "BrimDeck-agenda-" + DeckTime.Today.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".ics" };
         if (dialog.ShowDialog(this) != true) return;
-        try { File.WriteAllText(dialog.FileName, AgendaIcsItems.Export(agenda.Book.Snapshot(), TimeZoneInfo.Local, DateTime.UtcNow, agenda.NotePicture), new UTF8Encoding(false)); }
+        try { File.WriteAllText(dialog.FileName, AgendaIcsItems.Export(agenda.Book.Snapshot(), DeckTime.Zone, DateTime.UtcNow, agenda.NotePicture), new UTF8Encoding(false)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { AgendaResult(Loc.T("无法写入这个文件", "The file could not be written"), true); return; }
         AgendaResult(Loc.T("已导出", "Exported"), false);
@@ -225,7 +225,7 @@ public sealed partial class SettingsWindow
         {
             var bytes = File.ReadAllBytes(dialog.FileName);
             data = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF', ' ', '\r', '\n', '\t').StartsWith("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase)
-                ? AgendaIcsItems.Import(bytes, TimeZoneInfo.Local)
+                ? AgendaIcsItems.Import(bytes, DeckTime.Zone)
                 : AgendaStore.Parse(Encoding.UTF8.GetString(bytes));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException

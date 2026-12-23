@@ -233,20 +233,29 @@ internal sealed class AgendaEditor : ClipGrid
             var timedEnd = AgendaCalendar.NewEventEnd(start, AgendaCenter.Habits.AgendaEventMinutes);
             EndTime.Set(timedEnd.Date > start.Date ? TimeSpan.FromHours(24) : timedEnd.TimeOfDay);
         }
-        else if (end.TimeOfDay == TimeSpan.Zero && end > start)
-        {
-            EndDay.Date = DateOnly.FromDateTime(end.AddDays(-1));
-            EndTime.Set(TimeSpan.FromHours(24));
-        }
-        else
-        {
-            EndDay.Date = DateOnly.FromDateTime(end);
-            EndTime.Set(end.TimeOfDay);
-        }
+        else SetEnd(start, end);
         AllDay.IsChecked = allDay;
         AllDayChanged();
         Remind.Remind = remind;
         Check();
+    }
+
+    private void SetEnd(DateTime start, DateTime end)
+    {
+        bool midnight = end.TimeOfDay == TimeSpan.Zero && end > start;
+        EndDay.Date = DateOnly.FromDateTime(midnight ? end.AddDays(-1) : end);
+        EndTime.Set(midnight ? TimeSpan.FromHours(24) : end.TimeOfDay);
+    }
+
+    // The event's times moved with the time zone (AgendaCenter.Rezoned): those in the fields, changed or not, move as much, so they
+    // still name the same moments. A time that cannot be read is left, and an all-day event's days are the same everywhere.
+    public void MoveTimes(TimeSpan by)
+    {
+        if (AllDay.IsChecked == true) return;
+        var start = AgendaTime.Midnight(StartDay.Date) + (StartTime.Value ?? TimeSpan.Zero) + by;
+        var end = AgendaTime.Midnight(EndDay.Date) + EndTime.Value + by;
+        if (StartTime.Value is not null) { StartDay.Date = DateOnly.FromDateTime(start); StartTime.Set(start.TimeOfDay); }
+        if (end is { } to) SetEnd(start, to);
     }
 
     // A to-do's words and its day (null: "长期").

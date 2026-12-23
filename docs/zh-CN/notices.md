@@ -330,7 +330,7 @@ brim notify remove --notice 5112c23c8fcd4de886842687835782fa
 - 用键删除时，来源须与发送时一致；用编号删除时不看来源。`close` 用编号时只能关闭命令行和程序发来的通知。
 - 删除一条正在等待回复（`--wait` 或带 `--action`）的通知时，等待的命令按“关闭，没有选择”结束，退出码为 4。
 - 打开了“遮住验证码”时，列出的标题和正文中的验证码同样用圆点遮住。
-- `list --json` 输出 `{"scope": ..., "notices": [...]}`：`scope` 为 `cli`（只含命令行和程序的通知）或 `all`；每条通知有 `id`、`origin`（`windows`、`taskbar`、`wsl`、`cli`、`brimdeck`）、`source`、`key`、`title`、`body`、`context`、`category`、`kind`、`receivedAt`，以及 `unread`（未读）、`shown`（正在岛上显示）、`waiting`（发送方在等待回复）、`closed`（来源已关闭或清除）。
+- `list --json` 输出 `{"scope": ..., "notices": [...]}`：`scope` 为 `cli`（只含命令行和程序的通知）或 `all`；每条通知有 `id`、`origin`（`windows`、`taskbar`、`wsl`、`cli`、`brimdeck`）、`source`、`key`、`title`、`body`、`context`、`category`、`kind`、`receivedAt`（按 BrimDeck 显示的时区写出，带时差），以及 `unread`（未读）、`shown`（正在岛上显示）、`waiting`（发送方在等待回复）、`closed`（来源已关闭或清除）。
 
 ### 旧名称 brim-notify
 
@@ -370,7 +370,7 @@ brim-notify event "周会" --at 15:00 --remind 10m --ends 16:00
 brim-notify "新邮件" --kind mail
 ```
 
-- 时间写法：`15:30`（下一次出现的 15:30）、`YYYY-MM-DD 15:30` 这样的日期加时间，按 **Windows 的时区**理解（WSL 发行版的时区不同也一样）；也可写带时区的 ISO 8601，如 `YYYY-MM-DDT15:30:00+08:00`。夏令时跳过的时刻顺延到跳变后，重复的时刻取较早一次。
+- 时间写法：`15:30`（下一次出现的 15:30）、`YYYY-MM-DD 15:30` 这样的日期加时间，按 BrimDeck 显示的时区理解（设置 › 常规 › 时区，默认跟随 Windows；WSL 发行版的时区不同也一样）；也可写带时区的 ISO 8601，如 `YYYY-MM-DDT15:30:00+08:00`。夏令时跳过的时刻顺延到跳变后，重复的时刻取较早一次。
 - 时长写法：`90s`、`25m`、`1h30m`、`2d`；倒计时 1 秒到 31 天，提前提醒最多 7 天，时刻须在 1 天前到 1 年内。相对时长从 BrimDeck 收到时开始算，不依赖 WSL 的时钟。
 - 没有给 `-r` 时会生成一个键并打印到标准输出，可用 `brim-notify stop 键` 结束；给定 `-r` 再发一次会重新开始。
 - 未完成的倒计时和日程在通知历史的保留时间不是“退出时清空”时会在重启后继续；还没提醒的日程不受保留时长清理。

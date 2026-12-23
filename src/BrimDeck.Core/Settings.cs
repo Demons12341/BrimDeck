@@ -552,6 +552,8 @@ public sealed class DeckSettings
     // A first start replaces the default with the Windows display language (SettingsStore.Load); files saved before
     // English existed are Chinese (SettingsMigrations).
     public string Language { get; set; } = Loc.English;
+    // The time zone times are shown in (DeckTime): a zone id of Windows, or empty to follow Windows.
+    public string TimeZone { get; set; } = "";
     // The family the interface's text is drawn in (UiFonts), in front of the app's own fonts; empty is those fonts alone, as before
     // the setting existed. Icons, figures in code and the clock styles' own faces are not affected. A file without it reads as empty.
     public string UiFont { get; set; } = "";
@@ -1549,6 +1551,7 @@ public sealed class DeckSettings
         // "system" or two valid, different times; anything else keeps the theme's own choice.
         ThemeDaylight = PanelThemes.NormalizeDaylightSetting(ThemeDaylight);
         Language = Loc.Normalize(Language);
+        TimeZone = DeckTime.Normalize(TimeZone);
         UiFont = UiFonts.Normalize(UiFont);
         if (!Enum.IsDefined(Style)) Style = CompactStyle.Notch;
         if (Style != CompactStyle.Line) ShapeStyle = Style;

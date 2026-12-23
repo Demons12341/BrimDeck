@@ -959,8 +959,8 @@ public static class TraeUsage
         if (queried > 1) entries.Sort((a, b) => a.Time.CompareTo(b.Time));
         snapshot.Entries = entries;
         snapshot.UsageComplete = complete;
-        snapshot.UsageNote = Loc.T(Loc.Joined($"本机 {name} {start.LocalDateTime:yyyy-MM-dd} 起 · {sessions.Count} 个会话 · {entries.Count} 次模型请求"),
-            $"Local {name} since {start.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(sessions.Count, "session", "sessions") + " · " + Loc.Count(entries.Count, "model request", "model requests"));
+        snapshot.UsageNote = Loc.T(Loc.Joined($"本机 {name} {start.Wall():yyyy-MM-dd} 起 · {sessions.Count} 个会话 · {entries.Count} 次模型请求"),
+            $"Local {name} since {start.Wall():yyyy-MM-dd} · " + Loc.Count(sessions.Count, "session", "sessions") + " · " + Loc.Count(entries.Count, "model request", "model requests"));
         if (!complete) snapshot.UsageNote += Loc.T(" · 部分记录未能读取", " · Some records could not be read");
     }
 
@@ -1049,12 +1049,12 @@ public static class TraeUsage
             {
                 time = (num >= 1_000_000_000_000L
                     ? DateTimeOffset.FromUnixTimeMilliseconds(num)
-                    : DateTimeOffset.FromUnixTimeSeconds(num)).ToLocalTime();
+                    : DateTimeOffset.FromUnixTimeSeconds(num)).Here();
                 return true;
             }
             catch (ArgumentOutOfRangeException) { return false; }
         }
         return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out time)
-            && (time = time.ToLocalTime()) != default;
+            && (time = time.Here()) != default;
     }
 }

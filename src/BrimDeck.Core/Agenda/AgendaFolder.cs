@@ -179,7 +179,8 @@ public sealed class AgendaFolder(string dataFolder, bool mustExist = false)
 
     // ---- Looking for changes ----
 
-    public AgendaFolderScan Scan(TimeZoneInfo zone)
+    // all: every file is read again, changed or not (the planner's times are now in another zone).
+    public AgendaFolderScan Scan(TimeZoneInfo zone, bool all = false)
     {
         lock (_gate)
         {
@@ -188,16 +189,19 @@ public sealed class AgendaFolder(string dataFolder, bool mustExist = false)
             var changed = new List<AgendaFileEntry>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool retry = false;
+            // Without its stamp a file is read again, by the next scan if this one cannot.
+            if (all) foreach (var path in _stamps.Keys.ToList()) _stamps[path] = (-1, -1);
             try
             {
                 foreach (var (path, info) in Files())
                 {
                     seen.Add(path);
                     if (_stamps.TryGetValue(path, out var stamp) && stamp == (info.Length, info.LastWriteTimeUtc.Ticks)) continue;
-                    if (ReadFile(path, info, zone) is { } entry) changed.Add(entry); else retry = true;
+                    if (ReadFile(path, info, zone) is { } entry) changed.Add(entry);
+                    else retry = true;
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return new([], [], true, false, seq); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return new(changed, [], true, false, seq); }
             var removed = _stamps.Keys.Where(path => !seen.Contains(path)).ToList();
             foreach (var path in removed) _stamps.Remove(path);
             return new(changed, removed, retry, false, seq);

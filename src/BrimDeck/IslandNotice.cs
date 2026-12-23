@@ -1681,7 +1681,7 @@ internal sealed partial class IslandNotice : Window
         if (Track is { } track) return (track.Title, track.Artist);
         if (Notice is not { } notice) return ("", "");
         var (title, summary) = NoticeText.Presented(notice, !Settings.CodesHidden ? CodeMask.Off : spoken ? CodeMask.Spoken : CodeMask.Dots);
-        if (NoticeClock.Live(notice.Timing, DateTimeOffset.UtcNow, TimeZoneInfo.Local) is { } live) summary = live;
+        if (NoticeClock.Live(notice.Timing, DateTimeOffset.UtcNow, DeckTime.Zone) is { } live) summary = live;
         if (title.Length == 0) title = notice.AppName;
         if (_item is { Count: > 1 } item) summary = (summary.Length > 0 ? summary + " · " : "") + NoticeText.Count(item.Count);
         return (title, summary);

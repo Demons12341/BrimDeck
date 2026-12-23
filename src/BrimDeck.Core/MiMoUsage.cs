@@ -212,8 +212,8 @@ public static class MiMoUsage
     private static void Apply(ProviderSnapshot snapshot, OpenCodeSqliteReader.CachedRows result, DateTimeOffset start)
     {
         snapshot.Entries = result.Entries;
-        snapshot.UsageNote = Loc.T($"本机 MiMo {start.LocalDateTime:yyyy-MM-dd} 起 · {result.Sessions} 个会话 · {result.Entries.Count} 次模型请求",
-            $"Local MiMo since {start.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(result.Sessions, "session", "sessions") + " · " + Loc.Count(result.Entries.Count, "model request", "model requests"));
+        snapshot.UsageNote = Loc.T($"本机 MiMo {start.Wall():yyyy-MM-dd} 起 · {result.Sessions} 个会话 · {result.Entries.Count} 次模型请求",
+            $"Local MiMo since {start.Wall():yyyy-MM-dd} · " + Loc.Count(result.Sessions, "session", "sessions") + " · " + Loc.Count(result.Entries.Count, "model request", "model requests"));
     }
 
     // Xiaomi MiMo API (ProviderId.MiMoApi): a pay-as-you-go Open Platform key (sk-…) entered by hand, read at api.xiaomimimo.com as

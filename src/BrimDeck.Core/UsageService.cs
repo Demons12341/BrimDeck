@@ -212,7 +212,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             return _claudeLimits[key] = new();
         }
     }
-    private static string Clock(DateTimeOffset time, DateTimeOffset now) => time.LocalDateTime.ToString(time.LocalDateTime.Date == now.LocalDateTime.Date ? "HH:mm" : "MM-dd HH:mm");
+    private static string Clock(DateTimeOffset time, DateTimeOffset now) => time.Wall().ToString(time.Wall().Date == now.Wall().Date ? "HH:mm" : "MM-dd HH:mm");
     private readonly ConfiguredProviders _configured = new(secrets, http, clock);
     public Task<ProviderTestResult> TestProviderAsync(AppEntry entry, CancellationToken ct = default) => _configured.TestAsync(entry, ct);
 
@@ -297,7 +297,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
                 {
                     read = [.. settings.EnabledApps.Where(app => !ProviderCatalog.IsBuiltIn(app.QuotaSource)).Select(app => new ProviderSnapshot(app.QuotaSource)
                     {
-                        Configurations = [app.ConfigurationKey], Source = ProviderCatalog.Name(app.QuotaSource), UsageStart = usageStart?.Date ?? _clock().LocalDateTime.Date.AddDays(-29),
+                        Configurations = [app.ConfigurationKey], Source = ProviderCatalog.Name(app.QuotaSource), UsageStart = usageStart?.Date ?? _clock().Wall().Date.AddDays(-29),
                         StatusLabel = Loc.T("读取超时", "Timed out"), Status = Loc.T("读取超时，稍后重试", "Reading timed out. Retrying later.")
                     })];
                 }
@@ -330,7 +330,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             bool timedOut = ex is OperationCanceledException;
             result = new ProviderSnapshot(id)
             {
-                UsageStart = usageStart?.Date ?? _clock().LocalDateTime.Date.AddDays(-29),
+                UsageStart = usageStart?.Date ?? _clock().Wall().Date.AddDays(-29),
                 StatusLabel = timedOut ? Loc.T("读取超时", "Timed out") : Loc.T("读取失败", "Read failed"),
                 Status = timedOut ? Loc.T("读取超时，稍后重试", "Reading timed out. Retrying later.") : Loc.T("暂时无法读取数据，稍后重试", "The data cannot be read right now. Retrying later.")
             };
@@ -407,17 +407,17 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     private async Task<ProviderSnapshot> FetchCoreAsync(ProviderId id, DateTime? usageStart, bool claudeOnline, CancellationToken ct, CancellationToken lifetime, AppEntry? row, bool readUsage, Action<ProviderSnapshot>? finished)
     {
         var now = _clock();
-        var start = new DateTimeOffset(usageStart?.Date ?? now.LocalDateTime.Date.AddDays(-29));
+        var start = DeckTime.Moment(usageStart?.Date ?? now.Wall().Date.AddDays(-29));
         // Only one task per source reads the shared local history. Additional logins fetch just their quota.
         var snapshot = readUsage && id is ProviderId.Claude or ProviderId.Codex or ProviderId.Pi or ProviderId.CodeAgent or ProviderId.CommandCode or ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.Qoder or ProviderId.QoderCn
             ? _logs.GetOrAdd(id, _ => new()).Read(id, id switch { ProviderId.Pi => _locations.PiSessions, ProviderId.Codex => _locations.CodexHome, ProviderId.CodeAgent => _locations.CodeAgentHome,
                 ProviderId.CommandCode => _locations.CommandCodeHome, ProviderId.WorkBuddy => _locations.WorkBuddyHome, ProviderId.WorkBuddyAi => _locations.WorkBuddyAiHome,
                 ProviderId.Qoder => _locations.QoderHome, ProviderId.QoderCn => _locations.QoderCnHome, _ => _locations.ClaudeHome },
-                now, start.LocalDateTime) : new ProviderSnapshot(id) { UsageStart = start.LocalDateTime.Date };
+                now, start.Wall()) : new ProviderSnapshot(id) { UsageStart = start.Wall().Date };
         if (readUsage && id == ProviderId.CodeBuddy)
-            snapshot = _logs.GetOrAdd(id, _ => new()).ReadCodeBuddy(_locations.CodeBuddyHome, _locations.Local, now, start.LocalDateTime);
+            snapshot = _logs.GetOrAdd(id, _ => new()).ReadCodeBuddy(_locations.CodeBuddyHome, _locations.Local, now, start.Wall());
         var claudeAccount = id == ProviderId.Claude ? ReadClaudeProfile(snapshot) : ("", "");
-        var wslRead = _includeWsl && id is ProviderId.Claude or ProviderId.Codex ? StartWsl(snapshot, now, start.LocalDateTime) : null;
+        var wslRead = _includeWsl && id is ProviderId.Claude or ProviderId.Codex ? StartWsl(snapshot, now, start.Wall()) : null;
         if (id == ProviderId.ZCode) ZCodeUsage.Read(snapshot, desktop, _locations.ZCodeHome, start, now, _sqliteCache, _locations.ZCodeSessionDatabase);
         if (id == ProviderId.Antigravity) _antigravity.Read(snapshot, desktop, _locations.AntigravityConversations, start, now);
         if (readUsage && id == ProviderId.Copilot) _copilot.Read(snapshot, _locations.CopilotHome, start, now);
@@ -846,7 +846,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     private ProviderSnapshot ReadClaudeLocal(DateTime? usageStart)
     {
         var now = _clock();
-        var snapshot = new ProviderSnapshot(ProviderId.Claude) { Configurations = [ProviderCatalog.LocalQuota], UsageStart = usageStart?.Date ?? now.LocalDateTime.Date.AddDays(-29) };
+        var snapshot = new ProviderSnapshot(ProviderId.Claude) { Configurations = [ProviderCatalog.LocalQuota], UsageStart = usageStart?.Date ?? now.Wall().Date.AddDays(-29) };
         ReadClaudeProfile(snapshot);
         if (ClaudeUsageHistory.Latest(_locations) is not { } sample || sample.Time > now.AddMinutes(5))
         {
@@ -859,7 +859,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         // The update time is when BrimDeck read the history; the status gives the time of the newest sample in it.
         snapshot.LiveQuota = true; snapshot.QuotaTime = now;
         snapshot.Source = Loc.T("Claude 桌面版 · 本地用量记录", "Claude desktop app · local usage records");
-        var time = sample.Time.LocalDateTime.ToString(sample.Time.LocalDateTime.Date == now.LocalDateTime.Date ? "HH:mm" : "MM-dd HH:mm");
+        var time = sample.Time.Wall().ToString(sample.Time.Wall().Date == now.Wall().Date ? "HH:mm" : "MM-dd HH:mm");
         snapshot.StatusLabel = Loc.T("本地记录", "Local record");
         snapshot.Status = Loc.T($"来自 Claude 桌面版，最新记录于 {time}", $"From the Claude desktop app, latest record at {time}.");
         return snapshot;
@@ -983,7 +983,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         snapshot.Quotas = kept.Quotas.ToList();
         if (kept.Plan.Length > 0) { snapshot.Plan = kept.Plan; snapshot.PlanSource = kept.PlanSource; }
         snapshot.LiveQuota = true; snapshot.QuotaTime = kept.Time; snapshot.Source = kept.Source;
-        var time = kept.Time.LocalDateTime.ToString(kept.Time.LocalDateTime.Date == now.LocalDateTime.Date ? "HH:mm" : "MM-dd HH:mm");
+        var time = kept.Time.Wall().ToString(kept.Time.Wall().Date == now.Wall().Date ? "HH:mm" : "MM-dd HH:mm");
         var shown = kept.Local ? Loc.T($"显示 Grok Bot 桌面版 {time} 缓存的额度", $"showing the allowance the Grok Bot desktop app cached at {time}")
             : Loc.T($"显示 {time} 读取的额度", $"showing the allowance read at {time}");
         (snapshot.StatusLabel, snapshot.Status) = failure switch
@@ -1003,7 +1003,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     private ProviderSnapshot ReadGrokBotLocal(DateTime? usageStart)
     {
         var now = _clock();
-        var snapshot = new ProviderSnapshot(ProviderId.GrokBot) { Configurations = [ProviderCatalog.LocalQuota], UsageStart = usageStart?.Date ?? now.LocalDateTime.Date.AddDays(-29) };
+        var snapshot = new ProviderSnapshot(ProviderId.GrokBot) { Configurations = [ProviderCatalog.LocalQuota], UsageStart = usageStart?.Date ?? now.Wall().Date.AddDays(-29) };
         if (ReadGrokBotCache(now, GrokBotFolder()) is not { ReadAt: { } readAt } reading)
         {
             snapshot.StatusLabel = Loc.T("无本地记录", "No local record");
@@ -1017,7 +1017,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         // The update time is when BrimDeck read the cache; the status gives the time the desktop app took the reading.
         snapshot.LiveQuota = true; snapshot.QuotaTime = now;
         snapshot.Source = GrokBotCacheSource;
-        var time = readAt.LocalDateTime.ToString(readAt.LocalDateTime.Date == now.LocalDateTime.Date ? "HH:mm" : "MM-dd HH:mm");
+        var time = readAt.Wall().ToString(readAt.Wall().Date == now.Wall().Date ? "HH:mm" : "MM-dd HH:mm");
         snapshot.StatusLabel = Loc.T("本地记录", "Local record");
         snapshot.Status = reading.UsedPercent is null ? Loc.T($"来自 Grok Bot 桌面版，最新记录于 {time}", $"From the Grok Bot desktop app, latest record at {time}") + PooledNote
             : Loc.T($"来自 Grok Bot 桌面版，最新记录于 {time}", $"From the Grok Bot desktop app, latest record at {time}.");
@@ -1102,25 +1102,27 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         var account = CursorAccount(token);
         if (account.Length > 0 && unified) account += " unified";
         // Details are shown only for the account signed in now; a token that names no account keeps nothing between refreshes.
+        // The days kept begin at the midnight of one time zone, so another zone starts them again.
+        if (account.Length > 0) account += " " + DeckTime.Zone.Id;
         if (account.Length == 0 || account != _cursorAccount) { _cursorDays.Clear(); _cursorAccount = account; }
-        DateTime shown = start.LocalDateTime.Date, first = shown, last = now.LocalDateTime.Date;
+        DateTime shown = start.Wall().Date, first = shown, last = now.Wall().Date;
         if (unified)
         {
             _cursorPrices.Use(CursorAccount(token));
             if (spend is { } reading) _cursorPrices.Add(reading.Start, reading.Cents, now);
             foreach (var sample in _cursorPrices.Samples.Where(sample => !sample.Checked))
-                if (sample.PeriodStart.LocalDateTime.Date < first) first = sample.PeriodStart.LocalDateTime.Date;
+                if (sample.PeriodStart.Wall().Date < first) first = sample.PeriodStart.Wall().Date;
         }
         foreach (var day in _cursorDays.Keys.Where(day => day < first || day > last).ToList()) _cursorDays.Remove(day);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(20));
-        bool Settled(DateTime day) => _cursorDays.TryGetValue(day, out var kept) && kept.ReadAt >= new DateTimeOffset(day.AddDays(1)).AddHours(1);
+        bool Settled(DateTime day) => _cursorDays.TryGetValue(day, out var kept) && kept.ReadAt >= DeckTime.Moment(day.AddDays(1)).AddHours(1);
         try
         {
             for (var day = last; day >= first; day = day.AddDays(-1))
             {
                 if (Settled(day)) continue;
-                if (!unified) { _cursorDays[day] = (await ReadCursorDay(token, new DateTimeOffset(day), new DateTimeOffset(day.AddDays(1)), budget.Token), now); continue; }
+                if (!unified) { _cursorDays[day] = (await ReadCursorDay(token, DeckTime.Moment(day), DeckTime.Moment(day.AddDays(1)), budget.Token), now); continue; }
                 // A merged plan reads each run of days still to read with one range of billing items.
                 var newest = day;
                 while (day > first && !Settled(day.AddDays(-1))) day = day.AddDays(-1);
@@ -1136,9 +1138,9 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             // day that ended before, read in full an hour after it ended as the days kept are.
             bool Covered(DateTimeOffset from, DateTimeOffset to)
             {
-                for (var day = from.LocalDateTime.Date; day <= to.LocalDateTime.Date; day = day.AddDays(1))
+                for (var day = from.Wall().Date; day <= to.Wall().Date; day = day.AddDays(1))
                 {
-                    var settled = new DateTimeOffset(day.AddDays(1)).AddHours(1);
+                    var settled = DeckTime.Moment(day.AddDays(1)).AddHours(1);
                     var needed = to + CursorPrices.RecordsLate < settled ? to + CursorPrices.RecordsLate : settled;
                     if (!_cursorDays.TryGetValue(day, out var read) || read.ReadAt < needed) return false;
                 }
@@ -1193,7 +1195,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     // days not yet kept are read one at a time instead.
     private async Task ReadCursorBillingDays(string token, DateTime oldest, DateTime newest, DateTimeOffset now, CancellationToken ct)
     {
-        DateTimeOffset from = new(oldest), to = new(newest.AddDays(1));
+        DateTimeOffset from = DeckTime.Moment(oldest), to = DeckTime.Moment(newest.AddDays(1));
         var found = new Dictionary<DateTime, Dictionary<string, TokenEntry>>();
         DateTimeOffset? earliest = null;
         var pending = newest;
@@ -1207,7 +1209,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
                 if (item.Get("eventTime").Date() is { } time) { if (time > earliest) ordered = false; earliest = time; }
                 if (ParseCursorBillingItem(item) is { } entry && entry.Time >= from && entry.Time < to)
                 {
-                    var day = entry.Time.LocalDateTime.Date;
+                    var day = entry.Time.Wall().Date;
                     if (!found.TryGetValue(day, out var entries)) found[day] = entries = [];
                     entries.TryAdd(entry.Key, entry);
                 }
@@ -1217,10 +1219,10 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             if (more && !ordered)
             {
                 for (; pending >= oldest; pending = pending.AddDays(-1))
-                    _cursorDays[pending] = (await ReadCursorBillingDay(token, new DateTimeOffset(pending), new DateTimeOffset(pending.AddDays(1)), ct), now);
+                    _cursorDays[pending] = (await ReadCursorBillingDay(token, DeckTime.Moment(pending), DeckTime.Moment(pending.AddDays(1)), ct), now);
                 return;
             }
-            var complete = !more ? oldest : earliest is { } reached ? reached.LocalDateTime.Date.AddDays(1) : DateTime.MaxValue;
+            var complete = !more ? oldest : earliest is { } reached ? reached.Wall().Date.AddDays(1) : DateTime.MaxValue;
             for (; pending >= oldest && pending >= complete; pending = pending.AddDays(-1))
                 _cursorDays[pending] = (found.TryGetValue(pending, out var entries) ? [.. entries.Values] : [], now);
             if (!more) return;
@@ -1710,7 +1712,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         {
             snapshot.IsStale = codingTime is not null;
             snapshot.Status = "Coding Plan " + partial.Status + (codingTime is { } time
-                ? Loc.T($"，显示 {time.LocalDateTime:MM-dd HH:mm} 读取的数据", $" Showing the data read at {time.LocalDateTime:MM-dd HH:mm}.") : "");
+                ? Loc.T($"，显示 {time.Wall():MM-dd HH:mm} 读取的数据", $" Showing the data read at {time.Wall():MM-dd HH:mm}.") : "");
         }
     }
 
@@ -2493,7 +2495,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         if (reason is not null)
         {
             snapshot.IsStale = true;
-            var time = kept.Time.LocalDateTime.ToString(kept.Time.LocalDateTime.Date == now.LocalDateTime.Date ? "HH:mm" : "MM-dd HH:mm");
+            var time = kept.Time.Wall().ToString(kept.Time.Wall().Date == now.Wall().Date ? "HH:mm" : "MM-dd HH:mm");
             snapshot.StatusLabel = Loc.T("稍后重试", "Retrying later");
             snapshot.Status = Loc.T($"{reason}；显示 {time} 读取的积分", $"{reason}; showing the credits read at {time}");
         }
@@ -2640,7 +2642,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         snapshot.Metrics = kept.Metrics.ToList();
         if (kept.Plan.Length > 0) { snapshot.Plan = kept.Plan; snapshot.PlanSource = source; }
         snapshot.LiveQuota = true; snapshot.QuotaTime = kept.Time; snapshot.Source = source;
-        var time = kept.Time.LocalDateTime.ToString(kept.Time.LocalDateTime.Date == now.LocalDateTime.Date ? "HH:mm" : "MM-dd HH:mm");
+        var time = kept.Time.Wall().ToString(kept.Time.Wall().Date == now.Wall().Date ? "HH:mm" : "MM-dd HH:mm");
         var shown = Loc.T($"显示 {time} 读取的额度", $"showing the allowance read at {time}");
         (snapshot.StatusLabel, snapshot.Status) = failure switch
         {

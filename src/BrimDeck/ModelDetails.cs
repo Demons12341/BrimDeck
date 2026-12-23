@@ -26,7 +26,7 @@ public partial class MainWindow
     private bool _trendHourly;
     // The model details show the usage trend chart in place of the table (the toolbar's chart button; session only).
     private bool _modelChart;
-    internal UsageDateRange ModelRange => _customRange ?? UsageDateRange.Recent(_days, DateTime.Today);
+    internal UsageDateRange ModelRange => _customRange ?? UsageDateRange.Recent(_days, DeckTime.Today);
 
     private Button DetailLink(UIElement content, string name, Action click)
     {
@@ -64,16 +64,16 @@ public partial class MainWindow
     }
     internal void SelectModelPeriod(int days)
     {
-        _ = UsageDateRange.Recent(days, DateTime.Today);
+        _ = UsageDateRange.Recent(days, DeckTime.Today);
         _days = days; _customRange = null; _historyStart = null; _trendHourly = days == 1; _usageHandover = Handover.Dissolve; ResetModelScroll(); RenderUsage();
     }
     internal void SelectModelRange(UsageDateRange range)
     {
-        if (range.End > DateTime.Today) throw new ArgumentException(Loc.T("结束日期不能晚于今天。", "The end date cannot be later than today."));
+        if (range.End > DeckTime.Today) throw new ArgumentException(Loc.T("结束日期不能晚于今天。", "The end date cannot be later than today."));
         _customRange = range; _trendHourly = range.Start == range.End; _usageHandover = Handover.Dissolve; ResetModelScroll();
         // The logs are read back only as far as the range shown needs: a later range lets the next refresh drop what is before it.
-        var earliest = _historyStart ?? DateTime.Today.AddDays(-29);
-        _historyStart = range.Start < DateTime.Today.AddDays(-29) ? range.Start : null;
+        var earliest = _historyStart ?? DeckTime.Today.AddDays(-29);
+        _historyStart = range.Start < DeckTime.Today.AddDays(-29) ? range.Start : null;
         if (range.Start < earliest) _ = RefreshAsync();
         RenderUsage();
     }

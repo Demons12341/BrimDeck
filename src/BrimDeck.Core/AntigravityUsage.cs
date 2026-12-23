@@ -396,8 +396,8 @@ public sealed partial class AntigravityUsage
         }
         snapshot.Entries = _mergedEntries;
         snapshot.UsageComplete = failed == 0;
-        snapshot.UsageNote = Loc.T($"本机 Antigravity 与 Antigravity CLI {start.LocalDateTime:yyyy-MM-dd} 起 · {count} 个会话",
-            $"Local Antigravity and Antigravity CLI since {start.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(count, "session", "sessions"));
+        snapshot.UsageNote = Loc.T($"本机 Antigravity 与 Antigravity CLI {start.Wall():yyyy-MM-dd} 起 · {count} 个会话",
+            $"Local Antigravity and Antigravity CLI since {start.Wall():yyyy-MM-dd} · " + Loc.Count(count, "session", "sessions"));
         if (failed > 0) snapshot.UsageNote += Loc.T($" · {failed} 个会话暂时无法读取", " · " + Loc.Count(failed, "session", "sessions") + " cannot be read right now");
     }
 
@@ -436,7 +436,7 @@ public sealed partial class AntigravityUsage
             ReadUsageStats(usage, out var modelEnum, out var input, out var output, out var cacheWrite, out var cacheRead, out var idSpan);
             if (idSpan.IsEmpty) return;
             DateTimeOffset time;
-            try { time = DateTimeOffset.FromUnixTimeSeconds((long)unix).ToLocalTime(); }
+            try { time = DateTimeOffset.FromUnixTimeSeconds((long)unix).Here(); }
             catch (ArgumentOutOfRangeException) { return; }
             var id = Encoding.UTF8.GetString(idSpan);
             // A step without a generation record of its own (a checkpoint that condenses the conversation) is named by the

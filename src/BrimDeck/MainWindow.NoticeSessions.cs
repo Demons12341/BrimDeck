@@ -291,8 +291,8 @@ public partial class MainWindow
 
     private static string Clock(DateTimeOffset time, DateTimeOffset now)
     {
-        var local = time.ToLocalTime();
-        return local.ToString(local.Date == now.ToLocalTime().Date ? "HH:mm" : "MM-dd HH:mm", CultureInfo.InvariantCulture);
+        var local = time.Here();
+        return local.ToString(local.Date == now.Here().Date ? "HH:mm" : "MM-dd HH:mm", CultureInfo.InvariantCulture);
     }
 
     private static bool SameSessionDistro(string? a, string? b)

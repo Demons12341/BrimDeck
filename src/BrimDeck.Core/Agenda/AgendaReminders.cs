@@ -182,6 +182,22 @@ public static class AgendaReminders
         return null;
     }
 
+    // The time of the event a reminder's notice is about, for a notice that may have been given in another time zone: at start, the
+    // time its key names, or, where the event keeps its moment and so moved to another wall time (its file names a zone), the time
+    // at that moment (startsAt, the notice's own). A series is moved by one amount, so a time across a change of the clock may be an
+    // hour off that moment. Null when the event has no such time any more.
+    public static AgendaEvent? Find(AgendaEvent? item, DateTime start, DateTimeOffset? startsAt, TimeZoneInfo zone)
+    {
+        if (Find(item, start) is { } same) return same;
+        if (item is null || startsAt is not { } moment) return null;
+        var wall = TimeZoneInfo.ConvertTime(moment, zone).DateTime;
+        // Given in this zone: the event itself was moved or deleted.
+        if (wall == start) return null;
+        var day = DateOnly.FromDateTime(wall);
+        return item.Occurrences(day.AddDays(-1), day.AddDays(1)).Where(time => !time.AllDay && (time.Start - wall).Duration() <= TimeSpan.FromHours(1))
+            .MinBy(time => (time.Start - wall).Duration());
+    }
+
     // The notice of a reminder. A timed event's carries its times, so the notice says "15 分钟后开始" and counts down as an event's
     // reminder from Outlook does; it is not BrimDeck's own timing (Native), so it reminds once and not again at the start. An
     // all-day event's says which day. missed: given late (BrimDeck was not running at its time); it is listed unread, not shown.
@@ -204,10 +220,5 @@ public static class AgendaReminders
     }
 
     // A wall time of the planner as a moment, read in zone.
-    public static DateTimeOffset Offset(DateTime wall, TimeZoneInfo zone)
-    {
-        var time = DateTime.SpecifyKind(wall, DateTimeKind.Unspecified);
-        if (zone.IsInvalidTime(time)) time = time.AddHours(1);
-        return new DateTimeOffset(time, zone.GetUtcOffset(time));
-    }
+    public static DateTimeOffset Offset(DateTime wall, TimeZoneInfo zone) => DeckTime.Moment(wall, zone);
 }

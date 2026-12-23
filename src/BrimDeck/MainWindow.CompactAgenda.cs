@@ -37,7 +37,7 @@ public partial class MainWindow
         Closed += (_, _) => { agenda.Changed -= AgendaStripChanged; _agendaStripClock?.Stop(); };
     }
 
-    private DateTime AgendaStripNow => (_agendaClock ?? (() => DateTime.Now))();
+    private DateTime AgendaStripNow => (_agendaClock ?? (() => DeckTime.Clock))();
 
     // What the part has to show now and which kinds of it show; null when the part is off or has nothing.
     private (AgendaStripContent Content, IReadOnlyList<AgendaStripKind> Shown, DateTime Now)? AgendaStripContent()

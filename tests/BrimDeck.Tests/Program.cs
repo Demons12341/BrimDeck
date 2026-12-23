@@ -184,6 +184,7 @@ try
     await OpenCodeUsageTests.Run(root, Check);
     await GrokBotUsageTests.Run(root, Check);
     await CursorUsageTests.Run(root, Check);
+    TimeZoneTests.Run(root, Check);
     AgendaTests.Run(root, Check);
     AgendaReminderTests.Run(root, Check);
     AgendaFolderTests.Run(root, Check);

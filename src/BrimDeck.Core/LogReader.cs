@@ -51,8 +51,8 @@ public sealed partial class LogReader
     private ProviderSnapshot ReadLogs(ProviderId id, IReadOnlyList<string> roots, DateTimeOffset now, DateTime? startDate, string? place, string? craftData)
     {
         var result = new ProviderSnapshot(id);
-        var cutoff = new DateTimeOffset(startDate?.Date ?? now.LocalDateTime.Date.AddDays(-29));
-        result.UsageStart = cutoff.LocalDateTime.Date;
+        var cutoff = DeckTime.Moment(startDate?.Date ?? now.Wall().Date.AddDays(-29));
+        result.UsageStart = cutoff.Wall().Date;
         var folders = id == ProviderId.Pi ? new[] { "" } : id == ProviderId.Codex ? new[] { "sessions", "archived_sessions" } : new[] { "projects" };
         if (!_caches.TryGetValue(id, out var cache)) _caches[id] = cache = new(StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -172,7 +172,7 @@ public sealed partial class LogReader
         }
         result.Entries = merged.Entries;
         var where = place ?? Loc.T("本机", "This PC");
-        result.UsageNote = result.UsageAvailable ? Loc.T($"{where} {cutoff.LocalDateTime:yyyy-MM-dd} 起 · {count} 个记录文件", $"{where} since {cutoff.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(count, "record file", "record files"))
+        result.UsageNote = result.UsageAvailable ? Loc.T($"{where} {cutoff.Wall():yyyy-MM-dd} 起 · {count} 个记录文件", $"{where} since {cutoff.Wall():yyyy-MM-dd} · " + Loc.Count(count, "record file", "record files"))
             : Loc.T("未找到本机会话记录。", "No local session records were found.");
         result.UsageComplete = errors == 0;
         if (errors > 0) result.UsageNote += Loc.T($" · {errors} 处记录未能读取", " · " + Loc.Count(errors, "record", "records") + " could not be read");

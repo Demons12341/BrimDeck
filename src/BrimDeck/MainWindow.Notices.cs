@@ -537,7 +537,7 @@ public partial class MainWindow
             || CompactRings.RenderSize.Width <= 0 || CompactRings.RenderSize.Height <= 0)
             return null;
         RowLayer.Hold(400);
-        if (_islandCovered && _compactClock is not null) _compactClock.Time = DateTime.Now;
+        if (_islandCovered && _compactClock is not null) _compactClock.Time = DeckTime.Clock;
         var bounds = new Rect(0, 0, Math.Ceiling(Island.ActualWidth * dpi) / dpi, Math.Ceiling(Island.ActualHeight * dpi) / dpi);
         var drawing = new DrawingGroup { ClipGeometry = new RectangleGeometry(bounds) };
         using (var dc = drawing.Open())
@@ -870,7 +870,7 @@ public partial class MainWindow
 
     // The list tracks its own filter and mode. Read state belongs to the rows and counts.
     private string NoticePageKey(NoticeCenter center) => string.Join('|', center.Paused, center.Quiet, center.Epoch, NoticeUnread, _sessionRank,
-        Loc.Language, center.WindowsState, DateTime.Today, _noticeSyncSaid,
+        Loc.Language, center.WindowsState, DeckTime.Today, DeckTime.Zone.Id, _noticeSyncSaid,
         _noticeFamily, _turnsOf, _turnShown);
 
     // The sync button's state: what the page says in place of the day's count while it syncs and for a few seconds after.
@@ -1992,11 +1992,11 @@ public partial class MainWindow
         button = PillButton(Loc.T("稍后提醒", "Remind later"), Loc.T("稍后提醒", "Remind later"), () =>
         {
             var menu = NewMenu();
-            void Later(TimeSpan delay, DateTime? at = null) { AgendaReminderAction(notice, action.Key, delay, at); RenderNotices(); }
+            void Later(TimeSpan delay, bool atStart = false) { AgendaReminderAction(notice, action.Key, delay, atStart); RenderNotices(); }
             menu.Items.Add(Item(Loc.T("5 分钟后", "In 5 minutes"), () => Later(TimeSpan.FromMinutes(5))));
             menu.Items.Add(Item(Loc.T("10 分钟后", "In 10 minutes"), () => Later(TimeSpan.FromMinutes(10))));
-            if (notice.Timing?.StartsAt is { } start && start - DateTimeOffset.Now > TimeSpan.FromMinutes(1))
-                menu.Items.Add(Item(Loc.T("开始时", "At the start"), () => Later(TimeSpan.Zero, start.LocalDateTime)));
+            if (_app.Agenda.StartOf(notice) is { } start && start - DateTimeOffset.Now > TimeSpan.FromMinutes(1))
+                menu.Items.Add(Item(Loc.T("开始时", "At the start"), () => Later(TimeSpan.Zero, atStart: true)));
             OpenMenu(menu, button!);
         }, primary: main);
         return button;
@@ -2206,7 +2206,7 @@ public partial class MainWindow
                 reveal.CountLead = Loc.T("共 ", "");
                 count = total > 0 ? Loc.T($"共 {total} 条", Loc.Count(total, "notice", "notices")) : Loc.T("没有通知", "No notices");
             }
-            if (center.Paused && center.Settings.NoticesPausedUntil is { } until) count += Loc.T($" · 暂停至 {until.ToLocalTime():HH:mm}", $" · paused until {until.ToLocalTime():HH:mm}");
+            if (center.Paused && center.Settings.NoticesPausedUntil is { } until) count += Loc.T($" · 暂停至 {until.Here():HH:mm}", $" · paused until {until.Here():HH:mm}");
             else if (center.Quiet) count += Loc.T(" · 安静中", " · quiet");
             return _noticeSyncSaid ?? count;
         }
@@ -2500,7 +2500,7 @@ public partial class MainWindow
         var (status, color) = session is not null ? SessionWord(session) : notice.Call ? (Loc.T("来电", "Call"), CallColor) : notice.Category == NoticeCategory.Error ? (NoticeText.CategoryName(notice.Category), PanelTheme.Hex("danger"))
             : notice.Category == NoticeCategory.Warning ? (NoticeText.CategoryName(notice.Category), WaitColor) : ("", "");
         if (status.Length > 0) second.Inlines.Add(new System.Windows.Documents.Run(status + " · ") { Foreground = UI.Brush(color) });
-        if (NoticeClock.Live(notice.Timing, now, TimeZoneInfo.Local) is { } live) second.Inlines.Add(new System.Windows.Documents.Run(live + " · ") { Foreground = UI.Brush(UI.Reminder) });
+        if (NoticeClock.Live(notice.Timing, now, DeckTime.Zone) is { } live) second.Inlines.Add(new System.Windows.Documents.Run(live + " · ") { Foreground = UI.Brush(UI.Reminder) });
         AddNoticeAgendaMark(second, notice, now);
         if (hit is not null) AddMarked(second.Inlines, hit.Preview, hit.PreviewMarks);
         // Text reads empty while the line holds only runs added above (a state, a live time, an agenda mark): setting it would
@@ -2608,7 +2608,7 @@ public partial class MainWindow
         string Agenda, string Query);
     private NoticeRowKey RowKey(Notice notice, DateTimeOffset now)
         => new(Conversation(notice), Settings.CodesHidden, notice.Title, notice.Body, notice.AppName, notice.IconRef, notice.Picture, notice.SourcePresent, notice.Category, notice.Call,
-            NoticeClock.Live(notice.Timing, now, TimeZoneInfo.Local), ConversationOf(notice), NoticeAgendaRowKey(notice, now), NoticeQuery);
+            NoticeClock.Live(notice.Timing, now, DeckTime.Zone), ConversationOf(notice), NoticeAgendaRowKey(notice, now), NoticeQuery);
 
     // The notice whose row last had the keyboard focus, to keep it there when the page is built again.
     private string? _focusedNotice;

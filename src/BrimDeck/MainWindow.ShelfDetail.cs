@@ -564,7 +564,7 @@ public partial class MainWindow
     {
         var facts = new List<(string, string, Action<FrameworkElement>?)>();
         facts.Add((Loc.T("来源", "Source"), clip.Manual ? Loc.T("常用语", "Phrase") : clip.Source.Length > 0 ? clip.Source : Loc.T("未知", "Unknown"), null));
-        facts.Add((Loc.T("时间", "Time"), clip.Copied.ToLocalTime().ToString(Loc.T("M月d日 HH:mm", "MMM d, HH:mm"), CultureInfo.CurrentCulture), null));
+        facts.Add((Loc.T("时间", "Time"), clip.Copied.Here().ToString(Loc.T("M月d日 HH:mm", "MMM d, HH:mm"), CultureInfo.CurrentCulture), null));
         facts.Add(clip.Kind == ClipKind.Image ? (Loc.T("尺寸", "Size"), $"{clip.PixelWidth} × {clip.PixelHeight}", null)
             : (Loc.T("长度", "Length"), Loc.T($"{clip.Text.Length} 字 · {Shelf.LineCount(clip.Text)} 行", $"{clip.Text.Length} chars · {Shelf.LineCount(clip.Text)} lines"), null));
         facts.Add((Loc.T("分类", "Category"), CategoryNames(ShelfSide.Clipboard, clip.Categories), target => OpenMenu(CategoryChoices(ShelfSide.Clipboard, [clip.Id]), target)));
