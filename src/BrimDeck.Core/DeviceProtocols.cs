@@ -309,6 +309,26 @@ public static class Razer
     // V4 Pro's page; only its two screen-device classes round).
     public static int Percent(byte raw) => raw * 100 / 255;
 
+    // The mice that run on a replaceable AA or AAA cell, as Synapse 4's modules mark them (isExternalBatt): the receiver's id, then
+    // the mouse's own on Bluetooth. The mouse guesses its level from a cell it does not know, so Synapse shows no figure beside
+    // the battery there, only a picture in steps of ten. The level is shown the same way (#644), whichever link it came by.
+    public static readonly IReadOnlySet<int> ReplaceableCell = new HashSet<int>
+    {
+        0x0083, 0x0082, // Basilisk X HyperSpeed
+        0x0094, 0x0095, 0x00E0, 0x00E1, // Orochi V2, and its 2026 receiver
+        0x009A, 0x009B, // Pro Click Mini
+        0x009C, 0x009D, // DeathAdder V2 X HyperSpeed
+        0x00B4, 0x00B5, // Naga V2 HyperSpeed
+        0x00B8, // Viper V3 HyperSpeed, which has no Bluetooth
+        0x00B9, 0x00BA, // Basilisk V3 X HyperSpeed
+    };
+    private static readonly HashSet<string> ReplaceableCellHardware = [.. ReplaceableCell.Select(product => Devices.Hardware(Vendor, product))];
+    // The level to show for a device ("VVVV:PPPP") that gave this percentage: of the mice above the ten it is in, below ten as it
+    // is, so a mouse still running never shows 0; of any other device as it is.
+    public static BatteryRead Level(string? hardware, int percent)
+        => hardware is null || !ReplaceableCellHardware.Contains(hardware) ? new(percent)
+            : new(percent < 10 ? percent : percent / 10 * 10, Accuracy: BatteryAccuracy.Steps);
+
     // The catalog: the transaction id each model answers to, the interface to use, and how long to wait between the request and
     // the reply (microseconds). Values from razer-battery-report's catalog (derived from openrazer). The charging state (0x84) is
     // asked after the level, except of the mice openrazer never asks (NoCharging). The Orochi V2 over Bluetooth (0095) is not

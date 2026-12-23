@@ -863,8 +863,10 @@ internal sealed class HidBatteries(Dispatcher dispatcher, Action<DeviceSource, I
                 if (battery is null) continue;
                 bool charging = !Razer.NoCharging.Contains(model.Product) && RazerQuery(device, model, Razer.ChargingState) is { } state && state != 0;
                 foreach (var each in collections) claimed.Add(each.Path);
-                yield return new DeviceBattery(Key("razer", info), model.Name, model.Kind, DeviceSource.Razer, Razer.Percent(battery.Value))
-                { Charging = charging, Hardware = Devices.Hardware(info.Vendor, info.Product), Address = AddressOf(info) };
+                string hardware = Devices.Hardware(info.Vendor, info.Product);
+                var level = Razer.Level(hardware, Razer.Percent(battery.Value));
+                yield return new DeviceBattery(Key("razer", info), model.Name, model.Kind, DeviceSource.Razer, level.Percent)
+                { Charging = charging, Accuracy = level.Accuracy, Hardware = hardware, Address = AddressOf(info) };
                 yield break;
             }
         }

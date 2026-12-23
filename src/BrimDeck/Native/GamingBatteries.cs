@@ -9,8 +9,8 @@ namespace BrimDeck.Native;
 // gives a battery report for (RawGameController.TryGetBatteryReport: remaining and full capacity, and whether it charges).
 // Only while the page or the collapsed reading shows (DeviceDemand.Watch): the reports carry no event, so they are read when
 // a controller arrives and every 15 seconds (DevicePolling.Ask). A controller that is also a connected Bluetooth device merges with that entry by
-// its vendor and product (DeviceRoster). A Flydigi pad's placeholder report gives no level (the pads read over HID are left to
-// that read); the Xbox 360 wireless receiver's controllers, which give no report there, are read through XInput. A controller
+// its vendor and product (DeviceRoster). What a report's level is worth is GamepadBattery's to say. A Flydigi pad's
+// placeholder report gives no level (the pads read over HID are left to that read); the Xbox 360 wireless receiver's controllers, which give no report there, are read through XInput. A controller
 // read before is asked on the timer only once it has been played since it was last asked (DeviceUse), when it can be told
 // apart: the only controller with its ids that Windows' raw input lists (DeviceUse.PadWith).
 internal sealed class GamingBatteries(Dispatcher dispatcher, Action<DeviceSource, IReadOnlyList<DeviceBattery>> report) : IDeviceSource
@@ -110,13 +110,12 @@ internal sealed class GamingBatteries(Dispatcher dispatcher, Action<DeviceSource
                 bool xbox360 = vendor == Flydigi.MicrosoftVendor && product == Flydigi.Xbox360Product && left == 1000 && capacity == 1000;
                 bool placeholder = Flydigi.WindowsPlaceholder(vendor, product, xbox360 ? HidName(vendor, product) : null, left, capacity);
                 if (placeholder && Flydigi.ReadOverHid(vendor, product)) continue;
-                int? percent = !placeholder && left is { } remaining && capacity is { } full && full > 0
-                    ? Devices.Clamp((int)Math.Round(remaining * 100.0 / full)) : null;
+                var read = placeholder ? new BatteryRead(null) : GamepadBattery.Read(vendor, product, left, capacity, battery.DesignCapacityInMilliwattHours);
                 string hardware = Devices.Hardware(controller.HardwareVendorId, controller.HardwareProductId);
                 string name = controller.DisplayName is { Length: > 0 } display ? display : Loc.T("游戏手柄", "Game controller");
-                devices.Add(new DeviceBattery(key, name, DeviceKind.Controller, DeviceSource.Gaming, percent)
+                devices.Add(new DeviceBattery(key, name, DeviceKind.Controller, DeviceSource.Gaming, read.Percent)
                 {
-                    Charging = battery.Status == Windows.System.Power.BatteryStatus.Charging, Hardware = hardware
+                    Charging = battery.Status == Windows.System.Power.BatteryStatus.Charging, Accuracy = read.Accuracy, Hardware = hardware
                 });
             }
         }

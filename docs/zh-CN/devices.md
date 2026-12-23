@@ -62,6 +62,8 @@ BrimDeck 只读取电量：不配对、不断开，也不改动任何设备与 W
 - 不少型号按公开的协议资料实现，尚未在实物上验证。读不到或读数不对时，欢迎在 [Issues](https://github.com/MoFeng2223/BrimDeck/issues) 中反馈型号，以及设备管理器中接收器的硬件 ID。
 - 北通斯巴达 2、阿修罗 2 系列、阿修罗 3S、盘古和宙斯系列增加了按北通驱动实现的读取方式，尚待实机验证。宙斯 Pro 和宙斯 2 显示电量档位。未列出的北通手柄也会在兼容的接口上尝试读取；旧版协议的回复无法区分电量和固件版本时，会显示“未报告电量”。
 - 飞智手柄、Xbox 360 无线接收器与部分耳机只报告档位，电量显示为估算值。
+- Xbox 手柄通过蓝牙连接时，显示 Windows 蓝牙提供的电量；Windows 没有提供时，可能显示“未报告电量”。通过 Xbox 无线适配器连接时，多数手柄只报告 10%、40%、70%、100% 四档。
+- 使用可更换电池的雷蛇鼠标（八岐大蛇 V2、Basilisk X HyperSpeed、Basilisk V3 X HyperSpeed、DeathAdder V2 X HyperSpeed、Viper V3 HyperSpeed、Naga V2 HyperSpeed、Pro Click Mini）自行估算电量，结果受电池类型影响，因此与雷蛇 Synapse 的图标一样，每 10% 显示一档。
 - 设备休眠或超出接收范围时，显示上一次的电量。
 
 ## 读取方式与安全

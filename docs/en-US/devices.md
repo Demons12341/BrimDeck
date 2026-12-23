@@ -62,6 +62,8 @@ Darmoshark mice are read over the 2.4 GHz receiver or the USB cable. Supported m
 - Many models are implemented from public protocol notes and have not been checked on real hardware. If a battery does not show or reads wrong, please report the model, and the receiver's hardware ID from Device Manager, in [Issues](https://github.com/MoFeng2223/BrimDeck/issues).
 - Battery reads for BETOP Sparta 2, Asura 2 series, Asura 3S, PanGu and Zeus controllers follow BETOP’s driver and await hardware verification. Zeus Pro and Zeus 2 report battery steps. Unlisted BETOP controllers are also probed on compatible interfaces. If a legacy reply could give either a battery level or a firmware version, the page shows “No battery reported”.
 - Flydigi controllers, the Xbox 360 wireless receiver and some headsets report only a few steps; their level shows as an estimate.
+- An Xbox controller on Bluetooth shows the level Windows' Bluetooth gives; where Windows gives none, it may show "No battery reported". On the Xbox Wireless Adapter most controllers report only four steps: 10, 40, 70 and 100%.
+- Razer mice with a replaceable battery (Orochi V2, Basilisk X HyperSpeed, Basilisk V3 X HyperSpeed, DeathAdder V2 X HyperSpeed, Viper V3 HyperSpeed, Naga V2 HyperSpeed, Pro Click Mini) estimate their own level, and the type of battery affects it. It shows in steps of 10%, like the battery icon in Razer Synapse.
 - While a device sleeps or is out of range, the last level is shown.
 
 ## How devices are read, and safety
