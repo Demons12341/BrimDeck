@@ -61,6 +61,8 @@ public sealed record AgentSession(string Harness, string Name, string Id, AgentS
     public int? HostPid { get; init; }
     public long? HostHwnd { get; init; }
     public string? WorkspacePath { get; init; }
+    // A report since BrimDeck started said that Project and WorkspacePath are where the session started (NoticeMessage.AtLaunch).
+    [JsonIgnore] public bool StartKnown { get; init; }
 
     // Parent/subagent hierarchy and live tool activity.
     public string? ParentSessionKey { get; init; }
@@ -404,7 +406,7 @@ public sealed class AgentSessions
         }
 
         var session = new AgentSession(harness, Text(message.AppName, before?.Name ?? harness), id, state,
-            Text(message.Context, before?.Project ?? ""), Text(message.Title, before?.Prompt ?? ""), fresh ? Text(message.Body, "") : Text(message.Body, before?.Message ?? ""),
+            Text(before is null || TakesProject(before, message) ? message.Context : null, before?.Project ?? ""), Text(message.Title, before?.Prompt ?? ""), fresh ? Text(message.Body, "") : Text(message.Body, before?.Message ?? ""),
             before?.StartedAt ?? now, now)
         {
             Environment = identity.Environment,
@@ -440,6 +442,7 @@ public sealed class AgentSessions
             HostPid = before?.HostPid,
             HostHwnd = before?.HostHwnd,
             WorkspacePath = before?.WorkspacePath,
+            StartKnown = before?.StartKnown ?? false,
             IsReadOnly = before is null ? incomingReadOnly : (before.IsReadOnly && incomingReadOnly),
             ConnectionHealth = state == AgentState.Disconnected ? AgentConnectionHealth.Disconnected : AgentConnectionHealth.Live,
             PendingAskCount = state is AgentState.Approval or AgentState.Question ? Math.Max(pendingCalls.Count, Math.Max(1, before?.PendingAskCount ?? 0)) : 0,
@@ -504,6 +507,11 @@ public sealed class AgentSessions
         return true;
     }
 
+    // A session keeps the project it was first reported in: many tools report the folder the agent is in at the moment. A name
+    // that came without a folder (a log's session label) gives way to a later one.
+    private static bool TakesProject(AgentSession session, NoticeMessage message)
+        => message.AtLaunch == true || session.Project.Length == 0 || string.IsNullOrEmpty(session.WorkspacePath);
+
     private static AgentSession ApplyMetadata(AgentSession session, NoticeMessage message, string sourceKind)
     {
         bool canUpdateHost = AgentSourceAuthority.HostRank(sourceKind) >= AgentSourceAuthority.HostRank(session.HostSourceKind)
@@ -517,9 +525,11 @@ public sealed class AgentSessions
         bool resetWindow = changedHost || hostPid != session.HostPid || (canUpdateHost && suppliesHost &&
             (sourceKind != session.HostSourceKind || (message.HostPid is > 0 && sourceKind == AgentSourceKinds.Hook)));
         long? hostHwnd = canUpdateHost && message.HostHwnd is > 0 ? message.HostHwnd : resetWindow ? null : session.HostHwnd;
-        string? workspace = canUpdateHost && !string.IsNullOrWhiteSpace(message.Workspace) ? message.Workspace.Trim() : session.WorkspacePath;
+        string? workspace = !string.IsNullOrWhiteSpace(message.Workspace) && (message.AtLaunch == true || canUpdateHost && string.IsNullOrEmpty(session.WorkspacePath))
+            ? message.Workspace.Trim() : session.WorkspacePath;
         string hostSource = canUpdateHost && suppliesHost ? sourceKind : session.HostSourceKind;
-        string project = session.Project;
+        string project = message.AtLaunch == true && !string.IsNullOrWhiteSpace(message.Context)
+            ? NoticeProtocol.Clean(message.Context, singleLine: true).Trim() : session.Project;
         if (string.IsNullOrEmpty(project) && !string.IsNullOrEmpty(workspace))
         {
             string trimmed = workspace.TrimEnd('/', '\\');
@@ -533,6 +543,7 @@ public sealed class AgentSessions
             HostPid = hostPid,
             HostHwnd = hostHwnd,
             WorkspacePath = workspace,
+            StartKnown = session.StartKnown || message.AtLaunch == true,
             HostSourceKind = hostSource,
             RemoteHost = string.IsNullOrWhiteSpace(message.RemoteHost) ? session.RemoteHost : message.RemoteHost.Trim(),
             Model = string.IsNullOrWhiteSpace(message.Model) ? session.Model : message.Model.Trim(),
@@ -860,10 +871,14 @@ public sealed class AgentSessions
             {
                 var first = live.Turns.Count > 0 ? live.Turns[0].StartedAt : live.StartedAt;
                 List<AgentTurn> earlier = [.. turns.Where(t => t.StartedAt < first && t.End != AgentTurnEnd.Running)];
-                if (earlier.Count == 0 && live.Title is not null && (live.Icon is not null || normalized.Icon is null)) continue;
+                // A report that came before the kept sessions were read may name a folder the agent has changed to since it started.
+                bool started = !live.StartKnown && normalized is { Project.Length: > 0, WorkspacePath.Length: > 0 }
+                    && (live.Project != normalized.Project || live.WorkspacePath != normalized.WorkspacePath);
+                if (earlier.Count == 0 && !started && live.Title is not null && (live.Icon is not null || normalized.Icon is null)) continue;
                 List<AgentTurn> merged = [.. earlier, .. live.Turns];
                 _sessions[key] = live with
                 {
+                    Project = started ? normalized.Project : live.Project, WorkspacePath = started ? normalized.WorkspacePath : live.WorkspacePath,
                     Turns = merged, StartedAt = normalized.StartedAt < live.StartedAt ? normalized.StartedAt : live.StartedAt,
                     Title = live.Title ?? normalized.Title, Icon = live.Icon ?? normalized.Icon,
                     FirstPrompt = !string.IsNullOrEmpty(normalized.FirstPrompt) ? normalized.FirstPrompt : live.FirstPrompt,

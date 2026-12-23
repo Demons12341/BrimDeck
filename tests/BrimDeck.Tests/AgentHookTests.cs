@@ -17,6 +17,7 @@ internal static partial class AgentHookTests
         Plans(check);
         Replies(check);
         Wire(check);
+        SessionProject(check);
         Sessions(check);
         Settings(check);
         Watched(check);

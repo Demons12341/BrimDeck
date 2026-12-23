@@ -124,6 +124,8 @@ public sealed class NoticeMessage
     public int? HostPid { get; set; }
     public long? HostHwnd { get; set; }
     public string? Workspace { get; set; }
+    // The sender knows that Context and Workspace are where the session started or was resumed, not a folder the agent changed to since.
+    public bool? AtLaunch { get; set; }
     public string? RemoteHost { get; set; }
     public string? ParentSession { get; set; }
     public string? SubagentId { get; set; }

@@ -395,7 +395,7 @@ internal sealed partial class NoticeCenter : IDisposable
             if (AgentNoticeHeld?.Invoke(message) == true) return new(NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId));
             // A coding agent's notice that names no icon of its own carries its session's (AgentCenter.SessionIcon).
             var (input, agentWait) = AgentAsks.FromPipe(message, Settings, AgentNoticeIcon);
-            var outcome = Receive(input);
+            var outcome = Receive(WithProject(input));
             var reply = Reply(outcome, message.EventId);
             // The sender waits for how its notice ends (NoticeMessage.Wait): the connection is kept, and gets the result.
             if (!input.Awaited || outcome is not { Notice: { } notice, Receipt: NoticeReceipt.Accepted or NoticeReceipt.Updated }) return new(reply);
@@ -503,6 +503,13 @@ internal sealed partial class NoticeCenter : IDisposable
     public Func<string, string, string?>? AgentSessionIcon { get; set; }
 
     // The icon a coding agent's session shows: the one its reports gave it, else its tool's own (AgentIcons); null for none.
+    // A session's project by the session's key (AgentCenter); set once at start.
+    public Func<string, string?>? AgentSessionProject { get; set; }
+
+    // A coding agent's notice names the project its session shows, not the folder the agent is in at the moment.
+    private NoticeInput WithProject(NoticeInput input)
+        => input is { AgentSessionKey: { } key, Context.Length: > 0 } && AgentSessionProject?.Invoke(key) is { Length: > 0 } project ? input with { Context = project } : input;
+
     public string? AgentIcon(string harness, string session) => AgentSessionIcon is { } icon ? icon(harness, session) : AgentIcons.Ref(harness);
 
     // The icon of a notice of an agent's session (an approval or a question, a finished turn, a start), by its key; null for
@@ -673,7 +680,7 @@ internal sealed partial class NoticeCenter : IDisposable
                     _wsl.Send(distro, NoticeProtocol.Reply(NoticeResults.Rejected, "too-many-waiting", overCapId));
                     break;
                 }
-                var outcome = Receive(input);
+                var outcome = Receive(WithProject(input));
                 // brim-notify inside the distribution waits for this reply through the agent.
                 if (message.Origin == "cli" && message.EventId is { } id)
                 {

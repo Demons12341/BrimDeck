@@ -40,6 +40,7 @@ internal sealed class AgentCenter
         notices.AgentReport = ReportAsync;
         notices.AgentNoticeHeld = HoldNotice;
         notices.AgentSessionIcon = SessionIcon;
+        notices.AgentSessionProject = key => _sessions.Find(key)?.Project;
         notices.AskStarted += OnAskStarted;
         // Answered on the island: single-winner settle in AgentAskRegistry. "Handle in <tool>" marks HandedBack instead of
         // leaving a buttonless zombie approval card.

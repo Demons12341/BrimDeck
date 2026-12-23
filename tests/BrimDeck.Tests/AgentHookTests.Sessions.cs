@@ -8,6 +8,57 @@ internal static partial class AgentHookTests
 {
     private static readonly TimeSpan Keep = TimeSpan.FromHours(24);
 
+    // Every tool's session keeps the project it started in while the agent changes folders.
+    private static void SessionProject(Action<string, bool> check)
+    {
+        static NoticeMessage Hook(string format, string evt, string cwd, string more = "", string? launch = null)
+            => AgentHook.Plan(format, format, format, Input($$"""{"hook_event_name":"{{evt}}","session_id":"s","cwd":"{{cwd}}"{{more}}}"""), false, launch: launch).Report!;
+        const string Prompt = ",\"prompt\":\"p\"";
+
+        // The tool gives cwd alone; the session starts in a git worktree, whose own folder is the project's name.
+        var plain = new AgentSessions();
+        plain.Apply(Hook("codex", "UserPromptSubmit", "D:/w/app/wt", Prompt), T0);
+        plain.Apply(Hook("codex", "PostToolUse", "D:/w/app/wt/src"), T0.AddSeconds(1));
+        plain.Apply(Hook("codex", "SessionStart", "D:/w/app/wt/src", ",\"source\":\"compact\""), T0.AddSeconds(2));
+        plain.Apply(Hook("codex", "Stop", "D:/w"), T0.AddSeconds(3));
+        check("Session project: the first folder reported stays, whichever folder the agent changes to",
+            plain.All is [{ Project: "wt", WorkspacePath: "D:/w/app/wt", State: AgentState.Done }]);
+        plain.Apply(Hook("codex", "SessionStart", "D:/w/other", ",\"source\":\"resume\""), T0.AddSeconds(4));
+        check("Session project: a session resumed in another folder takes that folder", plain.All is [{ Project: "other", WorkspacePath: "D:/w/other" }]);
+
+        // The kept sessions are read after the first reports of a new run came in.
+        AgentSession Kept(string id) => new(id, id, "s", AgentState.Idle, "app", "", "", T0, T0) { WorkspacePath = "D:/w/app", Title = "t" };
+        var early = new AgentSessions();
+        early.Apply(Hook("codex", "UserPromptSubmit", "D:/w/app/src", Prompt), T0.AddSeconds(1));
+        early.Apply(Hook("claude", "UserPromptSubmit", "D:/w/new/src", Prompt, "D:/w/new"), T0.AddSeconds(1));
+        early.Restore([Kept("codex"), Kept("claude")], T0.AddSeconds(2), Keep);
+        early.Apply(Hook("codex", "PostToolUse", "D:/w/app/src"), T0.AddSeconds(3));
+        check("Session project: a kept session's folder goes before one taken from cwd, not before a start folder the tool names",
+            early.Find("codex", "s") is { Project: "app", WorkspacePath: "D:/w/app" } && early.Find("claude", "s") is { Project: "new", WorkspacePath: "D:/w/new" });
+
+        // A session first seen, or kept by an earlier version, under the folder the agent was in.
+        var named = new AgentSessions();
+        named.Restore([new AgentSession("claude", "Claude Code", "s", AgentState.Idle, "src", "", "", T0, T0) { WorkspacePath = "D:/w/app/src" }], T0, Keep);
+        named.Apply(Hook("claude", "UserPromptSubmit", "D:/w/app/src", Prompt, "D:/w/app"), T0.AddSeconds(1));
+        check("Session project: the start folder the tool names corrects one taken from cwd",
+            named.All is [{ Project: "app", WorkspacePath: "D:/w/app" }]);
+
+        static string? Only(string id, string variable) => AgentHook.LaunchFolder(id, name => name == variable ? " D:/w/app " : null);
+        check("Session project: a tool's own variable names its start folder, never another tool's",
+            Only("claude", "CLAUDE_PROJECT_DIR") == "D:/w/app" && Only("qoder", "QODER_PROJECT_DIR") == "D:/w/app"
+            && Only("qoder", "CLAUDE_PROJECT_DIR") is null && Only("codex", "CLAUDE_PROJECT_DIR") is null && AgentHook.LaunchFolder("claude", _ => "") is null);
+
+        check("Session project: the folder open in the tool goes before cwd; an empty list leaves cwd",
+            Hook("cursor", "stop", "D:/w/site/src", ",\"workspace_roots\":[\"/d:/w/site\"]") is { Context: "site", Workspace: "d:/w/site", AtLaunch: true }
+            && Hook("cursor", "stop", "D:/w/site/src", ",\"workspace_roots\":[]") is { Context: "src", AtLaunch: null });
+
+        var label = new AgentSessions();
+        label.Apply(Report("working", title: "p"), T0);
+        var renamed = Report("working"); renamed.Context = "other";
+        label.Apply(renamed, T0.AddSeconds(1));
+        check("Session project: a name that came without a folder can still change", label.All is [{ Project: "other" }]);
+    }
+
     private static void Sessions(Action<string, bool> check)
     {
         var folder = Path.Combine(Path.GetTempPath(), "BrimDeck-AgentSeen-" + Guid.NewGuid().ToString("N"));

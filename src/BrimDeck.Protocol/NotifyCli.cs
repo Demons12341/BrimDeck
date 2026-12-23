@@ -138,7 +138,7 @@ public static class NotifyCli
             input = document.RootElement.Clone();
         }
         catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { return Print(AgentHook.Quiet(hook.Format, "")); }
-        return await SendHookAsync(hook, sender, AgentHook.Plan(hook.Format, hook.Id, hook.Name, input, chinese, hook.Event), ProcessAncestry.DetectCurrent());
+        return await SendHookAsync(hook, sender, AgentHook.Plan(hook.Format, hook.Id, hook.Name, input, chinese, hook.Event, AgentHook.LaunchFolder(hook.Id, Environment.GetEnvironmentVariable)), ProcessAncestry.DetectCurrent());
     }
 
     private static async Task<int> SendHookAsync(AgentHookCommand hook, NotifySender sender, AgentHookPlan plan, HostAttribution? host)
