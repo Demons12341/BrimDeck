@@ -1230,8 +1230,7 @@ public sealed class DeckSettings
     // The list column folded into a strip of icons, by the button on the line at its left edge; unfolded again by the same button.
     public bool NoticeListCollapsed { get; set; }
     // A notice the notification center read shows its delete button red: deleting the record here tells Windows to take the notice
-    // out of its center too (NoticeCenter.DeleteEverywhere); off, the button is gray and deletes the record only.
-    public bool NoticeDeleteMerged { get; set; }
+    // out of its center too (NoticeCenter.DeleteEverywhere).
     public List<NoticeAppRule> NoticeApps { get; set; } = [];
     // The applications listed for a new user (DefaultNoticeApps) have been added: they are added once, so one the user removes
     // stays removed. False in a file saved before the list existed, whose rules then gain them.

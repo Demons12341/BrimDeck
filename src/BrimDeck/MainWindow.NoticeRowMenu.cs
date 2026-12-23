@@ -50,7 +50,7 @@ public partial class MainWindow
         }
 
         if (menu.Items.Count > 0) menu.Items.Add(Separator());
-        bool merged = NoticeHub.FromWindowsCenter(notice) && Settings.NoticeDeleteMerged;
+        bool merged = NoticeHub.FromWindowsCenter(notice);
         menu.Items.Add(Item(merged ? RowEverywhereName(notice) : RowDeleteName(notice), () => { if (merged) DeleteEverywhereRow(members); else DeleteRow(members); },
             MenuIcons.Delete, danger: true));
         return menu;

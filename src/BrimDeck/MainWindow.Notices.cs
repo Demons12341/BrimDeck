@@ -1428,7 +1428,6 @@ public partial class MainWindow
     private string FocusKey(Notice? notice, DateTimeOffset now) => notice is null ? "" : string.Join('\u0001', notice.Id, notice.Revision,
         notice.Timing?.Kind == NoticeTimeKind.Mail && Settings.MailLoadImages,
         notice.Timing?.Kind == NoticeTimeKind.Mail && Settings.MailPreferRichText,
-        Settings.NoticeDeleteMerged,
         notice.Progress, NoticeClock.IsLive(notice.Timing, now), _app.Notices.CanOpen(notice), AgendaKey(notice),
         IsSession(notice) && SessionOf(notice) is { } session ? SessionMeta(session, now) + SessionSpeed(session)?.Text : "");
 
@@ -1869,7 +1868,7 @@ public partial class MainWindow
             // Delete takes the whole conversation the focus shows: left behind, its earlier messages would take the row again.
             string conversation = Conversation(notice);
             var members = center.Hub.Notices.Where(n => Conversation(n) == conversation).ToList();
-            bool merged = NoticeHub.FromWindowsCenter(notice) && Settings.NoticeDeleteMerged;
+            bool merged = NoticeHub.FromWindowsCenter(notice);
             string deleteName = merged ? RowEverywhereName(notice)
                 : members.Count > 1 ? Loc.T($"删除这个会话的 {members.Count} 条记录", $"Delete this conversation's {members.Count} notices") : Loc.T("删除这条记录", "Delete this notice");
             var delete = PillButton("", deleteName, () => { if (merged) DeleteEverywhereRow(members); else DeleteRow(members); });
@@ -2510,11 +2509,10 @@ public partial class MainWindow
         if (rate is not null) texts.Children.Add(rate);
         // Under the pointer a bin stands at the right end of the title line, in the time's place: it deletes what the row stands
         // for, as the delete of its menu does. The title leaves it room (NoticeRowTexts.EndRoom), also where the time sits under it.
-        // A notice the notification center read is deleted red when DeckSettings.NoticeDeleteMerged is on: what the gray one does,
-        // and tells Windows to take the notice out of its center too, so the next sync does not bring it back
-        // (NoticeCenter.DeleteEverywhere).
-        bool windows = NoticeHub.FromWindowsCenter(notice);
-        bool merged = windows && Settings.NoticeDeleteMerged;
+        // A notice the notification center read is deleted red: what the gray one does, and tells Windows to take the notice out
+        // of its center too, so the next sync does not bring it back (NoticeCenter.DeleteEverywhere). A notice of another source
+        // is deleted gray, the record only.
+        bool merged = NoticeHub.FromWindowsCenter(notice);
         var binGlyph = MenuGlyph(BinIcon, merged ? PanelTheme.Hex("danger") : UI.Secondary); binGlyph.Margin = new Thickness(0); binGlyph.HorizontalAlignment = HorizontalAlignment.Center;
         binGlyph.LayoutTransform = new ScaleTransform(13 / 16.0, 13 / 16.0);
         var bin = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(PanelTheme.Corner(6)), Child = binGlyph, Cursor = Cursors.Hand,
@@ -2603,14 +2601,14 @@ public partial class MainWindow
     }
 
     // Everything a row shows but its relative time (RowTime). MergeDelete: whether the row's bin is the merged red delete
-    // (NoticeDeleteMerged), so the setting's row rebuilds when it changes (the bin is built with it).
+    // (always for a notice the notification center read), so a row of the same words stays distinct when the source differs.
     private readonly record struct NoticeRowKey(string Group, bool CodesHidden, string Title, string Body, string App, string? Icon,
         string? Picture, bool SourcePresent, NoticeCategory Category, bool Call, string? Live, (int Count, bool Fresh) Conversation,
         string Agenda, string Query, bool MergeDelete);
     private NoticeRowKey RowKey(Notice notice, DateTimeOffset now)
         => new(Conversation(notice), Settings.CodesHidden, notice.Title, notice.Body, notice.AppName, notice.IconRef, notice.Picture, notice.SourcePresent, notice.Category, notice.Call,
             NoticeClock.Live(notice.Timing, now, TimeZoneInfo.Local), ConversationOf(notice), NoticeAgendaRowKey(notice, now), NoticeQuery,
-            Settings.NoticeDeleteMerged);
+            NoticeHub.FromWindowsCenter(notice));
 
     // The notice whose row last had the keyboard focus, to keep it there when the page is built again.
     private string? _focusedNotice;
