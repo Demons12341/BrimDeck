@@ -67,6 +67,8 @@ Full control uses Cloudy's local interface to sync the heart and playback mode w
 
 For commands missing from older versions of Cloudy, BrimDeck uses Windows accessibility controls. If the layout hides a button, widen Cloudy's main window or bring the playback controls back into view.
 
+If Cloudy cannot be connected or its version is not supported, the reason appears under **Settings › Players › Cloudy**. The track and playback controls still work through the system media session, and lyrics are searched by song metadata.
+
 With full control and lyrics enabled, BrimDeck prefers lyrics for the exact NetEase song ID reported by Cloudy, including for local files matched to a NetEase track. For tracks without a NetEase ID, BrimDeck searches by song metadata.
 
 ## Several players and ignored apps

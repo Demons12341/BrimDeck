@@ -64,6 +64,9 @@ internal sealed class MediaSessions : IDisposable
     private (int Pid, string AppId) _cloudyOwner;
     public bool CloudyFullControl { get => Cloudy.Enabled; set => Cloudy.Enabled = value; }
     public bool CloudyControlsWanted { set => Cloudy.ControlsWanted = value; }
+    // Why Cloudy's full control does not work while it is on, for the player's row in the settings. The music page does not
+    // show it: Cloudy's song, transport and lyrics go on through its system session, and the message would take the lyrics' place.
+    public string? CloudyError => Cloudy.Enabled ? Cloudy.Error : null;
     private readonly BodianConnection _bodian = new();
     // Bodian Music's progress bar is read and clicked (BodianProgress) only with its full control on.
     public bool BodianFullControl { get => _bodian.FullControl; set => _bodian.FullControl = value; }
@@ -91,7 +94,7 @@ internal sealed class MediaSessions : IDisposable
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private bool _reading, _again, _disposed, _sessionListDirty = true, _visible, _systemVisible, _requestingManager, _announcedRestarting;
     private DateTimeOffset _recoveryAt;
-    private string? _selected, _pinned, _pinnedSource, _announcedPin;
+    private string? _selected, _pinned, _pinnedSource, _announcedPin, _announcedCloudyError;
     public IReadOnlyList<MediaTrack> Tracks { get; private set; } = [];
     public MediaTrack? Current { get; private set; }
     public BitmapSource? Cover { get; private set; }
@@ -514,13 +517,13 @@ internal sealed class MediaSessions : IDisposable
                 if (current is { State: MediaState.Stopped } && _stack.BrieflyStopped(current.Id, now)) current = current with { State = MediaState.Paused };
                 var cover = current is null ? null : covers.GetValueOrDefault(current.Id);
                 var currentRoute = routes.FirstOrDefault(r => r.Id == current?.Id);
-                // Cloudy shown through its system session alone while full control is on: why full control cannot read it.
-                string? connectionError = currentRoute?.Connection?.Error
-                    ?? (currentRoute is { Connection: null, System: { } shownSystem } && Cloudy.Enabled && IsCloudySession(shownSystem.App) ? Cloudy.Error : null);
+                // Cloudy's error is told in the settings alone (CloudyError).
+                string? connectionError = currentRoute?.Connection is { } shownConnection && shownConnection != Cloudy ? shownConnection.Error : null;
+                string? cloudyError = CloudyError;
                 // The end of a restart changes nothing else once the player is back, yet the entries it disabled must return.
                 bool restarting = RestartingNetease;
-                bool changed = Error != connectionError || !Tracks.SequenceEqual(tracks) || Current != current || Cover != cover || _announcedPin != _pinned || _announcedRestarting != restarting;
-                _announcedPin = _pinned; _announcedRestarting = restarting;
+                bool changed = Error != connectionError || !Tracks.SequenceEqual(tracks) || Current != current || Cover != cover || _announcedPin != _pinned || _announcedRestarting != restarting || _announcedCloudyError != cloudyError;
+                _announcedPin = _pinned; _announcedRestarting = restarting; _announcedCloudyError = cloudyError;
                 Tracks = tracks; Current = current; Cover = cover;
                 Error = connectionError;
                 // The music page's full control entry for KuGou needs the file's state once a KuGou song shows.

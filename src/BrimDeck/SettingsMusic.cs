@@ -556,7 +556,19 @@ public sealed partial class SettingsWindow
         AutomationProperties.SetName(toggle, name + " · " + Loc.T("完整控制", "Full control"));
         toggle.Checked += (_, _) => { Change(s => s.CloudyFullControl = true, DeckRefresh.None); _app.StartMedia(); };
         toggle.Unchecked += (_, _) => { Change(s => s.CloudyFullControl = false, DeckRefresh.None); _app.StartMedia(); };
-        return (toggle, null);
+        // Why full control does not work, while it is on and Cloudy runs. It follows the player while the page is open.
+        var note = TextLine("", 11, TextTertiary); note.TextWrapping = TextWrapping.Wrap;
+        void Update()
+        {
+            note.Text = _app.Media?.CloudyError ?? "";
+            note.Foreground = UI.Brush(_palette.Negative);
+            note.Visibility = note.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        void Changed() => Dispatcher.BeginInvoke(Update);
+        Update();
+        toggle.Loaded += (_, _) => { _app.MediaChanged += Changed; Update(); };
+        toggle.Unloaded += (_, _) => _app.MediaChanged -= Changed;
+        return (toggle, note);
     }
     private (CheckBox Toggle, TextBlock? Status) BodianSwitch(string name)
     {
