@@ -1444,7 +1444,7 @@ internal sealed partial class IslandNotice : Window
             _edgeBrushes = [.. EdgeSteps.Select(step => (Brush)Fade(_island.X, _island.Right, stops, color, step.Alpha))];
         }
         // The notch's fades out up its shoulders to nothing where they meet the screen.
-        if (notch) drawing.PushOpacityMask(_edgeMask ??= Freeze(new LinearGradientBrush(Colors.Transparent, Colors.Black, new Point(0, _island.Y + _k), new Point(0, _island.Y + Math.Max(2 * _k, _shape.Shoulder * 7 / 16)))
+        if (notch) drawing.PushOpacityMask(_edgeMask ??= Freeze(new LinearGradientBrush(Colors.Transparent, Colors.Black, new Point(0, _island.Y + _k), new Point(0, _island.Y + Math.Max(2 * _k, _shape.Shoulder)))
             { MappingMode = BrushMappingMode.Absolute }));
         // The line the light begins at is the same for every band: its points are made once.
         if (_edgeLine.Length < count) _edgeLine = new Point[count];

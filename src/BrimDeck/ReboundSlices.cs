@@ -254,7 +254,7 @@ internal static class ReboundSlices
     private static double SideCurve(bool gradual, double h, double shoulder, double tl, double tr, double bl, double br)
     {
         double bottom = Math.Max(bl, br);
-        if (gradual && shoulder > 0) return Math.Max(bottom, CornerCurve.For(bottom, h - shoulder * 7 / 16).Reach);
+        if (gradual && shoulder > 0) return Math.Max(bottom, CornerCurve.For(bottom, h - shoulder).Reach);
         return Math.Max(bottom, shoulder > 0 ? 0 : Math.Max(tl, tr));
     }
 
@@ -310,7 +310,7 @@ internal static class ReboundSlices
         int refW = sampleW - 2 * maxPad;
         var geom = new ShapeGeom(notch, refW, hPx, key.ShQ, key.TlQ, key.TrQ, key.BlQ, key.BrQ);
         double notchMaskStart = 1.0 * kd;
-        double notchMaskEnd = Math.Max(2.0 * kd, key.ShQ * 7.0 / 16.0);
+        double notchMaskEnd = Math.Max(2.0 * kd, key.ShQ);
 
         // 1) Shade alpha field: outline grown by 2*k, blurred with sigma = 5.5*k
         int shadeW = 2 * shadeCapTotal + 8;
@@ -617,7 +617,7 @@ internal static class ReboundSlices
             _notch = notch && sh > 0;
             _w = w; _h = h;
             _sh = _notch ? Math.Clamp(sh, 0, Math.Min(w / 4, h / 2)) : 0;
-            _depth = _sh * (7.0 / 16.0);
+            _depth = _sh;
             double left = _sh, right = w - _sh;
             double limit = Math.Max(0, Math.Min(_sh > 0 ? Math.Min(h - _depth, h / 2) : h / 2, (right - left) / 2));
             _bl = Math.Clamp(bl, 0, limit);
@@ -627,32 +627,14 @@ internal static class ReboundSlices
 
             if (_notch)
             {
-                // Sample left shoulder C2 cubic pair (mirror of IslandBorder.BuildOutline right shoulder)
-                const int N = 12;
-                _leftShoulder = new (double, double)[2 * N + 1];
-                for (int i = 0; i <= N; i++)
-                {
-                    double t = i / (double)N;
-                    _leftShoulder[i] = Cubic(0, 0, _sh * .28, 0, _sh * .64, 0, _sh * .82, _depth * .18, t);
-                }
-                for (int i = 1; i <= N; i++)
-                {
-                    double t = i / (double)N;
-                    _leftShoulder[N + i] = Cubic(_sh * .82, _depth * .18, _sh, _depth * .36, _sh, _depth * .72, _sh, _depth, t);
-                }
+                // The left shoulder as a line of points, from the screen's edge to the side (IslandBorder.BuildOutline).
+                _leftShoulder = [.. CornerCurve.OfReach(_sh).Points(1).Select(p => (_sh - p.U, p.V))];
                 if (_bl > 0)
                 {
                     _corner = CornerCurve.For(_bl, Math.Min(h - _depth, (right - left) * _bl / (_bl + _br)));
                     _leftCorner = [.. _corner.Points(1).Select(p => (_sh + p.U, _h - p.V))];
                 }
             }
-        }
-
-        private static (double X, double Y) Cubic(double x0, double y0, double x1, double y1, double x2, double y2, double x3, double y3, double t)
-        {
-            double u = 1 - t;
-            double b0 = u * u * u, b1 = 3 * u * u * t, b2 = 3 * u * t * t, b3 = t * t * t;
-            return (b0 * x0 + b1 * x1 + b2 * x2 + b3 * x3, b0 * y0 + b1 * y1 + b2 * y2 + b3 * y3);
         }
 
         // Assumes symmetric shape: caller evaluates left half (x <= _w / 2).

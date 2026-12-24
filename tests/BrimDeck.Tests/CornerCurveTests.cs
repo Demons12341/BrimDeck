@@ -26,6 +26,10 @@ internal static class CornerCurveTests
             end.Turn == 0 && end.Reach == 16 && end.Points(1).All(p => Math.Abs(Math.Sqrt(Math.Pow(16 - p.U, 2) + Math.Pow(16 - p.V, 2)) - 16) < 1e-9)
             && CornerCurve.For(0, 10) == default && CornerCurve.For(double.NaN, 10) == default && default(CornerCurve).Contains(0, 0, 1));
 
+        // The notch's shoulders: a corner that takes just the room asked for, wherever that is.
+        check("CornerCurve: OfReach takes exactly its reach, with the whole gradual curve", new[] { .5, CollapsedLimits.NotchShoulder, 40 }.All(reach =>
+            CornerCurve.OfReach(reach) is var flare && Math.Abs(flare.Reach - reach) < 1e-9 && Gradual(flare)) && CornerCurve.OfReach(0) == default);
+
         check("CornerCurve: Contains keeps the clearance along the whole curve", curves.Append(end).All(curve => curve.Points(.5).All(p =>
         {
             // The point moved in from the curve, and out of it. Nothing is asked where the curve still lies along its side.

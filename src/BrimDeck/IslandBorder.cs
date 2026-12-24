@@ -687,15 +687,15 @@ public sealed class IslandBorder : Border
     // The island's smooth outline for a size, shoulder and corners; insetBy draws it that far inside the bounds (Inset). Dynamic
     // notices draw the same outline (IslandNotice), so that they start and end exactly on the island. openTop leaves out the
     // top edge between the shoulders or the top corners, as a line for the rim to be drawn along: it starts where that edge
-    // ends and stops where it began (BuildTopEdge gives the edge alone). quarterCircles: with plain round corners rather than
-    // CornerCurve's, for a pixel theme's steps, which were drawn for them. Frozen.
+    // ends and stops where it began (BuildTopEdge gives the edge alone). quarterCircles: with plain round corners and
+    // flatter shoulders rather than CornerCurve's, for a pixel theme's steps, which were drawn for them. Frozen.
     internal static Geometry BuildOutline(double w, double h, double shoulderRadius, CornerRadius corners, double insetBy = 0, bool openTop = false,
         bool quarterCircles = false)
     {
         if (OutlineFrame.Of(w, h, shoulderRadius, corners, insetBy) is not { } f) return Geometry.Empty;
         f = f with { QuarterCircles = quarterCircles };
         (w, h) = (f.W, f.H);
-        double shoulder = f.Shoulder, shoulderDepth = f.Depth, left = f.Left, right = f.Right;
+        double shoulder = f.Shoulder, shoulderDepth = quarterCircles ? f.Depth * 7 / 16 : f.Depth, left = f.Left, right = f.Right;
         Vector toLeft = new(-1, 0), toRight = new(1, 0), up = new(0, -1), down = new(0, 1);
         var geometry = new StreamGeometry();
         using (var path = geometry.Open())
@@ -708,12 +708,15 @@ public sealed class IslandBorder : Border
             }
             if (shoulder > 0)
             {
-                // Two C2-joined cubics: curvature starts and ends at zero, matching
-                // the straight edges. Independent width/depth avoids a circular cutout.
-                path.BezierTo(new Point(w - shoulder * .28, 0), new Point(w - shoulder * .64, 0),
-                    new Point(w - shoulder * .82, shoulderDepth * .18), true, true);
-                path.BezierTo(new Point(right, shoulderDepth * .36), new Point(right, shoulderDepth * .72),
-                    new Point(right, shoulderDepth), true, true);
+                if (quarterCircles)
+                {
+                    path.BezierTo(new Point(w - shoulder * .28, 0), new Point(w - shoulder * .64, 0),
+                        new Point(w - shoulder * .82, shoulderDepth * .18), true, true);
+                    path.BezierTo(new Point(right, shoulderDepth * .36), new Point(right, shoulderDepth * .72),
+                        new Point(right, shoulderDepth), true, true);
+                }
+                // The lower corners' curve, bending outwards from the side to the screen's edge.
+                else Corner(path, new Point(right, 0), toRight, down, CornerCurve.OfReach(shoulder), there: true);
             }
             // The path stands where this corner starts, and a square corner has no curve: an open outline would otherwise start
             // on a line or a curve of no length, which gives its end no direction.
@@ -722,11 +725,15 @@ public sealed class IslandBorder : Border
             Corner(path, new Point(left, h), toRight, up, f.BottomLeft);
             if (shoulder > 0)
             {
-                path.LineTo(new Point(left, shoulderDepth), true, false);
-                path.BezierTo(new Point(left, shoulderDepth * .72), new Point(left, shoulderDepth * .36),
-                    new Point(shoulder * .82, shoulderDepth * .18), true, true);
-                path.BezierTo(new Point(shoulder * .64, 0), new Point(shoulder * .28, 0),
-                    new Point(0, 0), true, true);
+                if (quarterCircles)
+                {
+                    path.LineTo(new Point(left, shoulderDepth), true, false);
+                    path.BezierTo(new Point(left, shoulderDepth * .72), new Point(left, shoulderDepth * .36),
+                        new Point(shoulder * .82, shoulderDepth * .18), true, true);
+                    path.BezierTo(new Point(shoulder * .64, 0), new Point(shoulder * .28, 0),
+                        new Point(0, 0), true, true);
+                }
+                else Corner(path, new Point(left, 0), down, toLeft, CornerCurve.OfReach(shoulder));
             }
             else if (f.Tl > 0) Corner(path, new Point(0, 0), down, toRight, f.TopLeft);
             else path.LineTo(new Point(0, 0), true, false);
@@ -770,7 +777,7 @@ public sealed class IslandBorder : Border
             // The shoulders are sized on the full bounds, so an inset outline has the same shoulders moved in by the inset: its
             // curves then lie inside the full outline's. The corners keep their centres and lose the inset from their radii.
             double shoulder = Math.Clamp(shoulderRadius, 0, Math.Min(w / 4, h / 2));
-            double depth = shoulder * (7d / 16);
+            double depth = shoulder;
             double inset = Math.Clamp(insetBy, 0, Math.Min(w, h) / 4), top = shoulder > 0 ? 0 : inset;
             w -= 2 * inset; h -= top + inset;
             double left = shoulder, right = w - shoulder;

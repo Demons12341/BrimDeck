@@ -46,7 +46,7 @@ internal static class CompactStylePreview
             IslandBorder Shape() => new()
             {
                 Background = UI.Brush(Hex("surface")), MaterialOpacity = 1,
-                Width = notch ? 100 : 82, Height = 14, ShoulderRadius = notch ? 6.7 : 0,
+                Width = notch ? 94 : 82, Height = 14, ShoulderRadius = notch ? 3.5 : 0,
                 CornerRadius = notch ? new CornerRadius(0, 0, 5, 5) : new CornerRadius(7),
                 Margin = new Thickness(0, notch ? 0 : 4, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top

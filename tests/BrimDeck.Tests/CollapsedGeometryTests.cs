@@ -64,8 +64,8 @@ internal static class CollapsedGeometryTests
 
         var narrowTall = CollapsedGeometry.Resolve(new DeckSettings { NotchWidth = 180, NotchHeight = 64 }, CompactStyle.Notch, monitor, work);
         check("Content width is never negative and maximum widths span the monitor (notch) or work area (capsule)",
-            Near(narrowTall.ContentWidth, 60)
-            && CollapsedGeometry.Resolve(new DeckSettings { NotchWidth = 180, NotchHeight = 64 }, CompactStyle.Notch, new DipRect(0, 0, 100, 600), new DipRect(0, 0, 100, 560)).ContentWidth == 0
+            Near(narrowTall.ContentWidth, 92)
+            && CollapsedGeometry.Resolve(new DeckSettings { NotchWidth = 180, NotchHeight = 64 }, CompactStyle.Notch, new DipRect(0, 0, 80, 600), new DipRect(0, 0, 80, 560)).ContentWidth == 0
             && CollapsedGeometry.Resolve(new DeckSettings { NotchWidth = 1920 }, CompactStyle.Notch, monitor, work).Surface == new DipRect(0, 0, 1920, 32)
             && CollapsedGeometry.Resolve(new DeckSettings { CapsuleWidth = 8000 }, CompactStyle.Capsule, monitor, leftBar) is { Surface: var wide } && Near(wide.X, leftBar.X) && Near(wide.Width, leftBar.Width));
 

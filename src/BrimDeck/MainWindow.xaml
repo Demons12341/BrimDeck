@@ -24,7 +24,7 @@
            Collapsed, SetExpanded places it at the box HoverExtensionBox gives; open, it stretches across the island again. -->
       <Border x:Name="HoverExtension" Background="#01000000" Height="0" VerticalAlignment="Top" HorizontalAlignment="Stretch"/>
       <local:IslandBorder x:Name="Island" HorizontalAlignment="Left" VerticalAlignment="Top" Width="238" Height="32"
-              Background="Black" BorderThickness="0" CornerRadius="0,0,12,12" ShoulderRadius="16" MaterialOpacity="1" TopRimOpacity="0" ClipToBounds="True">
+              Background="Black" BorderThickness="0" CornerRadius="0,0,12,12" ShoulderRadius="8" MaterialOpacity="1" TopRimOpacity="0" ClipToBounds="True">
         <!-- The layered window, the island's rounded clip, the scroll views, text boxes and fades inside would leave text in
              grayscale; TextClarity gives every element the ClearType hint (a see-through surface turns it back to grayscale). -->
         <!-- Turned back upright when the panel hangs from another edge than the top (MainWindow.Edge.cs). -->

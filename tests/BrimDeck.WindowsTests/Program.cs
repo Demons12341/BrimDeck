@@ -274,7 +274,7 @@ internal static class Program
     // past the rounded outline it shows with the rounded clip, at the notch's shoulders or the capsule's ends.
     private static void CheckSettledClip()
     {
-        foreach (var (name, corners, shoulder) in new[] { ("notch", new CornerRadius(0, 0, 12, 12), 16d), ("capsule", new CornerRadius(18), 0d) })
+        foreach (var (name, corners, shoulder) in new[] { ("notch", new CornerRadius(0, 0, 12, 12), BrimDeck.Core.CollapsedLimits.NotchShoulder), ("capsule", new CornerRadius(18), 0d) })
             foreach (double scale in new[] { 1d, 1.5 })
             {
                 byte[] Draw(bool settled)
@@ -305,13 +305,17 @@ internal static class Program
     {
         foreach (var (name, w, h, corners, shoulder, gradual) in new[]
         {
-            ("notch", 238d, 32d, new CornerRadius(0, 0, 12, 12), 16d, true), ("docked panel", 600d, 300d, new CornerRadius(0, 0, 24, 24), 0d, true),
+            ("notch", 238d, 32d, new CornerRadius(0, 0, 12, 12), BrimDeck.Core.CollapsedLimits.NotchShoulder, true), ("docked panel", 600d, 300d, new CornerRadius(0, 0, 24, 24), 0d, true),
             ("floating panel", 600d, 300d, new CornerRadius(24), 0d, true), ("capsule", 238d, 32d, new CornerRadius(16), 0d, false)
         })
         {
-            var outline = BrimDeck.IslandBorder.BuildOutline(w, h, shoulder, corners);
-            var round = BrimDeck.IslandBorder.BuildOutline(w, h, shoulder, corners, quarterCircles: true);
             const System.Windows.Media.ToleranceType exact = System.Windows.Media.ToleranceType.Absolute;
+            // The notch below its shoulders, which are drawn differently with quarter circles.
+            System.Windows.Media.Geometry Corners(bool quarterCircles) => System.Windows.Media.Geometry.Combine(
+                BrimDeck.IslandBorder.BuildOutline(w, h, shoulder, corners, quarterCircles: quarterCircles),
+                new System.Windows.Media.RectangleGeometry(new Rect(0, shoulder, w, h - shoulder)), System.Windows.Media.GeometryCombineMode.Intersect, null, .001, exact);
+            var outline = Corners(false);
+            var round = Corners(true);
             double outside = System.Windows.Media.Geometry.Combine(outline, round, System.Windows.Media.GeometryCombineMode.Exclude, null, .001, exact).GetArea(.001, exact);
             double taken = round.GetArea(.001, exact) - outline.GetArea(.001, exact);
             bool open = !BrimDeck.IslandBorder.BuildOutline(w, h, shoulder, corners, openTop: true).IsEmpty();
@@ -354,7 +358,7 @@ internal static class Program
             string pct = $"{scale * 100:0}%";
             foreach (bool settled in new[] { false, true })
             {
-                var (px, pw, ph) = Draw(238, 32, new CornerRadius(0, 0, 12, 12), 16, scale, settled);
+                var (px, pw, ph) = Draw(238, 32, new CornerRadius(0, 0, 12, 12), BrimDeck.Core.CollapsedLimits.NotchShoulder, scale, settled);
                 var top0 = At(px, pw, pw / 2, 0);
                 var top1 = At(px, pw, pw / 2, 1);
                 var bottom = At(px, pw, pw / 2, ph - 1);
@@ -376,7 +380,7 @@ internal static class Program
             }
 
             {
-                var (px, pw, ph) = Draw(238, 32, new CornerRadius(0, 0, 12, 12), 16, scale, false, pixel: 2, rimWidth: 2, bevel: System.Windows.Media.Brushes.Gray);
+                var (px, pw, ph) = Draw(238, 32, new CornerRadius(0, 0, 12, 12), BrimDeck.Core.CollapsedLimits.NotchShoulder, scale, false, pixel: 2, rimWidth: 2, bevel: System.Windows.Media.Brushes.Gray);
                 var top0 = At(px, pw, pw / 2, 0);
                 var bottom = At(px, pw, pw / 2, ph - 1);
                 Check($"pixel-theme docked notch omits top bevel while keeping bottom bevel at {pct}",
@@ -385,7 +389,7 @@ internal static class Program
 
             foreach (bool settled in new[] { false, true })
             {
-                var (px, pw, ph) = Draw(238, 32, new CornerRadius(0, 0, 12, 12), 16, scale, settled, pixel: 2, rimWidth: 2, bevel: null);
+                var (px, pw, ph) = Draw(238, 32, new CornerRadius(0, 0, 12, 12), BrimDeck.Core.CollapsedLimits.NotchShoulder, scale, settled, pixel: 2, rimWidth: 2, bevel: null);
                 var top0 = At(px, pw, pw / 2, 0);
                 var bottom = At(px, pw, pw / 2, ph - 1);
                 Check($"pixel-theme docked notch without bevel ({(settled ? "settled" : "animated")}) omits top rim at {pct}",

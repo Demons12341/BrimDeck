@@ -1,7 +1,7 @@
 namespace BrimDeck.Core;
 
 // A corner of the island's outline whose curvature rises steadily from nothing at the straight side to its most and falls back
-// the same way, instead of jumping as it does where a quarter circle meets a straight line. Used by the notch's lower corners and
+// the same way, instead of jumping as it does where a quarter circle meets a straight line. Used by the notch's corners and
 // the open panel (IslandBorder.BuildOutline), and by what follows that outline: the notices' liquid and the stretched slices.
 //
 // Each side leads into an arc by one cubic that turns by Turn and ends with the arc's curvature. The corner cuts its diagonal
@@ -44,6 +44,10 @@ public readonly record struct CornerCurve
         }
         return Unit(low).Scaled(radius);
     }
+
+    // The corner with nothing in its way that takes this much of each side: the notch's shoulders, which bend outwards to the
+    // screen's edge.
+    public static CornerCurve OfReach(double reach) => reach > 0 ? Full.Scaled(reach / Full.Reach) : default;
 
     // The corner of radius 1 whose cubics turn by this much.
     private static CornerCurve Unit(double turn)
