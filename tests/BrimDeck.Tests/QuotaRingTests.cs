@@ -276,5 +276,23 @@ internal static class QuotaRingTests
             && QuotaRing.MoveGroupOrder([], ["A", "B", "C"], 2, 0).SequenceEqual(["C", "A", "B"])
             && QuotaRing.MoveGroupOrder(["A", "B"], ["A", "B"], 1, 1).SequenceEqual(["A", "B"])
             && QuotaRing.MoveGroupOrder(["A", "B"], ["A", "B"], 0, 5).SequenceEqual(["A", "B"]));
+
+        // Combined credit totals only sum real credit units, never double-count a summary with its pack rows, and keep decimals in tips.
+        var creditSnap = new ProviderSnapshot(ProviderId.TraeCn) { Metrics = [
+            new UsageMetric(MetricKind.Count, "全部积分") { Id = "credits", Unit = "积分", Total = 2100m, Used = 5.63m },
+            new UsageMetric(MetricKind.Count, "福利包") { Id = "pack-1", Unit = "积分", Total = 1500m, Used = 0m },
+            new UsageMetric(MetricKind.Count, "签到包") { Id = "pack-2", Unit = "积分", Total = 600m, Used = 5.63m }] };
+        var nonCreditSnap = new ProviderSnapshot(ProviderId.ZCode) { Metrics = [
+            new UsageMetric(MetricKind.Count, "Start Plan") { Id = "start-plan:1", Unit = "令牌", Total = 1000m, Used = 10m },
+            new UsageMetric(MetricKind.Count, "ZCode MCP") { Id = "zcode-mcp", Unit = "次", Total = 100m, Used = 100m }] };
+        var singlePackSnap = new ProviderSnapshot(ProviderId.TraeCn) { Metrics = [
+            new UsageMetric(MetricKind.Count, "Pro") { Id = "credits", Unit = "积分", Total = 4000m, Used = 120.5m }] };
+        check("Combined credits prefer the summary row over its packs, ignore token/MCP counts, and keep decimal figures in tooltips",
+            QuotaRing.CombinedCredits(creditSnap) is { Count: 1 } onlySummary && onlySummary[0].Id == "credits"
+            && QuotaRing.CombinedCreditFigure(creditSnap, remaining: false) == "5.63"
+            && QuotaRing.CombinedCreditFigure(singlePackSnap, remaining: false) == "120.5"
+            && QuotaRing.CombinedCreditFigure(creditSnap, remaining: true, shortK: true) == "2.09k"
+            && QuotaRing.CombinedCredits(nonCreditSnap).Count == 0
+            && QuotaRing.CombinedCreditFigure(nonCreditSnap, remaining: true) == "");
     }
 }
