@@ -592,7 +592,7 @@ public sealed class IslandBorder : Border
     private static (Geometry Outline, IReadOnlyList<Point>? Stairs, (Geometry Light, Geometry TopLight, Geometry Shade)? Bevel) Shape(double w, double h, double shoulder, CornerRadius corners, double inset, double step, double rimWidth, double dpi)
     {
         if (step <= 0) return (BuildOutline(w, h, shoulder, corners, inset), null, null);
-        var stairs = BuildStairs(w, h, shoulder, corners, inset, step);
+        var stairs = BuildStairs(w, h, shoulder, corners, inset, step, dpi);
         return (Polygon(stairs), stairs, BevelOf(stairs, rimWidth, dpi));
     }
     private static (Geometry Light, Geometry TopLight, Geometry Shade)? BevelOf(IReadOnlyList<Point> stairs, double rimWidth, double dpi)
@@ -601,26 +601,33 @@ public sealed class IslandBorder : Border
     // The stepped outline and its bevel as a pixel theme's island draws them at this size, for a notice drawn over it
     // (IslandNotice) and its shadow (CompactShadowView). pixel: the theme's pixel size.
     internal static IReadOnlyList<Point> StepPoints(double w, double h, double shoulder, CornerRadius corners, double pixel, double dpi)
-        => BuildStairs(w, h, shoulder, corners, 0, PixelStairs.Step(pixel, dpi));
+        => BuildStairs(w, h, shoulder, corners, 0, PixelStairs.Step(pixel, dpi), dpi);
     internal static (Geometry Outline, (Geometry Light, Geometry TopLight, Geometry Shade)? Bevel) SteppedOutline(double w, double h, double shoulder, CornerRadius corners, double pixel, double rimWidth, double dpi)
     {
         var (outline, _, bevel) = Shape(w, h, shoulder, corners, 0, PixelStairs.Step(pixel, dpi), rimWidth, dpi);
         return (outline, bevel);
     }
-    // How far the shoulders reach in on an island so high (OutlineFrame).
-    internal static double ShoulderReach(double shoulder, double h) => Math.Min(shoulder, h / 2);
+    // A pixel theme's steps are counted for shoulders twice as wide as the notch has: the size of the blocks and where they lie
+    // come from that width, and the shoulders themselves are left out (PixelStairs). How far past either end of the island they
+    // are counted from, in whole device pixels, and no further than such shoulders reach in on a low island (OutlineFrame).
+    private static double StepFlare(double shoulder, double w, double h, double dpi)
+        => shoulder > 0 ? Math.Min(Math.Round(shoulder * dpi), Math.Floor(Math.Min(w, h) / 2 * dpi)) / dpi : 0;
+    // How far in from the ends of an island at rest the smooth side lies that its steps are counted for.
+    internal static double StepSide(double shoulder, double w, double h, double dpi) => Math.Min(2 * shoulder, h / 2) - StepFlare(shoulder, w, h, dpi);
     // The notch between its shoulders alone, w wide, while a notice opens from the indicator or goes back to it. shoulder: the
     // shoulders' radius now, for the blocks' size; aside: how far inside the steps the smooth side they were counted from lies.
     internal static (Geometry Outline, (Geometry Light, Geometry TopLight, Geometry Shade)? Bevel) SteppedBody(double w, double h, double shoulder, double aside, CornerRadius corners, double pixel, double rimWidth, double dpi)
     {
-        var stairs = BuildStairs(w - 2 * aside, h, 0, corners, 0, PixelStairs.Step(pixel, dpi), aside, shoulder);
+        var stairs = BuildStairs(w - 2 * aside, h, 0, corners, 0, PixelStairs.Step(pixel, dpi), dpi, aside, 2 * shoulder);
         return (Polygon(stairs), BevelOf(stairs, rimWidth, dpi));
     }
 
     // The smooth outline flattened into straight edges, turned into steps (PixelStairs.Build). aside: the steps are counted from
     // that far outside it, and lie that far to the right. curveAtLeast: see PixelStairs.Build's curve.
-    private static IReadOnlyList<Point> BuildStairs(double w, double h, double shoulderRadius, CornerRadius corners, double insetBy, double step, double aside = 0, double curveAtLeast = 0)
+    private static IReadOnlyList<Point> BuildStairs(double w, double h, double shoulderRadius, CornerRadius corners, double insetBy, double step, double dpi, double aside = 0, double curveAtLeast = 0)
     {
+        double flare = StepFlare(shoulderRadius, w, h, dpi);
+        shoulderRadius *= 2; w += 2 * flare; aside -= flare;
         var smooth = BuildOutline(w, h, shoulderRadius, corners, insetBy, quarterCircles: true);
         if (smooth.IsEmpty()) return [];
         // The flattened copy keeps the inset as its own transform (or has it applied already, leaving none): only that transform
@@ -643,7 +650,11 @@ public sealed class IslandBorder : Border
         var bounds = smooth.Bounds;
         double curve = Math.Max(Math.Max(Math.Max(corners.TopLeft, corners.TopRight), Math.Max(corners.BottomLeft, corners.BottomRight)), Math.Max(shoulderRadius, curveAtLeast));
         double shoulder = OutlineFrame.Of(w, h, shoulderRadius, corners, insetBy)?.Shoulder ?? 0;
-        return [.. PixelStairs.Build(edges, bounds.Left, bounds.Top, bounds.Right + 2 * aside, bounds.Bottom, curve, step, shoulder).Select(p => new Point(p.X, p.Y))];
+        // While the shoulders shrink away the outermost block may start in what was added outside the island; it stops at its ends.
+        double left = bounds.Left, right = bounds.Right + 2 * aside;
+        bool alike = corners.TopLeft == corners.TopRight && corners.BottomLeft == corners.BottomRight;
+        return [.. PixelStairs.Build(edges, left - flare, bounds.Top, right + flare, bounds.Bottom, curve, step, shoulder, alike)
+            .Select(p => new Point(Math.Clamp(p.X, left, right), p.Y))];
     }
 
     private static Geometry Polygon(IReadOnlyList<Point> points)
@@ -744,7 +755,7 @@ public sealed class IslandBorder : Border
     }
 
     // The top edge that BuildOutline leaves out with openTop, alone; empty when the top corners leave no straight edge. Frozen.
-    private static Geometry BuildTopEdge(double w, double h, double shoulderRadius, CornerRadius corners, double insetBy)
+    internal static Geometry BuildTopEdge(double w, double h, double shoulderRadius, CornerRadius corners, double insetBy)
     {
         if (OutlineFrame.Of(w, h, shoulderRadius, corners, insetBy) is not { } f || !(f.TopTo > f.TopFrom)) return Geometry.Empty;
         var line = new LineGeometry(new Point(f.TopFrom, 0), new Point(f.TopTo, 0));

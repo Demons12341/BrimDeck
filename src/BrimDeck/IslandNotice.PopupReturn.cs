@@ -159,7 +159,7 @@ internal sealed partial class IslandNotice
             double left = Math.Round((cx - width / 2) * dpi) / dpi, right = Math.Round((cx + width / 2) * dpi) / dpi, foot = Math.Round((y + height) * dpi) / dpi;
             y = Math.Round(y * dpi) / dpi;
             (width, height, cx) = (Math.Max(1 / dpi, right - left), Math.Max(1 / dpi, foot - y), (left + right) / 2);
-            (outline, bevel) = IslandBorder.SteppedBody(width, height, shoulder, (IslandBorder.ShoulderReach(_shape.Shoulder, _restIsland.Height) - stands) * share, corners, _deck.Look.Current.Effects.Pixel, _look.RimWidth, dpi);
+            (outline, bevel) = IslandBorder.SteppedBody(width, height, shoulder, (IslandBorder.StepSide(_shape.Shoulder, _restIsland.Width, _restIsland.Height, dpi) - stands) * share, corners, _deck.Look.Current.Effects.Pixel, _look.RimWidth, dpi);
         }
         else outline = IslandBorder.BuildOutline(width, height, shoulder, corners);
         dc.PushTransform(new TranslateTransform(cx - width / 2, y));
@@ -182,6 +182,9 @@ internal sealed partial class IslandNotice
         dc.PushOpacity(_returnLine.HasValue ? 1 - tint : remaining);
         if (_look.Gradient is { } gradient) dc.DrawGeometry(gradient, null, outline);
         if (_look.Pattern is { } pattern) dc.DrawGeometry(_pixel ? Grain(pattern, _restIsland.X - (cx - width / 2)) : pattern, null, outline);
+        // The notch has no rim along its top edge while that lies against the screen's edge, as at rest (RestRim). It comes in
+        // over the first two DIPs away from there.
+        double topRim = _shape.Shoulder > 0 ? Math.Clamp(Math.Abs(y - _returnFrom.Y) / (2 * _k), 0, 1) : 1;
         if (bevel is { } sides)
         {
             // The rim has an opacity of its own, as on the island: it does not take the surface's too.
@@ -190,13 +193,22 @@ internal sealed partial class IslandNotice
             dc.PushOpacity(_returnLine.HasValue ? 1 : remaining);
             dc.PushOpacity(_returnLine.HasValue ? 1 - tint : remaining);
             dc.DrawGeometry(Rim, null, sides.Light);
-            if (!IslandBorder.IsTopDocked(shoulder, corners)) dc.DrawGeometry(Rim, null, sides.TopLight);
+            dc.PushOpacity(topRim);
+            dc.DrawGeometry(Rim, null, sides.TopLight);
+            dc.Pop();
             dc.DrawGeometry(_deck.Look.BevelBrush() is { } shade ? Freeze(RimAt(shade.Clone(), _rimOpacity)) : Rim, null, sides.Shade);
         }
         else if (_look.RimWidth > 0)
         {
             dc.PushClip(outline);
-            dc.DrawGeometry(null, RimPen(), outline);
+            if (topRim >= 1) dc.DrawGeometry(null, RimPen(), outline);
+            else
+            {
+                dc.DrawGeometry(null, RimPen(), IslandBorder.BuildOutline(width, height, shoulder, corners, openTop: true));
+                dc.PushOpacity(topRim);
+                dc.DrawGeometry(null, RimPen(), IslandBorder.BuildTopEdge(width, height, shoulder, corners, 0));
+                dc.Pop();
+            }
             dc.Pop();
         }
         dc.Pop();

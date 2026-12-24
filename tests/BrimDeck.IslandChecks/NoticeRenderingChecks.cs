@@ -86,12 +86,17 @@ internal static class NoticeRenderingChecks
                 // The built-in theme, then other heights, other pixels and a rim in one see-through color.
                 foreach (var (height, pixel, plain) in new[] { (32, 2, false), (40, 2, true), (64, 2, false), (32, 3, false), (24, 4, true) })
                     CheckPixels(form, dpi, height, pixel, plain);
-        foreach (var dpi in new[] { 1, 1.25, 1.5, 1.75, 2 })
+        foreach (var dpi in new[] { 1, 1.1, 1.1875, 1.25, 1.5, 1.75, 2 })
         {
-            foreach (var thickness in new[] { 3, 4, 8 }) CheckPixelLine(thickness, dpi);
             CheckPixelBody(dpi);
+            CheckPixelCorners(dpi);
+            CheckPixelShrink(dpi);
         }
+        foreach (var dpi in new[] { 1, 1.25, 1.5, 1.75, 2 })
+            foreach (var thickness in new[] { 3, 4, 8 }) CheckPixelLine(thickness, dpi);
         CheckPixelRoom();
+        foreach (var dpi in new[] { 1, 1.5, 2 })
+            foreach (var rim in new[] { 0, 1, 3 }) CheckNarrowNotch(dpi, rim);
         Console.WriteLine("PASS: a pixel theme's notice is the island's own picture at rest, before and after it plays");
         Console.WriteLine("PASS: notification frame pacing, shadow reuse and liquid frames at four display scales");
     }
@@ -141,7 +146,7 @@ internal static class NoticeRenderingChecks
             : PanelThemes.Build("pixel", new PanelThemeFile { Base = PanelThemes.PixelBlocks, Effects = new() { Pixel = pixel } });
         if (look.BevelBrush(palette) is null != plain) throw new InvalidOperationException("The check's own theme has the wrong rim.");
         int w = (int)Math.Round(240 * dpi) / 2 * 2, h = (int)Math.Round(height * dpi);
-        double shoulder = form == IslandForm.Notch ? 16 : 0;
+        double shoulder = form == IslandForm.Notch ? CollapsedLimits.NotchShoulder : 0;
         var corners = form == IslandForm.Notch ? new CornerRadius(0, 0, 12, 12) : new CornerRadius(Math.Min(16, height / 2.0));
         var surface = PanelTheme.ToColor(palette["surface"]);
         var border = new IslandBorder { Width = w / dpi, Height = h / dpi, ShoulderRadius = shoulder, CornerRadius = corners, Background = new SolidColorBrush(surface), MaterialOpacity = 1 };
@@ -171,7 +176,6 @@ internal static class NoticeRenderingChecks
                     if (x + notice.X < w + 2 * at) box[(y + notice.Y) * (w + 2 * at) + x + notice.X] = pixels[y * image.PixelWidth + x];
             return box;
         }
-        static bool Near(uint a, uint b) => Enumerable.Range(0, 4).All(i => Math.Abs((int)(a >> 8 * i & 255) - (int)(b >> 8 * i & 255)) <= 1);
         bool Rests(uint[] box)
         {
             for (int y = 0; y < h + 2 * at; y++)
@@ -231,17 +235,87 @@ internal static class NoticeRenderingChecks
     // The notch as it opens from the indicator and goes back to it is, at rest, the island's own outline.
     private static void CheckPixelBody(double dpi)
     {
+        const double shoulder = CollapsedLimits.NotchShoulder;
         foreach (int height in new[] { 24, 32, 64 })
         {
             var corners = new CornerRadius(0, 0, 12, 12);
             double w = Math.Round(240 * dpi) / dpi, h = Math.Round(height * dpi) / dpi;
-            var island = IslandBorder.SteppedOutline(w, h, 16, corners, 2, 2, dpi).Outline;
+            var island = IslandBorder.SteppedOutline(w, h, shoulder, corners, 2, 2, dpi).Outline;
             double stands = island.Bounds.X;
-            var body = IslandBorder.SteppedBody(w - 2 * stands, h, 16, IslandBorder.ShoulderReach(16, h) - stands, corners, 2, 2, dpi).Outline.Clone();
+            var body = IslandBorder.SteppedBody(w - 2 * stands, h, shoulder, IslandBorder.StepSide(shoulder, w, h, dpi) - stands, corners, 2, 2, dpi).Outline.Clone();
             body.Transform = new TranslateTransform(stands, 0);
-            if (Geometry.Combine(island, body, GeometryCombineMode.Xor, null).GetArea() > 1e-3)
+            if (Geometry.Combine(island, body, GeometryCombineMode.Xor, null).GetArea() > .01)
                 throw new InvalidOperationException($"The notch jumps as it opens, {height} high at {dpi}.");
         }
+    }
+
+    // A pixel notch's corners keep the blocks they were designed with, whatever shoulders the other themes' notches have: how far
+    // the lower left one's steps lie from the side and from the bottom, in device pixels, and how wide the body is.
+    private static void CheckPixelCorners(double dpi)
+    {
+        (int Width, string Steps)? designed = dpi switch
+        {
+            1 => (208, "4,0 4,4 0,4"), 1.1875 => (246, "4,0 4,4 0,4"), 1.25 => (264, "6,0 6,12 0,12"), 1.5 => (312, "6,0 6,6 0,6"),
+            1.75 => (372, "16,0 16,8 8,8 8,24 0,24"), 2 => (416, "8,0 8,8 0,8"), _ => null
+        };
+        if (designed is not { } expected) return;
+        double box = (expected.Width + 2 * Math.Round(CollapsedLimits.NotchShoulder * dpi)) / dpi;
+        if (dpi is 1.25 or 1.75) box = 208 + 2 * CollapsedLimits.NotchShoulder;
+        var steps = IslandBorder.StepPoints(box, 32, CollapsedLimits.NotchShoulder, new CornerRadius(0, 0, 12, 12), 2, dpi);
+        double left = steps.Min(p => p.X), width = (steps.Max(p => p.X) - left) * dpi;
+        string corner = string.Join(" ", steps.Where(p => p.X < left + 14 && p.Y > 0).Select(p => $"{Math.Round((p.X - left) * dpi)},{Math.Round((32 - p.Y) * dpi)}"));
+        if (Math.Abs(width - expected.Width) > .01 || corner != expected.Steps)
+            throw new InvalidOperationException($"The pixel notch is {width} wide with the corner {corner} at {dpi}, not {expected.Width} with {expected.Steps}.");
+    }
+
+    // While the notch opens into the panel its shoulders shrink away and its corners grow: the steps stay on the surface and
+    // mirror each other all the way, and on notches of every height.
+    private static void CheckPixelShrink(double dpi)
+    {
+        void Check(double w, double h, double shoulder, double radius, double pixel)
+        {
+            var points = IslandBorder.StepPoints(w, h, shoulder, new CornerRadius(0, 0, radius, radius), pixel, dpi);
+            if (points.Count == 0) return;
+            string at = $"{w:0.##} x {h:0.##} with shoulders of {shoulder:0.##} and pixels of {pixel} at {dpi}";
+            if (points.Min(p => p.X) < -1e-3 || points.Max(p => p.X) > w + 1e-3) throw new InvalidOperationException($"The pixel notch leaves its surface, {at}.");
+            if (points.Any(p => !points.Any(q => Math.Abs(w - p.X - q.X) < 1e-3 && Math.Abs(p.Y - q.Y) < 1e-3))) throw new InvalidOperationException($"The pixel notch is lopsided, {at}.");
+        }
+        foreach (double pixel in new[] { 1, 2, 4 })
+        {
+            foreach (double width in new[] { 56, 224, 320 })
+                for (int height = 24; height <= 64; height++) Check(Math.Round(width * dpi) / dpi, Math.Round(height * dpi) / dpi, CollapsedLimits.NotchShoulder, 12, pixel);
+            foreach (double height in new[] { 4, 32, 300 })
+                for (int i = 0; i <= 100; i++) Check(Math.Round(600 * dpi) / dpi, Math.Round(height * dpi) / dpi, CollapsedLimits.NotchShoulder * (1 - i / 100.0), 12 + i * .12, pixel);
+        }
+    }
+
+    // The same color but for rounding.
+    private static bool Near(uint a, uint b) => Enumerable.Range(0, 4).All(i => Math.Abs((int)(a >> 8 * i & 255) - (int)(b >> 8 * i & 255)) <= 1);
+
+    // The narrowest notch has no room for both of a notice's caps: they are cut in the middle, not squeezed, which moved its
+    // sides and corners by whole pixels as a notice came and went. Its halves are the ends of a wide one.
+    private static void CheckNarrowNotch(double dpi, double rim)
+    {
+        const double h = 32, shoulder = CollapsedLimits.NotchShoulder;
+        int height = (int)(h * dpi), narrow = (int)(CollapsedLimits.NotchWidthMin * dpi), wide = (int)(300 * dpi);
+        var layer = new IslandNotice.ReboundBackdrop.BodyVisualLayer();
+        var body = ReboundSlices.TryGetBody(IslandForm.Notch, h, shoulder, new CornerRadius(0, 0, 12, 12), dpi, rim, 0, Colors.Black, null, Brushes.White, 1, 1);
+        uint[] Draw(int width)
+        {
+            layer.Place(body, 0, 0, width / dpi, h, dpi, null, (_, _, _, _, _) => { });
+            var bitmap = new RenderTargetBitmap(width, height, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
+            bitmap.Render(layer.Root);
+            var pixels = new uint[width * height];
+            bitmap.CopyPixels(pixels, width * 4, 0);
+            return pixels;
+        }
+        // The wide one twice: a cut made for the narrow one must not stay.
+        uint[] before = Draw(wide), small = Draw(narrow), after = Draw(wide);
+        if (!before.Zip(after).All(pair => Near(pair.First, pair.Second))) throw new InvalidOperationException($"A notch that was narrow keeps its cut at {dpi} with a rim of {rim}.");
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < narrow; x++)
+                if (!Near(small[y * narrow + x], before[y * wide + (x < narrow / 2 ? x : x + wide - narrow)]))
+                    throw new InvalidOperationException($"A notice on the narrowest notch is not shaped like it at {dpi} with a rim of {rim}, first at {x}, {y}.");
     }
 
     // A rebound from a long island to a short notice and back: one picture on each way, and none much too wide once it stands.

@@ -20,10 +20,11 @@ public static class PixelStairs
     // rather than a fine staircase. Columns are counted inward from both sides and rows from the top and from the bottom, so the
     // left and right corners, and the top and bottom ones, mirror each other whatever the size. shoulder: how far a notch's
     // shoulders reach in from either side. They flare thinner than a block, so the columns in them are left out and the notch
-    // meets the screen's edge square. Returns the corners of the stepped outline, clockwise from the top left; every edge is
+    // meets the screen's edge square. alike: the outline's right half mirrors its left, and so do the steps, which are then taken
+    // from the left half alone: a curve flattened from its other end differs a little, enough for another step. Returns the corners of the stepped outline, clockwise from the top left; every edge is
     // horizontal or vertical.
     public static IReadOnlyList<(double X, double Y)> Build(IReadOnlyList<((double X, double Y) A, (double X, double Y) B)> edges,
-        double left, double top, double right, double bottom, double curve, double step, double shoulder = 0)
+        double left, double top, double right, double bottom, double curve, double step, double shoulder = 0, bool alike = false)
     {
         if (edges.Count == 0 || !(step > 0) || !(right > left) || !(bottom > top)) return [];
         step *= Math.Max(1, Math.Round(curve / (4 * step), MidpointRounding.AwayFromZero));
@@ -36,6 +37,7 @@ public static class PixelStairs
         var tops = new double[columns.Count - 1]; var bottoms = new double[columns.Count - 1];
         for (int i = 0; i + 1 < columns.Count; i++)
         {
+            if (alike && 2 * i >= tops.Length) { tops[i] = tops[^(i + 1)]; bottoms[i] = bottoms[^(i + 1)]; continue; }
             double xc = (columns[i] + columns[i + 1]) / 2, lo = double.PositiveInfinity, hi = double.NegativeInfinity;
             // A middle that lies right on a side is looked at just inside it, on the left and on the right alike.
             xc += 1e-5 * Math.Sign(middle - xc);

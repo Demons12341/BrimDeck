@@ -863,7 +863,7 @@ internal sealed partial class IslandNotice
     // Each 3-slice layer records its Left, 1-DIP Mid, and Right DrawingVisuals ONCE when the slice changes, and
     // per-frame width updates ONLY mutate Visual.Offset and ScaleTransform.ScaleX (zero RenderOpen, zero RenderData
     // allocation, zero layout passes, at full native display refresh rate).
-    private sealed class ReboundBackdrop : FrameworkElement
+    internal sealed class ReboundBackdrop : FrameworkElement
     {
         private readonly SliceVisualLayer _shadowLayer = new();
         private readonly SliceVisualLayer _shadeLayer = new();
@@ -1104,13 +1104,14 @@ internal sealed partial class IslandNotice
             }
         }
 
-        private sealed class BodyVisualLayer
+        internal sealed class BodyVisualLayer
         {
             public readonly ContainerVisual Root = new();
             private readonly DrawingVisual _left = new();
             private readonly DrawingVisual _mid = new();
             private readonly DrawingVisual _right = new();
             private readonly DrawingVisual _overlay = new();
+            private readonly RectangleGeometry _leftClip = new(), _rightClip = new();
             private readonly ScaleTransform _leftScale = new(1, 1);
             private readonly ScaleTransform _midScale = new(1, 1);
             private readonly ScaleTransform _rightScale = new(1, 1);
@@ -1201,13 +1202,20 @@ internal sealed partial class IslandNotice
                 double cap = body.CapDip;
                 if (2 * cap >= w)
                 {
-                    double half = Math.Round(w * 0.5 * dpi) / dpi;
-                    _leftScale.ScaleX = cap > 0 ? half / cap : 0;
+                    // Too narrow for both caps: each keeps its outer part, up to the middle, and is squeezed only where even the
+                    // curves have no room.
+                    double half = Math.Round(w * 0.5 * dpi) / dpi, other = w - half;
+                    double leftPart = Math.Max(half, body.BendDip), rightPart = Math.Max(other, body.BendDip);
+                    _leftScale.ScaleX = leftPart > 0 ? half / leftPart : 0;
+                    _leftClip.Rect = new Rect(0, 0, Math.Min(cap, leftPart), h);
+                    _left.Clip = _leftClip;
                     _left.Offset = new Vector(left, top);
                     _midScale.ScaleX = 0;
                     _mid.Offset = new Vector(left + half, top);
-                    _rightScale.ScaleX = cap > 0 ? (w - half) / cap : 0;
-                    _right.Offset = new Vector(left + half, top);
+                    _rightScale.ScaleX = rightPart > 0 ? other / rightPart : 0;
+                    _rightClip.Rect = new Rect(Math.Max(0, cap - rightPart), 0, Math.Min(cap, rightPart), h);
+                    _right.Clip = _rightClip;
+                    _right.Offset = new Vector(left + w - cap * _rightScale.ScaleX, top);
                     if (_hasOverlay) { using (_overlay.RenderOpen()) { } _hasOverlay = false; }
                     return;
                 }
@@ -1215,6 +1223,7 @@ internal sealed partial class IslandNotice
                 double midX = left + cap;
                 double rightX = left + w - cap;
                 double midW = rightX - midX;
+                if (_left.Clip is not null) { _left.Clip = null; _right.Clip = null; }
                 if (_leftScale.ScaleX != 1) _leftScale.ScaleX = 1;
                 if (_rightScale.ScaleX != 1) _rightScale.ScaleX = 1;
                 _left.Offset = new Vector(left, top);

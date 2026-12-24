@@ -10,7 +10,7 @@ public static class CollapsedLimits
     // are only the limits for saved values; each monitor narrows them when the shape is resolved (WidthRange).
     // The smallest widths are only what the shape itself needs; the content keeps the surface wide enough for what it shows
     // (CompactMusicLayout.RequiredWidth, CollapsedGeometry.Resolve).
-    public const double NotchWidthDefault = 238, NotchWidthMin = 72, NotchWidthMax = 8000;
+    public const double NotchWidthDefault = 238, NotchWidthMin = 56, NotchWidthMax = 8000;
     public const double NotchHeightDefault = 32, NotchHeightMin = 24, NotchHeightMax = 64;
     public const double CapsuleWidthDefault = 196, CapsuleWidthMin = 48, CapsuleWidthMax = 8000;
     public const double CapsuleHeightDefault = 32, CapsuleHeightMin = 24, CapsuleHeightMax = 64;

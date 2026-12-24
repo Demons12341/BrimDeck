@@ -96,6 +96,10 @@ internal static class CollapsedGeometryTests
             && sharedHeader.SettingsHeight == firstHeader.SettingsHeight && sharedHeader.Row == musicHeader.Row && sharedHeader.ContentSide == musicHeader.ContentSide
             && PanelHeader.For(double.NaN, double.PositiveInfinity).Height == 0);
 
+        // The least width leaves an automatic notch no wider than its content and margins need: 20 DIPs of content.
+        check("A notch with little to show is as wide as that needs",
+            Near(CollapsedGeometry.Resolve(new DeckSettings { NotchAutoWidth = true }, CompactStyle.Notch, monitor, work, contentWanted: 20, contentRequired: 20).Surface.Width, 20 + 2 * CollapsedLimits.NotchInset));
+
         // Page switcher narrowing and overflow (merged from PageSwitchFitTests, regression ac0df373).
         const int pages = 8, normal = 28, minimum = 24, padding = 4;
         double room = PageSwitchFit.Width(pages, minimum, padding);

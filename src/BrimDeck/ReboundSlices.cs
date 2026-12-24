@@ -32,10 +32,12 @@ internal static class ReboundSlices
         double MidBottomYDip,
         double MidBottomHDip);
 
+    // BendDip: how much of a cap, from its outer end, its curves take; the rest is as straight as the middle.
     internal sealed record BodySlice(
         BitmapSource Left,
         BitmapSource Right,
         double CapDip,
+        double BendDip,
         double HeightDip,
         double MidTopRimDip,
         double MidBottomRimDip,
@@ -177,11 +179,11 @@ internal static class ReboundSlices
         Color rimCol = rimBrush is SolidColorBrush rsb ? ScaleAlpha(rsb.Color, rsb.Opacity) : Colors.Transparent;
 
         int hPx = Math.Max(2, (int)Math.Round(hDip * dpi));
-        int shQ = Math.Max(0, (int)Math.Round(shoulderDip * dpi));
-        int tlQ = Math.Max(0, (int)Math.Round(corners.TopLeft * dpi));
-        int trQ = Math.Max(0, (int)Math.Round(corners.TopRight * dpi));
-        int blQ = Math.Max(0, (int)Math.Round(corners.BottomLeft * dpi));
-        int brQ = Math.Max(0, (int)Math.Round(corners.BottomRight * dpi));
+        int shQ = Hundredths(shoulderDip * dpi);
+        int tlQ = Hundredths(corners.TopLeft * dpi);
+        int trQ = Hundredths(corners.TopRight * dpi);
+        int blQ = Hundredths(corners.BottomLeft * dpi);
+        int brQ = Hundredths(corners.BottomRight * dpi);
         int dpiQ = (int)Math.Round(dpi * 100);
         int rimQ = (int)Math.Round(rimWidth * 100);
         int topRimQ = (int)Math.Round(Math.Clamp(topRimOpacity, 0, 1) * 100);
@@ -212,7 +214,7 @@ internal static class ReboundSlices
         double topRim = Math.Clamp(topRimOpacity, 0, 1);
 
         // Smooth capsule or notch: exact SDF anti-aliased Left/Right caps.
-        var geom = new ShapeGeom(form == IslandForm.Notch, 2 * capPx + 8, hPx, shQ, tlQ, trQ, blQ, brQ);
+        var geom = new ShapeGeom(form == IslandForm.Notch, 2 * capPx + 8, hPx, shQ / 100.0, tlQ / 100.0, trQ / 100.0, blQ / 100.0, brQ / 100.0);
         double rimPx = rimWidth * dpi;
         (leftBmp, rightBmp) = RasterizeSmoothBodyCaps(
             geom, capPx, hPx, dpi, surfaceColor, hasVGrad ? (LinearGradientBrush)gradient! : null,
@@ -245,7 +247,7 @@ internal static class ReboundSlices
         }
 
         return BodyCache[key] = new BodySlice(
-            leftBmp, rightBmp, capDip, hExact,
+            leftBmp, rightBmp, capDip, Math.Min(capDip, shoulderDip + sideCurve), hExact,
             rimWidth, rimWidth, midFill, topRimBrushOut, botRimBrushOut);
     }
 
@@ -258,15 +260,19 @@ internal static class ReboundSlices
         return Math.Max(bottom, shoulder > 0 ? 0 : Math.Max(tl, tr));
     }
 
+    // The shoulder's and the corners' sizes in a key, in hundredths of a device pixel: the island draws them where they are, not
+    // on whole pixels, and at a scale such as 118.75 % they are not whole.
+    private static int Hundredths(double px) => Math.Max(0, (int)Math.Round(px * 100));
+
     private static ShapeKey MakeShapeKey(IslandForm form, double hDip, double shoulderDip, CornerRadius corners, double k, double dpi)
         => new(
             form,
             Math.Max(2, (int)Math.Round(hDip * dpi)),
-            Math.Max(0, (int)Math.Round(shoulderDip * dpi)),
-            Math.Max(0, (int)Math.Round(corners.TopLeft * dpi)),
-            Math.Max(0, (int)Math.Round(corners.TopRight * dpi)),
-            Math.Max(0, (int)Math.Round(corners.BottomLeft * dpi)),
-            Math.Max(0, (int)Math.Round(corners.BottomRight * dpi)),
+            Hundredths(shoulderDip * dpi),
+            Hundredths(corners.TopLeft * dpi),
+            Hundredths(corners.TopRight * dpi),
+            Hundredths(corners.BottomLeft * dpi),
+            Hundredths(corners.BottomRight * dpi),
             Math.Max(1, (int)Math.Round(k * 100)),
             Math.Max(1, (int)Math.Round(dpi * 100)));
 
@@ -280,6 +286,7 @@ internal static class ReboundSlices
         bool notch = form == IslandForm.Notch;
         int hPx = key.HPx;
         double kd = k * dpi;
+        double sh = key.ShQ / 100.0, tl = key.TlQ / 100.0, tr = key.TrQ / 100.0, bl = key.BlQ / 100.0, br = key.BrQ / 100.0;
 
         // Blur radii (3-pass box blur approximating Gaussian sigma)
         double shadeSigma = 5.5 * kd;
@@ -294,9 +301,9 @@ internal static class ReboundSlices
         int glowPad = glowR * 3 + (int)Math.Ceiling(wideHalf) + 2;
         int glowTopPad = notch ? 0 : glowPad;
 
-        double sideCurve = SideCurve(notch, hPx, key.ShQ, key.TlQ, key.TrQ, key.BlQ, key.BrQ);
+        double sideCurve = SideCurve(notch, hPx, sh, tl, tr, bl, br);
         // Cap width needs enough horizontal span for curves + lateral fade from 0.6 at outer end to 1.0 at middle.
-        int capShape = Math.Max(8, (int)Math.Ceiling(key.ShQ + sideCurve + 4 * dpi));
+        int capShape = Math.Max(8, (int)Math.Ceiling(sh + sideCurve + 4 * dpi));
         int maxPad = Math.Max(shadePad, glowPad);
         int sampleW = 2 * (capShape + maxPad) + 8;
         int shadeCapTotal = capShape + shadePad;
@@ -308,14 +315,14 @@ internal static class ReboundSlices
 
         // Reference island width inside sampleW: from x = maxPad to x = sampleW - maxPad
         int refW = sampleW - 2 * maxPad;
-        var geom = new ShapeGeom(notch, refW, hPx, key.ShQ, key.TlQ, key.TrQ, key.BlQ, key.BrQ);
+        var geom = new ShapeGeom(notch, refW, hPx, sh, tl, tr, bl, br);
         double notchMaskStart = 1.0 * kd;
-        double notchMaskEnd = Math.Max(2.0 * kd, key.ShQ);
+        double notchMaskEnd = Math.Max(2.0 * kd, sh);
 
         // 1) Shade alpha field: outline grown by 2*k, blurred with sigma = 5.5*k
         int shadeW = 2 * shadeCapTotal + 8;
         int shadeRefW = shadeW - 2 * shadePad;
-        var shadeGeom = new ShapeGeom(notch, shadeRefW, hPx, key.ShQ, key.TlQ, key.TrQ, key.BlQ, key.BrQ);
+        var shadeGeom = new ShapeGeom(notch, shadeRefW, hPx, sh, tl, tr, bl, br);
         var shadeBuf = new byte[shadeW * shadeH];
         double shadeGrow = 2.0 * kd;
         int shadeHalfW = (shadeW + 1) / 2;
@@ -327,7 +334,7 @@ internal static class ReboundSlices
             for (int x = 0; x < shadeHalfW; x++)
             {
                 double px = x + 0.5 - shadePad;
-                double sd = shadeGeom.SignedDistance(px, py) - shadeGrow;
+                double sd = shadeGeom.SignedDistance(px, py, shadeGrow + 1) - shadeGrow;
                 if (sd < 0.5)
                 {
                     byte a = sd <= -0.5 ? (byte)255 : (byte)Math.Clamp(Math.Round((0.5 - sd) * 255), 0, 255);
@@ -341,7 +348,7 @@ internal static class ReboundSlices
         // 2) Glow alpha field: blurred wide stroke + crisp core stroke, with notch top fade and lateral 0.6->1.0 fade
         int glowW = 2 * glowCapTotal + 8;
         int glowRefW = glowW - 2 * glowPad;
-        var glowGeom = new ShapeGeom(notch, glowRefW, hPx, key.ShQ, key.TlQ, key.TrQ, key.BlQ, key.BrQ);
+        var glowGeom = new ShapeGeom(notch, glowRefW, hPx, sh, tl, tr, bl, br);
         var glowWide = new byte[glowW * glowH];
         var glowCore = new byte[glowW * glowH];
         int glowHalfW = (glowW + 1) / 2;
@@ -355,7 +362,7 @@ internal static class ReboundSlices
             for (int x = 0; x < glowHalfW; x++)
             {
                 double px = x + 0.5 - glowPad;
-                double d = Math.Abs(glowGeom.OpenDistance(px, py));
+                double d = Math.Abs(glowGeom.OpenDistance(px, py, wideHalf + 1));
                 if (d < wideHalf + 0.5)
                 {
                     double covW = Math.Clamp(wideHalf + 0.5 - d, 0, 1);
@@ -393,7 +400,7 @@ internal static class ReboundSlices
 
         // 3) Edge light alpha field (height = hPx, pad = 0): exact exponential falloff inside outline from EdgeInset..EdgeInset+6
         int edgeW = 2 * capShape + 8;
-        var edgeGeom = new ShapeGeom(notch, edgeW, hPx, key.ShQ, key.TlQ, key.TrQ, key.BlQ, key.BrQ);
+        var edgeGeom = new ShapeGeom(notch, edgeW, hPx, sh, tl, tr, bl, br);
         var edgeBuf = new byte[edgeW * edgeH];
         int edgeHalfW = (edgeW + 1) / 2;
         double insetPx = EdgeInset * kd;
@@ -407,9 +414,9 @@ internal static class ReboundSlices
             for (int x = 0; x < edgeHalfW; x++)
             {
                 double px = x + 0.5;
-                double sd = edgeGeom.SignedDistance(px, py);
-                if (sd >= -insetPx + 0.5) continue;
-                double openIn = -edgeGeom.OpenDistance(px, py);
+                double open = edgeGeom.OpenDistance(px, py, maxEdgePx + 1);
+                if (edgeGeom.Closed(px, py, open) >= -insetPx + 0.5) continue;
+                double openIn = -open;
                 if (openIn < insetPx - 0.5 || openIn > maxEdgePx) continue;
                 double aa = Math.Clamp(openIn - (insetPx - 0.5), 0, 1);
                 double dDip = Math.Max(0, (openIn - insetPx) / kd);
@@ -548,7 +555,7 @@ internal static class ReboundSlices
             for (int x = 0; x < capPx; x++)
             {
                 double px = x + 0.5;
-                double sd = geom.SignedDistance(px, py);
+                double open = geom.OpenDistance(px, py, rimPx + 1), sd = geom.Closed(px, py, open);
                 if (sd >= 0.5) continue;
                 double shapeCov = Math.Clamp(0.5 - sd, 0, 1);
 
@@ -568,7 +575,7 @@ internal static class ReboundSlices
                     }
                     else
                     {
-                        double openIn = -geom.OpenDistance(px, py);
+                        double openIn = -open;
                         double openCov = openIn < rimPx + 0.5 ? Math.Clamp(rimPx + 0.5 - openIn, 0, 1) * shapeCov : 0;
                         double topCov = topRimOp > 0 && py < rimPx + 0.5 ? Math.Clamp(rimPx + 0.5 - py, 0, 1) * shapeCov * topRimOp : 0;
                         rimCov = Math.Max(openCov, topCov);
@@ -637,8 +644,28 @@ internal static class ReboundSlices
             }
         }
 
-        // Assumes symmetric shape: caller evaluates left half (x <= _w / 2).
-        public double SignedDistance(double x, double y)
+        // The signed distance to the whole outline. Assumes symmetric shape: caller evaluates left half (x <= _w / 2). within: as
+        // for OpenDistance.
+        public double SignedDistance(double x, double y, double within = double.PositiveInfinity) => Closed(x, y, OpenDistance(x, y, within));
+
+        // The same from the distance to the boundary without the top edge, where that is known already.
+        public double Closed(double x, double y, double open)
+        {
+            if (!_notch) return open;
+            if (y < 0)
+            {
+                // Above top edge: outside
+                double dx = x < 0 ? -x : (x > _w ? x - _w : 0);
+                return Math.Sqrt(dx * dx + y * y);
+            }
+            // Inside notch: distance to top edge y=0 vs open boundary
+            return open < 0 ? Math.Max(open, -y) : open;
+        }
+
+        // Signed distance to the boundary excluding top edge y=0 (for notch openTop strokes & edge light).
+        // Negative = inside shape, positive = outside shape. within: how far the caller tells distances apart; a point further
+        // away may be said to lie just that far, which spares it the curves.
+        public double OpenDistance(double x, double y, double within = double.PositiveInfinity)
         {
             if (!_notch)
             {
@@ -650,76 +677,57 @@ internal static class ReboundSlices
                 return Math.Sqrt(Math.Max(qx, 0) * Math.Max(qx, 0) + Math.Max(qy, 0) * Math.Max(qy, 0))
                     + Math.Min(Math.Max(qx, qy), 0) - r;
             }
-            double open = OpenDistance(x, y);
-            if (y < 0)
-            {
-                // Above top edge: outside
-                double dx = x < 0 ? -x : (x > _w ? x - _w : 0);
-                return Math.Sqrt(dx * dx + y * y);
-            }
-            // Inside notch: distance to top edge y=0 vs open boundary
-            if (open < 0) return Math.Max(open, -y);
-            return open;
-        }
-
-        // Signed distance to the boundary excluding top edge y=0 (for notch openTop strokes & edge light).
-        // Negative = inside shape, positive = outside shape.
-        public double OpenDistance(double x, double y)
-        {
-            if (!_notch) return SignedDistance(x, y);
             double mx = x <= _w * 0.5 ? x : _w - x;
-            bool inside = IsInsideNotchHalf(mx, y);
-            double minSq = double.PositiveInfinity;
+            double minSq = within * within;
 
-            // 1) Left shoulder polyline
-            for (int i = 0; i < _leftShoulder.Length - 1; i++)
-            {
-                double d2 = SegDistSq(mx, y, _leftShoulder[i].X, _leftShoulder[i].Y, _leftShoulder[i + 1].X, _leftShoulder[i + 1].Y);
-                if (d2 < minSq) minSq = d2;
-            }
-            // 2) Vertical left wall: x = _sh, from the shoulder to the corner
-            if (_h - _corner.Reach > _depth)
-            {
-                double d2 = SegDistSq(mx, y, _sh, _depth, _sh, _h - _corner.Reach);
-                if (d2 < minSq) minSq = d2;
-            }
-            // 3) Bottom-left corner polyline
-            for (int i = 0; i < _leftCorner.Length - 1; i++)
-            {
-                double d2 = SegDistSq(mx, y, _leftCorner[i].X, _leftCorner[i].Y, _leftCorner[i + 1].X, _leftCorner[i + 1].Y);
-                if (d2 < minSq) minSq = d2;
-            }
-            // 4) Bottom straight edge: y = _h, from the corner to the middle
-            {
-                double d2 = SegDistSq(mx, y, _sh + _corner.Reach, _h, _w * 0.5, _h);
-                if (d2 < minSq) minSq = d2;
-            }
+            // The straight lines first: they rule out most of the curves. The left wall runs from the shoulder to the corner,
+            // the bottom edge from the corner to the middle.
+            if (_h - _corner.Reach > _depth) minSq = Math.Min(minSq, SegDistSq(mx, y, _sh, _depth, _sh, _h - _corner.Reach));
+            minSq = Math.Min(minSq, SegDistSq(mx, y, _sh + _corner.Reach, _h, _w * 0.5, _h));
+            Nearest(_leftShoulder, mx, y, ref minSq);
+            Nearest(_leftCorner, mx, y, ref minSq);
 
             double d = Math.Sqrt(minSq);
-            return inside ? -d : d;
+            return IsInsideNotchHalf(mx, y) ? -d : d;
         }
+
+        // The least squared distance to a line of points, looked for in stretches of it: one whose box lies no nearer than
+        // what is found already is left out. Both curves run one way in x and in y, so a stretch's ends are its box.
+        private static void Nearest((double X, double Y)[] line, double x, double y, ref double minSq)
+        {
+            const int stretch = 6;
+            for (int from = 0; from < line.Length - 1; from += stretch)
+            {
+                int to = Math.Min(from + stretch, line.Length - 1);
+                var (a, b) = (line[from], line[to]);
+                double dx = Math.Max(0, Math.Max(Math.Min(a.X, b.X) - x, x - Math.Max(a.X, b.X)));
+                double dy = Math.Max(0, Math.Max(Math.Min(a.Y, b.Y) - y, y - Math.Max(a.Y, b.Y)));
+                if (dx * dx + dy * dy >= minSq) continue;
+                for (int i = from; i < to; i++) minSq = Math.Min(minSq, SegDistSq(x, y, line[i].X, line[i].Y, line[i + 1].X, line[i + 1].Y));
+            }
+        }
+
+        // Where the left side lies in the row asked for last: the callers go through a picture row by row.
+        private double _row = double.NaN, _side;
 
         private bool IsInsideNotchHalf(double mx, double y)
         {
             if (y < 0 || y > _h || mx < 0) return false;
-            if (y < _depth)
+            if (y != _row) (_row, _side) = (y, y < _depth ? Across(_leftShoulder, y) : y > _h - _corner.Reach ? Across(_leftCorner, y) : _sh);
+            return mx >= _side;
+        }
+
+        // The x at which a line of points, whose y runs one way, passes y.
+        private double Across((double X, double Y)[] line, double y)
+        {
+            for (int i = 0; i < line.Length - 1; i++)
             {
-                // Find shoulder x at y (monotone increasing y along _leftShoulder)
-                double sx = _sh;
-                for (int i = 0; i < _leftShoulder.Length - 1; i++)
-                {
-                    var a = _leftShoulder[i];
-                    var b = _leftShoulder[i + 1];
-                    if (y >= a.Y && y <= b.Y)
-                    {
-                        double span = b.Y - a.Y;
-                        sx = span > 1e-9 ? a.X + (y - a.Y) / span * (b.X - a.X) : b.X;
-                        break;
-                    }
-                }
-                return mx >= sx;
+                var (a, b) = (line[i], line[i + 1]);
+                if (y < Math.Min(a.Y, b.Y) || y > Math.Max(a.Y, b.Y)) continue;
+                double span = b.Y - a.Y;
+                return Math.Abs(span) > 1e-9 ? a.X + (y - a.Y) / span * (b.X - a.X) : b.X;
             }
-            return mx >= _sh && _corner.Contains(mx - _sh, _h - y);
+            return _sh;
         }
 
         private static double SegDistSq(double px, double py, double ax, double ay, double bx, double by)

@@ -76,6 +76,7 @@ internal static class Program
             if (hosted) Console.WriteLine("EXCLUDED on a hosted runner: window capture (not yet known to work on a virtual display).");
             else CaptureChecks.Run(Check);
             CheckSettledClip();
+            CheckSliceSides();
             CheckGradualCorners();
             CheckStreamedGeometry();
             CheckDockedTopRim();
@@ -321,6 +322,31 @@ internal static class Program
             bool open = !BrimDeck.IslandBorder.BuildOutline(w, h, shoulder, corners, openTop: true).IsEmpty();
             Check($"the {name}'s corners are {(gradual ? "gradual" : "half circles")} (takes {taken:0.00} square DIPs, {outside:0.000} outside)",
                 open && outside < .05 && (gradual ? taken > .5 : Math.Abs(taken) < .01));
+        }
+    }
+
+    // A notice's picture of the notch (ReboundSlices) has its sides where the island draws them, also at a scale at which the
+    // shoulders are not whole pixels: half a pixel off, whole columns differed by 128 of 255. The rest is antialiasing.
+    private static void CheckSliceSides()
+    {
+        foreach (double scale in new[] { 1, 1.1875, 1.75 })
+        {
+            const double shoulder = BrimDeck.Core.CollapsedLimits.NotchShoulder;
+            var corners = new CornerRadius(0, 0, 12, 12);
+            int width = (int)(300 * scale), height = (int)Math.Round(32 * scale);
+            var black = System.Windows.Media.Brushes.Black;
+            var slice = BrimDeck.ReboundSlices.TryGetBody(BrimDeck.Core.Notices.IslandForm.Notch, 32, shoulder, corners, scale, 0, 0, System.Windows.Media.Colors.Black, null, black, 1, 1)!;
+            var visual = new System.Windows.Media.DrawingVisual();
+            using (var dc = visual.RenderOpen()) dc.DrawGeometry(black, null, BrimDeck.IslandBorder.BuildOutline(300, height / scale, shoulder, corners));
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96 * scale, 96 * scale, System.Windows.Media.PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            byte[] drawn = new byte[width * height * 4], sliced = new byte[slice.Left.PixelWidth * height * 4];
+            bitmap.CopyPixels(drawn, width * 4, 0); slice.Left.CopyPixels(sliced, slice.Left.PixelWidth * 4, 0);
+            int most = 0;
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < slice.Left.PixelWidth; x++)
+                    most = Math.Max(most, Math.Abs(drawn[(y * width + x) * 4 + 3] - sliced[(y * slice.Left.PixelWidth + x) * 4 + 3]));
+            Check($"a notice's notch has its sides where the island's are at {scale * 100:0.##}% (at most {most} of 255 apart)", most <= 80);
         }
     }
 
