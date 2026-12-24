@@ -180,7 +180,7 @@ internal sealed class QuotaCarousel : GlideCarousel
     // With more shares (QuotaRing.Shares) the rings stand one inside the other about one centre, and the letter goes inside the
     // innermost. Two keep the one ring's stroke, 2 DIP apart, leaving 8 DIP in a 20 DIP ring for the letter; three would leave
     // nothing that way, so three take a 1.5 DIP stroke 1 DIP apart, which leaves 7.
-    internal static Grid Ring((IReadOnlyList<double?> Shares, string Color, string Tip, string Letter, bool Stale) item, double size, double thickness, double scale, PanelLook? look = null)
+    internal static Grid Ring((IReadOnlyList<double?> Shares, string Color, string Tip, string Letter, bool Stale) item, double size, double thickness, double scale, PanelLook? look = null, System.Windows.Media.Imaging.BitmapSource? logo = null)
     {
         var Look = look ?? PanelTheme.Main;
         int count = Math.Max(1, item.Shares.Count);
@@ -193,6 +193,13 @@ internal sealed class QuotaCarousel : GlideCarousel
             && RingLetter.Create(item.Letter, Math.Max(1, BrimDeck.Core.CompactMusicLayout.Half(7 * scale)), size, Math.Max(1, hole),
                 Application.Current?.MainWindow is { } window ? VisualTreeHelper.GetDpi(window).PixelsPerDip : 1, UI.PanelFont, UI.Brush(Look.Secondary)) is { } letter)
             ring.Children.Add(letter);
+        else if (logo is { } picture)
+        {
+            double iconSize = Math.Max(1, hole * 0.85);
+            var image = new Image { Source = picture, Width = iconSize, Height = iconSize, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+            ring.Children.Add(image);
+        }
         // A reading of the previous run (UsageLastSeen) is dimmed until the new one replaces it.
         if (item.Stale) ring.Opacity = BrimDeck.Core.UsageLastSeen.Dimmed;
         return ring;
@@ -203,7 +210,7 @@ internal sealed class QuotaCarousel : GlideCarousel
     // flowing: the window as wide as the room gives it, not whole rings (the surface is being dragged; CompactSpacing.ShareFlowing),
     // with the ring it cuts faded over cut DIPs; nothing glides then.
     public QuotaCarousel(IReadOnlyList<(IReadOnlyList<double?> Shares, string Color, string Tip, string Letter, bool Stale)> items, double size, double thickness, double rowScale, double gap, int count, double edge,
-        TimeSpan elapsed = default, bool animate = true, double? flowing = null, double cut = 0, double? rowHeight = null)
+        TimeSpan elapsed = default, bool animate = true, double? flowing = null, double cut = 0, double? rowHeight = null, IReadOnlyList<System.Windows.Media.Imaging.BitmapSource?>? logos = null)
     {
         // Ring positions, the window and the travel all use whole device pixels. Layout rounding would otherwise widen each gap
         // at 150 % and carry the last ring into the edge fade.
@@ -220,7 +227,7 @@ internal sealed class QuotaCarousel : GlideCarousel
         _strip = new Canvas { Width = items.Count * step, Height = Height, RenderTransform = new TranslateTransform() };
         for (int i = 0; i < items.Count; i++)
         {
-            var ring = Ring(items[i], size, thickness, rowScale, Look);
+            var ring = Ring(items[i], size, thickness, rowScale, Look, logos is not null && i < logos.Count ? logos[i] : null);
             // Centred on the row's midline (CompactLine), as the dials and the devices' rings are, off the layout's rounding: a ring
             // with an odd number of pixels across then keeps half a pixel above and below it rather than a whole one on one side.
             ring.UseLayoutRounding = false;

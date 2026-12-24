@@ -37,7 +37,38 @@ public sealed record QuotaRing(IReadOnlyList<double?> Shares, string Detail)
     //
     // While no ring has a share, one ring shows: full while the source reports something (a balance with no target) and empty
     // while it reports nothing.
-    public static QuotaRing For(ProviderSnapshot snapshot, AppEntry? entry, QuotaRingStyle style, bool remaining)
+    public static List<UsageMetric> AllCredits(ProviderSnapshot snapshot)
+        => snapshot.Metrics.Where(metric => metric.Kind == MetricKind.Count && metric.Total is > 0 && IsCreditUnit(metric.Unit)).ToList();
+
+    private static bool IsCreditUnit(string? unit)
+        => unit is not null && (unit.Trim().Equals("积分", StringComparison.OrdinalIgnoreCase) || unit.Trim().Equals("credits", StringComparison.OrdinalIgnoreCase) || unit.Trim().Equals("credit", StringComparison.OrdinalIgnoreCase));
+
+    public static List<UsageMetric> CombinedCredits(ProviderSnapshot snapshot)
+    {
+        var credits = AllCredits(snapshot);
+        // TRAE (and sources that emit a summary plus per-pack rows) already totals the packs in the "credits" row:
+        // using the summary alone avoids counting every pack twice; a single pack still reports just its own row.
+        var summary = credits.Where(metric => metric.Id == "credits").ToList();
+        return summary.Count > 0 ? summary : credits;
+    }
+
+    public static string CombinedCreditFigure(ProviderSnapshot snapshot, bool remaining, bool shortK = false)
+    {
+        var list = CombinedCredits(snapshot);
+        if (list.Count == 0) return "";
+        decimal total = remaining ? list.Sum(metric => metric.CountLeft) : list.Sum(metric => metric.Used.GetValueOrDefault());
+        if (shortK && Math.Abs(total) >= 1000m)
+            return (total / 1000m).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "k";
+        return shortK ? total.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+            : total.ToString("#,0.##", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    // Dates come from every credit row (not only the deduplicated summary): a bonus pack can expire before the plan's reset.
+    public static DateTimeOffset? CombinedResetDate(ProviderSnapshot snapshot)
+        => AllCredits(snapshot).SelectMany(metric => new[] { metric.ResetAt, metric.ExpiresAt }).OfType<DateTimeOffset>()
+            .Where(value => value != default).DefaultIfEmpty().Min() is { } earliest && earliest != default ? earliest : null;
+
+    public static QuotaRing For(ProviderSnapshot snapshot, AppEntry? entry, QuotaRingStyle style, bool remaining, bool combined = false)
     {
         var metrics = snapshot.Metrics;
         var choices = Choices(snapshot);
@@ -78,6 +109,30 @@ public sealed record QuotaRing(IReadOnlyList<double?> Shares, string Detail)
         {
             for (int i = 0; i < choices.Count; i++) if (choices[i].Id == id) return choices[i];
             return null;
+        }
+
+        if (combined && CombinedCreditFigure(snapshot, remaining) is { Length: > 0 } figure)
+        {
+            var list = CombinedCredits(snapshot);
+            var mergedIds = new HashSet<string>(list.Select(m => m.Id), StringComparer.Ordinal);
+            decimal totalSum = list.Sum(metric => metric.Total!.Value);
+            decimal partSum = remaining ? list.Sum(metric => metric.CountLeft) : list.Sum(metric => metric.Used.GetValueOrDefault());
+            double share = (double)Math.Clamp(partSum / totalSum * 100m, 0m, 100m);
+            var shares = new List<double?> { share };
+            // Keep non-credit rings the user chose (for example a Spend target ring) after the combined ring.
+            IEnumerable<UsageMetric> extraCandidates = entry?.RingQuotas is { Count: > 0 } pickedIds
+                ? pickedIds.Where(id => id.Length > 0).Select(id => Find(id) ?? metrics.FirstOrDefault(m => m.Id == id)).OfType<UsageMetric>()
+                : choices;
+            foreach (var candidate in extraCandidates)
+            {
+                if (shares.Count >= MaximumRings) break;
+                if (mergedIds.Contains(candidate.Id)) continue;
+                if (Shown(candidate) is not { } extraShare || double.IsNaN(extraShare)) continue;
+                shares.Add(extraShare);
+            }
+            string tip = (remaining ? Loc.T($"剩余积分合计 {figure}", $"{figure} credits left") : Loc.T($"已用积分合计 {figure}", $"{figure} credits used"))
+                + (detail.Length > 0 ? " · " + detail : "");
+            return new QuotaRing(shares, tip);
         }
 
         if (style != QuotaRingStyle.Nested)

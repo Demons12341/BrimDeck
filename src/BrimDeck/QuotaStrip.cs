@@ -12,7 +12,7 @@ internal readonly record struct QuotaDetailEntry(string Label, string Figure, st
 }
 
 // Ringless: the rings are not shown (QuotaRingStyle.None), so the item is its words alone.
-internal readonly record struct QuotaStripItem(IReadOnlyList<double?> Shares, string Color, string Tip, string Letter, bool Stale, string Name, IReadOnlyList<QuotaDetailEntry> Details, bool Ringless = false)
+internal readonly record struct QuotaStripItem(IReadOnlyList<double?> Shares, string Color, string Tip, string Letter, bool Stale, string Name, IReadOnlyList<QuotaDetailEntry> Details, bool Ringless = false, System.Windows.Media.Imaging.BitmapSource? Logo = null)
 {
     public bool HasDetail => Name.Length > 0 || Details.Any(d => d.Any);
 }
@@ -93,10 +93,10 @@ internal sealed class QuotaStrip : ClipCanvas
         };
         if (!item.Ringless)
         {
-            var ring = QuotaCarousel.Ring((item.Shares, item.Color, item.Tip, item.Letter, item.Stale), ringSize, layout.RingThickness, safeScale, theme);
-            SetLeft(ring, 0);
-            SetTop(ring, (rowHeight - ringSize) / 2);
-            host.Children.Add(ring);
+            var visual = BuildRingVisual((item.Shares, item.Color, item.Tip, item.Letter, item.Stale), ringSize, layout.RingThickness, safeScale, theme, item.Logo);
+            SetLeft(visual, 0);
+            SetTop(visual, (rowHeight - ringSize) / 2);
+            host.Children.Add(visual);
         }
         if (panel is not null && detailWindow > .5)
         {
@@ -154,10 +154,10 @@ internal sealed class QuotaStrip : ClipCanvas
         {
             if (!items[i].Ringless)
             {
-                var ring = QuotaCarousel.Ring((items[i].Shares, items[i].Color, items[i].Tip, items[i].Letter, items[i].Stale), _ringSize, layout.RingThickness, layout.RingScale, _look);
-                SetLeft(ring, x);
-                SetTop(ring, (RowHeight - _ringSize) / 2);
-                Children.Add(ring);
+                var visual = BuildRingVisual((items[i].Shares, items[i].Color, items[i].Tip, items[i].Letter, items[i].Stale), _ringSize, layout.RingThickness, layout.RingScale, _look, items[i].Logo);
+                SetLeft(visual, x);
+                SetTop(visual, (RowHeight - _ringSize) / 2);
+                Children.Add(visual);
             }
             if (labels[i] is { } label)
             {
@@ -173,6 +173,13 @@ internal sealed class QuotaStrip : ClipCanvas
 
     // Where an item's words start: after its ring and the gap beside it, or at its left edge without a ring.
     private double Lead(QuotaStripItem item) => item.Ringless ? 0 : _ringSize + _textGap;
+
+    // Draws the quota ring for Shares; when a provider logo is given, keeps the ring around it and centres the logo inside
+    // so the combined (or balance) share stays visible in every layout.
+    private static FrameworkElement BuildRingVisual((IReadOnlyList<double?> Shares, string Color, string Tip, string Letter, bool Stale) data, double size, double thickness, double scale, PanelLook look, System.Windows.Media.Imaging.BitmapSource? logo)
+    {
+        return QuotaCarousel.Ring((data.Shares, data.Color, data.Tip, data.Letter, data.Stale), size, thickness, scale, look, logo);
+    }
 
     // Lays items out vertically (one item per line) for the side-edge column.
     public void Stack(double gap)

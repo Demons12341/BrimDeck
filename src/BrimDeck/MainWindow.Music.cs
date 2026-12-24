@@ -2589,7 +2589,7 @@ public partial class MainWindow
                     break;
                 case CompactPart.Rings:
                     element = _quotaCarousel = new QuotaCarousel(QuotaRings(apps), layout.RingSize, layout.RingThickness, layout.RingScale, layout.RingGap, rings.Count, Math.Min(layout.RingEdge, place.Gap), _quotaElapsed, animate,
-                        flow > 0 ? rings.Window : null, ringCut, rowHeight: row); break;
+                        flow > 0 ? rings.Window : null, ringCut, rowHeight: row, logos: apps.Select(entry => CreditLogoFor(entry)).ToList()); break;
                 case CompactPart.Music:
                     element = _compactMarquee = CompactTitle(text, room, layout); break;
                 default:
@@ -2681,7 +2681,7 @@ public partial class MainWindow
     private (IReadOnlyList<double?> Shares, string Color, string Tip, string Letter, bool Stale)[] QuotaRings(IReadOnlyList<AppEntry> apps) => apps.Select(entry =>
     {
         var snapshot = DashboardUsage.Quota(entry, Snapshots);
-        var ring = QuotaRing.For(snapshot, entry, Settings.QuotaRingStyle, Settings.QuotaRingRemaining);
+        var ring = QuotaRing.For(snapshot, entry, Settings.QuotaRingStyle, Settings.QuotaRingRemaining, Settings.QuotaCombinedCompact);
         // The display name (AppEntry.Name: the name the user gave the application, else the source's own), so a renamed application's letter follows.
         // A reading of the previous run (UsageLastSeen) shows dimmed, and its tip says when it was read.
         bool stale = snapshot.LastSeenAt is not null;
@@ -2690,8 +2690,18 @@ public partial class MainWindow
 
     private string _compactResetState = "";
     private string CompactResetSignature(IReadOnlyList<AppEntry> apps, DateTimeOffset now)
-        => string.Join('\n', apps.SelectMany(entry => QuotaRing.DetailMetrics(DashboardUsage.Quota(entry, Snapshots), entry, Settings.QuotaRingStyle))
-            .Select(metric => QuotaRing.CompactReset(metric.ResetAt, now)));
+        => string.Join('\n', apps.SelectMany(entry =>
+        {
+            var snapshot = DashboardUsage.Quota(entry, Snapshots);
+            var details = QuotaRing.DetailMetrics(snapshot, entry, Settings.QuotaRingStyle);
+            if (Settings.QuotaCombinedCompact && QuotaRing.CombinedCredits(snapshot) is { Count: > 0 } combined)
+            {
+                var mergedIds = new HashSet<string>(combined.Select(m => m.Id), StringComparer.Ordinal);
+                return new[] { QuotaRing.CompactReset(QuotaRing.CombinedResetDate(snapshot), now) }
+                    .Concat(details.Where(m => !mergedIds.Contains(m.Id)).Select(metric => QuotaRing.CompactReset(metric.ResetAt, now)));
+            }
+            return details.Select(metric => QuotaRing.CompactReset(metric.ResetAt, now));
+        }));
 
     private bool CompactResetsChanged()
     {
@@ -2703,6 +2713,40 @@ public partial class MainWindow
         return true;
     }
 
+    private static readonly Dictionary<string, System.Windows.Media.Imaging.BitmapImage> _creditLogos = new(StringComparer.OrdinalIgnoreCase);
+    private static System.Windows.Media.Imaging.BitmapImage? CreditLogo(string key)
+    {
+        lock (_creditLogos)
+        {
+            if (_creditLogos.TryGetValue(key, out var cached)) return cached;
+            try
+            {
+                using var stream = typeof(App).Assembly.GetManifestResourceStream("BrimDeck.Credits." + key + ".png");
+                if (stream is null) return null;
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit(); bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.StreamSource = stream;
+                bmp.EndInit();
+                bmp.Freeze();
+                _creditLogos[key] = bmp;
+                return bmp;
+            }
+            catch { return null; }
+        }
+    }
+
+    internal System.Windows.Media.Imaging.BitmapSource? CreditLogoFor(AppEntry entry)
+    {
+        if (!Settings.QuotaCombinedCompact) return null;
+        string? key = entry.QuotaSource switch
+        {
+            ProviderId.CodeBuddy or ProviderId.CodeBuddyCn or ProviderId.WorkBuddy or ProviderId.WorkBuddyAi => "codebuddy",
+            ProviderId.DeepSeek or ProviderId.Dsh => "deepseek",
+            _ => null
+        };
+        return key is not null ? CreditLogo(key) : null;
+    }
+
     private IReadOnlyList<QuotaStripItem> QuotaDetailItems(IReadOnlyList<AppEntry> apps)
     {
         var now = DateTimeOffset.Now;
@@ -2711,27 +2755,45 @@ public partial class MainWindow
         return apps.Select(entry =>
         {
             var snapshot = DashboardUsage.Quota(entry, Snapshots);
-            var ring = QuotaRing.For(snapshot, entry, Settings.QuotaRingStyle, Settings.QuotaRingRemaining);
+            var ring = QuotaRing.For(snapshot, entry, Settings.QuotaRingStyle, Settings.QuotaRingRemaining, Settings.QuotaCombinedCompact);
             bool stale = snapshot.LastSeenAt is not null;
             string tip = entry.Name + " · " + ring.Detail + (snapshot.LastSeenAt is { } seen ? " · " + UsageLastSeen.Label(seen, now) : "");
             string name = Settings.WritesQuotaName ? entry.Name : "";
             string? lastGroup = null;
             var details = new List<QuotaDetailEntry>();
+            System.Windows.Media.Imaging.BitmapSource? logo = null;
+            logo = CreditLogoFor(entry);
+            var mergedCredits = Settings.QuotaCombinedCompact ? QuotaRing.CombinedCredits(snapshot) : [];
+            HashSet<string> mergedIds = new(mergedCredits.Select(m => m.Id), StringComparer.Ordinal);
+            bool hasCombined = mergedCredits.Count > 0;
+            if (hasCombined)
+            {
+                string combinedFigure = QuotaRing.CombinedCreditFigure(snapshot, Settings.QuotaRingRemaining, shortK: true);
+                string combinedReset = "";
+                if (showReset && QuotaRing.CombinedResetDate(snapshot) is { } nextReset)
+                    combinedReset = QuotaRing.CompactReset(nextReset, now);
+                var combinedDetail = new QuotaDetailEntry(
+                    showLabel ? Loc.T("积分合计", "Total credits") : "",
+                    showFigure ? combinedFigure : "",
+                    combinedReset);
+                if (combinedDetail.Any) details.Add(combinedDetail);
+            }
             foreach (var metric in QuotaRing.DetailMetrics(snapshot, entry, Settings.QuotaRingStyle))
             {
+                if (hasCombined && mergedIds.Contains(metric.Id)) continue;
                 string group = QuotaRing.GroupName(metric.Label);
                 bool sameGroup = group.Length > 0 && string.Equals(group, lastGroup, StringComparison.Ordinal);
                 lastGroup = group;
                 var detail = new QuotaDetailEntry(
                     showLabel ? QuotaRing.CompactMetricLabel(metric, omitGroup: sameGroup) : "",
-                    showFigure ? QuotaRing.MetricFigure(metric, entry, Settings.QuotaRingRemaining) : "",
+                    showFigure ? (logo is not null && metric.Kind == MetricKind.Balance && metric.Amount is { } amt && metric.Currency == "CNY" ? "¥" + ((int)Math.Round(amt)).ToString() : QuotaRing.MetricFigure(metric, entry, Settings.QuotaRingRemaining)) : "",
                     showReset ? QuotaRing.CompactReset(metric.ResetAt, now) : "");
                 if (detail.Any) details.Add(detail);
             }
             // Without a ring, an application with nothing of what is chosen to write (no reset time, say) is written by its name,
             // so it does not drop out of the row.
             if (ringless && name.Length == 0 && details.Count == 0) name = entry.Name;
-            return new QuotaStripItem(ring.Shares, Look.QuotaTheme(entry), tip, CompactMusicLayout.RingLetterFor(Settings.QuotaRingLetters, entry.Name), stale, name, details, ringless);
+            return new QuotaStripItem(ring.Shares, Look.QuotaTheme(entry), tip, CompactMusicLayout.RingLetterFor(Settings.QuotaRingLetters, entry.Name), stale, name, details, ringless, logo);
         }).ToArray();
     }
     // The collapsed equalizer and the music page's share one color.

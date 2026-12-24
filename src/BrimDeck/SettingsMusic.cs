@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -226,7 +226,10 @@ public sealed partial class SettingsWindow
             MusicChoice(Loc.T("显示已用或剩余", "Used or left"), S.QuotaRingRemaining, [(false, Loc.T("已用额度", "Used")), (true, Loc.T("剩余额度", "Left"))],
                 v => Change(s => s.QuotaRingRemaining = v), help: Loc.T("已用额度：显示已用的比例，用得越多，配额环和进度条越长。\n剩余额度：显示剩余的比例，用得越多，配额环和进度条越短。\n配额环、展开面板的进度条和百分比、积分等计数的已用或剩余数量、配额提醒都按这里显示；余额、扣费等金额不受影响。",
                     "Used: shows the share used; the more is used, the longer the rings and bars.\nLeft: shows the share left; the more is used, the shorter the rings and bars.\nThe quota rings, the panel's bars and percentages, the credit counts, and the quota notices all follow it; amounts such as balances and spending stay as they are."), width: 200),
-            letters, detail);
+            letters, detail,
+            Toggle(Loc.T("紧凑条积分合计", "Combined credits on row"), S.QuotaCombinedCompact,
+                v => Change(s => s.QuotaCombinedCompact = v),
+                help: Loc.T("开启后，应用的套餐、奖励等所有积分在紧凑条上合并显示：环旁数值写出剩余（或已用）积分总和，配额环只画一个按总比例填充的圆环；余额类项不受影响。关闭则按所选单项显示比例。", "On: merges all credit quotas into one total figure and one combined ring on the collapsed row (following Used or Left). Balances are unaffected. Off: per-item shares.")));
         letters.Visibility = S.ShowsQuotaRings ? Visibility.Visible : Visibility.Collapsed;
     }
     // What is written beside each collapsed ring, as chips that are on or off; none leaves the rings alone. Which quotas are

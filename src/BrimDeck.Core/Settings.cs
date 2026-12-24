@@ -726,6 +726,8 @@ public sealed class DeckSettings
     public bool QuotaRingLabels { get; set; }
     public bool QuotaRingFigures { get; set; }
     public bool QuotaRingResets { get; set; }
+    // Combines all of an application's credit (Count) quotas into one figure and one ring on the collapsed row.
+    public bool QuotaCombinedCompact { get; set; }
     // Without rings the words are all that shows: they are always written, and with none chosen (a file edited by hand) the name
     // and the figure are (WritesQuotaName, WritesQuotaFigure).
     [JsonIgnore] public bool ShowsQuotaRings => QuotaRingStyle != QuotaRingStyle.None;
