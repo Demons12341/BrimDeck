@@ -36,7 +36,7 @@ public partial class MainWindow
     private (Border Grip, Action<bool> Show)? _divider;
 
     private ShelfLayout ShelfLayoutFor(double width, double height) =>
-        ShelfLayout.For(width, height, _shareDrag ?? Settings.ShelfFileShare, Settings.ShelfStacked(), Settings.ShelfShown, Settings.ShelfClipView, Settings.ShelfFileView);
+        ShelfLayout.For(width, height - TroubleRoom(height), _shareDrag ?? Settings.ShelfFileShare, Settings.ShelfStacked(), Settings.ShelfShown, Settings.ShelfClipView, Settings.ShelfFileView);
 
     private ShelfSide ShelfFront => _shelfEdit is not null ? ShelfSide.Clipboard : _dropping ? ShelfSide.Files : _shelfFront;
 
@@ -103,7 +103,7 @@ public partial class MainWindow
         {
             if (_shareDrag is null || !ShelfContent.IsMouseCaptured) return;
             e.Handled = true;
-            if (ShelfContent.Children.Count != 1 || ShelfContent.Children[0] is not Grid { ColumnDefinitions.Count: 3 } grid) return;
+            if (ShelfContent.Children.Count == 0 || ShelfContent.Children[0] is not Grid { ColumnDefinitions.Count: 3 } grid) return;
             double gap = grid.ColumnDefinitions[1].ActualWidth, inner = grid.ActualWidth - gap;
             double middle = PixelClip.Position(e, grid).X - _shareGrab;
             var view = Settings.ShelfFileView;

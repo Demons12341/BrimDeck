@@ -230,7 +230,11 @@ public partial class MainWindow
         // Side by side or stacked as cards (MainWindow.ShelfArrange.cs). Compute filtered lists once for the whole pass.
         List<ClipEntry> visibleClips = Settings.ShelfShown == ShelfShown.Files ? [] : VisibleClips();
         List<TransferFile> visibleFiles = Settings.ShelfShown == ShelfShown.Clipboard ? [] : VisibleFiles();
-        ShelfContent.Children.Add(ShelfColumns(layout, visibleClips, visibleFiles));
+        // The columns are the first child (StretchShelf), under the strip that says the saved list could not be read.
+        var columns = ShelfColumns(layout, visibleClips, visibleFiles);
+        columns.Margin = new Thickness(0, TroubleRoom(height), 0, 0);
+        ShelfContent.Children.Add(columns);
+        if (_app.Shelf.Trouble != ShelfTrouble.None) ShelfContent.Children.Add(ShelfTroubleBar(layout, height));
         RefocusTyping();
     }
 
@@ -258,7 +262,7 @@ public partial class MainWindow
         if (stepped && !dragged) { RenderShelf(); return; }
         if (stepped) SettleShare(); else _shelfLayout = layout;
         if (layout.Stacked) { PlaceDeck(); return; }
-        if (ShelfContent.Children.Count == 1 && ShelfContent.Children[0] is Grid { ColumnDefinitions.Count: 3 } grid)
+        if (ShelfContent.Children.Count > 0 && ShelfContent.Children[0] is Grid { ColumnDefinitions.Count: 3 } grid)
             grid.ColumnDefinitions[2].Width = new GridLength(layout.FileColumn);
     }
     private void RememberShelfScroll()
@@ -410,6 +414,11 @@ public partial class MainWindow
     {
         var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, layout.Header / 2) };
         if (Searching) { panel.Children.Add(Label(Loc.T("没有匹配的文件", "No files match"), layout.Body, Look.Secondary, HorizontalAlignment.Center)); return panel; }
+        if (_app.Shelf.Blocked && _app.Shelf.Trouble != ShelfTrouble.None)
+        {
+            panel.Children.Add(Label(Loc.T("暂时无法显示已保存的文件", "Saved files unavailable"), layout.Body, Look.Secondary, HorizontalAlignment.Center));
+            return panel;
+        }
         panel.Children.Add(Label(_fileTab is null ? Loc.T("把文件拖到这里", "Drag files here") : Loc.T("这个分类还没有文件", "This category is empty"), layout.Body, Look.Secondary, HorizontalAlignment.Center));
         return WithKinds(ShelfSide.Files, panel, layout);
     }
@@ -1429,7 +1438,7 @@ public partial class MainWindow
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or FileNotFoundException) { }
     }
-    private static void ShowInFolder(string path)
+    internal static void ShowInFolder(string path)
     {
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { }

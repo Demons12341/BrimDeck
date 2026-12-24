@@ -95,6 +95,12 @@ The file transfer holds files you will need shortly. It keeps only where each fi
 
 The clipboard history, the file transfer's list and the categories are stored in `%LOCALAPPDATA%\BrimDeck\shelf.dat`, and copied pictures and formatting in `%LOCALAPPDATA%\BrimDeck\shelf\`. Both are not encrypted, used only on this PC and never uploaded. See [Data and privacy](privacy.md).
 
+When BrimDeck cannot read `shelf.dat`, the top of the clipboard page, Settings › Clipboard and Settings › File transfer say so:
+
+- **It cannot be read right now** (another program is using it, for example): BrimDeck leaves the file as it is and keeps trying. Once it is read, the earlier history and categories are back, joined by what was added meanwhile. If it cannot be read before BrimDeck exits, what was added meanwhile is not kept.
+- **The data folder is unavailable** (its drive is not connected, for example): new copies are not recorded until it is back.
+- **The file is damaged**: it is set aside in the `shelf\` folder as `shelf.unreadable-date-time.dat`, and new content is saved as usual. The pictures of the earlier history are kept with it; once you delete that file, they are cleared at the next start.
+
 ### Left and right file drags
 
 - Copy: the original stays where it is, a copy goes to the new place, and the file stays in the file transfer.

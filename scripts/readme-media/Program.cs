@@ -220,6 +220,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("wetype-files")) await WeTypeFileScene(app, output, folder);
             // The line at the foot of the clipboard page that says why a click only copied, at the smallest panel and a usual one.
             if (scenes.Contains("shelf-notice")) await ShelfNotice();
+            if (scenes.Contains("shelf-trouble")) await ShelfTroubleScene();
             // The file transfer's settings, and the word beside the pointer while files are dragged out; for checking.
             if (scenes.Contains("transfer-settings")) { await DragHints(); await SettingsPage("transfer-settings", 14, tips: true); }
             // The open panel's clock giving way to the memory release's mark (MemoryMarkScene); for checking.
