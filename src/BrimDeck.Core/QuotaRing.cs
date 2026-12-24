@@ -37,9 +37,46 @@ public sealed record QuotaRing(IReadOnlyList<double?> Shares, string Detail)
     //
     // While no ring has a share, one ring shows: full while the source reports something (a balance with no target) and empty
     // while it reports nothing.
-    public static QuotaRing For(ProviderSnapshot snapshot, AppEntry? entry, QuotaRingStyle style, bool remaining)
+    public static List<UsageMetric> CombinedCredits(ProviderSnapshot snapshot)
+    {
+        static bool IsCreditUnit(string? unit)
+            => unit is not null && (unit.Trim().Equals("积分", StringComparison.OrdinalIgnoreCase) || unit.Trim().Equals("credits", StringComparison.OrdinalIgnoreCase) || unit.Trim().Equals("credit", StringComparison.OrdinalIgnoreCase));
+        var credits = snapshot.Metrics
+            .Where(metric => metric.Kind == MetricKind.Count && metric.Total is > 0 && IsCreditUnit(metric.Unit))
+            .ToList();
+        // TRAE (and sources that emit a summary plus per-pack rows) already totals the packs in the "credits" row:
+        // using the summary alone avoids counting every pack twice; a single pack still reports just its own row.
+        var summary = credits.Where(metric => metric.Id == "credits").ToList();
+        return summary.Count > 0 ? summary : credits;
+    }
+
+    public static string CombinedCreditFigure(ProviderSnapshot snapshot, bool remaining, bool shortK = false)
+    {
+        var list = CombinedCredits(snapshot);
+        if (list.Count == 0) return "";
+        decimal total = remaining ? list.Sum(metric => metric.CountLeft) : list.Sum(metric => metric.Used.GetValueOrDefault());
+        if (shortK && Math.Abs(total) >= 1000m)
+            return (total / 1000m).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "k";
+        return shortK ? total.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+            : total.ToString("#,0.##", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    public static DateTimeOffset? CombinedResetDate(ProviderSnapshot snapshot)
+        => CombinedCredits(snapshot).SelectMany(metric => new[] { metric.ResetAt, metric.ExpiresAt }).OfType<DateTimeOffset>()
+            .Where(value => value != default).DefaultIfEmpty().Min() is { } earliest && earliest != default ? earliest : null;
+
+    public static QuotaRing For(ProviderSnapshot snapshot, AppEntry? entry, QuotaRingStyle style, bool remaining, bool combined = false)
     {
         var metrics = snapshot.Metrics;
+        if (combined && CombinedCreditFigure(snapshot, remaining) is { Length: > 0 } figure)
+        {
+            var list = CombinedCredits(snapshot);
+            decimal totalSum = list.Sum(metric => metric.Total!.Value);
+            decimal partSum = remaining ? list.Sum(metric => metric.CountLeft) : list.Sum(metric => metric.Used.GetValueOrDefault());
+            double share = (double)Math.Clamp(partSum / totalSum * 100m, 0m, 100m);
+            string tip = remaining ? Loc.T($"剩余积分合计 {figure}", $"{figure} credits left") : Loc.T($"已用积分合计 {figure}", $"{figure} credits used");
+            return new QuotaRing([share], tip);
+        }
         var choices = Choices(snapshot);
         double? ComputeShown(UsageMetric metric) => Used(metric, entry) is { } used ? remaining ? 100 - used : used : null;
         var shownMap = new Dictionary<UsageMetric, double?>(metrics.Count, ReferenceEqualityComparer.Instance);
