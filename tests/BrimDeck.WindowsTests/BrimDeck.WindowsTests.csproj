@@ -39,6 +39,8 @@
     <Compile Include="..\..\src\BrimDeck\Native\DisplayPower.cs" Link="DisplayPower.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\NoticeQuiet.cs" Link="NoticeQuiet.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\QuietWindow.cs" Link="QuietWindow.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\WeChatTray.cs" Link="WeChatTray.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\WeChatReader.cs" Link="WeChatReader.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\NoticeProtection.cs" Link="NoticeProtection.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\TaskbarFlashWatch.cs" Link="TaskbarFlashWatch.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\NoticeBannerRegistry.cs" Link="NoticeBannerRegistry.cs" />

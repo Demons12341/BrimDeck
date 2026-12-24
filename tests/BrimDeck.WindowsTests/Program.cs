@@ -27,6 +27,7 @@ internal static class Program
             if (args is ["--only", "ringletter", ..]) { RingLetterChecks.Run(Check, args.Length > 2 ? args[2] : null); return Finish(); }
             if (args is ["--only", "audio"]) { AudioMeterChecks.Run(Check); return Finish(); }
             if (args is ["--only", "quiet"]) { QuietWindowChecks.Run(Check); return Finish(); }
+            if (args is ["--only", "restore"]) { NoticeChatRestoreWindowsTests.Run(Check); return Finish(); }
             if (args is ["--only", "appicon"]) { AppIconChecks.Run(Check); return Finish(); }
             if (args is ["--only", "drawn"]) { DrawnAutomationTests.Run(Check); return Finish(); }
             if (args is ["--only", "paste"]) { PasteInputChecks.Run(Check); return Finish(); }
