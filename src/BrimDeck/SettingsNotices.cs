@@ -12,7 +12,7 @@ using BrimDeck.Native;
 namespace BrimDeck;
 
 // The two "通知" pages. General ("通用", NoticesSettingsPage), in this order: the collapsed widget of unread notices and agent
-// sessions, how the two levels look, 闪动 (level 2) and 常驻 (level 3) (level 1 is BrimDeck's own and fixed; the levels themselves
+// sessions, the side of the open page the list stands on, how the two levels look, 闪动 (level 2) and 常驻 (level 3) (level 1 is BrimDeck's own and fixed; the levels themselves
 // are fixed, NoticeLevels.Resolve), the sounds' volume, the quiet times and the history (verification codes are on the 邮箱 page); whether notices
 // show at all is each profile's notices page switch under 展开外观 ("显示通知"). Apps
 // (NoticeAppsSettingsPage, SettingsNotices.Apps.cs): the common apps, always listed, and the other Windows applications set
@@ -51,6 +51,7 @@ public sealed partial class SettingsWindow
         _noticeStatusLines.Clear();
         NoticesPageOffRow();
         NoticeStripSection();
+        NoticeLayoutSection();
         foreach (var level in Levels)
         {
             string sample = Loc.T("发送示例", "Send a sample");
@@ -85,8 +86,9 @@ public sealed partial class SettingsWindow
     }
 
     // The collapsed widget of unread notices and agent sessions: switched on for the notch and the capsule under 收起外观 › 显示内容,
-    // set here. Stacking the two as one group needs the sessions shown. Last, whether hovering a notice leaves the panel closed
-    // (DeckSettings.NoticeHoverStays), which a panel that opens on a click does not need.
+    // set here. Stacking the two as one group needs the sessions shown. Last, whether the panel opened from a notice opens the
+    // notices page (DeckSettings.NoticeOpensPage), and whether hovering a notice leaves the panel closed (NoticeHoverStays), which
+    // a panel that opens on a click does not need.
     private void NoticeStripSection()
     {
         SectionTitle(Loc.T("收起外观", "Collapsed view"));
@@ -104,9 +106,35 @@ public sealed partial class SettingsWindow
             Toggle(Loc.T("显示 Agent 会话", "Show agent sessions"), S.NoticeStripAgents, value => { Change(s => s.NoticeStripAgents = value, DeckRefresh.AgentStrip); merge.IsEnabled = value; },
                 help: Loc.T("显示 Agent 正在运行、等待处理和刚完成的会话。", "Shows the agents' sessions that are working, waiting for you or just finished.")),
             merge,
+            Toggle(Loc.T("有通知时打开通知页", "Open the notices page from a notice"), S.NoticeOpensPage, value => Change(s => s.NoticeOpensPage = value, DeckRefresh.None),
+                help: Loc.T("岛上正在显示通知时展开面板，会打开通知页并显示这条通知。关闭后按“展开外观 › 每次打开时显示”的选择打开页面。",
+                    "Opening the panel while a notice shows on the island opens the notices page with that notice. Off, the panel opens on the page chosen under Expanded view › Page shown on opening.")),
             Toggle(Loc.T("有通知时悬停不展开", "No hover expand during a notice"), S.NoticeHoverStays, value => Change(s => s.NoticeHoverStays = value, DeckRefresh.None), enabled: !S.ClickToExpand,
                 help: Loc.T("仅在悬停展开时生效。有通知时，鼠标移到刘海或胶囊上不会展开面板，可以直接点击上面的“打开”按钮打开应用。通知消失后恢复悬停展开。",
                     "Works only when the panel opens on hover. While a notice shows, hovering the notch or capsule does not open the panel, so its \"Open\" button can be clicked to open the app. Hovering opens the panel again once the notice is gone.")));
+    }
+
+    // The open notices page: which side its list stands on, chosen on two cards with a diagram of each. The diagrams stand still,
+    // whatever the list's width and folding are set to: they only say where the list goes.
+    private void NoticeLayoutSection()
+    {
+        SectionTitle(Loc.T("展开外观", "Expanded view"));
+        string name = Loc.T("列表位置", "List position");
+        var cards = new UniformGrid { Columns = 2, Margin = new Thickness(-6, 6, -6, 0) };
+        foreach (bool left in new[] { true, false })
+        {
+            string side = left ? Loc.T("左侧", "Left") : Loc.T("右侧", "Right");
+            var card = new RadioButton
+            {
+                Style = (Style)FindResource("SettingsChoice"), Content = NoticeLayoutPreview.Create(left, _palette), Margin = new Thickness(6, 3, 6, 0),
+                Tag = side, GroupName = "NoticeListSide", IsChecked = S.NoticeListLeft == left
+            };
+            AutomationProperties.SetName(card, name + " " + side);
+            card.Checked += (_, _) => { if (S.NoticeListLeft != left) Change(s => s.NoticeListLeft = left); };
+            cards.Children.Add(card);
+        }
+        var title = SettingLabel(name); title.Margin = new Thickness(0, 12, 0, 0);
+        Group(new StackPanel { Children = { title, cards } });
     }
 
     private bool _noticePopupOpen;
@@ -459,7 +487,7 @@ public sealed partial class SettingsWindow
         // A pause that runs out while the page is open turns the button back as the status line changes.
         _noticeStatusLines.Add(() => pause.Content = PauseLabel(center));
         var pauseStatus = StatusLine(() => center.Paused && S.NoticesPausedUntil is { } until
-            ? (Loc.T($"已暂停至 {until.ToLocalTime():HH:mm}，期间的通知只进入通知页", $"Paused until {until.ToLocalTime():HH:mm}; notices meanwhile only go to the notices page"), false) : ("", false));
+            ? (Loc.T($"已暂停至 {until.Here():HH:mm}，期间的通知只进入通知页", $"Paused until {until.Here():HH:mm}; notices meanwhile only go to the notices page"), false) : ("", false));
         var focusStatus = StatusLine(() => center.Quiet && !center.Paused ? (Loc.T("Windows 正处于专注、演示或锁定状态，提示暂不显示", "Windows is in focus, presentation or locked state; notices are held back"), false) : ("", false));
         Group(Row(Loc.T("专注与演示时不打扰", "Quiet during focus and presentations"), NoticeToggle(Loc.T("专注与演示时不打扰", "Quiet during focus and presentations"), S.NoticeRespectFocus, value => Change(s => s.NoticeRespectFocus = value, DeckRefresh.None)),
                 focusStatus, () => center.FocusSupported ? Loc.T("Windows 专注会话或演示模式期间不在岛上提示，结束后显示一次数量汇总。", "No notices show during a Windows focus session or presentation mode; afterwards one summary says how many arrived.")

@@ -89,7 +89,7 @@ internal sealed partial class IslandNotice
             var points = Key.Model.OutlinePoints;
             bool notch = Key.Model.Form == IslandForm.Notch;
             double width = Key.Model.Width * _unit;
-            double shoulder = notch ? Key.Shoulder * Key.Dpi * 7 / 16 : 0;
+            double shoulder = notch ? Key.Shoulder * Key.Dpi : 0;
             int Shade(int x, int y)
             {
                 double u = (x + .5 - _pad) / width;

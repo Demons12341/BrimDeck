@@ -94,6 +94,9 @@ public partial class SettingsWindow
             Filter = Loc.T("应用程序 (*.exe)|*.exe", "Applications (*.exe)|*.exe"),
             CheckFileExists = true
         };
+        // The dialog's Desktop shows the user's own folder only; an application installed for everyone has its shortcut here.
+        if (Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory) is { Length: > 0 } shared)
+            dialog.CustomPlaces.Add(new FileDialogCustomPlace(shared));
         return dialog.ShowDialog(this) == true ? dialog.FileName : null;
     }
 }

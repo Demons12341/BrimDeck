@@ -60,10 +60,17 @@ public sealed record AgendaEvent
     public AgendaRepeat Repeat { get; init; }
     public DateOnly? Until { get; init; }
     public IReadOnlyList<DateOnly> Skipped { get; init; } = [];
-    // How the series repeats when the rule is not one of Repeat's (Repeat is None then); null for the others.
+    // How the series repeats when the rule is not one of Repeat's (Repeat is None then): by another calendar's months and days, or as another
+    // calendar application has it; null for the others.
     public AgendaRule? Rule { get; init; }
     // Times of the series changed alone in another calendar application, by the day each was due on (iCalendar RECURRENCE-ID).
     public IReadOnlyList<AgendaChange> Changes { get; init; } = [];
+    // The zone the series counts its days in when that is not the planner's, for a series written elsewhere: Skipped, Until and the
+    // changes' days are that zone's then. Null when they are the days here (AgendaZones.Of).
+    public AgendaZones? Zones { get; init; }
+    // What a file made for this event must take over from the one it was read from, as iCalendar text (AgendaIcsItems.Keep): the rule the
+    // planner cannot follow (the event shows once) with its deleted, added and changed times, or the zone of Zones. Null for the others.
+    public string? Kept { get; init; }
     // How many minutes before its start BrimDeck reminds of each time of the event; null: no reminder. 0 is at the start. An
     // all-day event's start is 00:00 of its first day, so its reminder may be later than that, a negative number: -540 is 09:00 of
     // the day itself, 900 is 09:00 of the day before (AgendaReminders).
@@ -71,7 +78,17 @@ public sealed record AgendaEvent
     internal JsonObject? Extra { get; init; }
 
     // When BrimDeck reminds of this time of the event, or null when it does not.
-    public DateTime? RemindAt => Remind is { } minutes ? Start.AddMinutes(-minutes) : null;
+    public DateTime? RemindAt
+    {
+        get
+        {
+            if (Remind is not { } minutes) return null;
+            var at = Start.AddMinutes(-minutes);
+            // Before a time of another zone, minutes and hours are that long before it as a moment, whatever the clock here does between; days
+            // keep the clock time, unless the clock skips it.
+            return !AllDay && Zones is { } zones && (minutes % (24 * 60) != 0 || zones.Local.IsInvalidTime(at)) ? AgendaZones.Convert(AgendaZones.Utc(Start, zones.Local).AddMinutes(-minutes), TimeZoneInfo.Utc, zones.Local) : at;
+        }
+    }
 
     public DateOnly FirstDay => DateOnly.FromDateTime(Start);
     // The last day the event shows on: an all-day event's last date; a timed one ending at exactly 00:00 does not reach that day.
@@ -84,20 +101,25 @@ public sealed record AgendaEvent
     // Whether the event repeats, by one of Repeat's rules or by Rule.
     public bool Repeats => Repeat != AgendaRepeat.None || Rule is not null;
 
-    // Whether a time of the event is due on day by its rule (a time changed alone may show on another day, Occurrences).
+    // The day the first time is due on.
+    private DateOnly FirstDue => Zones?.First ?? FirstDay;
+
+    // Whether a time of the event is due on day by its rule (a time changed alone may show on another day, as may one of a series of
+    // another zone, Occurrences).
     public bool Occurs(DateOnly day)
     {
         if (!Repeats) return day == FirstDay;
-        if (day < FirstDay || Until is { } until && day > until || Skipped.Contains(day)) return false;
-        if (day == FirstDay) return true;
-        if (Rule is { } rule) return rule.Matches(FirstDay, day);
+        var first = FirstDue;
+        if (day < first || Until is { } until && day > until || Skipped.Contains(day)) return false;
+        if (day == first) return true;
+        if (Rule is { } rule) return rule.Matches(first, day);
         return Repeat switch
         {
             AgendaRepeat.Daily => true,
             AgendaRepeat.Weekdays => day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday),
-            AgendaRepeat.Weekly => day.DayOfWeek == FirstDay.DayOfWeek,
-            AgendaRepeat.Monthly => day.Day == FirstDay.Day,
-            AgendaRepeat.Yearly => day.Month == FirstDay.Month && day.Day == FirstDay.Day,
+            AgendaRepeat.Weekly => day.DayOfWeek == first.DayOfWeek,
+            AgendaRepeat.Monthly => day.Day == first.Day,
+            AgendaRepeat.Yearly => day.Month == first.Month && day.Day == first.Day,
             _ => false
         };
     }
@@ -108,6 +130,11 @@ public sealed record AgendaEvent
     {
         if (Changes.Count > 0 && Change(day) is { } change)
             return this with { Title = change.Title, Detail = change.Detail, Start = change.Start, End = change.End, AllDay = change.AllDay, Remind = change.Remind };
+        if (Repeats && Zones is { } zones)
+        {
+            var start = zones.At(day);
+            return start == Start ? this : this with { Start = start, End = start + (End - Start) };
+        }
         int days = day.DayNumber - FirstDay.DayNumber;
         return days == 0 ? this : this with { Start = Start.AddDays(days), End = End.AddDays(days) };
     }
@@ -126,37 +153,67 @@ public sealed record AgendaEvent
             if (FirstDay <= last && LastDay >= first) yield return this;
             yield break;
         }
-        var from = first.AddDays(-(DayCount - 1));
-        if (from < FirstDay) from = FirstDay;
-        var to = Until is { } until && last > until ? until : last;
-        if (Changes.Count == 0)
+        int reach = Zones is null ? 0 : AgendaZones.Reach;
+        var from = AgendaZones.Plus(first, -(DayCount - 1) - reach);
+        if (from < FirstDue) from = FirstDue;
+        var to = AgendaZones.Plus(last, reach);
+        if (to > Until) to = Until.Value;
+        if (Changes.Count == 0 && Zones is null)
         {
             for (var day = from; day <= to; day = day.AddDays(1))
                 if (Occurs(day)) yield return Occurrence(day);
             yield break;
         }
-        // A changed time shows where it was moved to, which may be outside the days its rule gives in the range.
+        // A changed time shows where it was moved to, and one of another zone on the day it falls on here, which may be outside the days
+        // the rule gives in the range.
         var times = new List<AgendaEvent>();
         for (var day = from; day <= to; day = day.AddDays(1))
-            if (Change(day) is null && Occurs(day)) times.Add(Occurrence(day));
+            if (Change(day) is null && Occurs(day) && Occurrence(day) is var time && time.FirstDay <= last && time.LastDay >= first) times.Add(time);
         foreach (var change in Changes)
-            if (Occurs(change.Day) && Occurrence(change.Day) is var time && time.FirstDay <= last && time.LastDay >= first) times.Add(time);
-        foreach (var time in times.OrderBy(each => each.Start)) yield return time;
+            if (Occurs(change.Day) && Occurrence(change.Day) is var moved && moved.FirstDay <= last && moved.LastDay >= first) times.Add(moved);
+        foreach (var each in times.OrderBy(each => each.Start)) yield return each;
     }
 
-    // The day by its rule of the time that starts on day: day itself, or the day a time changed alone was due on. Null when no time
-    // starts on day.
-    public DateOnly? DueDay(DateOnly day)
+    // The day by its rule of the time that starts on day: day itself, or the day a time changed alone or one of another zone was due on.
+    // Null when no time starts on day. start: when it starts, to tell it from another that starts the same day.
+    public DateOnly? DueDay(DateOnly day, DateTime? start = null)
     {
-        if (Occurs(day) && (Change(day) is not { } change || DateOnly.FromDateTime(change.Start) == day)) return day;
+        if (start is { } exact && DueAt(exact) is { } known) return known;
+        if (Repeats && Zones is { } zones)
+        {
+            for (int away = -AgendaZones.Reach; away <= AgendaZones.Reach; away++)
+                if (AgendaZones.Plus(day, away) is var due && Change(due) is null && Occurs(due) && DateOnly.FromDateTime(zones.At(due)) == day) return due;
+        }
+        else if (Occurs(day) && (Change(day) is not { } change || DateOnly.FromDateTime(change.Start) == day)) return day;
         foreach (var each in Changes) if (DateOnly.FromDateTime(each.Start) == day && Occurs(each.Day)) return each.Day;
         return null;
     }
 
-    // Whether the series has a time before day (to tell whether deleting the times from a day on leaves any).
-    public bool OccursBefore(DateOnly day)
+    // The day the time that starts at start is due on; null when there is none.
+    private DateOnly? DueAt(DateTime start)
     {
-        for (var at = FirstDay; at < day; at = at.AddDays(1)) if (Occurs(at)) return true;
+        foreach (var change in Changes) if (change.Start == start && Occurs(change.Day)) return change.Day;
+        var day = DateOnly.FromDateTime(start);
+        for (int away = -AgendaZones.Reach; away <= AgendaZones.Reach; away++)
+            if (AgendaZones.Plus(day, away) is var due && Change(due) is null && Occurs(due) && Occurrence(due).Start == start) return due;
+        return null;
+    }
+
+    // Where the time of before, the event as it was in another time zone of the planner's, that started at start starts now. The day it is due
+    // on is the same in both: it is counted in the event's own zone, or that zone has the days here.
+    public DateTime Moved(AgendaEvent before, DateTime start)
+    {
+        if (!Repeats || !before.Repeats) return start == before.Start ? Start : start;
+        return before.DueAt(start) is { } due && Occurs(due) ? Occurrence(due).Start : start;
+    }
+
+    // Whether the series has a time before the one that starts on day, at start (to tell whether deleting the times from a day on leaves any).
+    public bool OccursBefore(DateOnly day, DateTime? start = null) => DueBefore(DueDay(day, start) ?? day);
+
+    // The same for a day a time is due on.
+    internal bool DueBefore(DateOnly day)
+    {
+        for (var at = FirstDue; at < day; at = at.AddDays(1)) if (Occurs(at)) return true;
         return false;
     }
 }

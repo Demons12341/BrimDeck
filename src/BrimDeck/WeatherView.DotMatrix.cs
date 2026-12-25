@@ -79,7 +79,7 @@ internal sealed partial class WeatherView
     {
         if (!IsDotMatrixStyle || _dotClockText is null || _snapshot is not { } snap) return;
         var now = Now(snap);
-        bool showClock = WeatherDotSky.ShouldShowCityClock(now, DateTimeOffset.Now.Offset);
+        bool showClock = WeatherDotSky.ShouldShowCityClock(now, DeckTime.Now.Offset);
         _dotClockText.Visibility = showClock ? Visibility.Visible : Visibility.Collapsed;
         if (_dotLiveLabel is not null) _dotLiveLabel.Margin = new Thickness(0, 0, showClock ? 5 : 0, 0);
         if (showClock) _dotClockText.Text = now.ToString("HH:mm", CultureInfo.InvariantCulture);
@@ -225,7 +225,7 @@ internal sealed partial class WeatherView
         skyLayer.SizeChanged += (_, e) =>
         {
             double r = Math.Max(0, corner - borderThick);
-            if (r > 0) skyLayer.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), r, r);
+            if (r > 0) skyLayer.Clip = SmoothCorners.Outline(new Rect(e.NewSize), r);
         };
 
         _dotSkyCanvas ??= new WeatherDotSkyCanvas(palette);
@@ -293,7 +293,7 @@ internal sealed partial class WeatherView
             }
 
             bool warnOpen = _dotMode == DotRightMode.Warning;
-            var warnPill = new Border
+            var warnPill = new SmoothBorder
             {
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
@@ -354,7 +354,7 @@ internal sealed partial class WeatherView
         bottomOverlay.Children.Add(condText);
         skyLayer.Children.Add(bottomOverlay);
 
-        var skyCard = new ClipBorder
+        var skyCard = new SmoothClipBorder
         {
             Child = skyLayer,
             CornerRadius = new CornerRadius(corner),
@@ -607,7 +607,7 @@ internal sealed partial class WeatherView
             Margin = new Thickness(8, 2, 0, 0)
         };
         bool stale = Outdated(s);
-        bool showClock = WeatherDotSky.ShouldShowCityClock(now, DateTimeOffset.Now.Offset);
+        bool showClock = WeatherDotSky.ShouldShowCityClock(now, DeckTime.Now.Offset);
         var liveLed = new Ellipse { Width = 6, Height = 6, Fill = stale ? palette.StaleLed : palette.LiveLed };
         var liveHalo = new Border
         {
@@ -641,8 +641,8 @@ internal sealed partial class WeatherView
         string sourceText = (s.Sources.GetValueOrDefault("Daily") is { Length: > 0 } daily ? daily : s.Sources.GetValueOrDefault("Hourly") is { Length: > 0 } hourly ? hourly : s.Sources.GetValueOrDefault("Current") ?? "")
             .Split(" + ", StringSplitOptions.TrimEntries)[0];
         string liveTip = sourceText.Length > 0
-            ? Loc.T($"{sourceText} · 更新于 {s.FetchedAt.ToLocalTime():HH:mm}", $"{sourceText} · Updated {s.FetchedAt.ToLocalTime():HH:mm}")
-            : Loc.T($"更新于 {s.FetchedAt.ToLocalTime():HH:mm}", $"Updated {s.FetchedAt.ToLocalTime():HH:mm}");
+            ? Loc.T($"{sourceText} · 更新于 {s.FetchedAt.Here():HH:mm}", $"{sourceText} · Updated {s.FetchedAt.Here():HH:mm}")
+            : Loc.T($"更新于 {s.FetchedAt.Here():HH:mm}", $"Updated {s.FetchedAt.Here():HH:mm}");
         _dotLiveLabel.ToolTip = _dotClockText.ToolTip = liveTip;
         liveRow.Children.Add(liveHalo);
         liveRow.Children.Add(_dotLiveLabel);

@@ -56,10 +56,11 @@ internal sealed class SystemSampler : IDisposable
     // Whether the processor's and the graphics adapter's temperatures are read, the drives, and the drives' temperatures (SetExtras).
     // _powerWanted: the whole machine's power (the Energy Meter counters, NVIDIA's board power); _batteryWanted: the battery alone, which
     // the machine's charge reading needs without any of the rest.
-    // _gpuWanted: the graphics adapters' counters, for the page, the row's GPU reading and the power.
+    // _gpuWanted: the graphics adapters' counters, for the page, the row's GPU and engine readings and the power. _gpuFigures: more than
+    // the engines is shown, so the adapters' drivers and temperatures are asked too; the engines come from the counters alone.
     // Whether the processor, memory and the network are read (SetReads): a page that does not show one does not ask for it.
     private volatile bool _readCpu = true, _readMemory = true, _readNetwork = true;
-    private volatile bool _temperatures, _storageWanted, _driveTemperatures, _driveActivity, _powerWanted, _batteryWanted, _gpuWanted, _processNetworkWanted;
+    private volatile bool _temperatures, _storageWanted, _driveTemperatures, _driveActivity, _powerWanted, _batteryWanted, _gpuWanted, _gpuFigures, _processNetworkWanted;
     // Where the adapters' usage comes from (DeckSettings.MonitorGpuUsage), set on the UI thread and read on the sampling thread.
     private volatile GpuUsageSource _gpuUsage;
     public GpuUsageSource GpuUsage { set => _gpuUsage = value; }
@@ -216,17 +217,17 @@ internal sealed class SystemSampler : IDisposable
         if (_readCpu && !cpu) CpuOff(Now());
         _readCpu = cpu; _readMemory = memory; _readNetwork = network;
     }
-    public void SetExtras(bool temperatures, bool storage, bool driveTemperatures, bool power = false, bool battery = false, bool frames = false, bool gpu = false, bool driveActivity = false, bool processNetwork = false)
+    public void SetExtras(bool temperatures, bool storage, bool driveTemperatures, bool power = false, bool battery = false, bool frames = false, bool gpu = false, bool driveActivity = false, bool processNetwork = false, bool gpuEngines = false)
     {
         if (_disposed) return;
         _frames.Want(frames);
         _processNetwork.Want(processNetwork);
         bool newlyNet = processNetwork && !_processNetworkWanted;
         _processNetworkWanted = processNetwork;
-        bool newly = power && !_powerWanted || gpu && !_gpuWanted || storage && driveActivity && !_driveActivity;
+        bool newly = power && !_powerWanted || gpu && !_gpuFigures || gpuEngines && !_gpuWanted || storage && driveActivity && !_driveActivity;
         _temperatures = temperatures; _storageWanted = storage; _driveTemperatures = storage && driveTemperatures; _driveActivity = storage && driveActivity;
         _powerWanted = power; _batteryWanted = power || battery;
-        _gpuWanted = gpu || power;
+        _gpuFigures = gpu || power; _gpuWanted = _gpuFigures || gpuEngines;
         // Power, the adapters or the drives' activity asked for while the sampler already runs (the collapsed row's readings kept it going): the counters are read
         // at once and again after the short priming window, so the first figure comes with the next snapshot and not a second reading later.
         if ((newly || newlyNet) && _wanted && _thread is not null)
@@ -259,6 +260,8 @@ internal sealed class SystemSampler : IDisposable
     public SensorState BatterySensor => _battery?.State ?? SensorState.Unknown;
     // Whether frame rates can be read: Found while they are, None without permission, Unknown before they are asked for.
     public SensorState FramesSensor => _frames.State;
+    // None once it is known that Windows cannot count the graphics engines; Unknown otherwise.
+    public SensorState EnginesSensor => _gpu is { ProcessUsageReadable: false } ? SensorState.None : SensorState.Unknown;
 
     // generation: the thread's own; a thread replaced (Replace) leaves its providers to the thread stuck in them.
     private void Run(int generation)
@@ -535,8 +538,10 @@ internal sealed class SystemSampler : IDisposable
         if (storage.Count > 0) storage = DiskActivities.With(storage, activity);
         Remember(_cpuHistory, cpu.OrDefault?.Usage);
         // The usage each adapter's driver gives, where it gives one (GpuDrivers); the curves follow the figure shown.
-        var adapters = gpus.TryGet(out var read) ? Remember(_drivers!.Read(read, now, temperatures, _gpuUsage, _powerWanted)) : [];
-        if (!_gpuWanted) _gpuHistories.Clear();
+        // For the engines alone the drivers are not asked and no curve is kept, so one shown later never joins Windows' figures to a driver's.
+        bool gpuFigures = _gpuFigures;
+        var adapters = !gpus.TryGet(out var read) ? [] : gpuFigures ? Remember(_drivers!.Read(read, now, temperatures, _gpuUsage, _powerWanted)) : read;
+        if (!gpuFigures) _gpuHistories.Clear();
         // The machine's power and battery: read only while something shows them; the history and the peak start over once none does.
         var power = Reading<PowerSample>.Unavailable(Why.Waiting);
         var battery = Reading<BatterySample>.Unavailable(Why.Waiting);
@@ -598,7 +603,7 @@ internal sealed class SystemSampler : IDisposable
         };
         var shown = WithGpu(snapshot, _autoGpu, out bool automatic);
         if (automatic && shown.Gpu.TryGet(out var gpu)) Volatile.Write(ref _autoGpu, gpu.Luid);
-        return temperatures ? WithTemperature(shown, now) : shown;
+        return temperatures && gpuFigures ? WithTemperature(shown, now) : shown;
     }
     private Reading<CpuSample> PrimeCpu(bool collected) { _cpu!.Prime(collected); return Reading<CpuSample>.Unavailable(Why.Waiting); }
     // The shown adapter's temperature (GpuTemperatures.ReadFor): the chosen adapter's own, or, where it has no sensor, that of an

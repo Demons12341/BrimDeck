@@ -433,9 +433,6 @@ public sealed class NoticeHub
         Recount(); Changed?.Invoke(); Persist?.Invoke(false);
         return removed.Count;
     }
-    // Whether the clearing of the notices page leaves a notice: one whose sender still waits for an answer (an approval, a
-    // question), a reminder still to come or a stopwatch still running, as the scheduled clearing leaves the last two (ClearDone).
-    public static bool KeptByClearing(Notice notice, DateTimeOffset now) => notice.Awaited || Pending(notice, now);
     // Clears BrimDeck's own list only; nothing is removed from Windows' notification center or any other source.
     // now: when, for a file read later (TrackRemovals); what it saved from before then stays cleared.
     public void Clear(DateTimeOffset? now = null)

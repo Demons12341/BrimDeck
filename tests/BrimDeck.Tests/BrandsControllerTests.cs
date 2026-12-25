@@ -20,6 +20,30 @@ static class BrandsControllerTests
         GameSir(check);
         EightBitDo(check);
         ShieldAndXInput(check);
+        WindowsReports(check);
+    }
+
+    // Windows.Gaming.Input's battery reports, and which source a controller on Bluetooth is read from (#644).
+    private static void WindowsReports(Action<string, bool> check)
+    {
+        static BatteryRead Read(int product, int? left, int? full, int? design = null, int vendor = 0x045E) => GamepadBattery.Read(vendor, product, left, full, design);
+        check("Windows.Gaming.Input battery: an Xbox pad's constant 100/1000 on Bluetooth is no level, the four steps are steps, other levels exact",
+            Read(0x02FD, 100, 1000) == new BatteryRead(null) && Read(0x0B13, 100, 1000) == new BatteryRead(null)
+            && Read(0x02FD, 700, 1000) == new BatteryRead(70, Accuracy: BatteryAccuracy.Steps)
+            && Read(0x02EA, 100, 1000) == new BatteryRead(10, Accuracy: BatteryAccuracy.Steps)
+            && Read(0x02FD, 100, 1000, vendor: 0x2C16) == new BatteryRead(10, Accuracy: BatteryAccuracy.Steps)
+            && Read(0x02EA, 640, 1000) == new BatteryRead(64) && Read(0x02EA, 700, 1000, design: 1000) == new BatteryRead(70)
+            && Read(0x02EA, null, 1000) == new BatteryRead(null) && Read(0x02EA, 100, 0) == new BatteryRead(null) && Read(0x02EA, 100, null) == new BatteryRead(null));
+
+        static DeviceBattery Pad(BatteryRead read) => new("gip:x", "HID-compliant game controller", DeviceKind.Controller, DeviceSource.Gaming, read.Percent)
+            { Accuracy = read.Accuracy, Hardware = "045E:02FD" };
+        static DeviceBattery Bluetooth(int? percent) => new("bt:AA", "Xbox Wireless Controller", DeviceKind.Controller, DeviceSource.Bluetooth, percent)
+            { Address = "AA", Hardware = "045E:02FD" };
+        check("Devices merge: a controller's Bluetooth level comes before Windows.Gaming.Input's, whose step stands in only without one",
+            DeviceRoster.Merge([Pad(Read(0x02FD, 100, 1000)), Bluetooth(77)]) is [{ Percent: 77, Source: DeviceSource.Bluetooth }]
+            && DeviceRoster.Merge([Pad(Read(0x02FD, 700, 1000)), Bluetooth(77)]) is [{ Percent: 77, Accuracy: BatteryAccuracy.Exact }]
+            && DeviceRoster.Merge([Pad(Read(0x02FD, 700, 1000)), Bluetooth(null)]) is [{ Key: "bt:AA", Percent: 70, Accuracy: BatteryAccuracy.Steps }]
+            && DeviceRoster.Merge([Pad(Read(0x02FD, 100, 1000)), Bluetooth(null)]) is [{ Percent: null }]);
     }
 
     // Safety guard: none of these collections overlaps an existing core reader.

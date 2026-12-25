@@ -65,7 +65,7 @@ public sealed class IslandLiquid
     // width, height: the island's size at the design's scale (for the indicator, its length and thickness). liquid: false keeps the
     // shape still (the capsule and the notch only flash, the indicator only breathes). corner, shoulder: the notch's.
     public IslandLiquid(IslandForm form, double width, double height, int seed = DesignSeed, bool liquid = true,
-        double fury = 5, double separation = .6, double angle = 80, double pull = 3, double corner = 12, double shoulder = 16)
+        double fury = 5, double separation = .6, double angle = 80, double pull = 3, double corner = CollapsedLimits.NotchCorner, double shoulder = CollapsedLimits.NotchShoulder)
     {
         Form = form; Liquid = liquid;
         Width = Math.Max(1, Finite(width, 1)); Height = Math.Max(1, Finite(height, 1));
@@ -191,12 +191,16 @@ public sealed class IslandLiquid
     public double OutlineLength { get; private set; }
 
     // The whole outline below the screen's edge, from where the right shoulder leaves the screen round to where the left one meets
-    // it, sampled every 1.5 DIPs (each shoulder curve in 12 steps) with its outward normal. The curves are IslandBorder's.
+    // it, sampled every 1.5 DIPs with its outward normal. The curves are IslandBorder's.
     private void BuildOutline()
     {
         const double Step = 1.5;
-        double T = 0, B = Height, l = 0, r = Width, sh = _shoulder, sd = sh * 7 / 16, br = _corner, wl = l + sh, wr = r - sh;
-        double s = 0;
+        double T = 0, B = Height, l = 0, r = Width, sh = _shoulder, sd = sh, br = _corner, wl = l + sh, wr = r - sh;
+        var curve = CornerCurve.For(br, Math.Min(B - T - sd, (wr - wl) / 2));
+        var corner = curve.Points(Step);
+        // The shoulders bend the other way: the island lies on their corner's side.
+        var flare = CornerCurve.OfReach(sh).Points(Step);
+        double s = 0, reach = curve.Reach;
         void Push(double x, double y, double nx, double ny)
         {
             if (_outline.Count > 0) { var last = _outline[^1]; s += Math.Sqrt((x - last.X) * (x - last.X) + (y - last.Y) * (y - last.Y)); }
@@ -207,35 +211,15 @@ public sealed class IslandLiquid
             int n = Math.Max(1, (int)Math.Ceiling(Math.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)) / Step));
             for (int i = _outline.Count > 0 ? 1 : 0; i <= n; i++) Push(x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n, nx, ny);
         }
-        void Arc(double cx, double cy, double a1, double a2)
-        {
-            int n = Math.Max(1, (int)Math.Ceiling(br * Math.Abs(a2 - a1) / Step));
-            for (int i = 1; i <= n; i++) { double a = a1 + (a2 - a1) * i / n; Push(cx + br * Math.Cos(a), cy + br * Math.Sin(a), Math.Cos(a), Math.Sin(a)); }
-        }
-        // Outward is the tangent turned a quarter to the left, (ty, -tx): the outline runs clockwise on screen.
-        void Cubic((double X, double Y) p0, (double X, double Y) p1, (double X, double Y) p2, (double X, double Y) p3)
-        {
-            const int N = 12;
-            for (int i = _outline.Count > 0 ? 1 : 0; i <= N; i++)
-            {
-                double t = (double)i / N, u = 1 - t;
-                double x = u * u * u * p0.X + 3 * u * u * t * p1.X + 3 * u * t * t * p2.X + t * t * t * p3.X;
-                double y = u * u * u * p0.Y + 3 * u * u * t * p1.Y + 3 * u * t * t * p2.Y + t * t * t * p3.Y;
-                double tx = 3 * u * u * (p1.X - p0.X) + 6 * u * t * (p2.X - p1.X) + 3 * t * t * (p3.X - p2.X);
-                double ty = 3 * u * u * (p1.Y - p0.Y) + 6 * u * t * (p2.Y - p1.Y) + 3 * t * t * (p3.Y - p2.Y);
-                double len = Math.Sqrt(tx * tx + ty * ty); if (len == 0) len = 1;
-                Push(x, y, ty / len, -tx / len);
-            }
-        }
-        Cubic((r, T), (r - sh * .28, T), (r - sh * .64, T), (r - sh * .82, T + sd * .18));
-        Cubic((r - sh * .82, T + sd * .18), (wr, T + sd * .36), (wr, T + sd * .72), (wr, T + sd));
-        Line(wr, T + sd, wr, B - br, 1, 0);
-        double s0 = s; Arc(wr - br, B - br, 0, Math.PI / 2); _cornerRight = (s0 + s) / 2;
-        Line(wr - br, B, wl + br, B, 0, 1);
-        s0 = s; Arc(wl + br, B - br, Math.PI / 2, Math.PI); _cornerLeft = (s0 + s) / 2;
-        Line(wl, B - br, wl, T + sd, -1, 0);
-        Cubic((wl, T + sd), (wl, T + sd * .72), (wl, T + sd * .36), (l + sh * .82, T + sd * .18));
-        Cubic((l + sh * .82, T + sd * .18), (l + sh * .64, T), (l + sh * .28, T), (l, T));
+        foreach (var p in flare) Push(wr + p.U, T + p.V, -p.Nu, -p.Nv);
+        Line(wr, T + sd, wr, B - reach, 1, 0);
+        double s0 = s; for (int i = 1; i < corner.Count; i++) Push(wr - corner[i].V, B - corner[i].U, -corner[i].Nv, -corner[i].Nu);
+        _cornerRight = (s0 + s) / 2;
+        Line(wr - reach, B, wl + reach, B, 0, 1);
+        s0 = s; for (int i = 1; i < corner.Count; i++) Push(wl + corner[i].U, B - corner[i].V, corner[i].Nu, -corner[i].Nv);
+        _cornerLeft = (s0 + s) / 2;
+        Line(wl, B - reach, wl, T + sd, -1, 0);
+        for (int i = 1; i < flare.Count; i++) Push(wl - flare[i].V, T + flare[i].U, flare[i].Nv, -flare[i].Nu);
         OutlineLength = s;
     }
 

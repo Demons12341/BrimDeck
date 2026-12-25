@@ -99,7 +99,7 @@ internal sealed class QwenWorkSpeedFeed : ISpeedFeed
         var rows = _desktop.QueryDatabase(_database, QwenWorkSpeed.MessagesQuery(_sessionId, _cursorMs));
         if (rows is null || rows.Count == 0) return _responses.Select(x => x.Response);
 
-        var fresh = new List<(string Id, long StartMs, long EndMs, long Input, long Write, long Read, long Output)>();
+        var fresh = new List<(string Id, long StartMs, long EndMs, long Input, long Write, long Read, long Output, long? Thinking, bool NoWrite, bool NoRead)>();
         long? earliestPending = null;
         long? latestCompleted = null;
 
@@ -129,7 +129,7 @@ internal sealed class QwenWorkSpeedFeed : ISpeedFeed
             if (input == 0 && write == 0 && read == 0 && output == 0) { _done.Add(id); continue; }
 
             if (startMs > 0 && completedMs >= startMs)
-                fresh.Add((id, startMs, completedMs, input, write, read, output));
+                fresh.Add((id, startMs, completedMs, input, write, read, output, row[8] is null ? null : OpenCodeSqliteReader.ParseCount(row[8]), row[5] is null, row[6] is null));
             else
                 _done.Add(id);
         }
@@ -166,7 +166,7 @@ internal sealed class QwenWorkSpeedFeed : ISpeedFeed
                     {
                         var start = DateTimeOffset.FromUnixTimeMilliseconds(m.StartMs);
                         var end = start + TimeSpan.FromMilliseconds(modelMs);
-                        _responses.Add((m.Id, new TimedResponse(start, end, m.Input, m.Write, m.Read, m.Output)));
+                        _responses.Add((m.Id, new TimedResponse(start, end, m.Input, m.Write, m.Read, m.Output) { ThinkingTokens = m.Thinking, NoCacheWrite = m.NoWrite, NoCacheRead = m.NoRead }));
                     }
                     catch (ArgumentOutOfRangeException) { }
                 }

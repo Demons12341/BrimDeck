@@ -44,7 +44,7 @@ static class BrandsMouseTests
         var kc = Shape(0x3434, 0xD028, 0xFFC1, 1, 4, outputIds: [0xB3]);
         var reply = Pad(64, 0xB4, 0x06); reply[20] = 0x55;
         var charging = Pad(64, 0xB4, 0x06); charging[20] = 0xD5;
-        check("Glorious, Vancer & Keychron platform (Jingzao/RIDLAG/VGN B3): matching, exclusions and battery/charging parsing",
+        check("Glorious, Vancer & Keychron platform (RIDLAG/VGN B3): matching, exclusions and battery/charging parsing",
             Named(gl, "Glorious", "glorious.f83") && Untaken(Shape(0x258A, 0x2011, 0xFFA0, 1, feature: 65, featureIds: [0x00]))
             && MouseShapes.Battery83(Pad(65, 0x00, 0xA1, 0, 0, 0, 0, 0x83, 0x01, 0x4B)) == new BatteryRead(75, true)
             && MouseShapes.Battery83(Pad(65, 0x00, 0xA4, 0, 0, 0, 0, 0x83, 0x00, 0x50)) == new BatteryRead(null, Asleep: true)
@@ -54,10 +54,18 @@ static class BrandsMouseTests
             && Named(kc, "Keychron mouse", "keychron.status")
             && Named(Shape(0x3434, 0xD060, 0xC1FF, 0x0100, outputIds: [0xB3], featureIds: [0xB3]), "Keychron mouse", "keychron.status", "keychron.status-feature")
             && Untaken(Shape(0x3434, 0xD077, 0xFFC1, 1, outputIds: [0xB3])) && Untaken(Shape(0x0BDA, 0xFFF1, 0xFFC1, 1, outputIds: [0xB3]))
-            && Named(Shape(0x362D, 0xD107, 0x008C, 1, outputIds: [0xB3]), "JD Jingzao mouse", "jingzao.status")
             && Named(Shape(0x391D, 0x1A22, 0xFFC1, 1, outputIds: [0xB3]), "VGN mouse", "vgn.b3")
             && KeychronMice.Battery(reply) == new BatteryRead(85) && KeychronMice.Battery(charging) == new BatteryRead(85, true)
             && KeychronMice.Battery(Pad(64, 0xB3, 0x06)) is null && KeychronMice.Battery(Pad(64, 0xB4, 0x06)) is null);
+
+        // Windows exposes the JZM5 receiver's B2 and B3 output reports on separate collections (#640).
+        var col01 = Shape(0x362D, 0xD107, 0x008C, 1, 1, 33, 33, outputIds: [0xB2]);
+        var col02 = Shape(0x362D, 0xD107, 0xFFC1, 1, 1, 64, 64, outputIds: [0xB3, 0xB5]);
+        var status = Pad(64, Hex("B4 06 00 11 11 01 20 03 40 06 60 09 80 0C A0 0F 15 05 04 0A 62"));
+        check("Jingzao JZM5: only MI_01 Col02 accepts B3 06 and reports 98% without charging",
+            Untaken(col01) && Named(col02, "JD Jingzao mouse", "jingzao.status")
+            && Way(col02, "jingzao.status") is { Transport: WayTransport.Output, Request: [0xB3, 0x06] } read
+            && read.Parse(status) == new BatteryRead(98));
     }
 
     private static void DarmosharkAndEweadn(Action<string, bool> check)

@@ -25,6 +25,7 @@ namespace BrimDeck;
 // - Width spring, persistent pulse, backlight glow curve, and content/button/return fades all run inside one unified frame
 //   stepper (StepReboundFrame), with zero WPF Storyboard/DoubleAnimationUsingKeyFrames, zero per-frame list allocations,
 //   whole-pixel + quantized-opacity deduplication, and a DispatcherTimer for long idle gaps before persistent glow replays.
+// A pixel theme's notice shares the width, the fades and the shadow, but draws the rest as one picture (IslandNotice.Pixel.cs).
 internal sealed partial class IslandNotice
 {
     private readonly ReboundBackdrop _reboundBackdrop = new();
@@ -48,8 +49,6 @@ internal sealed partial class IslandNotice
     private ReboundSlices.Slice3? _sliceShade, _sliceGlow, _sliceEdge;
     private ReboundSlices.BodySlice? _bodySlice;
     private Brush? _reboundPattern;
-    private bool _reboundPixelTheme;
-    private readonly TranslateTransform _grainShift = new();
 
     private (IslandForm Form, double H, double Sh, double Tr, double Br, double K, double Dpi, Color Light, Color EdgeColor)? _sliceGlowKey;
 
@@ -139,7 +138,8 @@ internal sealed partial class IslandNotice
             _pulseT += dt > 500 ? NoticeRebound.PulseSeconds : dt;
             bool done = _pulseT >= NoticeRebound.PulseSeconds;
             double reach = NoticeRebound.PulseDip * _shape.Scale;
-            SetReboundWidth(done ? _targetWidth : _targetWidth + 2 * reach * NoticeRebound.PulseAt(_pulseT), deferPaint: true);
+            SetReboundWidth(done ? _targetWidth : _pixel ? _targetWidth + PixelBlock(_dpi) * PixelNotice.Shake(_pulseT)
+                : _targetWidth + 2 * reach * NoticeRebound.PulseAt(_pulseT), deferPaint: true);
             if (done && gen == _widthGen)
             {
                 _pulsing = false;
@@ -225,6 +225,7 @@ internal sealed partial class IslandNotice
         _springMoving = true;
         _pulsing = false;
         _springEnd = spring.Lands;
+        _pixelSurface?.Room = (int)Math.Ceiling(spring.Range().Most * SliceDpi);
         SetReboundWidth(spring.From);
         EnsureReboundLoop();
     }
@@ -233,6 +234,8 @@ internal sealed partial class IslandNotice
 
     private double SnapReboundWidth(double width)
     {
+        // A pixel theme's ends move by whole blocks.
+        if (_pixel) return Math.Max(1, PixelNotice.Snap(_restIsland.Width, width, PixelBlock(_dpi)));
         double px = _dpi > 0 ? _dpi : 1, at = Math.Max(1, width) * px;
         long even = (long)Math.Round(_restIsland.Width * px, MidpointRounding.AwayFromZero) % 2;
         double n = Math.Round(at);
@@ -252,11 +255,11 @@ internal sealed partial class IslandNotice
     private void UpdateReboundClips(double w)
     {
         // Only apply a cheap rectangular clip when the island is narrower than visible content or return snapshot.
-        double safeInset = _shape is not null ? Math.Min(4 * _shape.Scale, _restIsland.Height * 0.15) : 0;
+        double stands = PixelInset, safeInset = stands + (_shape is not null ? Math.Min(4 * _shape.Scale, _restIsland.Height * 0.15) : 0);
         if (_reboundContentSlot.Visibility == Visibility.Visible && _targetWidth > 0)
         {
             // Skip mutating Clip while words are invisible or while the island still covers the words' area.
-            double wordsPad = _shape is not null ? Math.Max(0, _shape.Inset - 4 * _shape.Scale) : 0;
+            double wordsPad = _shape is not null ? Math.Max(0, _shape.Inset - stands - 4 * _shape.Scale) : 0;
             bool needContentClip = _content.Opacity > 0.001 && w < _targetWidth - wordsPad;
             if (needContentClip)
             {
@@ -292,6 +295,7 @@ internal sealed partial class IslandNotice
     {
         if (_shape is null || !(_restIsland.Height > 0)) return;
         double w = _drawnWidth > 0 ? _drawnWidth : (_currentWidth > 0 ? _currentWidth : _restIsland.Width);
+        if (_pixel) { RedrawPixel(w, force); return; }
         double dpi = SliceDpi;
         int wPx = (int)Math.Round(w * dpi);
         byte shadeB = (byte)Math.Clamp(Math.Round(_shadeOp * 255), 0, 255);
@@ -319,9 +323,6 @@ internal sealed partial class IslandNotice
             double hSnap = Math.Max(1 / dpi, Math.Round(_restIsland.Height * dpi) / dpi);
             bool opaque = !SeeThrough;
 
-            if (_reboundPixelTheme && _reboundPattern is not null)
-                _grainShift.X = _restIsland.Width > 0 ? _restIsland.X : 0;
-
             _reboundBackdrop.Update(
                 left, top, wSnap, hSnap, dpi,
                 _shadowSlice, _shadowDepth, _shadowOcclude, _reboundShadowOpacity,
@@ -331,7 +332,6 @@ internal sealed partial class IslandNotice
                 opaque,
                 _bodySlice,
                 _reboundPattern,
-                _reboundPixelTheme,
                 _fallbackBody ??= DrawFallbackBody);
         }
 
@@ -388,6 +388,7 @@ internal sealed partial class IslandNotice
         _sliceGlow = null;
         _sliceEdge = null;
         _bodySlice = null;
+        _pixelSurface = null;
         _sliceGlowKey = null;
         _lastBackdropGeom = default;
         _lastBackdropOp = default;
@@ -496,6 +497,7 @@ internal sealed partial class IslandNotice
             if (shown >= buttons - .5) break;
             clamped = Math.Min(maxWidth, clamped + Math.Max(buttons - shown, 4 * _shape.Scale));
         }
+        if (_pixel) return Math.Max(1, PixelNotice.Fit(restMonitor.Width, clamped, minWidth, maxWidth, PixelBlock(dpi)));
         double restPx = Math.Round(restMonitor.Width * dpi, MidpointRounding.AwayFromZero);
         double targetPx = Math.Ceiling(clamped * dpi - 1e-6);
         if ((long)targetPx % 2 != (long)restPx % 2) targetPx += 1;
@@ -507,28 +509,13 @@ internal sealed partial class IslandNotice
     {
         if (_shape is null || !(_restIsland.Height > 0)) return;
         var corners = new CornerRadius(_shape.TopRadius, _shape.TopRadius, _shape.BottomRadius, _shape.BottomRadius);
-        var palette = _deck.Look.Current;
-        bool pixel = !_look.HighContrast && palette.Effects.Pixel > 0;
-        _reboundPixelTheme = pixel;
-        double pixelDip = pixel ? palette.Effects.Pixel : 0;
-        var bevelBrush = pixel ? _deck.Look.BevelBrush(palette) : null;
         double topRimOpacity = Form == IslandForm.Notch && IslandBorder.IsTopDocked(_shape.Shoulder, corners) ? 0 : 1;
-
-        if (pixel && _deck.Look.Texture(palette, _dpi > 0 ? _dpi : 1) is { } grain)
-        {
-            var shifted = grain.Clone();
-            shifted.Transform = _grainShift;
-            _reboundPattern = shifted;
-        }
-        else
-        {
-            _reboundPattern = _look.Pattern;
-        }
-
-        _bodySlice = ReboundSlices.TryGetBody(
+        _reboundPattern = _look.Pattern;
+        DressPixel();
+        _bodySlice = _pixel ? null : ReboundSlices.TryGetBody(
             Form, _restIsland.Height, _shape.Shoulder, corners, SliceDpi,
-            pixelDip, _look.RimWidth, topRimOpacity,
-            _look.Surface, _look.Gradient, Rim, bevelBrush, _surfaceOpacity, _rimOpacity);
+            _look.RimWidth, topRimOpacity,
+            _look.Surface, _look.Gradient, Rim, _surfaceOpacity, _rimOpacity);
 
         // Height and DPI stay fixed throughout a spring. Only the width of the
         // centre strip changes, so resolve the shadow once alongside the body.
@@ -575,6 +562,7 @@ internal sealed partial class IslandNotice
         _reboundPhase = ReboundPhase.None;
         _currentWidth = _targetWidth;
         _island = ReboundRect(_targetWidth);
+        _pixelSurface?.Room = 0;
         SetReboundWidth(_targetWidth);
         UpdateDeclaredGround();
     }
@@ -598,7 +586,7 @@ internal sealed partial class IslandNotice
         AttachContentHost(true);
         _reboundPhase = ReboundPhase.Enter;
 
-        var spring = NoticeRebound.Enter(fromW, _targetWidth, speed, _shape.Scale, InwardRoom());
+        var spring = NoticeRebound.Enter(fromW, _targetWidth, speed, _shape.Scale, InwardRoom(), PixelBlock(_dpi));
         double clear = _targetWidth - InwardRoom();
         double wordsAt = Math.Max(NoticeRebound.ContentFadeInStart, fromW < clear ? spring.Reaches(clear) : 0);
 
@@ -699,7 +687,7 @@ internal sealed partial class IslandNotice
             _buttons.IsHitTestVisible = true;
         }
 
-        RunSpring(NoticeRebound.Glide(fromW, _targetWidth, speed, _shape.Scale, InwardRoom()), SettleReboundWidth);
+        RunSpring(NoticeRebound.Glide(fromW, _targetWidth, speed, _shape.Scale, InwardRoom(), PixelBlock(_dpi)), SettleReboundWidth);
     }
 
     private void ClearReboundWidths()
@@ -724,8 +712,8 @@ internal sealed partial class IslandNotice
         double before = _targetWidth;
         double nextTarget = MeasureTargetWidth(_restMonitor, scale, monitor);
         double liveW = LiveReboundWidth();
-        double exitPeak = NoticeRebound.Return(nextTarget, _restIsland.Width, 0, _shape.Scale).Range().Most;
-        double glidePeak = NoticeRebound.Glide(liveW, nextTarget, ReboundSpeed, _shape.Scale).Range().Most;
+        double exitPeak = NoticeRebound.Return(nextTarget, _restIsland.Width, 0, _shape.Scale, PixelBlock(_dpi)).Range().Most;
+        double glidePeak = NoticeRebound.Glide(liveW, nextTarget, ReboundSpeed, _shape.Scale, least: PixelBlock(_dpi)).Range().Most;
         bool withGlow = Played == NoticeEffect.ReboundGlow;
         double neededHalf = Math.Max(Math.Max(glidePeak, exitPeak), Math.Max(nextTarget, liveW)) / 2 + ReboundSidePad(withGlow);
         if (_cx - neededHalf < 0 || _cx + neededHalf > _stageRect.Width)
@@ -772,7 +760,7 @@ internal sealed partial class IslandNotice
 
         _reboundPhase = ReboundPhase.Exit;
         // Keep the outgoing words clipped in their own coordinates. Only the backdrop changes width.
-        var spring = NoticeRebound.Return(liveW, _restIsland.Width, speed, _shape.Scale);
+        var spring = NoticeRebound.Return(liveW, _restIsland.Width, speed, _shape.Scale, PixelBlock(_dpi));
         // Mirror the entrance: fade the fixed-size row in while the notice fades out. If interrupted
         // on the way in, continue from the opacity already on screen.
         double back = _returnImage.Opacity;
@@ -841,7 +829,7 @@ internal sealed partial class IslandNotice
 
     private void EnsureReboundGlowSlices()
     {
-        if (Form == IslandForm.Line || _shape is null || !(_restIsland.Height > 0)) return;
+        if (_pixel || Form == IslandForm.Line || _shape is null || !(_restIsland.Height > 0)) return;
         double dpi = SliceDpi;
         var edgeColor = EdgeLight().Color;
         var key = (Form, _restIsland.Height, _shape.Shoulder, _shape.TopRadius, _shape.BottomRadius, _k, dpi, _light, edgeColor);
@@ -867,20 +855,24 @@ internal sealed partial class IslandNotice
         RedrawReboundBackdrop(force: true);
     }
 
-    // Layout-free retained visual host with 5 stacked DrawingVisuals (shadow, shade, glow, body, edge).
+    // Layout-free retained visual host with 6 stacked visuals: shadow, shade, glow, body and edge, and a pixel theme's picture,
+    // which takes the place of all of them but the shadow.
     // Frozen bitmap sources are shared. Each window retains its own brushes to fade the
     // disjoint slices directly, avoiding a window-sized opacity group on every frame.
     // Layout-free, zero-RenderOpen-per-frame retained visual host for shadow, shade, glow, body, and edge light.
     // Each 3-slice layer records its Left, 1-DIP Mid, and Right DrawingVisuals ONCE when the slice changes, and
     // per-frame width updates ONLY mutate Visual.Offset and ScaleTransform.ScaleX (zero RenderOpen, zero RenderData
     // allocation, zero layout passes, at full native display refresh rate).
-    private sealed class ReboundBackdrop : FrameworkElement
+    internal sealed class ReboundBackdrop : FrameworkElement
     {
         private readonly SliceVisualLayer _shadowLayer = new();
         private readonly SliceVisualLayer _shadeLayer = new();
         private readonly SliceVisualLayer _glowLayer = new();
         private readonly BodyVisualLayer _bodyLayer = new();
         private readonly SliceVisualLayer _edgeLayer = new();
+        // A pixel theme's notice (IslandNotice.Pixel.cs): one picture in place of all but the shadow.
+        private readonly DrawingVisual _pixels = new();
+        private (WriteableBitmap? Image, int X, int Y, Rect? Part) _pixelsDrawn;
 
         public ReboundBackdrop()
         {
@@ -890,12 +882,15 @@ internal sealed partial class IslandNotice
             AddVisualChild(_glowLayer.Root);
             AddVisualChild(_bodyLayer.Root);
             AddVisualChild(_edgeLayer.Root);
+            RenderOptions.SetEdgeMode(_pixels, EdgeMode.Aliased);
+            RenderOptions.SetBitmapScalingMode(_pixels, BitmapScalingMode.NearestNeighbor);
+            AddVisualChild(_pixels);
             _shadeLayer.Hide();
             _glowLayer.Hide();
             _edgeLayer.Hide();
         }
 
-        protected override int VisualChildrenCount => 5;
+        protected override int VisualChildrenCount => 6;
         protected override Visual GetVisualChild(int index) => index switch
         {
             0 => _shadowLayer.Root,
@@ -903,6 +898,7 @@ internal sealed partial class IslandNotice
             2 => _glowLayer.Root,
             3 => _bodyLayer.Root,
             4 => _edgeLayer.Root,
+            5 => _pixels,
             _ => throw new ArgumentOutOfRangeException(nameof(index))
         };
 
@@ -913,6 +909,35 @@ internal sealed partial class IslandNotice
             _glowLayer.Clear();
             _bodyLayer.Clear();
             _edgeLayer.Clear();
+            ClearPixels();
+        }
+
+        private void ClearPixels()
+        {
+            if (_pixelsDrawn.Image is null) return;
+            _pixelsDrawn = default;
+            using (_pixels.RenderOpen()) { }
+        }
+
+        // part: the only area of the island drawn, for a notice in a part's place.
+        public void UpdatePixel(PixelSurface surface, Rect? part, double left, double top, double w, double dpi,
+            ReboundSlices.Slice3? shadowSlice, double shadowDepth, bool shadowOcclude, double shadowOpacity)
+        {
+            if (_pixelsDrawn.Image is null) { _shadeLayer.Clear(); _glowLayer.Clear(); _bodyLayer.Clear(); _edgeLayer.Clear(); }
+            if (shadowSlice is not null && shadowOpacity > 0.001)
+            {
+                _shadowLayer.SetOpacity(shadowOpacity);
+                _shadowLayer.Place(shadowSlice, left, top + shadowDepth, w, dpi, shadowOcclude);
+            }
+            else _shadowLayer.Hide();
+            // The picture's pixels change in place; the visual is drawn again only when it moves or is another one.
+            var drawn = (surface.Image, surface.X, surface.Y, part);
+            if (surface.Image is not { } image || _pixelsDrawn == drawn) return;
+            _pixelsDrawn = drawn;
+            using var dc = _pixels.RenderOpen();
+            if (part is { } area) dc.PushClip(new RectangleGeometry(area));
+            dc.DrawImage(image, new Rect(surface.X / dpi, surface.Y / dpi, image.PixelWidth / dpi, image.PixelHeight / dpi));
+            if (part is not null) dc.Pop();
         }
 
         public void SetOpacities(double shadeOp, double glowOp, double edgeOp)
@@ -931,10 +956,10 @@ internal sealed partial class IslandNotice
             bool opaqueBody,
             ReboundSlices.BodySlice? body,
             Brush? pattern,
-            bool pixelTheme,
             Action<DrawingContext, double, double, double, double> fallbackBody)
         {
             if (!(w > 1) || !(h > 1)) { ClearVisuals(); return; }
+            ClearPixels();
 
             // 1) Shadow
             if (shadowSlice is not null && shadowOpacity > 0.001)
@@ -953,7 +978,7 @@ internal sealed partial class IslandNotice
             else _glowLayer.Hide();
 
             // 4) Island body
-            _bodyLayer.Place(body, left, top, w, h, dpi, pattern, pixelTheme, fallbackBody);
+            _bodyLayer.Place(body, left, top, w, h, dpi, pattern, fallbackBody);
 
             // 5) Edge light
             if (edge is not null) _edgeLayer.Place(edge, left, top, w, dpi, occludeCenter: true);
@@ -1079,13 +1104,14 @@ internal sealed partial class IslandNotice
             }
         }
 
-        private sealed class BodyVisualLayer
+        internal sealed class BodyVisualLayer
         {
             public readonly ContainerVisual Root = new();
             private readonly DrawingVisual _left = new();
             private readonly DrawingVisual _mid = new();
             private readonly DrawingVisual _right = new();
             private readonly DrawingVisual _overlay = new();
+            private readonly RectangleGeometry _leftClip = new(), _rightClip = new();
             private readonly ScaleTransform _leftScale = new(1, 1);
             private readonly ScaleTransform _midScale = new(1, 1);
             private readonly ScaleTransform _rightScale = new(1, 1);
@@ -1127,7 +1153,7 @@ internal sealed partial class IslandNotice
             public void Place(
                 ReboundSlices.BodySlice? body,
                 double left, double top, double w, double h, double dpi,
-                Brush? pattern, bool pixelTheme,
+                Brush? pattern,
                 Action<DrawingContext, double, double, double, double> fallbackBody)
             {
                 if (body is null)
@@ -1176,13 +1202,20 @@ internal sealed partial class IslandNotice
                 double cap = body.CapDip;
                 if (2 * cap >= w)
                 {
-                    double half = Math.Round(w * 0.5 * dpi) / dpi;
-                    _leftScale.ScaleX = cap > 0 ? half / cap : 0;
+                    // Too narrow for both caps: each keeps its outer part, up to the middle, and is squeezed only where even the
+                    // curves have no room.
+                    double half = Math.Round(w * 0.5 * dpi) / dpi, other = w - half;
+                    double leftPart = Math.Max(half, body.BendDip), rightPart = Math.Max(other, body.BendDip);
+                    _leftScale.ScaleX = leftPart > 0 ? half / leftPart : 0;
+                    _leftClip.Rect = new Rect(0, 0, Math.Min(cap, leftPart), h);
+                    _left.Clip = _leftClip;
                     _left.Offset = new Vector(left, top);
                     _midScale.ScaleX = 0;
                     _mid.Offset = new Vector(left + half, top);
-                    _rightScale.ScaleX = cap > 0 ? (w - half) / cap : 0;
-                    _right.Offset = new Vector(left + half, top);
+                    _rightScale.ScaleX = rightPart > 0 ? other / rightPart : 0;
+                    _rightClip.Rect = new Rect(Math.Max(0, cap - rightPart), 0, Math.Min(cap, rightPart), h);
+                    _right.Clip = _rightClip;
+                    _right.Offset = new Vector(left + w - cap * _rightScale.ScaleX, top);
                     if (_hasOverlay) { using (_overlay.RenderOpen()) { } _hasOverlay = false; }
                     return;
                 }
@@ -1190,6 +1223,7 @@ internal sealed partial class IslandNotice
                 double midX = left + cap;
                 double rightX = left + w - cap;
                 double midW = rightX - midX;
+                if (_left.Clip is not null) { _left.Clip = null; _right.Clip = null; }
                 if (_leftScale.ScaleX != 1) _leftScale.ScaleX = 1;
                 if (_rightScale.ScaleX != 1) _rightScale.ScaleX = 1;
                 _left.Offset = new Vector(left, top);
@@ -1197,26 +1231,12 @@ internal sealed partial class IslandNotice
                 _mid.Offset = new Vector(midX, top);
                 _right.Offset = new Vector(rightX, top);
 
-                // Pattern overlay (pixel grain or scanlines only): kept unstretched in screen coordinates.
+                // Pattern overlay (scan lines only): kept unstretched in screen coordinates.
                 if (pattern is not null && midW > 0)
                 {
                     RenderOptions.SetEdgeMode(_overlay, EdgeMode.Aliased);
                     using var dc = _overlay.RenderOpen();
                     dc.DrawRectangle(pattern, null, new Rect(midX, top, midW, h));
-                    if (pixelTheme && body.LeftClip is not null && body.RightClip is not null)
-                    {
-                        dc.PushTransform(new TranslateTransform(left, top));
-                        dc.PushClip(body.LeftClip);
-                        dc.DrawRectangle(pattern, null, new Rect(0, 0, cap, h));
-                        dc.Pop();
-                        dc.Pop();
-
-                        dc.PushTransform(new TranslateTransform(rightX, top));
-                        dc.PushClip(body.RightClip);
-                        dc.DrawRectangle(pattern, null, new Rect(0, 0, cap, h));
-                        dc.Pop();
-                        dc.Pop();
-                    }
                     if (body.TopRimBrush is not null && body.MidTopRimDip > 0)
                         dc.DrawRectangle(body.TopRimBrush, null, new Rect(midX, top, midW, body.MidTopRimDip));
                     if (body.BottomRimBrush is not null && body.MidBottomRimDip > 0)

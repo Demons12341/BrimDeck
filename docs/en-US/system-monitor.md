@@ -38,7 +38,7 @@ Each mode keeps its own settings, and the grid is saved in the profile. A discon
 
 ## CPU and GPU
 
-- CPU usage is worked out from the time the processor is busy (including WSL2 and virtual machines when Hyper-V is on), as Task Manager does from Windows 11 24H2.
+- CPU usage is worked out from the time the processor is busy (including WSL2 and virtual machines), as Task Manager does from Windows 11 24H2.
 - With more than one graphics card, the discrete one shows by default. Click the large GPU reading on the page to show the next card, or choose one under General › GPU.
 - GPU usage comes from the graphics driver by default (NVIDIA, AMD, Intel), which matches nvidia-smi and HWiNFO; where the driver gives no reading, it is worked out as Task Manager does. If the driver's reading is wrong, choose Windows under Sources › GPU usage.
 - In the process list, each process's GPU is the same as in the GPU column of Task Manager's Processes tab: its busiest engine across all graphics cards.
@@ -59,6 +59,25 @@ Choose it under "General > Core display":
 Set **Cores per matrix row** to 0 for automatic layout. Auto favors a complete rectangle when the cells remain readable, and centers the last short column in tight spaces. Choose 1–64 to set a preferred row width. If a panel cannot fit that width, it temporarily uses automatic layout and keeps your saved preference. This option applies only to the dot matrix.
 
 The squares are as large as the room allows, on whole device pixels at any display scale, with a one-pixel gap where there is room and touching where there is not. The frequency line of a column has no equivalent in the matrix; point at a square to see it.
+
+## GPU engines when collapsed
+
+The readings table under "When collapsed" has a "GPU engines" row, off by default. Turned on, the notch, the capsule and the side bar show the usage of the current graphics card's engines as boxes: the engine's short name inside, the outline showing the usage, without figures. They are drawn like the drive letters' boxes.
+
+Choose which engines show in the row's menu; 3D, video decode and video encode are chosen by default. With "Only the highest", only the busiest of the chosen engines shows, changing with the readings.
+
+| Short name | Engine |
+| --- | --- |
+| 3D | 3D rendering |
+| CMP | Compute |
+| CPY | Copy |
+| DEC | Video decode |
+| ENC | Video encode |
+| VP | Video processing |
+
+Other engines show the first three letters of their name. The menu lists only the engines the current card has, or those in the table and those already chosen before the card has been read and while it sleeps. The short names and the data are those of the GPU engine graph on the expanded page, and come from Windows. The outline takes the GPU color, or the warning or critical color once that engine's usage reaches the level.
+
+The boxes appear once the engines have first been read. While the card sleeps they stay, empty; a PC whose engines cannot be read does not show them. The Full and Brief presets leave this row as it is.
 
 ## Traffic
 

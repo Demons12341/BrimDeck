@@ -63,21 +63,6 @@ internal sealed partial class NoticeCenter : IDisposable
     // Old files removed in the background (L6), one after another; a reading waits for them, so it never reads a file that
     // is about to go.
     private Task _deleting = Task.CompletedTask;
-    // Notices whose removal from Windows' notification center the red bin of a row (DeleteEverywhere) started: while one is
-    // still being told, a removal the source reads in the meantime (Removed, SyncWindows) must not turn on a notice that is
-    // already leaving, nor bring back one that was just deleted. Keys leave when the removal answers, whatever it said.
-    // Touched only on the dispatcher.
-    private readonly HashSet<string> _removingWindows = new(StringComparer.Ordinal);
-    // How many removals have ended. Each removal writes its key and the version it ended at. A sync (SyncWindowsAsync) that
-    // began reading the center before a removal ended sees the key in the snapshot it read, even though the removal has
-    // already left _removingWindows; the tombstone says the key ended in the middle of that read, so the snapshot must not
-    // bring the notice back. Touched only on the dispatcher.
-    private long _removalVersion;
-    private readonly Dictionary<string, long> _removedWindows = new(StringComparer.Ordinal);
-    // How many syncs are reading the center at the moment (SyncWindowsAsync): while any is under way, the tombstones must stay
-    // (a removal can still end in the middle of a reading); once the last one is done, no stale snapshot can come back, and the
-    // tombstones are dropped.
-    private int _syncReads;
     // Messages each link (the pipe, each distribution) may deliver per window; more are refused until the window moves on.
     private const int IntakeLimit = 200;
     private static readonly TimeSpan IntakeWindow = TimeSpan.FromSeconds(10);
@@ -116,9 +101,8 @@ internal sealed partial class NoticeCenter : IDisposable
     public int Epoch { get; private set; }
     // Raised after the recent notices or a source's state changed; the panels' notices pages and the settings page follow it.
     public event Action? Changed;
-    // A notice the red bin of a row (DeleteEverywhere) took out of BrimDeck's list but Windows refused to remove from its
-    // notification center (no access, a notification that is not the one, or Windows was slow): the notices pages say so.
-    public event Action? WindowsRemoveFailed;
+    // Notices deleted on the notices page (DeleteEverywhere) stayed in Windows' notification center; the page says so.
+    public event Action? WindowsKeptNotices;
     internal DeckSettings Settings => _app.Settings;
 
     public NoticeCenter(App app)
@@ -162,11 +146,12 @@ internal sealed partial class NoticeCenter : IDisposable
         // Notifications of Windows' Clock, Outlook, the calendars and Teams are sorted into time kinds here (NoticeTimeSources).
         _windows.Received += input => _dispatcher.BeginInvoke(() =>
         {
-            if (!_enabled || _disposed) return;
+            if (!_enabled || _disposed || _deletedFromWindows.Contains(input.InstanceKey)) return;
+            // Other programs word their times in Windows' zone.
             Receive(NoticeTimeSources.Classify(input, TimeZoneInfo.Local));
         });
         _windows.Missed += input => _dispatcher.BeginInvoke(() => OnMissed(input));
-        _windows.Removed += key => _dispatcher.BeginInvoke(() => { if (!_disposed && !_removingWindows.Contains(key)) Hub.SourceRemoved(key); });
+        _windows.Removed += key => _dispatcher.BeginInvoke(() => { if (!_disposed) Hub.SourceRemoved(key); });
         _windows.StateChanged += () => _dispatcher.BeginInvoke(() => Changed?.Invoke());
         // Raised after the notices of a reading were handed over, so they are queued on the dispatcher before this.
         _windows.Synced += covers => _dispatcher.BeginInvoke(() => FinishResume(covers));
@@ -275,7 +260,7 @@ internal sealed partial class NoticeCenter : IDisposable
     // shown.
     private void OnMissed(NoticeInput input)
     {
-        if (_enabled && !_disposed) Receive(NoticeTimeSources.Classify(input, TimeZoneInfo.Local) with { Missed = true });
+        if (_enabled && !_disposed && !_deletedFromWindows.Contains(input.InstanceKey)) Receive(NoticeTimeSources.Classify(input, TimeZoneInfo.Local) with { Missed = true });
     }
 
     // The first update shows at once; those that follow within ChangeSpacing show together at its end, the latest of each.
@@ -374,7 +359,7 @@ internal sealed partial class NoticeCenter : IDisposable
 
     private async Task<NoticePipeServer.Answer> HandlePipeAsync(NoticeMessage message)
     {
-        if (NoticeProtocol.Validate(message) is { } problem) return new(NoticeProtocol.Reply(NoticeResults.Rejected, problem, message.EventId));
+        if (NoticeProtocol.Validate(message, DeckTime.Zone) is { } problem) return new(NoticeProtocol.Reply(NoticeResults.Rejected, problem, message.EventId));
         // A removal that takes a notice out of Windows' notification center too is answered once Windows has done it.
         if (message.Type == NoticeTypes.Remove)
         {
@@ -413,7 +398,7 @@ internal sealed partial class NoticeCenter : IDisposable
             if (AgentNoticeHeld?.Invoke(message) == true) return new(NoticeProtocol.Reply(NoticeResults.Accepted, null, message.EventId));
             // A coding agent's notice that names no icon of its own carries its session's (AgentCenter.SessionIcon).
             var (input, agentWait) = AgentAsks.FromPipe(message, Settings, AgentNoticeIcon);
-            var outcome = Receive(input);
+            var outcome = Receive(WithProject(input));
             var reply = Reply(outcome, message.EventId);
             // The sender waits for how its notice ends (NoticeMessage.Wait): the connection is kept, and gets the result.
             if (!input.Awaited || outcome is not { Notice: { } notice, Receipt: NoticeReceipt.Accepted or NoticeReceipt.Updated }) return new(reply);
@@ -458,7 +443,7 @@ internal sealed partial class NoticeCenter : IDisposable
             return (NoticeProtocol.Reply(NoticeResults.Filtered, "not-found", eventId), null);
         EndWait(notice.Id, NoticeWaits.Dismissed);
         Delete(notice);
-        var windows = notice.Origin == NoticeOrigin.Windows && notice.InstanceKey.StartsWith("windows:", StringComparison.Ordinal) ? _windows.RemoveAsync(notice.InstanceKey) : null;
+        var windows = NoticeHub.FromWindowsCenter(notice) ? RemoveFromWindowsAsync([notice.InstanceKey]) : null;
         return (NoticeProtocol.Reply(NoticeResults.Accepted, null, eventId), windows);
     }
 
@@ -521,6 +506,13 @@ internal sealed partial class NoticeCenter : IDisposable
     public Func<string, string, string?>? AgentSessionIcon { get; set; }
 
     // The icon a coding agent's session shows: the one its reports gave it, else its tool's own (AgentIcons); null for none.
+    // A session's project by the session's key (AgentCenter); set once at start.
+    public Func<string, string?>? AgentSessionProject { get; set; }
+
+    // A coding agent's notice names the project its session shows, not the folder the agent is in at the moment.
+    private NoticeInput WithProject(NoticeInput input)
+        => input is { AgentSessionKey: { } key, Context.Length: > 0 } && AgentSessionProject?.Invoke(key) is { Length: > 0 } project ? input with { Context = project } : input;
+
     public string? AgentIcon(string harness, string session) => AgentSessionIcon is { } icon ? icon(harness, session) : AgentIcons.Ref(harness);
 
     // The icon of a notice of an agent's session (an approval or a question, a finished turn, a start), by its key; null for
@@ -691,7 +683,7 @@ internal sealed partial class NoticeCenter : IDisposable
                     _wsl.Send(distro, NoticeProtocol.Reply(NoticeResults.Rejected, "too-many-waiting", overCapId));
                     break;
                 }
-                var outcome = Receive(input);
+                var outcome = Receive(WithProject(input));
                 // brim-notify inside the distribution waits for this reply through the agent.
                 if (message.Origin == "cli" && message.EventId is { } id)
                 {
@@ -907,7 +899,7 @@ internal sealed partial class NoticeCenter : IDisposable
         if (NoticeProtocol.ToAgent(NoticeTypes.Dismissed, notice.InstanceKey) is { } message) _wsl.Send(distro, message);
     }
 
-    public bool CanOpen(Notice notice) => notice.AppKey is WeChatRows.AppKey or FeishuBanners.AppKey || notice.Origin == NoticeOrigin.Windows && (notice.Capabilities & NoticeCapabilities.OpenApp) != 0
+    public bool CanOpen(Notice notice) => notice.AppKey is WeChatRows.AppKey or WeComApp.AppKey or FeishuBanners.AppKey || notice.Origin == NoticeOrigin.Windows && (notice.Capabilities & NoticeCapabilities.OpenApp) != 0
         || notice.Actions.Any(action => action.Key == "default") && (notice.Capabilities & NoticeCapabilities.Actions) != 0;
 
     // The watch of the call window a call's notice was read from, while that call still rings; else null.
@@ -951,6 +943,7 @@ internal sealed partial class NoticeCenter : IDisposable
     {
         Hub.MarkViewed(notice.Id);
         if (notice.AppKey == WeChatRows.AppKey) return await OpenWeChatAsync(notice);
+        if (notice.AppKey == WeComApp.AppKey) return await OpenWeComAsync(notice);
         // Feishu's notices name no toast to replay: its open window is brought forward, else its Start menu entry starts it.
         if (notice.AppKey == FeishuBanners.AppKey) return await _windows.LaunchAsync(FeishuBanners.StartMenuId);
         if (notice.Origin == NoticeOrigin.Windows)
@@ -987,42 +980,39 @@ internal sealed partial class NoticeCenter : IDisposable
         foreach (var notice in notices) Withdraw(notice.Id);
         Hub.Delete(notices.Select(notice => notice.Id).ToList());
     }
-    // The red bin of a row: deletes from BrimDeck's records as Delete does, and for a notice read from the notification center
-    // tells Windows to take it out too, so the next sync (SyncWindows) does not bring it back. Notices of other sources are
-    // only deleted from BrimDeck's list, as their bin does.
-    public void DeleteEverywhere(Notice notice)
+    // The delete of a row of the notices page and of its focus: from BrimDeck's records, and those read from Windows' notification
+    // center from there too. The records go at once; WindowsKeptNotices tells when Windows kept any.
+    public async void DeleteEverywhere(IReadOnlyCollection<Notice> notices)
     {
-        Delete(notice);
-        RemoveFromWindows(notice);
-    }
-    public void DeleteEverywhere(IReadOnlyCollection<Notice> notices)
-    {
+        var keys = notices.Where(NoticeHub.FromWindowsCenter).Select(notice => notice.InstanceKey).Distinct(StringComparer.Ordinal).ToList();
+        // Begun before the records go, so no sync finds the notices missing and lists them again.
+        var windows = keys.Count > 0 ? RemoveFromWindowsAsync(keys) : null;
         Delete(notices);
-        foreach (var notice in notices) RemoveFromWindows(notice);
+        if (windows is not null && !await windows && !_disposed) WindowsKeptNotices?.Invoke();
     }
-    private void RemoveFromWindows(Notice notice)
+    // The notifications taken out of Windows' notification center, and those being taken out: a reading of the center that began
+    // earlier may still hold them, and must not list them again. By instance key, which holds the time the notification was made,
+    // so none ever names a later one. One that Windows kept leaves the set. Used on the dispatcher.
+    private readonly HashSet<string> _deletedFromWindows = new(StringComparer.Ordinal);
+    // How long the notifications of one deletion may take together; when Windows does not answer, the rest are not asked for.
+    private static readonly TimeSpan WindowsRemovalLimit = TimeSpan.FromSeconds(10);
+    // Takes the notifications out of Windows' notification center, one after another: a conversation may hold many. True once all
+    // are gone there. Called on the dispatcher.
+    private async Task<bool> RemoveFromWindowsAsync(IReadOnlyList<string> instanceKeys)
     {
-        if (notice.Origin != NoticeOrigin.Windows || !notice.InstanceKey.StartsWith("windows:", StringComparison.Ordinal)) return;
-        // One removal runs for each instance key a delete names. A second delete of a key whose removal has not ended does not
-        // ask Windows again: the record is already gone, and only the first removal may turn the column into the check marks.
-        if (!_removingWindows.Add(notice.InstanceKey)) return;
-        _ = RemoveWindowsAsync(notice.InstanceKey);
-    }
-    private async Task RemoveWindowsAsync(string instanceKey)
-    {
-        bool taken;
-        try { taken = await _windows.RemoveAsync(instanceKey); }
-        catch (Exception ex) { Log(ex); taken = false; }
-        // Windows said no (no access, a notification that is not the one, or it did not answer in time): the deletion of the
-        // row is done all the same, and the notifications page is told the center still has it. The source may put it back
-        // then, so the notice coming back is not a surprise.
-        if (!taken) { Log($"Windows refused to remove a notification: {instanceKey}"); WindowsRemoveFailed?.Invoke(); }
-        // Whatever Windows said, the removal has ended: a Removed of the entry that its own deletion will read must apply now.
-        _removingWindows.Remove(instanceKey);
-        // The tombstone and its version: a sync (SyncWindowsAsync) that began reading the center before the removal ended has a
-        // snapshot that still lists the key, though the removal is done (review PR641); it must not put the notice back.
-        _removalVersion++;
-        _removedWindows[instanceKey] = _removalVersion;
+        _deletedFromWindows.UnionWith(instanceKeys);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool all = true;
+        foreach (var key in instanceKeys)
+        {
+            bool removed = false;
+            try { removed = !_disposed && clock.Elapsed < WindowsRemovalLimit && await _windows.RemoveAsync(key); }
+            catch (Exception ex) { Log(ex); }
+            if (removed) continue;
+            _deletedFromWindows.Remove(key);
+            all = false;
+        }
+        return all;
     }
     // Clears the recent notices together with everything shown or waiting, so nothing deleted shows afterwards.
     public void Clear()
@@ -1039,40 +1029,20 @@ internal sealed partial class NoticeCenter : IDisposable
     {
         bool On() => _enabled && !_disposed;
         if (!On()) return (WindowsSyncStatus.Off, 0, 0);
-        // Recorded before the reading begins: a removal (RemoveWindowsAsync) that ends while this reading is under way has its
-        // tombstone at a higher version, so this reading must not bring the key back (see the keeping filter below).
-        long version = _removalVersion;
-        _syncReads++;
-        try
+        IReadOnlyList<NoticeInput>? present;
+        try { present = await _windows.ReadCenterAsync(); }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or TimeoutException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException)
         {
-            IReadOnlyList<NoticeInput>? present;
-            try { present = await _windows.ReadCenterAsync(); }
-            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or TimeoutException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException)
-            {
-                Log(ex);
-                return (WindowsSyncStatus.Failed, 0, 0);
-            }
-            if (present is null) return (WindowsSyncStatus.NoAccess, 0, 0);
-            if (!On()) return (WindowsSyncStatus.Off, 0, 0);
-            // The red bin may be removing some of the ones the center still lists (RemoveFromWindows), or one's removal may have
-            // ended while this reading was under way: a sync must not put a just deleted one back. A tombstone at a newer
-            // version says the removal ended after this reading began, so its (older) snapshot could still name the key.
-            var keeping = present.Where(input => !_removingWindows.Contains(input.InstanceKey)
-                && !(_removedWindows.TryGetValue(input.InstanceKey, out var endedAt) && endedAt > version)).ToList();
-            var sorted = keeping.Select(input => NoticeTimeSources.Classify(input, TimeZoneInfo.Local)).ToList();
-            var (removed, added) = Hub.SyncWindows(sorted, DateTimeOffset.UtcNow);
-            // A deleted notice that shows or waits to show goes too, as with Delete.
-            foreach (var id in removed) Withdraw(id);
-            return (WindowsSyncStatus.Done, removed.Count, added);
+            Log(ex);
+            return (WindowsSyncStatus.Failed, 0, 0);
         }
-        finally
-        {
-            // No reading is under way any more: the tombstones only guard the snapshot of a reading that began before the
-            // removal ended, and none is reading now. Everything already applied, and a reading that starts afterwards reads
-            // after those removals ended; each removal's own tombstone is gone with its removal then.
-            _syncReads--;
-            if (_syncReads == 0) _removedWindows.Clear();
-        }
+        if (present is null) return (WindowsSyncStatus.NoAccess, 0, 0);
+        if (!On()) return (WindowsSyncStatus.Off, 0, 0);
+        var sorted = present.Where(input => !_deletedFromWindows.Contains(input.InstanceKey)).Select(input => NoticeTimeSources.Classify(input, TimeZoneInfo.Local)).ToList();
+        var (removed, added) = Hub.SyncWindows(sorted, DateTimeOffset.UtcNow);
+        // A deleted notice that shows or waits to show goes too, as with Delete.
+        foreach (var id in removed) Withdraw(id);
+        return (WindowsSyncStatus.Done, removed.Count, added);
     }
 
     // A notice of BrimDeck's own, to try a level's look or an alignment (null takes the settings'). It is never sent to Windows,
@@ -1242,15 +1212,15 @@ internal sealed partial class NoticeCenter : IDisposable
     }
 
     // The clock was set or the PC woke: what is due is worked out again from the clock, not from the timer's wait. The time
-    // zone may have changed too, which .NET does not notice by itself: times are read and shown in the new one (core-M6).
+    // zone may have changed too (App.ClockMoved): times are read and shown in the new one (core-M6).
     private void ClockMoved(object? sender, EventArgs e) => _dispatcher.BeginInvoke(() =>
     {
         if (_disposed) return;
-        TimeZoneInfo.ClearCachedData();
         _dueFor = null; _timeDue.Stop(); ScheduleDue();
-        Epoch++;
-        Changed?.Invoke();
+        TimeZoneChanged();
     });
+    // The time zone BrimDeck shows may be another one now: every view words its notices again.
+    internal void TimeZoneChanged() { Epoch++; Changed?.Invoke(); }
     private void PowerChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e) { if (e.Mode == Microsoft.Win32.PowerModes.Resume) ClockMoved(sender, e); }
 
     // The shared second tick for live words. Views subscribe while they show such words and unsubscribe when they stop; the

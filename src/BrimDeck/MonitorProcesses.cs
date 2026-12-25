@@ -326,7 +326,7 @@ internal sealed class ProcessListView : RasterTextElement
         {
             var r = RowRect(_highlightSlot.At(now), rows, columns);
             drawing.PushOpacity(highlight);
-            drawing.DrawRoundedRectangle(UI.Brush(Look.Hex("rowHover")), null, new Rect(r.X - 4, r.Y + 1, r.Width + 8, r.Height - 2), 6, 6);
+            drawing.DrawSmoothRectangle(UI.Brush(Look.Hex("rowHover")), null, new Rect(r.X - 4, r.Y + 1, r.Width + 8, r.Height - 2), 6, keep: !_highlightSlot.Moving(now));
             drawing.Pop();
         }
         double give = Math.Clamp(_press.At(now), 0, 1) * .03;
@@ -443,14 +443,15 @@ internal sealed class ProcessListView : RasterTextElement
         }
         if (_compactRows) { CompactHeader(drawing, ppd, baseline); return; }
         var strip = new Rect(_sortRects[0].X - 1, 0, _sortRects[^1].Right - _sortRects[0].X + 2, line);
-        drawing.DrawRoundedRectangle(UI.Brush(Look.Fill), null, strip, line / 2, line / 2);
-        double now = Eased.Now, radius = (line - 2) / 2;
+        // The corners of the panel's other switches: the chosen pill's lie 1 inside the strip's.
+        double now = Eased.Now, outer = Look.Corner(6), radius = Look.Corner(5);
+        drawing.DrawSmoothRectangle(UI.Brush(Look.Fill), null, strip, outer);
         for (int i = 0; i < pills.Length; i++)
         {
             double hover = Math.Clamp(_pillHover[i].At(now), 0, 1);
             if (hover <= .01) continue;
             drawing.PushOpacity(hover);
-            drawing.DrawRoundedRectangle(UI.Brush(Look.Hex("hover")), null, _sortRects[i], radius, radius);
+            drawing.DrawSmoothRectangle(UI.Brush(Look.Hex("hover")), null, _sortRects[i], radius);
             drawing.Pop();
         }
         // The chosen pill slides between neighbours, its width following.
@@ -459,7 +460,7 @@ internal sealed class ProcessListView : RasterTextElement
         double t = at - from;
         var a = _sortRects[from]; var b = _sortRects[to];
         var pill = new Rect(a.X + (b.X - a.X) * t, 1, a.Width + (b.Width - a.Width) * t, line - 2);
-        drawing.DrawRoundedRectangle(UI.Brush(Look.FillSelected), null, pill, radius, radius);
+        drawing.DrawSmoothRectangle(UI.Brush(Look.FillSelected), null, pill, radius, keep: !_chosen.Moving(now));
         var stripGround = MonitorDraw.Over(MonitorDraw.CurrentGround, Look.Fill);
         var chosenGround = MonitorDraw.Over(stripGround, Look.FillSelected);
         for (int i = 0; i < pills.Length; i++)
@@ -479,8 +480,8 @@ internal sealed class ProcessListView : RasterTextElement
         if (title.WidthIncludingTrailingWhitespace + 4 <= box.Left)
             MonitorDraw.BaselineKept(drawing, title, 0, baseline);
         string fill = _hoverSort >= 0 ? Look.FillSelected : Look.Fill;
-        double radius = Look.Corner(box.Height / 2);
-        drawing.DrawRoundedRectangle(UI.Brush(fill), null, box, radius, radius);
+        // The corners of the wide list's switch, and of the menu that opens over the button (MonitorSortMenu).
+        drawing.DrawSmoothRectangle(UI.Brush(fill), null, box, Look.Corner(6));
         using (MonitorDraw.WithGround(MonitorDraw.Over(MonitorDraw.CurrentGround, fill)))
             DrawSortLabel(drawing, box, SortName(Shown), _layout.Caption, Look.Primary, ppd, expanded: false);
     }
@@ -734,7 +735,7 @@ internal sealed class ProcessListView : RasterTextElement
 // An app's card, opened from its row: its icon and name, where it runs from, its CPU, GPU and memory, how many processes it has
 // and the busiest of them; for an app with a window, a button that brings it to the front. It grows in from just smaller than
 // itself, follows the readings while open, and closes on a click.
-internal sealed class ProcessCard : Border
+internal sealed class ProcessCard : SmoothBorder
 {
     // The look of the panel this element is drawn in (PanelLook.Of); the main look outside a panel.
     private PanelLook Look => PanelLook.Of(this);

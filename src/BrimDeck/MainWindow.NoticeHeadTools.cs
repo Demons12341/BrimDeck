@@ -85,11 +85,10 @@ public partial class MainWindow
     }
 
     // What the list covers under its family, its search and the state chosen under "Agent", the unread filter aside: the notices (a session's own among them, for
-    // each session it lists), and what clearing it takes: every notice but one
-    // still waited on, a reminder to come or a stopwatch running (NoticeHub.KeptByClearing), and the sessions that have ended.
-    private sealed record NoticeScope(List<Notice> Notices, List<Notice> Clearable, List<AgentSession> Ended, int Kept)
+    // each session it lists), and what clearing it takes: the notices listed on their own and the sessions, whatever their state.
+    private sealed record NoticeScope(List<Notice> Notices, List<Notice> Own, List<AgentSession> Sessions)
     {
-        public int Cleared => Clearable.Count + Ended.Count;
+        public int Cleared => Own.Count + Sessions.Count;
     }
 
     private NoticeScope PageScope(NoticeCenter center)
@@ -116,10 +115,7 @@ public partial class MainWindow
             if (StatesChosen || !NoticePageFocus.Listed(notice, filter, _freshNotices, terms)) continue;
             notices.Add(notice); own.Add(notice);
         }
-        var now = DateTimeOffset.UtcNow;
-        var clearable = own.Where(notice => !NoticeHub.KeptByClearing(notice, now)).ToList();
-        var ended = chosen.Where(session => session.State is AgentState.Done or AgentState.Idle or AgentState.Ended).ToList();
-        return new(notices, clearable, ended, own.Count - clearable.Count + chosen.Count - ended.Count);
+        return new(notices, own, chosen);
     }
 
     // "未读": words on the head as its icon buttons are drawn, no fill until the pointer is on it; on, it keeps the selected fill
@@ -133,9 +129,10 @@ public partial class MainWindow
         var words = AgendaDraw.Label(name, 11, on ? Look.Primary : Look.Secondary);
         words.HorizontalAlignment = HorizontalAlignment.Center;
         // A height to start from: FitHeight changes one it is given and leaves an unset (NaN) height alone.
+        // The switch keeps its look as it is, quarter circles included: a Border, not a SmoothBorder.
         var face = new Border { CornerRadius = new CornerRadius(6), Background = rest is null ? Brushes.Transparent : UI.Brush(rest), Padding = new Thickness(8, 0, 8, 0), Height = NoticeLines.HeadLine, Child = words };
         words.FitHeight(face, NoticeLines.HeadLine, name);
-        var button = new Button { Content = face, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 2, 0), FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"), Template = NoticeButtonTemplate };
+        var button = new Button { Content = face, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 2, 0), FocusVisualStyle = (Style)Application.Current.FindResource("PanelPlainKeyboardFocus"), Template = NoticeButtonTemplate };
         Feel(button, (over, down) =>
         {
             face.Background = down ? UI.Brush(Look.Hex("pressed")) : rest is not null ? UI.Brush(rest) : over ? UI.Brush(Look.Hex("hover")) : Brushes.Transparent;
@@ -152,8 +149,8 @@ public partial class MainWindow
 
     private Button AllReadButton(NoticeCenter center, bool sessions)
     {
-        var mark = new Path { Data = AllReadMark, Stroke = UI.Brush(Look.Secondary), StrokeThickness = 2.2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
-        var icon = new Viewbox { Width = 12, Height = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = new Canvas { Width = 24, Height = 24, Children = { mark } } };
+        var mark = new Path { Data = AllReadMark, Stroke = UI.Brush(Look.Secondary), StrokeThickness = 1.9, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+        var icon = new Viewbox { Width = 14, Height = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = new Canvas { Width = 24, Height = 24, Children = { mark } } };
         var (button, _) = HeadButton(icon, () => false);
         ToolTipService.SetShowOnDisabled(button, true);
         int previous = -1;
@@ -192,7 +189,7 @@ public partial class MainWindow
     private Button HeadMoreButton(NoticeCenter center, bool sessions)
     {
         string name = Loc.T("更多操作", "More");
-        var glyph = new BrowserLabel { Text = "", FontFamily = NoticeIconFont, FontSize = 12, Foreground = UI.Brush(UI.Secondary), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var glyph = new BrowserLabel { Text = "", FontFamily = NoticeIconFont, FontSize = 14, Foreground = UI.Brush(UI.Secondary), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         Button? self = null;
         bool Open() => self is not null && _shelfMenu is { IsOpen: true } open && ReferenceEquals(open.PlacementTarget, self);
         var (button, face) = HeadButton(glyph, Open);
@@ -229,14 +226,14 @@ public partial class MainWindow
 
     // "Agent" lists sessions, counted as "个", and may list agents' notices of no session known after them, counted as "条" as
     // every other notice is.
-    private static bool SessionsOnly(bool sessions, NoticeScope scope) => sessions && scope.Clearable.Count == 0;
+    private static bool SessionsOnly(bool sessions, NoticeScope scope) => sessions && scope.Own.Count == 0;
 
-    // What the clearing names: what the search found, or the family's notices; under "Agent" the sessions that have ended, or
+    // What the clearing names: what the search found, or the family's notices; under "Agent" its sessions, or
     // the family's notices when agents' notices of no session are among what goes.
     private string ClearLabel(bool sessions, NoticeScope scope)
     {
         if (NoticeFilter.Terms.Count > 0) return Loc.T("清除找到的通知", "Clear the notices found");
-        if (SessionsOnly(sessions, scope)) return Loc.T("清除已结束的会话", "Clear ended sessions");
+        if (SessionsOnly(sessions, scope)) return Loc.T("清除 Agent 会话", "Clear agent sessions");
         return _noticeFamily switch
         {
             NoticeFamily.Apps => Loc.T("清除应用通知", "Clear app notices"),
@@ -246,28 +243,25 @@ public partial class MainWindow
         };
     }
 
-    // Deletes what the list covers but what still waits (NoticeScope), from BrimDeck's own records only: no source is told
-    // (NoticeCenter.Delete). An ended session goes as its delete button takes it (ForgetSession); its next report brings it back.
-    // The count's place then says how many went and how many stayed, for as long as a sync's result.
+    // Deletes all the list covers (NoticeScope), from BrimDeck's own records only: no source is told (NoticeCenter.Delete). An
+    // approval or a question goes back to its tool, a timer or a reminder still to come is cancelled. A session goes as its
+    // delete button takes it (ForgetSession), one at work too; its next report brings it back.
+    // The count's place then says how many went, for as long as a sync's result.
     private void ClearScope(NoticeCenter center)
     {
         var scope = PageScope(center);
         if (scope.Cleared == 0) return;
-        var gone = new List<Notice>(scope.Clearable);
-        foreach (var session in scope.Ended)
+        var gone = new List<Notice>(scope.Own);
+        foreach (var session in scope.Sessions)
         {
             center.CloseAsk(AgentKeys.For(session.Harness, session.Id), distro: session.Distro, sessionKey: session.Key);
             gone.AddRange(SessionHookNotices(session, center.Hub.Notices));
         }
         center.Delete(gone.DistinctBy(notice => notice.Id).ToList());
-        foreach (var session in scope.Ended) _app.Agents?.Forget(session);
+        foreach (var session in scope.Sessions) _app.Agents?.Forget(session);
         _noticeFocus = null; _turnsOf = null; _turnShown = 0;
-        int cleared = scope.Cleared, kept = scope.Kept;
-        bool sessions = SessionsOnly(_noticeFamily == NoticeFamily.Agents, scope);
-        string said = sessions
-            ? kept > 0 ? Loc.T($"已清除 {cleared} 个 · 保留 {kept} 个进行中", $"Cleared {cleared} · kept {kept} in progress") : Loc.T($"已清除 {cleared} 个", $"Cleared {cleared}")
-            : kept > 0 ? Loc.T($"已清除 {cleared} 条 · 保留 {kept} 条待处理", $"Cleared {cleared} · kept {kept} pending") : Loc.T($"已清除 {cleared} 条", $"Cleared {cleared}");
-        ShowNoticeSync(said);
+        int cleared = scope.Cleared;
+        ShowNoticeSync(SessionsOnly(_noticeFamily == NoticeFamily.Agents, scope) ? Loc.T($"已清除 {cleared} 个", $"Cleared {cleared}") : Loc.T($"已清除 {cleared} 条", $"Cleared {cleared}"));
         HoldNoticeSaid();
     }
 
@@ -275,7 +269,7 @@ public partial class MainWindow
     // (its menu is open).
     private (Button Button, Border Face) HeadButton(UIElement content, Func<bool> held)
     {
-        var face = new Border { CornerRadius = new CornerRadius(6), Width = 24, Height = NoticeLines.HeadLine, Background = Brushes.Transparent, Child = content };
+        var face = new SmoothBorder { CornerRadius = new CornerRadius(6), Width = 24, Height = NoticeLines.HeadLine, Background = Brushes.Transparent, Child = content };
         var button = new Button { Content = face, Cursor = Cursors.Hand, FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"), Template = NoticeButtonTemplate };
         Feel(button, (over, down) => face.Background = down || held() ? UI.Brush(Look.Hex("pressed")) : over ? UI.Brush(Look.Hex("hover")) : Brushes.Transparent);
         return (button, face);

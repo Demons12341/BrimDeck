@@ -126,7 +126,7 @@ public sealed partial class SettingsWindow
         if(_page!=4||_priceTable is null)return;
         _priceRows = _app.Prices.Models.Select(m => new PriceRow(m)).ToArray();
         FilterPriceRows(_priceTable);
-        if(_priceUpdated is not null)_priceUpdated.Text=_app.Prices.LastError??(_app.Prices.UpdatedAt is {} at?Loc.T($"上次更新 {at.LocalDateTime:MM-dd HH:mm}", $"Last updated {at.LocalDateTime:MM-dd HH:mm}"):Loc.T("尚未更新价格", "Prices not updated yet"));
+        if(_priceUpdated is not null)_priceUpdated.Text=_app.Prices.LastError??(_app.Prices.UpdatedAt is {} at?Loc.T($"上次更新 {at.Wall():MM-dd HH:mm}", $"Last updated {at.Wall():MM-dd HH:mm}"):Loc.T("尚未更新价格", "Prices not updated yet"));
         if(_app.Prices.ManualLoadWarning is {} warning)SaveStatus(warning,true);
     }
     private void FilterPriceRows(DataGrid table)

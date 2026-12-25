@@ -19,13 +19,13 @@ public static class UsageTrend
     public static IReadOnlyList<UsageTrendPoint> Points(IEnumerable<TokenEntry> entries, UsageDateRange range, bool hourly,
         Func<IReadOnlyList<TokenEntry>, CostSummary> costOf, DateTime? now = null)
     {
-        var current = now ?? DateTime.Now;
+        var current = now ?? DeckTime.Clock;
         DateTime Bucket(DateTime time) => hourly ? time.Date.AddHours(time.Hour) : time.Date;
         var last = !hourly ? range.End : range.End == current.Date ? Bucket(current) : range.End.AddHours(23);
         var byStart = new Dictionary<DateTime, List<TokenEntry>>();
         foreach (var entry in entries)
         {
-            var local = entry.Time.LocalDateTime;
+            var local = entry.Time.Wall();
             if (local.Date < range.Start || local.Date > range.End) continue;
             var start = Bucket(local);
             if (start > last) continue;

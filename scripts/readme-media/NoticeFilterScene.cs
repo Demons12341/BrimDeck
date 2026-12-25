@@ -61,7 +61,7 @@ internal sealed partial class Renderer
 
         void Set(string field, object? value) => Program.SetField(_deck, field, value);
         void Render() => Program.Call(_deck, "RenderNotices", [typeof(bool)], true);
-        TextBox? Box() => (TextBox?)Program.Field(_deck, "_noticeSearchBox");
+        TextBox? Box() => (TextBox?)Program.GetProperty(_deck, "NoticeSearchBox");
         void Search(string? query)
         {
             if (query is null) { Program.Call(_deck, "ResetNoticeSearch", []); Render(); return; }

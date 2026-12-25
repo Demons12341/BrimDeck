@@ -23,6 +23,9 @@ public sealed record UsageMetric(MetricKind Kind, string Label)
     public bool AtLeast { get; init; }
     // The total is the row's target balance (AppEntry.BalanceTarget), not an amount the source reported.
     public bool TotalIsTarget { get; init; }
+    // What a source says is left in words of its own (Muse: "470M tokens left"): shown at the label row's right by a quota without a
+    // figure of its own there.
+    public string LeftText { get; init; } = "";
     // Text metrics only: the big value, the grey word after it, the label row's right side and the value row's right side.
     public string Value { get; init; } = "";
     public string Suffix { get; init; } = "";
@@ -55,8 +58,8 @@ public sealed record UsageMetric(MetricKind Kind, string Label)
     public string CountAmount(decimal value) => Id?.StartsWith("copilot:", StringComparison.Ordinal) == true ? Number(value) : value.ToString("N0");
     public string Description => string.Join("\n", new[] { Kind == MetricKind.Text ? Label : Loc.Label(Label), (ValueText + " " + ValueSuffix).Trim(), Note, ResetText,
         Total is { } total ? (TotalIsTarget ? Kind == MetricKind.Spend ? Loc.T("目标金额：", "Target: ") : Loc.T("目标余额：", "Target balance: ") : Loc.T("总额：", "Total: ")) + (Kind == MetricKind.Count ? CountAmount(total) + " " + Loc.Label(Unit) : AmountText(total)) : "",
-        CountText, Unlimited ? Loc.T("无上限", "No limit") : "", ResetAt is { } reset ? Loc.T("重置时间：", "Resets: ") + $"{reset.LocalDateTime:yyyy-MM-dd HH:mm:ss}" : "",
-        ExpiresAt is { } expiry ? Loc.T("到期时间：", "Expires: ") + $"{expiry.LocalDateTime:yyyy-MM-dd HH:mm:ss}" : "" }.Where(x => x.Length > 0));
+        CountText, Unlimited ? Loc.T("无上限", "No limit") : "", ResetAt is { } reset ? Loc.T("重置时间：", "Resets: ") + $"{reset.Wall():yyyy-MM-dd HH:mm:ss}" : "",
+        ExpiresAt is { } expiry ? Loc.T("到期时间：", "Expires: ") + $"{expiry.Wall():yyyy-MM-dd HH:mm:ss}" : "" }.Where(x => x.Length > 0));
     // A balance or spend counted in a unit rather than money (credits left, with no total to set them against) keeps up to two
     // decimals: the big number shows it alone, as its label names the unit, and totals and targets add the unit. One in money shows
     // its currency.

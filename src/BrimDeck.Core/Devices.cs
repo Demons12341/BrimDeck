@@ -543,7 +543,7 @@ public sealed class DeviceRoster
         var result = new List<DeviceBattery>();
         foreach (var group in list.Select((device, i) => (device, i)).GroupBy(entry => Find(entry.i), entry => entry.device))
         {
-            var ranked = group.OrderBy(device => device.Percent is null && device.Parts.Count == 0 ? 1 : 0).ThenBy(device => (int)device.Source).ToList();
+            var ranked = group.OrderBy(device => device.Percent is null && device.Parts.Count == 0 ? 1 : 0).ThenBy(Rank).ToList();
             var best = ranked[0];
             // A device with a Bluetooth address keeps "bt:<address>" as its key, whichever source reads it and whether or not the
             // Bluetooth source lists it now, so a device switched off in the settings stays off.
@@ -557,6 +557,11 @@ public sealed class DeviceRoster
         result.Sort(Devices.Order);
         return result;
     }
+
+    // A source's place, the first the most exact. A controller's step from Windows.Gaming.Input comes after every other source: a
+    // controller on Bluetooth has a finer level in Windows' own (GamepadBattery).
+    private static int Rank(DeviceBattery device)
+        => device is { Source: DeviceSource.Gaming, Accuracy: BatteryAccuracy.Steps } ? int.MaxValue : (int)device.Source;
 
     // What shows while the devices are read again, until every source has listed what is connected: the readings now, and for a
     // device without one yet its reading from the last time, marked Earlier. Once listed, only the readings now show, so a

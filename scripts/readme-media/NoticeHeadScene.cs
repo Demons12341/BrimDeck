@@ -52,7 +52,7 @@ internal sealed partial class Renderer
         {
             if (query is null) { Program.Call(_deck, "ResetNoticeSearch", []); Render(); return; }
             if (!(bool)Program.Field(_deck, "_noticeSearching")!) Program.Call(_deck, "NoticeSearch_Click", [typeof(object), typeof(RoutedEventArgs)], null, null);
-            ((TextBox)Program.Field(_deck, "_noticeSearchBox")!).Text = query;
+            ((TextBox)Program.GetProperty(_deck, "NoticeSearchBox")!).Text = query;
             Set("_noticeQuery", query);
             Render();
         }

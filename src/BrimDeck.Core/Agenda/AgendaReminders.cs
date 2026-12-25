@@ -97,21 +97,35 @@ public static class AgendaReminders
     {
         var due = new List<AgendaReminder>();
         if (upTo <= after) return due;
-        foreach (var item in events)
-            if (item.Remind is { } minutes) due.AddRange(InRange(item, minutes, after, upTo));
+        foreach (var item in events) due.AddRange(InRange(item, after, upTo));
         due.Sort((a, b) => a.At.CompareTo(b.At));
         return due;
     }
 
-    // The first reminder after after, or null when there is none within four weeks and a day.
+    // The first reminder after after. When there is none within four weeks and a day but one may come later, the end of that time, to look again
+    // from; null when none is to come.
     public static DateTime? Next(IEnumerable<AgendaEvent> events, DateTime after)
     {
         DateTime? next = null;
         var limit = after.AddDays(Largest / (24 * 60) + 1);
         foreach (var item in events)
-            if (item.Remind is { } minutes && InRange(item, minutes, after, next ?? limit).FirstOrDefault() is { } due) next = due.At;
-        return next;
+            if (InRange(item, after, next ?? limit).FirstOrDefault() is { } due) next = due.At;
+        return next ?? (events.Any(item => ToCome(item, after)) ? limit : null);
     }
+
+    // Whether a reminder of the event may come after after, however far off. The last day of a series of another zone is that zone's.
+    private static bool ToCome(AgendaEvent item, DateTime after)
+        => item.Remind is not null && (item.Repeats ? !(item.Until < AgendaZones.Plus(DateOnly.FromDateTime(after), item.Zones is null ? 0 : -AgendaZones.Reach)) : item.RemindAt > after)
+            || Changed(item, after, DateTime.MaxValue).Any();
+
+    // The reminders of the times changed alone, by their own times, in order.
+    private static List<AgendaReminder> Changed(AgendaEvent item, DateTime after, DateTime upTo)
+        => item.Changes.Where(change => change.Remind is not null && item.Occurs(change.Day)).Select(change => item.Occurrence(change.Day))
+            .Where(time => time.RemindAt is { } due && due > after && due <= upTo).Select(time => new AgendaReminder(time, time.RemindAt!.Value)).OrderBy(each => each.At).ToList();
+
+    // A time changed alone may remind though its series does not.
+    private static IEnumerable<AgendaReminder> InRange(AgendaEvent item, DateTime after, DateTime upTo)
+        => item.Remind is { } minutes ? InRange(item, minutes, after, upTo) : item.Repeats && item.Changes.Count > 0 ? Changed(item, after, upTo) : [];
 
     // A series' reminder moves by exactly as many whole days as its start, including reminders after midnight for all-day events.
     // Only occurrences whose reminder falls in (after, upTo] need to be materialized, regardless of the event's duration.
@@ -126,9 +140,8 @@ public static class AgendaReminders
         }
         if (item.Changes.Count > 0)
         {
-            // Times changed alone remind by their own times; merged with the others in order.
-            var changed = item.Changes.Where(change => item.Occurs(change.Day)).Select(change => item.Occurrence(change.Day))
-                .Where(time => time.RemindAt is { } due && due > after && due <= upTo).Select(time => new AgendaReminder(time, time.RemindAt!.Value)).OrderBy(each => each.At).ToList();
+            // Merged with the others in order.
+            var changed = Changed(item, after, upTo);
             int next = 0;
             foreach (var due in InRange(item with { Changes = [] , Skipped = [.. item.Skipped, .. item.Changes.Select(change => change.Day)] }, minutes, after, upTo))
             {
@@ -136,6 +149,18 @@ public static class AgendaReminders
                 yield return due with { Event = due.Event with { Skipped = item.Skipped, Changes = item.Changes } };
             }
             while (next < changed.Count) yield return changed[next++];
+            yield break;
+        }
+        if (item.Zones is { } zones)
+        {
+            // A time of another zone starts here within Reach days of the day it is due on.
+            DateOnly Day(DateTime time, int days)
+                => DateOnly.FromDayNumber((int)Math.Clamp((time.Ticks + minutes * TimeSpan.TicksPerMinute) / TimeSpan.TicksPerDay + days, 0, DateOnly.MaxValue.DayNumber - 1));
+            DateOnly begin = Day(after, -AgendaZones.Reach), end = Day(upTo, AgendaZones.Reach);
+            if (begin < zones.First) begin = zones.First;
+            if (end > item.Until) end = item.Until.Value;
+            for (var day = begin; day <= end; day = day.AddDays(1))
+                if (item.Occurs(day) && item.Occurrence(day) is { RemindAt: { } due } time && due > after && due <= upTo) yield return new(time, due);
             yield break;
         }
         if (at > upTo.Ticks) yield break;
@@ -182,6 +207,22 @@ public static class AgendaReminders
         return null;
     }
 
+    // The time of the event a reminder's notice is about, for a notice that may have been given in another time zone: at start, the
+    // time its key names, or, where the event keeps its moment and so moved to another wall time (its file names a zone), the time
+    // at that moment (startsAt, the notice's own). A series that repeats by the days here is moved by one amount, so a time across a change of the
+    // clock may be an hour off that moment. Null when the event has no such time any more.
+    public static AgendaEvent? Find(AgendaEvent? item, DateTime start, DateTimeOffset? startsAt, TimeZoneInfo zone)
+    {
+        if (Find(item, start) is { } same) return same;
+        if (item is null || startsAt is not { } moment) return null;
+        var wall = TimeZoneInfo.ConvertTime(moment, zone).DateTime;
+        // Given in this zone: the event itself was moved or deleted.
+        if (wall == start) return null;
+        var day = DateOnly.FromDateTime(wall);
+        return item.Occurrences(day.AddDays(-1), day.AddDays(1)).Where(time => !time.AllDay && (time.Start - wall).Duration() <= TimeSpan.FromHours(1))
+            .MinBy(time => (time.Start - wall).Duration());
+    }
+
     // The notice of a reminder. A timed event's carries its times, so the notice says "15 分钟后开始" and counts down as an event's
     // reminder from Outlook does; it is not BrimDeck's own timing (Native), so it reminds once and not again at the start. An
     // all-day event's says which day. missed: given late (BrimDeck was not running at its time); it is listed unread, not shown.
@@ -204,10 +245,5 @@ public static class AgendaReminders
     }
 
     // A wall time of the planner as a moment, read in zone.
-    public static DateTimeOffset Offset(DateTime wall, TimeZoneInfo zone)
-    {
-        var time = DateTime.SpecifyKind(wall, DateTimeKind.Unspecified);
-        if (zone.IsInvalidTime(time)) time = time.AddHours(1);
-        return new DateTimeOffset(time, zone.GetUtcOffset(time));
-    }
+    public static DateTimeOffset Offset(DateTime wall, TimeZoneInfo zone) => DeckTime.Moment(wall, zone);
 }

@@ -47,6 +47,10 @@ internal static class MusicTests
         check("Simulated karaoke sweeps half the line at midpoint and pauses with playback",
             simulation.Words is not null && Math.Abs(simulation.Sweep.Sung - 2) < 0.001
             && simulated.Karaoke(simulationTrack with { State = MediaState.Paused }, now, simulate: true).Sweep.Rate == 0);
+        // Chromium reports a song that waits for data as playing at a rate of 0.
+        var waiting = simulated.Karaoke(simulationTrack with { Rate = 0 }, now.AddSeconds(1.5), simulate: true).Sweep;
+        check("Simulated karaoke rests where the song waits for data while it is reported as playing",
+            waiting.Rate == 0 && Math.Abs(waiting.Sung - 2) < .001);
         // Three lines sung at a character a second, then an interlude of 18 seconds before the last line.
         var interlude = Lyrics.Parse("[00:00]一二三四\n[00:04]五六七八\n[00:08]甲乙丙丁\n[00:30]下一句", null, 40, "test");
         MediaTrack PlayingAt(double seconds) => new() { End = TimeSpan.FromSeconds(40), ReportedPosition = TimeSpan.FromSeconds(seconds), PositionAt = now, State = MediaState.Playing };

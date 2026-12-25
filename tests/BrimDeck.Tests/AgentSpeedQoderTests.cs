@@ -238,7 +238,7 @@ internal static class AgentSpeedQoderTests
             && desktop.Queries.Count == 0);
         var feed = AgentSpeedFeeds.Open(Target(global), places, Now)!;
         check("Qoder IDE uses backend workDir first and excludes child sessions",
-            feed.Source.StartsWith(moved) && TranscriptSpeed.Of(feed.Read(Now)) == new AgentSpeed(18017, 0, 0, 50, 2299, 1)
+            feed.Source.StartsWith(moved) && TranscriptSpeed.Of(feed.Read(Now)) == new AgentSpeed(18017, null, 0, 50, 2299, 1)
             && AgentSpeedFeeds.Open(Target(child), places, Now) is null);
         check("Qoder IDE queries use indexes for both session and recent messages",
             desktop.Queries.Distinct().All(sql => db.Query("EXPLAIN QUERY PLAN " + sql) is { Count: > 0 } plan
@@ -246,7 +246,7 @@ internal static class AgentSpeedQoderTests
         db.Exec("""
             UPDATE chat_message SET token_info='{"prompt_tokens":18128,"completion_tokens":19,"cached_tokens":18011}' WHERE id='171';
             """);
-        check("Qoder IDE fills in a pending assistant once", TranscriptSpeed.Of(feed.Read(Now)) == new AgentSpeed(18134, 0, 18011, 69, 3673, 2)
+        check("Qoder IDE fills in a pending assistant once", TranscriptSpeed.Of(feed.Read(Now)) == new AgentSpeed(18134, null, 18011, 69, 3673, 2)
             && feed.Read(Now).Count() == 2);
         db.Exec($$"""
             INSERT INTO chat_message VALUES
@@ -277,13 +277,13 @@ internal static class AgentSpeedQoderTests
         var cn = AgentSpeedFeeds.Open(Target(china), places, Now)!;
         var readings = cn.Read(Now).ToList();
         check("Qoder CN IDE skips a portable database missing the session and reads VSCODE_APPDATA",
-            TranscriptSpeed.Of(readings.Take(3)) == new AgentSpeed(20609, 0, 34048, 2140, 43780, 3)
-            && TranscriptSpeed.Of(readings.Skip(3)) == new AgentSpeed(1149, 0, 38592, 631, 14560, 2));
+            TranscriptSpeed.Of(readings.Take(3)) == new AgentSpeed(20609, null, 34048, 2140, 43780, 3)
+            && TranscriptSpeed.Of(readings.Skip(3)) == new AgentSpeed(1149, null, 38592, 631, 14560, 2));
         cnDb.Exec("""
             UPDATE chat_message SET token_info='{"prompt_tokens":1,"completion_tokens":4,"cached_tokens":2}' WHERE id='10';
             """);
         check("Qoder CN IDE replaces changed counts by id and clamps cache reads",
-            TranscriptSpeed.Of(cn.Read(Now).Skip(3)) == new AgentSpeed(482, 0, 19073, 632, 14560, 2));
+            TranscriptSpeed.Of(cn.Read(Now).Skip(3)) == new AgentSpeed(482, null, 19073, 632, 14560, 2));
         cnDb.Exec($$"""
             INSERT INTO chat_message VALUES
             ('11','{{china}}','late','user',1797480461000,''),

@@ -10,7 +10,7 @@ namespace ReadmeMedia;
 
 // The notices page's two columns, for checking: an ordinary notice's two-line head (a QQ chat of several messages, a single
 // message, one closed at its source), the list's share at its default, least and most, at the widest and the narrowest page, the
-// line between the columns lit and dragged. Then whether the wheel goes through to the panel where nothing scrolls, and stays
+// line between the columns lit and dragged, and the list at the left. Then whether the wheel goes through to the panel where nothing scrolls, and stays
 // with a column that scrolls: notice-columns-wheel.txt. No notice source is started.
 internal sealed partial class Renderer
 {
@@ -58,6 +58,14 @@ internal sealed partial class Renderer
             await Shot("notice-columns-" + label + "-wide", 1200);
         }
         _settings.NoticeListShare = NoticeColumns.DefaultShare;
+
+        // The list at the left (DeckSettings.NoticeListLeft): the default width, the narrowest page, and folded into its strip.
+        _settings.NoticeListLeft = true;
+        await Shot("notice-columns-left");
+        await Shot("notice-columns-left-narrow", 440);
+        _settings.NoticeListCollapsed = true;
+        await Shot("notice-columns-left-folded");
+        _settings.NoticeListCollapsed = false; _settings.NoticeListLeft = false;
 
         // The line lit under the pointer, and dragged.
         _settings.NoticesWidth = 760; Refresh(); Render(); await Settle();

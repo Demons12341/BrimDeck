@@ -28,7 +28,7 @@ internal sealed partial class PlannerPage
         // The device pixels per DIP, the panel's scale included: by the display's alone the picture was stretched at 150 %.
         double scale = Math.Max(UI.PixelsPerDip(_noteHost), 0.5);
         var shown = AgendaPictures.Show(bytes, (int)Math.Ceiling(Math.Max(width, height) * scale));
-        var face = new Border
+        var face = new SmoothBorder
         {
             Width = Math.Round(width), Height = Math.Round(height), CornerRadius = new CornerRadius(Look.Corner(8)), BorderBrush = UI.Brush(Look.Hex("hover")),
             BorderThickness = new Thickness(1), Background = shown is null ? UI.Brush(Look.Fill) : new ImageBrush(shown) { Stretch = Stretch.Fill },
@@ -41,7 +41,7 @@ internal sealed partial class PlannerPage
         };
         // On the panel's own fill, seen over the panel and over a picture alike.
         var glyph = AgendaDraw.CentredIcon("M4 14h6v6M20 10h-6V4M10 14l-7 7M14 10l7-7", 12, Look.Primary);
-        var round = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = UI.Brush(Look.Hex("hover")), Child = glyph };
+        var round = new SmoothBorder { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = UI.Brush(Look.Hex("hover")), Child = glyph };
         var close = AgendaDraw.Bare(round, Loc.T("收起图片", "Close picture"), ClosePicture, (over, down) => round.Background = UI.Brush(down ? Look.Hex("pressed") : over ? Look.FillSelected : Look.Hex("hover")));
         close.HorizontalAlignment = HorizontalAlignment.Right; close.VerticalAlignment = VerticalAlignment.Top;
         close.Margin = new Thickness(0, 6, height > areaHeight ? 14 : 6, 0);

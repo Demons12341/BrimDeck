@@ -14,7 +14,7 @@ public partial class MainWindow
     // The row's line about its time, or null for notices without one.
     private TextBlock? NoticeTimeLine(Notice notice, DateTimeOffset now)
     {
-        if (NoticeClock.Live(notice.Timing, now, TimeZoneInfo.Local) is not { } words) return null;
+        if (NoticeClock.Live(notice.Timing, now, DeckTime.Zone) is not { } words) return null;
         var line = UI.Line(words, 11.5, UI.Reminder);
         line.FontFamily = UI.PanelFont;
         if (NoticeClock.IsLive(notice.Timing, now)) _liveRows.Add((line, notice));
@@ -43,7 +43,7 @@ public partial class MainWindow
     {
         foreach (var (line, notice) in _liveRows.ToList())
         {
-            if (NoticeClock.Live(notice.Timing, now, TimeZoneInfo.Local) is { } words && line.Text != words) line.Text = words;
+            if (NoticeClock.Live(notice.Timing, now, DeckTime.Zone) is { } words && line.Text != words) line.Text = words;
             if (!NoticeClock.IsLive(notice.Timing, now)) _liveRows.RemoveAll(row => ReferenceEquals(row.Line, line));
         }
     }

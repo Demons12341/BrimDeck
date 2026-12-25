@@ -66,7 +66,7 @@ internal static class PixelBlocksTests
             stepped && square && whole && mirrored);
     }
 
-    private static List<((double X, double Y) A, (double X, double Y) B)> RoundedEdges(double w, double h, double topRadius, double bottomRadius)
+    internal static List<((double X, double Y) A, (double X, double Y) B)> RoundedEdges(double w, double h, double topRadius, double bottomRadius)
     {
         var points = new List<(double X, double Y)>();
         void Arc(double cx, double cy, double r, double from)

@@ -405,8 +405,8 @@ public static class QoderUsage
         }
         entries.Sort((a, b) => a.Time.CompareTo(b.Time));
         snapshot.Entries = entries;
-        var note = Loc.T($"本机 {edition.Name} {start.LocalDateTime:yyyy-MM-dd} 起 · IDE {ide} 次 · CLI 与桌面版 {cli} 次模型请求",
-            $"Local {edition.Name} since {start.LocalDateTime:yyyy-MM-dd} · IDE {ide} · CLI and desktop app {cli} " + (cli == 1 ? "model request" : "model requests"));
+        var note = Loc.T($"本机 {edition.Name} {start.Wall():yyyy-MM-dd} 起 · IDE {ide} 次 · CLI 与桌面版 {cli} 次模型请求",
+            $"Local {edition.Name} since {start.Wall():yyyy-MM-dd} · IDE {ide} · CLI and desktop app {cli} " + (cli == 1 ? "model request" : "model requests"));
         if (switchOn == false) note += Loc.T(" · CLI 与桌面版未开启 Token 记录", " · Token recording is off for the CLI and desktop app");
         if (!ideRead) note += Loc.T(" · IDE 记录暂时无法读取", " · The IDE records cannot be read right now");
         else if (!snapshot.UsageComplete) note += Loc.T(" · 部分记录未能读取", " · Some records could not be read");
@@ -479,7 +479,7 @@ public static class QoderUsage
             string key;
             try
             {
-                time = DateTimeOffset.FromUnixTimeMilliseconds(millis).ToLocalTime();
+                time = DateTimeOffset.FromUnixTimeMilliseconds(millis).Here();
                 using var tokens = JsonDocument.Parse(row[3]!);
                 prompt = tokens.RootElement.Get("prompt_tokens").Count(); cached = tokens.RootElement.Get("cached_tokens").Count(); output = tokens.RootElement.Get("completion_tokens").Count();
                 if (string.IsNullOrEmpty(row[4])) key = "";

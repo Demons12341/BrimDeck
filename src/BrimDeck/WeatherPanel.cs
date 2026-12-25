@@ -125,8 +125,8 @@ public partial class MainWindow
         var badge = CompactWeatherBadge.Build(reading.Name, reading.Temperature, reading.Feels, reading.Code, reading.Day, Settings.Weather, scale, Look.Primary, Look.Secondary, WeatherInks.For(Look),
             System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX, Look, reading.Warning, phen, CollapsedSurfaceOpacity);
         string help = reading.Warning is { } warn
-            ? $"{reading.Name} · {warn.Summary} · {reading.At.ToLocalTime():g}"
-            : $"{reading.Name} · {reading.At.ToLocalTime():g}";
+            ? $"{reading.Name} · {warn.Summary} · {reading.At.Here():g}"
+            : $"{reading.Name} · {reading.At.Here():g}";
         System.Windows.Automation.AutomationProperties.SetHelpText(badge, help);
         badge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         badge.Width = Math.Ceiling(badge.DesiredSize.Width);
@@ -146,8 +146,8 @@ public partial class MainWindow
         var lines = CompactWeatherBadge.Column(reading.Name, reading.Temperature, reading.Feels, reading.Code, reading.Day, Settings.Weather, scale, column, Look.Primary, Look.Secondary, WeatherInks.For(Look),
             System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX, Look, reading.Warning, phen, CollapsedSurfaceOpacity);
         string help = reading.Warning is { } warn
-            ? $"{reading.Name} · {warn.Summary} · {reading.At.ToLocalTime():g}"
-            : $"{reading.Name} · {reading.At.ToLocalTime():g}";
+            ? $"{reading.Name} · {warn.Summary} · {reading.At.Here():g}"
+            : $"{reading.Name} · {reading.At.Here():g}";
         System.Windows.Automation.AutomationProperties.SetHelpText(lines[0], help);
         return lines;
     }
@@ -241,14 +241,16 @@ public partial class MainWindow
     }
 
     // Deep-link from a weather warning island notice: decides upfront whether to open the weather page (warning still active)
-    // or the notices page (weather page disabled or warning gone), selecting only a single target page. fromNotice: the notice's
-    // own "open", which may open a panel a hidden rule keeps hidden (IslandNotice.OpenPage).
+    // or, with the weather page disabled or the warning gone, as any other notice does (OpenFromNotice), selecting only a single
+    // target page. The notice counts as read only where its page or the notice itself comes up. fromNotice: the notice's own
+    // "open", which may open a panel a hidden rule keeps hidden (IslandNotice.OpenPage).
     internal void OpenWeatherWarningPage(bool byKey, BrimDeck.Core.Notices.Notice notice, bool fromNotice = false)
     {
-        _app.Notices.Hub.MarkViewed(notice.Id);
-        if (!HasActiveWeatherWarning(notice.Title))
+        bool active = HasActiveWeatherWarning(notice.Title);
+        if (active || NoticeAsksPage(byKey)) _app.Notices.Hub.MarkViewed(notice.Id);
+        if (!active)
         {
-            OpenNoticesPage(byKey, notice.Id, fromNotice);
+            OpenFromNotice(byKey, notice.Id);
             return;
         }
         if (!_expanded)
@@ -271,12 +273,13 @@ public partial class MainWindow
         _weatherView?.OpenWarningFor(notice.Title);
     }
 
-    // From a rain alert on the island: the weather page, where the next two hours' bars are, or the notice on the notices page when
-    // the weather page is not shown.
+    // From a rain alert on the island: the weather page, where the next two hours' bars are, or, when the weather page is not
+    // shown, as any other notice opens the panel (OpenFromNotice).
     internal void OpenWeatherRainPage(bool byKey, BrimDeck.Core.Notices.Notice notice, bool fromNotice = false)
     {
-        _app.Notices.Hub.MarkViewed(notice.Id);
-        if (!DeckPages.Shown(Settings, DeckPage.Weather)) { OpenNoticesPage(byKey, notice.Id, fromNotice); return; }
+        bool shown = DeckPages.Shown(Settings, DeckPage.Weather);
+        if (shown || NoticeAsksPage(byKey)) _app.Notices.Hub.MarkViewed(notice.Id);
+        if (!shown) { OpenFromNotice(byKey, notice.Id); return; }
         if (!_expanded)
         {
             SelectPage(DeckPage.Weather, remember: false);

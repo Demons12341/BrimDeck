@@ -220,6 +220,13 @@ public sealed class AgendaLedger
     }
 
     public bool Unsaved => _unsaved.Count > 0 || _stateUnsaved;
+    // Whether the files are behind the book: an event or to-do changed and not written, a write under way, or one that failed. Read
+    // again in another time zone, such a file would replace the change with what it still holds, or have it written as another moment.
+    public bool Unwritten(AgendaBook book)
+        => _pending.Count > 0 || _unsaved.Count > 0
+            || book.Events.Any(item => !_items.TryGetValue(item.Id, out var known) || !ReferenceEquals(known.Item, item))
+            || book.Todos.Any(item => !_items.TryGetValue(item.Id, out var known) || !ReferenceEquals(known.Item, item))
+            || _items.Keys.Any(id => book.FindEvent(id) is null && book.FindTodo(id) is null);
 
     // ---- Changes from the folder ----
 

@@ -353,8 +353,8 @@ public sealed partial class SettingsWindow
         var presets = new UniformGrid { Columns = 2, Width = 196 };
         foreach (var (mode, label, help) in new[]
         {
-            (CompactMonitorMode.Full, Loc.T("完整", "Full"), Loc.T("显示全部监控项和全部数值。不改变硬盘的盘符、顺序和颜色。", "Shows every reading with every figure. The drive letters, the order and the colors stay.")),
-            (CompactMonitorMode.Brief, Loc.T("简洁", "Brief"), Loc.T("只显示 CPU、内存和 GPU 的圆环，不带数值，隐藏硬盘。不改变顺序和颜色。", "Shows only the CPU, memory and GPU rings, without figures, and hides the drives. The order and the colors stay."))
+            (CompactMonitorMode.Full, Loc.T("完整", "Full"), Loc.T("显示全部监控项和全部数值。不改变 GPU 引擎、累计流量、硬盘的盘符、顺序和颜色。", "Shows every reading with every figure. The GPU engines, the traffic totals, the drive letters, the order and the colors stay.")),
+            (CompactMonitorMode.Brief, Loc.T("简洁", "Brief"), Loc.T("只显示 CPU、内存和 GPU 的圆环，不带数值，隐藏硬盘。不改变 GPU 引擎、累计流量、顺序和颜色。", "Shows only the CPU, memory and GPU rings, without figures, and hides the drives. The GPU engines, the traffic totals, the order and the colors stay."))
         })
         {
             var choice = new RadioButton { Style = (Style)FindResource("SettingsSegment"), Content = label, GroupName = "CompactMonitorPreset" };
@@ -404,6 +404,7 @@ public sealed partial class SettingsWindow
     private static string ReadingName(CompactMonitorItems item) => item switch
     {
         CompactMonitorItems.Columns => Loc.T("核心柱", "Core columns"), CompactMonitorItems.Memory => Loc.T("内存", "Memory"), CompactMonitorItems.Gpu => "GPU",
+        CompactMonitorItems.Engines => Loc.T("GPU 引擎", "GPU engines"),
         CompactMonitorItems.Download => Loc.T("下载", "Download"), CompactMonitorItems.Upload => Loc.T("上传", "Upload"),
         CompactMonitorItems.DownloadTotal => Loc.T("累计下载", "Downloaded"), CompactMonitorItems.UploadTotal => Loc.T("累计上传", "Uploaded"),
         CompactMonitorItems.Storage => Loc.T("硬盘", "Drives"), CompactMonitorItems.Power => Loc.T("整机功耗", "System power"),
@@ -433,8 +434,8 @@ public sealed partial class SettingsWindow
         });
         var readingName = new MarkedLine(dots, TextLine(name, 13, TextPrimary), 6) { Margin = new Thickness(0, 0, 6, 0) };
         Grid.SetColumn(readingName, 1); Grid.SetColumnSpan(readingName, 2); row.Children.Add(readingName);
-        // CPU, GPU and the drives choose what they show in a menu at the right of their name.
-        if (CompactFigures.Has(item))
+        // CPU, GPU, the engines and the drives choose what they show in a menu at the right of their name.
+        if (CompactFigures.Has(item) || item == CompactMonitorItems.Engines)
         {
             var menu = FiguresMenu(item, refresh, edit);
             Grid.SetColumn(menu, 2); row.Children.Add(menu);
@@ -446,7 +447,7 @@ public sealed partial class SettingsWindow
             Grid.SetColumn(menu, 2); row.Children.Add(menu);
         }
 
-        // The figure switch is for the rings and the drives (off, their boxes alone); the core columns (no figure) and the rates (always
+        // The figure switch is for the rings and the drives (off, their boxes alone); the core columns and the engines (no figure) and the rates (always
         // text) show it off and dimmed.
         bool choice = CompactMonitor.HasValueChoice(item) || item == CompactMonitorItems.Storage;
         var value = new CheckBox { Style = (Style)FindResource("SettingsToggle"), Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center,
@@ -457,6 +458,7 @@ public sealed partial class SettingsWindow
             value.ToolTip = item switch
             {
                 CompactMonitorItems.Columns => Loc.T("核心柱没有数值。", "The core columns have no figure."),
+                CompactMonitorItems.Engines => Loc.T("每个方框表示一个引擎，框线表示它的占用，没有数值。", "Each box is one engine, its outline showing the usage; it has no figure."),
                 CompactMonitorItems.Power => Loc.T("整机功耗，单位 W；是否为估算见悬停提示。无读数的电脑不显示。", "System power in W; the tooltip says whether it is an estimate. Hidden on PCs with no reading."),
                 CompactMonitorItems.Charge => Loc.T("本机电池电量，以电池图形显示。无电池的电脑不显示。", "This PC's battery charge, shown as a battery icon. Hidden on PCs without a battery."),
                 CompactMonitorItems.Battery => Loc.T("在“设置 › 设备”中选择显示哪些设备、是否显示数字和顺序。", "Choose which devices show, with or without figures, and their order under Settings › Devices."),
@@ -502,11 +504,12 @@ public sealed partial class SettingsWindow
     // one, all or only the one whose box traces the most (CompactReading.OnlyHighest); with their figure
     // switch off the figures and their arrangement are dimmed, and the boxes and the letters stay to choose. A chosen letter not found now (a drive taken
     // out) is listed as not connected. The drives come from the sampler's last reading, or, when it has none, are read once as the
-    // menu opens. The menu is as wide as its button.
+    // menu opens. The engines choose only which kinds show, at least one, all or only the busiest: those the adapter shown has, or, before
+    // it is read, the usual ones. The menu is as wide as its button, but for the engines' longer English names.
     private Button FiguresMenu(CompactMonitorItems item, List<Action> refresh, Action<Action<DeckSettings>> edit)
     {
-        bool drives = item == CompactMonitorItems.Storage;
-        string name = ReadingName(item), role = Loc.T($"{name}显示的数值", $"Figures shown for {name}");
+        bool drives = item == CompactMonitorItems.Storage, engines = item == CompactMonitorItems.Engines;
+        string name = ReadingName(item), role = engines ? Loc.T("收起时显示的引擎", "Engines shown when collapsed") : Loc.T($"{name}显示的数值", $"Figures shown for {name}");
         const double Wide = 150;
         var select = ActionButton("", () => { });
         var content = new DockPanel();
@@ -532,6 +535,12 @@ public sealed partial class SettingsWindow
         refresh.Add(() =>
         {
             var reading = Reading(S, item);
+            if (engines)
+            {
+                summary.Text = (reading.OnlyHighest ? Loc.T("占用最高", "Busiest") + " · " : "") + string.Join(" ", CompactEngines.Of(reading).Select(GpuEngines.Short));
+                select.ToolTip = role + Loc.T("：", ": ") + (reading.OnlyHighest ? Loc.T("占用最高的一个，", "the busiest of ") : "") + string.Join(Loc.T("、", ", "), CompactEngines.Of(reading).Select(GpuEngines.Label));
+                return;
+            }
             var figures = string.Join(Loc.T("、", ", "), CompactFigures.Of(reading).Select(FigureName));
             summary.Text = drives ? (reading.OnlyHighest ? HighestName(reading.Gauge ?? DriveGauge.Space) : string.Join(" ", CompactSources.Of(reading))) + " · " + figures : figures;
             // A ring set to show no figure shows none of these either.
@@ -560,7 +569,7 @@ public sealed partial class SettingsWindow
         };
         var surface = new Border
         {
-            Child = list, Width = Wide, Background = UI.Brush(_palette.Popup), BorderBrush = UI.Brush(_palette.Border), BorderThickness = new Thickness(1),
+            Child = list, Width = engines && Loc.IsEnglish ? 184 : Wide, Background = UI.Brush(_palette.Popup), BorderBrush = UI.Brush(_palette.Border), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8), Padding = new Thickness(4)
         };
         menu.Child = surface;
@@ -589,10 +598,35 @@ public sealed partial class SettingsWindow
             if (items.Children.Count > 0) items.Children.Add(new Border { Height = 1, Background = UI.Brush(_palette.RowDivider), Margin = new Thickness(4, 3, 4, 2) });
             var header = TextLine(text, 10.5, TextTertiary); header.Margin = new Thickness(8, 2, 8, 1); items.Children.Add(header);
         }
+        void FillEngines(CompactReading reading)
+        {
+            // What the adapter shown has; a chosen kind it does not have stays chosen for one that does. Before its first reading and
+            // while it sleeps it lists none: the usual ones then, and those chosen.
+            IReadOnlyList<string> kinds = _app.Monitor?.Latest?.Gpu.OrDefault is { Engines.Count: > 0 } adapter ? [.. adapter.Engines.Select(engine => engine.Kind)]
+                : CompactEngines.Normalize(GpuEngines.Usual.Concat(CompactEngines.Of(reading)))!;
+            var chosen = CompactEngines.Shown(reading, kinds);
+            Header(Loc.T("引擎", "Engines"));
+            Entry(Loc.T("只显示最高的一个", "Only the highest"), reading.OnlyHighest, false,
+                Loc.T("在下面选中的引擎中只显示占用最高的一个，随读数切换。", "Shows only the busiest of the engines chosen below; it changes with the readings."),
+                () => edit(s => Reading(s, item).OnlyHighest = !Reading(s, item).OnlyHighest),
+                chosen.Length < 2 && !reading.OnlyHighest ? Loc.T("选择两个以上引擎后可用。", "Available with two engines or more chosen.") : null);
+            foreach (var kind in kinds)
+            {
+                bool on = chosen.Contains(kind, StringComparer.OrdinalIgnoreCase);
+                string tag = GpuEngines.Short(kind), label = GpuEngines.Label(kind);
+                Entry(tag == label ? tag : tag + " " + label, on, on && chosen.Length == 1, null, () =>
+                {
+                    var next = CompactEngines.Of(Reading(S, item)).ToList();
+                    if (next.RemoveAll(other => other.Equals(kind, StringComparison.OrdinalIgnoreCase)) == 0) next.Add(kind);
+                    edit(s => Reading(s, item).Sources = CompactEngines.Normalize(next));
+                });
+            }
+        }
         void Fill()
         {
             items.Children.Clear();
             var reading = Reading(S, item);
+            if (engines) { FillEngines(reading); return; }
             var figures = CompactFigures.Of(reading);
             // The drives: what the boxes trace, then the figures, which wait for "显示数值".
             string? valuesOff = drives && !reading.ShowValue ? Loc.T("先打开“显示数值”。", "Switch Value on first.") : null;

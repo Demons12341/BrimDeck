@@ -73,6 +73,39 @@ internal sealed partial class Renderer
         _settings.Animations = true;
     }
 
+    // The model details' table: on both sides of each width tier, at the smallest height, and with the content that strains it.
+    private async Task UsageTableScene()
+    {
+        TokenEntry Used(string key, string model, long tokens, decimal cost) =>
+            new(key, new DateTimeOffset(DateTime.Today), model, tokens / 50, tokens - tokens / 50 - tokens / 20 - tokens / 100, tokens / 20, 0, tokens / 100, cost);
+        _settings.Animations = false;
+        var cases = new (string Name, bool Two, TokenEntry[] Claude, TokenEntry[] Codex)[]
+        {
+            ("one", false, [Used("a", "claude-opus-5-6", 267_830_000, 128.81m)], []),
+            ("many", true, [Used("a", "claude-opus-5-6", 267_830_000, 128.81m), Used("b", "claude-sonnet-5-6", 41_200_000, 9.4m), Used("c", "claude-haiku-5-5", 120_000, .02m)],
+                [Used("d", "gpt-6.3-codex-astra-high", 98_400_000, 1234.56m), Used("e", "gpt-5.5-codex", 6_100_000, 3.1m)]),
+            ("extreme", true, [Used("a", "claude-opus-5-6", 987_654_000_000, 1_234_567.89m)], [Used("b", "gpt-5.5-codex", 900, .01m)]),
+            ("none", false, [], []),
+        };
+        SelectPage(DeckPage.Usage);
+        _deck.SetExpanded(true, true);
+        foreach (var (name, two, claude, codex) in cases)
+        {
+            var snapshots = Snapshots();
+            snapshots[0].Entries = [.. claude]; snapshots[1].Entries = [.. codex];
+            _deck.SetSnapshots(snapshots);
+            Program.Call(_deck, "OpenModelDetails", [typeof(ProviderId), typeof(int)], ProviderId.Claude, 1);
+            if (two) Program.Call(_deck, "ToggleModelApp", [typeof(ProviderId)], ProviderId.Codex);
+            await Settle();
+            foreach (var (width, height) in new[] { (440d, 140d), (649, 240), (650, 240), (700, 240), (760, 290) })
+            {
+                _settings.Width = width; _settings.Height = height; Refresh();
+                Rebuild(); await Save($"table-{name}-{width}x{height}", 1.5);
+            }
+        }
+        _settings.Animations = true;
+    }
+
     private void SetRange(int days)
     {
         if (days is 1 or 7 or 30) { Program.Call(_deck, "SelectModelPeriod", [typeof(int)], days); return; }

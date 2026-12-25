@@ -60,7 +60,7 @@ public partial class MainWindow
 
     // The row's width. The notch's shoulders and bottom corners keep their sizes at every height while its inset shrinks with
     // the height, so the row also keeps clear of both curves: at least the shoulder plus the corner radius from each end,
-    // which is within the default 30 DIP inset at the default height.
+    // which is within the default 22 DIP inset at the default height.
     private static double CompactContentWidth(CollapsedShape shape)
     {
         double width = double.IsFinite(shape.ContentWidth) ? Math.Max(0, shape.ContentWidth) : 0;

@@ -18,19 +18,33 @@ namespace BrimDeck;
 // tenth of a second to seconds once it held thousands of entries, on the panel's thread, at every save.
 internal enum PasteResult { Pasted, Copied, Elevated, Busy }
 
+// Why what was saved does not show: shelf.dat is held by another program or fails to read (InUse), may not be read (Denied), or
+// is in a folder that is not there (FolderMissing); or it was damaged and has been moved aside (SetAside).
+internal enum ShelfTrouble { None, InUse, Denied, FolderMissing, SetAside }
+
 internal sealed class ShelfService : IDisposable
 {
     private readonly string _folder, _file, _pictures;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _save;
     private ClipboardWatch? _watch;
-    private bool _unreadable;
-    // Kept in a folder the user chose (DataHome) that is not there now, such as a drive not plugged in: nothing is recorded or
-    // saved, so no empty history is written over the one in that folder. It is looked for every half minute and read once back.
+    // While shelf.dat cannot be read (InUse, Denied, FolderMissing) nothing is written over it: what is copied and changed is held
+    // in memory, and goes into the saved list once that is read (Shelf.Merge). It is tried again until then, often at first,
+    // when a virus scanner or a backup may hold it for a moment, and the user is told only after Quiet. In a folder the user chose
+    // (DataHome) that is not there now, such as a drive not plugged in, new copies are not recorded, as their pictures have no place.
+    private ShelfTrouble _blocked;
+    private bool _blockedShown;
+    private long _blockedAt;
+    private static readonly TimeSpan Quiet = TimeSpan.FromSeconds(3);
+    private long? _missingAt; // since when a list that was there is away (Missing)
+    private bool _listRead;   // whether the last Read took a saved list, not a new or damaged one
     private readonly bool _apart;
-    private readonly DispatcherTimer _lookForFolder;
-    public bool Offline { get; private set; }
-    public event Action? OfflineChanged;
+    private readonly DispatcherTimer _retry;
+    public bool Blocked => _blocked != ShelfTrouble.None;
+    // What the page and the settings tell the user; a change of it raises Changed.
+    public ShelfTrouble Trouble => Blocked ? _blockedShown ? _blocked : ShelfTrouble.None : Data.SetAside is null ? ShelfTrouble.None : ShelfTrouble.SetAside;
+    public string DataFile => _file;
+    public string? SetAsidePath => Data.SetAside is { } name ? Path.Combine(_pictures, name) : null;
     public ShelfData Data { get; private set; } = new();
     // A copy was recorded, an entry changed, files were added: the panels show the page again.
     public event Action? Changed;
@@ -54,9 +68,9 @@ internal sealed class ShelfService : IDisposable
     {
         _folder = folder; _file = Path.Combine(folder, "shelf.dat"); _pictures = Path.Combine(folder, "shelf");
         _dispatcher = dispatcher; _apart = apart;
-        _lookForFolder = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromSeconds(30) };
-        _lookForFolder.Tick += (_, _) => LookForFolder();
-        _save = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(600) };
+        _retry = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
+        _retry.Tick += (_, _) => Retry();
+        _save = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = SaveSoon };
         _save.Tick += (_, _) => { _save.Stop(); Save(); };
         // The history kept past an exit is looked over every ten minutes for what has grown older than its length.
         _expire = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMinutes(10) };
@@ -73,7 +87,7 @@ internal sealed class ShelfService : IDisposable
         _settings = () => settings; _applied = true;
         // At the first settings: the history goes when BrimDeck exits, so after an exit that did not clear it (a crash, a forced
         // end) it goes now, unless it is kept; then only what has grown too old goes.
-        if (first && !settings.ClipboardKeepHistory && !_unreadable && Shelf.History(Data) is { Count: > 0 } left) Remove(left, raise: false);
+        if (first && !settings.ClipboardKeepHistory && !Blocked && Shelf.History(Data) is { Count: > 0 } left) Remove(left, raise: false);
         if (settings.ClipboardKeepHistory) { Expire(raise: !first); _expire.Start(); } else _expire.Stop();
         // Kept from now on: the history copied before, not saved until now (Copied), is saved.
         if (settings.ClipboardKeepHistory && !kept && !first) QueueSave();
@@ -90,7 +104,7 @@ internal sealed class ShelfService : IDisposable
 
     internal void Copied(ClipCopy copy, ClipFormats formats)
     {
-        if (Offline) return;
+        if (_blocked == ShelfTrouble.FolderMissing) return;
         if (BrimDeck.Core.ClipboardSync.LanClipboardLink.ContainsInvitation(copy.Text)) return;
         var now = DateTimeOffset.Now;
         ClipEntry entry;
@@ -105,7 +119,7 @@ internal sealed class ShelfService : IDisposable
             }
             if (CameBack(copy, png, now)) return;
             entry = new ClipEntry { Kind = ClipKind.Image, PixelWidth = copy.PixelWidth, PixelHeight = copy.PixelHeight, Copied = now, Source = copy.Source };
-            if (!WritePicture(entry.Id, png)) return;
+            WritePicture(entry.Id, png);
             Data.Clips.Insert(0, entry);
         }
         else
@@ -239,7 +253,7 @@ internal sealed class ShelfService : IDisposable
     private void Expire(bool raise)
     {
         var settings = _settings();
-        if (!settings.ClipboardKeepHistory || _unreadable) return;
+        if (!settings.ClipboardKeepHistory || Blocked) return;
         if (Shelf.Expired(Data, settings.ClipboardKeepFor, DateTimeOffset.Now) is { Count: > 0 } gone) Remove(gone, raise);
     }
 
@@ -308,9 +322,8 @@ internal sealed class ShelfService : IDisposable
         foreach (var path in paths)
             try { File.Delete(path); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
-    private bool WritePicture(Guid id, byte[] png)
+    private void WritePicture(Guid id, byte[] png)
     {
-        if (_unreadable) return false;
         _pendingPictures[id] = png;
         QueueFileIo(() =>
         {
@@ -322,7 +335,6 @@ internal sealed class ShelfService : IDisposable
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             finally { _pendingPictures.TryRemove(new KeyValuePair<Guid, byte[]>(id, png)); }
         });
-        return true;
     }
     public byte[]? PictureBytes(Guid id)
     {
@@ -455,7 +467,7 @@ internal sealed class ShelfService : IDisposable
 
     private void WriteRich(Guid id, ClipFormats formats)
     {
-        if (_unreadable) return;
+        if (_blocked == ShelfTrouble.FolderMissing) return;
         _pendingRich[id] = formats;
         QueueFileIo(() =>
         {
@@ -514,31 +526,97 @@ internal sealed class ShelfService : IDisposable
     // ---- Saving ----
     private void Load()
     {
-        if (_apart && !Directory.Exists(_folder))
+        bool late = Blocked;
+        var read = Read(out var data);
+        if (read != ShelfTrouble.None)
         {
-            Offline = true; Data = new(); _lookForFolder.Start();
+            _blocked = read;
+            if (!late) { _blockedAt = Environment.TickCount64; _blockedShown = false; }
+            // Asking for a folder on a network drive that does not answer can take seconds, so that is asked less often.
+            _retry.Interval = read == ShelfTrouble.FolderMissing ? _blockedShown ? TimeSpan.FromSeconds(30) : Quiet : TimeSpan.FromSeconds(_blockedShown ? 10 : .5);
+            _retry.Start();
             return;
         }
+        _retry.Stop(); _blocked = ShelfTrouble.None; _blockedShown = false;
+        var since = Data;
+        Data = data;
+        bool save = late || data.SetAside is not null;
+        // The user has deleted the damaged list: there is nothing left to tell.
+        if (SetAsidePath is { } aside && !File.Exists(aside)) data.SetAside = null;
+        // A history saved with the rich forms in it: they move to their own files, and the list is saved without them.
+        if (Shelf.TakeRich(Data) is { Count: > 0 } rich)
+        {
+            foreach (var (clip, html, rtf) in rich) WriteRich(clip.Id, ClipFormats.FromText(html, rtf));
+            save = true;
+        }
+        if (late)
+        {
+            // The settings were applied while the list could not be read (Apply): what they clear at a start is cleared now.
+            if (_applied && _settings().ClipboardKeepHistory) Expire(raise: false);
+            else if (_applied && Shelf.History(Data) is { Count: > 0 } left) Remove(left, raise: false);
+            Shelf.Merge(Data, since);
+        }
+        // Without a list there is no telling which pictures are strays: it may only be away for the moment.
+        if (_listRead) RemoveStrays();
+        if (save) QueueSave();
+    }
+    private ShelfTrouble Read(out ShelfData data)
+    {
+        data = new(); _listRead = false;
+        if (_apart && !Directory.Exists(_folder)) return ShelfTrouble.FolderMissing;
         try
         {
             byte[] bytes;
             try { bytes = File.ReadAllBytes(_file); }
-            catch (FileNotFoundException) { return; }
-            catch (DirectoryNotFoundException) when (!_apart) { return; }
+            catch (FileNotFoundException) { return Missing(data); }
+            catch (DirectoryNotFoundException) { return _apart ? ShelfTrouble.FolderMissing : Missing(data); }
+            _missingAt = null;
             // The JSON starts with "{"; a list saved encrypted by an earlier version does not.
-            Data = ShelfData.Deserialize(bytes is [(byte)'{', ..] ? bytes : ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser));
-            // A history saved with the rich forms in it: they move to their own files, and the list is saved without them.
-            if (Shelf.TakeRich(Data) is { Count: > 0 } rich)
-            {
-                foreach (var (clip, html, rtf) in rich) WriteRich(clip.Id, ClipFormats.FromText(html, rtf));
-                QueueSave();
-            }
-            RemoveStrays();
+            try { data = ShelfData.Deserialize(bytes is [(byte)'{', ..] ? bytes : ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser)); _listRead = true; }
+            catch (Exception error) when (error is CryptographicException or System.Text.Json.JsonException) { data = new ShelfData { SetAside = MoveAside() }; }
+            return ShelfTrouble.None;
         }
-        // A file that cannot be read (another user's, damaged) is left as it is and nothing is written over it.
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException or System.Text.Json.JsonException)
-        { _unreadable = true; Data = new(); }
+        catch (UnauthorizedAccessException) { _missingAt = null; return ShelfTrouble.Denied; }
+        catch (IOException) { _missingAt = null; return ShelfTrouble.InUse; }
     }
+    // No list. At the start that is a new one. While waiting for a list that was there, another program may be replacing it, so it
+    // counts as deleted only once it has stayed away for Quiet.
+    private ShelfTrouble Missing(ShelfData data)
+    {
+        if (_blocked is ShelfTrouble.InUse or ShelfTrouble.Denied)
+        {
+            _missingAt ??= Environment.TickCount64;
+            if (Environment.TickCount64 - _missingAt < Quiet.TotalMilliseconds) return ShelfTrouble.InUse;
+        }
+        // BrimDeck ended after moving a damaged list aside and before saving the new one: the user has yet to be told.
+        if (Directory.Exists(_pictures))
+            data.SetAside = Directory.EnumerateFiles(_pictures, AsideName + "*").Select(Path.GetFileName).Max(StringComparer.Ordinal);
+        return ShelfTrouble.None;
+    }
+    // A damaged list, or one another Windows user encrypted, is kept under another name in the folder of the pictures, so that it
+    // moves and is deleted with them (DataHome.Names), and a new list is begun.
+    private const string AsideName = "shelf.unreadable-";
+    private string MoveAside()
+    {
+        Directory.CreateDirectory(_pictures);
+        string stamp = AsideName + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture), name = stamp + ".dat";
+        for (int i = 2; File.Exists(Path.Combine(_pictures, name)); i++) name = $"{stamp}-{i}.dat";
+        File.Move(_file, Path.Combine(_pictures, name));
+        return name;
+    }
+    // Reads the saved list again; true once it is read.
+    public bool Retry()
+    {
+        if (!Blocked) return true;
+        var before = Trouble;
+        if (!_blockedShown && Environment.TickCount64 - _blockedAt >= Quiet.TotalMilliseconds) _blockedShown = true;
+        Load();
+        if (!Blocked || Trouble != before) Changed?.Invoke();
+        return !Blocked;
+    }
+    // The user knows of the damaged list; the file stays.
+    public void DismissSetAside() { Data.SetAside = null; Edited(); }
+
     // A picture or rich form is written as it is copied, the list only a moment later; files whose entry is not in the list (BrimDeck
     // ended in between) are deleted when it starts.
     private void RemoveStrays()
@@ -546,6 +624,8 @@ internal sealed class ShelfService : IDisposable
         try
         {
             if (!Directory.Exists(_pictures)) return;
+            // The pictures of a list moved aside belong to its entries: they stay as long as it does.
+            if (Directory.EnumerateFiles(_pictures, AsideName + "*").Any()) return;
             var ids = Data.Clips.Select(clip => clip.Id).ToHashSet();
             foreach (var file in Directory.EnumerateFiles(_pictures).ToList())
                 if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id) && !ids.Contains(id))
@@ -553,20 +633,17 @@ internal sealed class ShelfService : IDisposable
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
-    public void QueueSave() { _save.Stop(); _save.Start(); }
-
-    private void LookForFolder()
+    public void QueueSave() { _save.Stop(); _save.Interval = SaveSoon; _save.Start(); }
+    private static readonly TimeSpan SaveSoon = TimeSpan.FromMilliseconds(600), SaveAgain = TimeSpan.FromSeconds(30);
+    internal bool SaveQueued => _save.IsEnabled;
+    private bool _ended;
+    // The list could not be written (held by another program, a full disk): it is tried again, unless a newer save is due anyway.
+    private void SaveFailed()
     {
-        bool there;
-        try { there = Directory.Exists(_folder); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { there = false; }
-        if (!there) return;
-        _lookForFolder.Stop();
-        Offline = false;
-        Load();
-        if (_applied && _settings().ClipboardKeepHistory) Expire(raise: false);
-        OfflineChanged?.Invoke();
-        Changed?.Invoke();
+        if (_ended || _save.IsEnabled) return;
+        _save.Interval = SaveAgain; _save.Start();
     }
+
     // A shallow snapshot is taken here, on the thread that changes the lists, so what is written is whole; streaming JSON
     // serialization and file I/O run on a worker thread, one write after another, avoiding LOH byte[] buffers on the UI thread.
     // wait: written before this returns (leaving BrimDeck).
@@ -575,16 +652,17 @@ internal sealed class ShelfService : IDisposable
     public void Save(bool wait = false)
     {
         _save.Stop();
-        if (_unreadable || Offline) return;
+        if (Blocked) { if (wait) WaitForFiles(); return; }
         var snapshot = Data.SnapshotForSave();
         bool trimAfter = !wait && HeapPages.Out && CanTrimAfterSave?.Invoke() == true;
         _writing = _writing.ContinueWith(_ => Write(snapshot, trimAfter), TaskScheduler.Default);
-        if (wait)
-        {
-            Task fileIo;
-            lock (_fileIoGate) fileIo = _fileIo;
-            Task.WaitAll(fileIo, _writing);
-        }
+        if (wait) { WaitForFiles(); _writing.Wait(); }
+    }
+    private void WaitForFiles()
+    {
+        Task fileIo;
+        lock (_fileIoGate) fileIo = _fileIo;
+        fileIo.Wait();
     }
     private void Write(ShelfData snapshot, bool trimAfter)
     {
@@ -593,10 +671,14 @@ internal sealed class ShelfService : IDisposable
             Directory.CreateDirectory(_folder);
             var temp = _file + ".tmp";
             using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 16384))
+            {
                 snapshot.SerializeTo(stream);
+                // On the disk before it takes the old list's place: a power cut could otherwise leave an empty or half-written one.
+                stream.Flush(true);
+            }
             File.Move(temp, _file, true);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { _dispatcher.BeginInvoke(SaveFailed); }
         // Re-unlock heap pages touched while serializing history if panels are still collapsed and no pointer approached.
         if (trimAfter && HeapPages.Out) HeapPages.Trim();
     }
@@ -604,8 +686,13 @@ internal sealed class ShelfService : IDisposable
     // (ShelfData.Kept) stays. The pictures written for dragging go too.
     public void Exit()
     {
-        _expire.Stop();
-        if (_settings().ClipboardKeepHistory) Expire(raise: false);
+        _expire.Stop(); _retry.Stop();
+        // The last chance for what was changed while the saved list could not be read.
+        // A folder on a network drive that does not answer must not hold up the exit.
+        if (Blocked && (_blocked != ShelfTrouble.FolderMissing || Task.Run(() => Directory.Exists(_folder)) is var there && there.Wait(1000) && there.Result)) Load();
+        // Still not read: what was recorded meanwhile goes, with its pictures, which no list would name.
+        if (Blocked) Remove(Data.Clips.ToList(), raise: false);
+        else if (_settings().ClipboardKeepHistory) Expire(raise: false);
         else Remove(Shelf.History(Data), raise: false);
         Save(wait: true);
         try { if (Directory.Exists(DragFolder)) Directory.Delete(DragFolder, true); }
@@ -818,5 +905,5 @@ internal sealed class ShelfService : IDisposable
         });
     }
 
-    public void Dispose() { _expire.Stop(); _lookForFolder.Stop(); _watch?.Dispose(); _watch = null; _pasteHelper?.Dispose(); _pasteHelper = null; }
+    public void Dispose() { _ended = true; _save.Stop(); _expire.Stop(); _retry.Stop(); _watch?.Dispose(); _watch = null; _pasteHelper?.Dispose(); _pasteHelper = null; }
 }

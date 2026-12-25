@@ -15,15 +15,15 @@ namespace BrimDeck;
 // stretch the 1px middle slice with zero re-blurring and ~15 KB memory.
 public sealed class CompactShadowView : FrameworkElement
 {
-    private double _blur = 14, _depth = 4, _shadowOpacity = 0.28, _shoulder;
+    private double _blur = 14, _depth = 4, _shadowOpacity = 0.28, _shoulder, _pixel;
     private Color _color = Colors.Black;
     private CornerRadius _corners = new(0, 0, 12, 12);
     private bool _occludeInterior = true;
     private bool _shapeAnimating;
     private Slices? _lastSlices;
-    private (double Dpi, double Blur, double Depth, Color Color, double Opacity) _lastStyle;
+    private (double Dpi, double Blur, double Depth, Color Color, double Opacity, double Pixel) _lastStyle;
 
-    private readonly record struct SliceKey(double Dpi, int HPx, int TlQ, int TrQ, int BlQ, int BrQ, int ShQ, int BlurQ, int DepthQ, uint Argb);
+    private readonly record struct SliceKey(double Dpi, int HPx, int TlQ, int TrQ, int BlQ, int BrQ, int ShQ, int BlurQ, int DepthQ, uint Argb, int PixelQ);
     private sealed record Slices(
         bool NineSlice,
         BitmapSource Left, BitmapSource Mid, BitmapSource? MidTop, BitmapSource? MidBottom, BitmapSource Right,
@@ -50,11 +50,12 @@ public sealed class CompactShadowView : FrameworkElement
     {
         var effects = palette.Effects;
         var color = PanelTheme.ToColor(palette["shadow"]);
-        if (_color == color && _blur == effects.ShadowBlur && _depth == effects.ShadowDepth && _shadowOpacity == effects.ShadowOpacity) return;
+        if (_color == color && _blur == effects.ShadowBlur && _depth == effects.ShadowDepth && _shadowOpacity == effects.ShadowOpacity && _pixel == effects.Pixel) return;
         _color = color;
         _blur = effects.ShadowBlur;
         _depth = effects.ShadowDepth;
         _shadowOpacity = effects.ShadowOpacity;
+        _pixel = effects.Pixel;
         InvalidateVisual();
     }
 
@@ -81,8 +82,8 @@ public sealed class CompactShadowView : FrameworkElement
         occludeInterior = _occludeInterior;
         if (h <= 2 || _shadowOpacity <= 0.001) return null;
         if (!(dpi > 0) || !double.IsFinite(dpi)) dpi = 1;
-        var s = GetSlices(h, _corners, _shoulder, _blur, _depth, _color, _shadowOpacity, dpi);
-        if (s is null || s.NineSlice) return null;
+        // A notice keeps the island's height, so a tall island's shadow comes in three pieces here too.
+        if (GetSlices(h, _corners, _shoulder, _blur, _depth, _color, _shadowOpacity, dpi, _pixel, threeOnly: true) is not { } s) return null;
         depthDip = s.DepthDip;
         return s.Rebound ??= new ReboundSlices.Slice3(
             s.Left, s.Mid, s.MidTop, s.MidBottom, s.Right,
@@ -124,17 +125,17 @@ public sealed class CompactShadowView : FrameworkElement
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         if (!(dpi > 0) || !double.IsFinite(dpi)) dpi = 1;
         bool animating = _shapeAnimating || host is not null && DependencyPropertyHelper.GetValueSource(host, UIElement.OpacityProperty).IsAnimated;
-        var style = (dpi, _blur, _depth, _color, _shadowOpacity);
+        var style = (dpi, _blur, _depth, _color, _shadowOpacity, _pixel);
         Slices? slices;
         if (animating && _lastSlices is not null && _lastStyle == style)
         {
             // During expand/collapse transitions, never run 3-pass Gaussian blur on every intermediate height/corner frame:
             // use an exact cached slice if present, otherwise reuse the previous resting/9-slice halo scaled smoothly to (w, h).
-            slices = TryGetCachedFor(h, _corners, _shoulder, _blur, _depth, _color, _shadowOpacity, dpi) ?? _lastSlices;
+            slices = TryGetCachedFor(h, _corners, _shoulder, _blur, _depth, _color, _shadowOpacity, dpi, _pixel) ?? _lastSlices;
         }
         else
         {
-            slices = GetSlices(h, _corners, _shoulder, _blur, _depth, _color, _shadowOpacity, dpi);
+            slices = GetSlices(h, _corners, _shoulder, _blur, _depth, _color, _shadowOpacity, dpi, _pixel);
             if (slices is not null) { _lastSlices = slices; _lastStyle = style; }
         }
         if (slices is null) return;
@@ -200,7 +201,7 @@ public sealed class CompactShadowView : FrameworkElement
         dc.DrawImage(slices.Right, new Rect(midX + midSpan, y, rightW, fixedH));
     }
 
-    private static bool TryMakeKey(double hDip, CornerRadius corners, double shoulderDip, double blurDip, double depthDip, Color color, double opacity, double dpi,
+    private static bool TryMakeKey(double hDip, CornerRadius corners, double shoulderDip, double blurDip, double depthDip, Color color, double opacity, double dpi, double pixel, bool threeOnly,
         out SliceKey key, out int hPx, out int depthQ, out int tlQ, out int trQ, out int blQ, out int brQ, out int shQ, out byte effA, out int radius, out int pad, out double inset, out int capShape, out bool nineSlice)
     {
         hPx = Math.Max(2, (int)Math.Round(hDip * dpi));
@@ -221,25 +222,26 @@ public sealed class CompactShadowView : FrameworkElement
         double sigma = blurQ / 3.0;
         radius = Math.Max(0, (int)Math.Round((Math.Sqrt(4.0 * sigma * sigma + 1.0) - 1.0) * 0.5));
         pad = radius * 3 + 2;
-        inset = Math.Max(1.0, dpi);
+        // A pixel theme's shadow is the island's own stepped outline, moved down.
+        inset = pixel > 0 ? 0 : Math.Max(1.0, dpi);
         double sideCurve = Math.Max(Math.Max(blQ, brQ), shQ > 0 ? 0 : Math.Max(tlQ, trQ));
         capShape = Math.Max(4, (int)Math.Ceiling(shQ + sideCurve + inset + 2));
-        nineSlice = hPx > capShape * 2 + 4;
+        nineSlice = !threeOnly && hPx > capShape * 2 + 4;
         int keyH = nineSlice ? -1 : hPx;
-        key = new SliceKey(dpi, keyH, tlQ, trQ, blQ, brQ, shQ, blurQ, depthQ, argb);
+        key = new SliceKey(dpi, keyH, tlQ, trQ, blQ, brQ, shQ, blurQ, depthQ, argb, (int)Math.Round(pixel * 100));
         return true;
     }
 
-    private static Slices? TryGetCachedFor(double hDip, CornerRadius corners, double shoulderDip, double blurDip, double depthDip, Color color, double opacity, double dpi)
+    private static Slices? TryGetCachedFor(double hDip, CornerRadius corners, double shoulderDip, double blurDip, double depthDip, Color color, double opacity, double dpi, double pixel)
     {
-        if (!TryMakeKey(hDip, corners, shoulderDip, blurDip, depthDip, color, opacity, dpi, out var key, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _))
+        if (!TryMakeKey(hDip, corners, shoulderDip, blurDip, depthDip, color, opacity, dpi, pixel, false, out var key, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _))
             return null;
         return TryGetCached(key);
     }
 
-    private static Slices? GetSlices(double hDip, CornerRadius corners, double shoulderDip, double blurDip, double depthDip, Color color, double opacity, double dpi)
+    private static Slices? GetSlices(double hDip, CornerRadius corners, double shoulderDip, double blurDip, double depthDip, Color color, double opacity, double dpi, double pixel, bool threeOnly = false)
     {
-        if (!TryMakeKey(hDip, corners, shoulderDip, blurDip, depthDip, color, opacity, dpi,
+        if (!TryMakeKey(hDip, corners, shoulderDip, blurDip, depthDip, color, opacity, dpi, pixel, threeOnly,
             out var key, out int hPx, out int depthQ, out int tlQ, out int trQ, out int blQ, out int brQ, out int shQ, out byte effA, out int radius, out int pad, out double inset, out int capShape, out bool nineSlice))
             return null;
         if (TryGetCached(key) is { } cached) return cached;
@@ -261,7 +263,8 @@ public sealed class CompactShadowView : FrameworkElement
         double rBl = Math.Min(Math.Max(0, blQ - inset), (botEdge - topEdge) * 0.5);
         double rBr = Math.Min(Math.Max(0, brQ - inset), (botEdge - topEdge) * 0.5);
 
-        for (int y = 0; y < sampleH; y++)
+        if (pixel > 0) FillSteps(alpha, sampleW, sampleH, pad, shapeH, corners, shoulderDip, pixel, dpi);
+        else for (int y = 0; y < sampleH; y++)
         {
             double py = y + 0.5;
             if (py < topEdge || py > botEdge) continue;
@@ -346,6 +349,27 @@ public sealed class CompactShadowView : FrameworkElement
             pad / dpi, depthQ / dpi, capTotal / dpi, capTotal / dpi, sampleH / dpi, 0, 0,
             topHole / dpi, botHole / dpi, (sampleH - botHole) / dpi);
         return StoreCached(key, made);
+    }
+
+    // The island's stepped outline (IslandBorder) as a mask, pad pixels inside the sample. The outline of so narrow an island
+    // would have its shoulders narrowed too: its ends are taken from a wide one.
+    private static void FillSteps(byte[] alpha, int sampleW, int sampleH, int pad, int shapeH, CornerRadius corners, double shoulder, double pixel, double dpi)
+    {
+        int across = sampleW - 2 * pad, wide = across + 2 * (int)Math.Ceiling(4 * (shoulder + shapeH / dpi) * dpi);
+        var steps = IslandBorder.StepPoints(wide / dpi, shapeH / dpi, shoulder, corners, pixel, dpi);
+        for (int x = pad; x < sampleW - pad; x++)
+        {
+            int column = x - pad;
+            double at = ((column < across / 2 ? column : column + wide - across) + .5) / dpi, top = double.PositiveInfinity, bottom = double.NegativeInfinity;
+            for (int i = 0; i < steps.Count; i++)
+            {
+                Point a = steps[i], b = steps[(i + 1) % steps.Count];
+                if (a.X <= at == b.X <= at) continue;
+                top = Math.Min(top, a.Y); bottom = Math.Max(bottom, a.Y);
+            }
+            for (int y = 0; y < shapeH; y++)
+                if ((y + .5) / dpi > top && (y + .5) / dpi < bottom) alpha[(y + pad) * sampleW + x] = 255;
+        }
     }
 
     private static void BlurH(byte[] src, byte[] dst, int w, int h, int r)

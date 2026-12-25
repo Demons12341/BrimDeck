@@ -193,9 +193,54 @@ internal static class ThemeInteractionChecks
             Style("""{ "motion": { "press": "shade" } }""");
             surface.Frame(now + .05);
             Check("switching to a press-only theme drops the previous focus mark", !Paints());
+            foreach (double radius in new[] { 5d, 8 }) Corners(radius);
+            Capsule();
             return all ? 0 : 1;
         }
         finally { surface.Detach(); }
+
+        // A mark has the corners of the element it lies on. The edge runs half its width inside it: by that corner alone, one of 5
+        // would be under the least the panel's curve is drawn for (SmoothCorners).
+        void Corners(double radius)
+        {
+            Border curved = new SmoothBorder { Background = Brushes.Gray, CornerRadius = new(radius) }, round = new() { Background = Brushes.Gray, CornerRadius = new(radius) };
+            foreach (var border in new[] { curved, round }) { border.Measure(new(28, 24)); border.Arrange(new(0, 0, 28, 24)); }
+            if (FxMark.For(curved) is not { } smooth || FxMark.For(round) is not { } plain) { Check($"marks are found over a corner of {radius}", false); return; }
+            var pen = new Pen(Brushes.Orange, 1); pen.Freeze();
+            Rect box = new(2, 2, 28, 24), middle = new(2.5, 2.5, 27, 23);
+            byte[] own = Drawn(dc => FxSurface.Edge(dc, pen, box, radius, smooth, 1)), usual = Drawn(dc => FxSurface.Edge(dc, pen, box, radius, plain, 1));
+            Check($"the edge of a mark over a corner of {radius} follows the element's own corner", !own.SequenceEqual(usual)
+                && own.SequenceEqual(Drawn(dc => dc.DrawGeometry(null, pen, IslandBorder.BuildSmoothRect(middle, new(radius - .5)))))
+                && usual.SequenceEqual(Drawn(dc => dc.DrawRoundedRectangle(null, pen, middle, radius - .5, radius - .5))));
+            Geometry? Used(Action<DrawingContext> draw)
+            {
+                var drawn = new DrawingGroup();
+                using (var drawing = drawn.Open()) draw(drawing);
+                return ((DrawingGroup)drawn.Children[0]).Children.OfType<GeometryDrawing>().Single().Geometry;
+            }
+            Check($"the outlines over a corner of {radius} are made once while the mark stays",
+                ReferenceEquals(Used(dc => FxSurface.Fill(dc, Brushes.Gray, box, radius, smooth, 1)), Used(dc => FxSurface.Fill(dc, Brushes.Gray, box, radius, smooth, .5)))
+                && ReferenceEquals(Used(dc => FxSurface.Edge(dc, pen, box, radius, smooth, 1)), Used(dc => FxSurface.Edge(dc, pen, box, radius, smooth, .5))));
+        }
+
+        // A capsule laid out a pixel higher than its corners (InkCentredText) is still one where the panel is shown larger.
+        void Capsule()
+        {
+            var pill = new SmoothBorder { Background = Brushes.Gray, CornerRadius = new(12) };
+            pill.Measure(new(60, 25)); pill.Arrange(new(0, 0, 60, 25));
+            Check("a mark over a capsule has its round ends at 150 %", FxMark.For(pill) is { } mark && !mark.Curved(new(0, 0, 90, 38), 18));
+        }
+
+        static byte[] Drawn(Action<DrawingContext> draw)
+        {
+            var visual = new DrawingVisual();
+            using (var drawing = visual.RenderOpen()) draw(drawing);
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(32, 28, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            var pixels = new byte[32 * 28 * 4];
+            bitmap.CopyPixels(pixels, 32 * 4, 0);
+            return pixels;
+        }
 
         void Style(string json)
         {

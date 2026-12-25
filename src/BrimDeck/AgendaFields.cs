@@ -76,6 +76,17 @@ internal static class AgendaDraw
         => new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(UI.PanelFont, FontStyles.Normal, weight ?? FontWeights.Normal, FontStretches.Normal),
             size, Brushes.White, 1).WidthIncludingTrailingWhitespace;
 
+    // text cut to a width with an ellipsis. A text that fits whole may take a little more than a cut one.
+    public static string Cut(string text, double size, double width)
+    {
+        if (Width(text, size) <= width + 3) return text;
+        string shown = text;
+        int[] starts = StringInfo.ParseCombiningCharacters(text);
+        int count = starts.Length - 1;
+        do shown = text[..starts[count]].TrimEnd() + "…"; while (Width(shown, size) > width && --count > 0);
+        return shown;
+    }
+
     // A button that draws only its content; hover and press are the caller's (paint gets over and down).
     public static Button Bare(object content, string name, Action click, Action<bool, bool>? paint = null)
     {
@@ -103,7 +114,7 @@ internal static class AgendaDraw
     // by default the hover fill on a bare face and the selected fill on a filled one. Pressed, it takes the pressed fill.
     public static Button Face(PanelLook look, FrameworkElement child, string name, Action click, double height, double radius, Thickness padding, string? rest = null, string? hover = null)
     {
-        var face = new Border { Height = height, CornerRadius = new CornerRadius(look.Corner(radius)), Padding = padding, Child = child, Background = rest is null ? Brushes.Transparent : UI.Brush(rest) };
+        var face = new SmoothBorder { Height = height, CornerRadius = new CornerRadius(look.Corner(radius)), Padding = padding, Child = child, Background = rest is null ? Brushes.Transparent : UI.Brush(rest) };
         string over = hover ?? (rest is null ? look.Hex("hover") : look.FillSelected);
         var button = Bare(face, name, click, (on, down) =>
             face.Background = down ? UI.Brush(look.Hex("pressed")) : on ? UI.Brush(over) : rest is null ? Brushes.Transparent : UI.Brush(rest));
@@ -111,8 +122,29 @@ internal static class AgendaDraw
         return button;
     }
 
-    // A small icon button (24 x 20, the icon at 13): the month's arrows, a to-do's actions.
-    public static Button IconButton(PanelLook look, string data, string name, Action click, double width = 24, double height = 20, double icon = 13)
+    // A heading that opens something to choose from: its words, a small chevron, and a fill under the pointer that reaches inset past the
+    // words, which stay where a plain heading's are (left: how far in those start). open: what it opens is showing.
+    public static Button HeadButton(PanelLook look, string text, double size, string name, Action click, double left = 0, bool open = false)
+    {
+        const double inset = 5;
+        var words = Label(text, size, look.Primary, FontWeights.SemiBold);
+        words.Text.TextWrapping = TextWrapping.NoWrap;
+        var chevron = Icon(Chevron, 11, look.Tertiary, 2.2);
+        chevron.Margin = new Thickness(3, 1, 0, 0); chevron.VerticalAlignment = VerticalAlignment.Center;
+        if (open) { chevron.RenderTransformOrigin = new Point(.5, .5); chevron.RenderTransform = new RotateTransform(180); }
+        var line = new DockPanel();
+        DockPanel.SetDock(chevron, Dock.Right);
+        line.Children.Add(chevron); line.Children.Add(words);
+        var button = Face(look, line, text + Loc.T("，", ", ") + name, click, 22, 6, new Thickness(inset, 0, 4, 0));
+        button.ToolTip = name;
+        button.HorizontalAlignment = HorizontalAlignment.Left; button.VerticalAlignment = VerticalAlignment.Center;
+        button.Margin = new Thickness(left - inset, 0, 0, 0);
+        return button;
+    }
+
+    // A small icon button (24 x 24, the icon at 14, as the panel's other icon buttons): the month's arrows, a strip's actions. A to-do's
+    // delete button gives its own size: its row has 20 for it.
+    public static Button IconButton(PanelLook look, string data, string name, Action click, double width = 24, double height = 24, double icon = 14)
     {
         var glyph = Icon(data, icon, look.Secondary);
         glyph.HorizontalAlignment = HorizontalAlignment.Center; glyph.VerticalAlignment = VerticalAlignment.Center;
@@ -130,7 +162,7 @@ internal static class AgendaDraw
         string fill = main ? look.Primary : look.Fill;
         var label = Label(text, 12, main ? look.Hex("surface") : danger ? look.Hex("danger") : look.Primary, FontWeights.SemiBold);
         label.HorizontalAlignment = HorizontalAlignment.Center;
-        var face = new Border { Height = 24, CornerRadius = new CornerRadius(look.Corner(12)), Padding = new Thickness(12, 0, 12, 0), Background = UI.Brush(fill), Child = label };
+        var face = new SmoothBorder { Height = 24, CornerRadius = new CornerRadius(look.Corner(12)), Padding = new Thickness(12, 0, 12, 0), Background = UI.Brush(fill), Child = label };
         label.FitHeight(face, 24);
         var button = Bare(face, text, click, (over, down) =>
         {
@@ -143,12 +175,12 @@ internal static class AgendaDraw
 
     // A button's words, centred top to bottom in the height they are given by their letters as drawn (InkCentredText), whatever
     // the font and display scale. Words centres its line box instead, and the panel font's Chinese sits about 1 DIP low in it.
-    // The text keeps the font's own line height: InkCentredText measures the letters in that line.
-    public static InkCentredText Label(string text, double size, string color, FontWeight? weight = null)
+    // The text keeps the font's own line height: InkCentredText measures the letters in that line. whole: InkCentredText.Whole.
+    public static InkCentredText Label(string text, double size, string color, FontWeight? weight = null, bool whole = false)
     {
         var block = new BrowserLabel { Text = text, FontFamily = UI.PanelFont, FontSize = size, Foreground = UI.Brush(color), FontWeight = weight ?? FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis };
         Typography.SetNumeralAlignment(block, FontNumeralAlignment.Tabular);
-        return new InkCentredText(block) { VerticalAlignment = VerticalAlignment.Stretch };
+        return new InkCentredText(block) { Whole = whole, VerticalAlignment = VerticalAlignment.Stretch };
     }
 
     // An icon beside a Label: centred top to bottom exactly, not moved to a whole device pixel, so that its middle meets the
@@ -182,7 +214,7 @@ internal static class AgendaDraw
             if (fit && i > 0) segments[i].Margin = new Thickness(gap, 0, 0, 0);
             row.Children.Add(segments[i]);
         }
-        var track = new ClipBorder { Background = UI.Brush(look.Hex("switchFill")), CornerRadius = new CornerRadius(look.Corner(SegmentRadius + SegmentInset)), Padding = new Thickness(SegmentInset),
+        var track = new SmoothClipBorder { Background = UI.Brush(look.Hex("switchFill")), CornerRadius = new CornerRadius(look.Corner(SegmentRadius + SegmentInset)), Padding = new Thickness(SegmentInset),
             VerticalAlignment = VerticalAlignment.Center };
         if (chosen < 0 || chosen >= segments.Count || segments[chosen].Content is not Border face)
         {
@@ -223,7 +255,7 @@ internal static class AgendaDraw
         {
             _row = row;
             _selected = selected;
-            _fill = new Border { Background = selected, HorizontalAlignment = HorizontalAlignment.Left,
+            _fill = new SmoothBorder { Background = selected, HorizontalAlignment = HorizontalAlignment.Left,
                 RenderTransform = new TransformGroup { Children = { _scale, _shift } }, IsHitTestVisible = false };
             Children.Add(row);
         }
@@ -268,7 +300,7 @@ internal static class AgendaDraw
     public static Button Segment(PanelLook look, FrameworkElement content, string name, Func<bool> selected, Action click, Action<bool> brighten, double height, Thickness padding)
     {
         content.HorizontalAlignment = HorizontalAlignment.Center;
-        var face = new Border { Height = height, CornerRadius = new CornerRadius(look.Corner(SegmentRadius)), Padding = padding, Child = content, Background = Brushes.Transparent };
+        var face = new SmoothBorder { Height = height, CornerRadius = new CornerRadius(look.Corner(SegmentRadius)), Padding = padding, Child = content, Background = Brushes.Transparent };
         var button = Bare(face, name, () => { if (!selected()) click(); }, (over, down) =>
         {
             if (selected()) return;
@@ -301,8 +333,13 @@ internal static class AgendaFields
     // A text box without a frame of its own: the caller's fill shows through; an accent ring while it has the keyboard when ring.
     public static TextBox Box(PanelLook look, Action<TextBox> keyboard, double size = 12.5, bool ring = true)
     {
-        var frame = new FrameworkElementFactory(typeof(Border), "Frame");
-        frame.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        var frame = new FrameworkElementFactory(typeof(SmoothBorder), "Frame");
+        // The fill has a border of its own around the frame: Border draws its fill inside its edge, which is there, seen or not, so
+        // the fill stood 1.5 in from the fields without an edge above and below it. It holds the frame, rather than lying under it
+        // in a Grid, where TextSurface would take it for something drawn over the ground and leave the words in grayscale.
+        var ground = new FrameworkElementFactory(typeof(SmoothBorder));
+        ground.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        ground.SetValue(Border.CornerRadiusProperty, new CornerRadius(look.Corner(8)));
         frame.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
         frame.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
         frame.SetValue(Border.CornerRadiusProperty, new CornerRadius(look.Corner(8)));
@@ -317,9 +354,10 @@ internal static class AgendaFields
         layers.AppendChild(bands);
         layers.AppendChild(host);
         frame.AppendChild(layers);
+        ground.AppendChild(frame);
         var box = new LetterBox
         {
-            Template = new ControlTemplate(typeof(TextBox)) { VisualTree = frame }, FontFamily = UI.PanelFont, FontSize = size, Foreground = UI.Brush(look.Primary),
+            Template = new ControlTemplate(typeof(TextBox)) { VisualTree = ground }, FontFamily = UI.PanelFont, FontSize = size, Foreground = UI.Brush(look.Primary),
             CaretBrush = UI.Brush(look.Primary), SelectionBrush = UI.Brush(look.Accent), Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
             BorderThickness = new Thickness(0), Padding = new Thickness(0), VerticalContentAlignment = VerticalAlignment.Center, FocusVisualStyle = null
         };
@@ -383,41 +421,6 @@ internal static class AgendaFields
         AutomationProperties.SetName(toggle, name);
         Paint();
         return toggle;
-    }
-}
-
-// A child (a check box, a due day) set beside the first line of a text of fixed line height (Reference, a TextBlock with
-// LineHeight), its middle level with the middle of that line's letters as drawn at the display scale in use, on whole device
-// pixels. Laid out from the top of the text's first line. The reference need not be shown: only its font and line are read.
-internal sealed class InkLineAligned : Decorator
-{
-    public InkLineAligned(TextBlock reference, UIElement child) { Reference = reference; Child = child; VerticalAlignment = VerticalAlignment.Top; }
-
-    public TextBlock Reference { get; }
-
-    protected override Size MeasureOverride(Size constraint)
-    {
-        Child?.Measure(constraint);
-        double line = double.IsFinite(Reference.LineHeight) ? Reference.LineHeight : 0;
-        return Child is null ? new Size() : new Size(Child.DesiredSize.Width, Math.Max(line, Top() + Child.DesiredSize.Height));
-    }
-
-    protected override Size ArrangeOverride(Size size)
-    {
-        Child?.Arrange(new Rect(0, Top(), size.Width, Child.DesiredSize.Height));
-        return size;
-    }
-
-    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi) => InvalidateMeasure();
-
-    // The child's top: its middle at the letters' middle (Chinese letters for Chinese text, capitals otherwise), on a whole pixel.
-    private double Top()
-    {
-        if (Child is null) return 0;
-        double pixels = UI.PixelsPerDip(this);
-        if (pixels <= 0) return 0;
-        var (top, bottom) = InkCentredText.InkSpan(Reference, InkCentredText.HasChinese(Reference.Text) ? "中" : "H", pixels, ownLine: true);
-        return Math.Max(0, Math.Round(((top + bottom) / 2 - Child.DesiredSize.Height / 2) * pixels) / pixels);
     }
 }
 
@@ -514,7 +517,7 @@ internal sealed class AgendaDateField : ContentControl
     private DateOnly _date;
     public event Action? Changed;
     // The day "today" is for the year shown and the month's mark.
-    public Func<DateOnly> Today { get; set; } = () => DateOnly.FromDateTime(DateTime.Now);
+    public Func<DateOnly> Today { get; set; } = () => DateOnly.FromDateTime(DeckTime.Clock);
     // While the month is open, so the panel stays open with the pointer over it (AgendaDatePopup.IsOpen).
     public AgendaDatePopup Popup { get; }
 
@@ -527,7 +530,7 @@ internal sealed class AgendaDateField : ContentControl
         chevron.Margin = new Thickness(6, 0, 0, 0);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Children = { _label, chevron } };
         string rest = look.Fill;
-        _face = new Border { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(10, 0, 8, 0), Background = UI.Brush(rest), Child = row };
+        _face = new SmoothBorder { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(10, 0, 8, 0), Background = UI.Brush(rest), Child = row };
         _label.FitHeight(_face, 28);
         Popup = new AgendaDatePopup(look);
         var button = AgendaDraw.Bare(_face, name, () => Popup.Show(this, _date, Today(), day => { Date = day; }), (over, down) =>
@@ -538,14 +541,19 @@ internal sealed class AgendaDateField : ContentControl
     public DateOnly Date
     {
         get => _date;
-        set { bool changed = value != _date; _date = value; _label.Text.Text = AgendaText.Date(value, Today().Year); _label.InvalidateMeasure(); _label.InvalidateArrange(); if (changed) Changed?.Invoke(); }
+        set { bool changed = value != _date; _date = value; Write(); if (changed) Changed?.Invoke(); }
     }
+
+    // Writes the day, again when the calendar dates are written in has changed.
+    public void Write() { _label.Text.Text = AgendaText.Date(_date, Today()); _label.InvalidateMeasure(); _label.InvalidateArrange(); }
 
     public bool IsEnabledField { set { IsEnabled = value; Opacity = value ? 1 : .4; } }
 }
 
 // A month to pick a day on, in a pop-up under (or above) what opened it: the field of a form, a to-do's day button. clear: a line
-// under the month that picks no day ("长期"), marked while no day is chosen.
+// under the month that picks no day ("长期"), marked while no day is chosen. The heading turns the days into the years and months, side by side,
+// to go far in two clicks; ShowMonths shows only those. Under the days stands the calendar the planner's month has there (AgendaLocale.Second), so a
+// day can be found by its date in that one; festivals and solar terms are left to the planner's month.
 internal sealed class AgendaDatePopup
 {
     private readonly PanelLook _look;
@@ -555,6 +563,13 @@ internal sealed class AgendaDatePopup
     private DateOnly? _chosen;
     private Action<DateOnly?>? _picked;
     private string? _clear;
+    // _choosingMonth: the years and months show in place of the days. _monthOnly: there are no days, only a month to go to.
+    private bool _choosingMonth, _monthOnly;
+    // Whether the days have another calendar's under them, and the height of a day with and without; the weekdays over them are RowHeight high.
+    private const double RowHeight = 26, UnderHeight = 34;
+    private bool Under => !_monthOnly && AgendaLocale.Current.Second is not null;
+    private double DayHeight => Under ? UnderHeight : RowHeight;
+    private DockPanel _head = new();
     // Open and not leaving: what holds the panel open, and what Esc closes first.
     public bool IsOpen => _popup.Showing;
     public event Action? Closed;
@@ -562,8 +577,8 @@ internal sealed class AgendaDatePopup
     public AgendaDatePopup(PanelLook look)
     {
         _look = look;
-        _frame = new Border { Background = UI.Brush(look.Glass("popup")), BorderBrush = UI.Brush(look.Hex("popupBorder")), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(look.Corner(10)), Padding = new Thickness(8, 6, 8, 8), Width = 224 };
+        _frame = new SmoothBorder { Background = UI.Brush(look.Glass("popup")), BorderBrush = UI.Brush(look.Hex("popupBorder")), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(look.Corner(10)), Padding = new Thickness(8, 6, 8, 8) };
         _popup = new OpenerPopup { Child = _frame };
         _popup.Closed += (_, _) => Closed?.Invoke();
     }
@@ -575,12 +590,18 @@ internal sealed class AgendaDatePopup
     public void ShowTodoDay(FrameworkElement target, DateOnly? chosen, DateOnly today, Action<DateOnly?> picked)
         => Show(target, chosen, chosen is { } day && day >= today ? day : today, today, picked, Loc.T("长期", "Anytime"));
 
+    // A month to go to, by its first day; month: the one marked. A year chosen is gone to at once with the pop-up left open, a month closes it.
+    public void ShowMonths(FrameworkElement target, DateOnly month, DateOnly today, Action<DateOnly> picked)
+        => Show(target, null, month, today, day => { if (day is { } d) picked(d); }, null, monthOnly: true);
+
     // Shown from target, or closed when it is already open from there (a second click on the field).
-    private void Show(FrameworkElement target, DateOnly? chosen, DateOnly month, DateOnly today, Action<DateOnly?> picked, string? clear)
+    private void Show(FrameworkElement target, DateOnly? chosen, DateOnly month, DateOnly today, Action<DateOnly?> picked, string? clear, bool monthOnly = false)
     {
         if (_popup.Showing && ReferenceEquals(_popup.PlacementTarget, target)) { _popup.Close(); return; }
         _chosen = chosen; _today = today; _picked = picked; _clear = clear;
-        _month = new DateOnly(month.Year, month.Month, 1);
+        _month = AgendaLocale.Current.MonthStart(month);
+        _monthOnly = monthOnly; _popup.Below = monthOnly;
+        _choosingMonth = false;
         PanelTheme.Text(_frame, target);
         // The whole month fades over the desktop. Choose its ink before the first
         // layout so the weekday row keeps the same coverage throughout the entrance.
@@ -593,42 +614,154 @@ internal sealed class AgendaDatePopup
 
     public void Close() => _popup.Close();
 
-    private void Build()
+    // The years in a column that scrolls and the twelve months beside them, as high together as the days (their weekdays, six rows and 4 over them) with
+    // "Anytime" under them where that is offered (26 and 4), so the pop-up keeps its size from one to the other. A year is taken at once and
+    // the months stay; a month is the end of it.
+    private FrameworkElement YearsAndMonths()
     {
         var look = _look;
-        var stack = new StackPanel();
-        var head = new DockPanel { Height = 24, LastChildFill = true };
-        var next = AgendaDraw.IconButton(look, AgendaDraw.Right, Loc.T("下个月", "Next month"), () => { _month = _month.AddMonths(1); Build(); });
-        var previous = AgendaDraw.IconButton(look, AgendaDraw.Left, Loc.T("上个月", "Previous month"), () => { _month = _month.AddMonths(-1); Build(); });
-        DockPanel.SetDock(next, Dock.Right); DockPanel.SetDock(previous, Dock.Right);
-        head.Children.Add(next); head.Children.Add(previous);
-        var title = AgendaDraw.Label(AgendaText.Month(_month.Year, _month.Month), 12.5, look.Primary, FontWeights.SemiBold);
-        title.Margin = new Thickness(4, 0, 0, 0);
-        head.Children.Add(title);
-        stack.Children.Add(head);
-        var days = new UniformGrid { Columns = 7, Margin = new Thickness(0, 4, 0, 0) };
-        // Weeks begin on the day the settings say, as the planner's month does.
-        var weekStart = AgendaCenter.Habits.AgendaWeekStart;
+        var locale = AgendaLocale.Current;
+        const double row = 30;
+        double height = RowHeight + 6 * DayHeight - 2 + (_clear is null ? 0 : 30);
+        int now = locale.Date(_today).Year, first = locale.Date(new DateOnly(CalendarSystems.FirstYear, 1, 1)).Year, last = locale.Date(new DateOnly(CalendarSystems.LastYear, 12, 31)).Year;
+        var months = new UniformGrid { Columns = 2, Rows = 6 };
+        // Only the years in view are there: two hundred buttons took over a tenth of a second to open. Each has its place by its number,
+        // whatever height its face takes at the display scale.
+        var years = new Grid { Height = (last - first + 1) * row, Background = Brushes.Transparent };
+        var made = new Dictionary<int, Button>();
+
+        Button Cell(string text, bool chosen, bool isNow, string? fill, string ink, Action? pick)
+        {
+            var label = AgendaDraw.Label(text, 12, chosen ? ink : isNow ? look.Accent : look.Primary, chosen || isNow ? FontWeights.SemiBold : null);
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            var cell = AgendaDraw.Face(look, label, text, pick ?? (() => { }), 28, 6, new Thickness(0), chosen ? fill : null, chosen ? fill : null);
+            AgendaDraw.Fit(cell, label, 28);
+            // A pixel of room under the face, which may be one taller than 28 (Fit).
+            cell.Margin = new Thickness(1, 1, 1, 0); cell.IsEnabled = pick is not null;
+            return cell;
+        }
+        void Year(int year)
+        {
+            if (made.Remove(year, out var old)) years.Children.Remove(old);
+            var cell = Cell(year.ToString(CultureInfo.InvariantCulture), year == locale.Date(_month).Year, year == now, look.FillSelected, look.Primary, () => ToYear(year));
+            cell.VerticalAlignment = VerticalAlignment.Top; cell.Margin = new Thickness(1, (year - first) * row + 1, 1, 0);
+            made[year] = cell; years.Children.Add(cell);
+        }
+        void InView(double offset)
+        {
+            int from = Math.Max(first, first + (int)(offset / row) - 1), to = Math.Min(last, first + (int)((offset + height) / row) + 1);
+            foreach (int year in made.Keys.Where(year => year < from || year > to).ToList()) { years.Children.Remove(made[year]); made.Remove(year); }
+            for (int year = from; year <= to; year++) if (!made.ContainsKey(year)) Year(year);
+        }
+        void FillMonths()
+        {
+            months.Children.Clear();
+            var shown = locale.Date(_month); var today = locale.Date(_today);
+            for (int month = 1; month <= 12; month++)
+            {
+                var begins = CalendarSystems.MonthFirst(shown.Year, month, locale.Main);
+                months.Children.Add(Cell(CalendarSystems.MonthName(new(shown.Year, month, 1), locale.Main), month == shown.Month, shown.Year == today.Year && month == today.Month,
+                    look.Accent, look.Hex("onAccent"), begins is not { } day ? null : () => ToMonth(day)));
+            }
+        }
+        void ToYear(int year)
+        {
+            var old = locale.Date(_month);
+            if (year == old.Year) return;
+            // The same month of that year; at either end of the years there are, the nearest one.
+            var month = Enumerable.Range(1, 12).OrderBy(number => Math.Abs(number - old.Month)).Select(number => CalendarSystems.MonthFirst(year, number, locale.Main)).FirstOrDefault(start => start is not null);
+            if (month is not { } day) return;
+            _month = day;
+            foreach (int each in new[] { old.Year, year }) if (made.ContainsKey(each)) Year(each);
+            FillMonths();
+            if (_monthOnly) _picked?.Invoke(day); else SetHead();
+        }
+
+        FillMonths();
+        var scroll = new ScrollViewer
+        {
+            Content = years, Width = 60, Height = height, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false, PanningMode = PanningMode.VerticalOnly, Background = Brushes.Transparent
+        };
+        _ = new WheelGlide(scroll, 3 * row);
+        // The year shown in the middle; the rows fading at both ends say there are more.
+        var fade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        foreach (var (at, color) in new[] { (0d, Colors.Transparent), (.16, Colors.Black), (.84, Colors.Black), (1d, Colors.Transparent) }) fade.GradientStops.Add(new GradientStop(color, at));
+        fade.Freeze(); scroll.OpacityMask = fade;
+        double start = Math.Clamp((locale.Date(_month).Year - first + .5) * row - height / 2, 0, years.Height - height);
+        InView(start);
+        scroll.ScrollToVerticalOffset(start);
+        scroll.ScrollChanged += (_, e) => { if (e.VerticalChange != 0) InView(e.VerticalOffset); };
+        var line = new Border { Width = 1, Background = UI.Brush(look.Hex("hairline")), Margin = new Thickness(4, 2, 4, 2) };
+        var body = new DockPanel { Height = height, Margin = new Thickness(0, _monthOnly ? 0 : 6, 0, 0) };
+        DockPanel.SetDock(scroll, Dock.Left); DockPanel.SetDock(line, Dock.Left);
+        body.Children.Add(scroll); body.Children.Add(line); body.Children.Add(months);
+        return body;
+    }
+
+    private void ToMonth(DateOnly month)
+    {
+        if (_monthOnly) { Pick(month); return; }
+        _month = month; _choosingMonth = false; Build();
+    }
+
+    // The heading over the days, which a click turns to the years and months and back; its arrows step the days' month.
+    private void SetHead()
+    {
+        var look = _look;
+        _head.Children.Clear();
+        if (!_choosingMonth)
+        {
+            var next = AgendaDraw.IconButton(look, AgendaDraw.Right, Loc.T("下个月", "Next month"), () => { _month = AgendaLocale.Current.AddMonths(_month, 1); Build(); });
+            var previous = AgendaDraw.IconButton(look, AgendaDraw.Left, Loc.T("上个月", "Previous month"), () => { _month = AgendaLocale.Current.AddMonths(_month, -1); Build(); });
+            DockPanel.SetDock(next, Dock.Right); DockPanel.SetDock(previous, Dock.Right);
+            _head.Children.Add(next); _head.Children.Add(previous);
+        }
+        _head.Children.Add(AgendaDraw.HeadButton(look, AgendaText.Month(_month), 12.5, _choosingMonth ? Loc.T("返回日期", "Back to the days") : Loc.T("选择年月", "Choose a month"),
+            () => { _choosingMonth = !_choosingMonth; Build(); }, 4, open: _choosingMonth));
+    }
+
+    private void Build()
+    {
+        _frame.Width = Under ? 252 : 224;
+        if (_monthOnly) { _frame.Child = YearsAndMonths(); return; }
+        var look = _look;
+        _head = new DockPanel { Height = 24, LastChildFill = true };
+        SetHead();
+        var stack = new StackPanel { Children = { _head } };
+        if (_choosingMonth) { stack.Children.Add(YearsAndMonths()); _frame.Child = stack; return; }
+        var weekdays = new UniformGrid { Columns = 7, Height = RowHeight, Margin = new Thickness(0, 4, 0, 0) };
+        var days = new UniformGrid { Columns = 7 };
+        // The calendar and the first day of a week are the planner's month's.
+        var locale = AgendaLocale.Current;
+        var weekStart = locale.WeekStart;
         foreach (var weekday in AgendaCalendar.Weekdays(weekStart))
         {
             var name = AgendaDraw.Words(AgendaText.Weekday(weekday), 10.5, 18, look.Tertiary);
             name.TextAlignment = TextAlignment.Center;
-            days.Children.Add(name);
+            weekdays.Children.Add(name);
         }
-        var first = AgendaCalendar.FirstShown(_month.Year, _month.Month, weekStart);
+        var first = AgendaCalendar.FirstShown(_month, weekStart);
+        var end = locale.AddMonths(_month, 1);
         for (int i = 0; i < 42; i++)
         {
             var day = first.AddDays(i);
-            bool chosen = day == _chosen, inMonth = day.Month == _month.Month, isToday = day == _today;
-            var label = AgendaDraw.Label(day.Day.ToString(CultureInfo.InvariantCulture), 12,
-                chosen ? look.Hex("onAccent") : isToday ? look.Accent : inMonth ? look.Primary : look.Tertiary, chosen || isToday ? FontWeights.SemiBold : null);
-            label.HorizontalAlignment = HorizontalAlignment.Center;
+            bool chosen = day == _chosen, inMonth = day >= _month && day < end, isToday = day == _today;
+            string number = locale.Date(day).Day.ToString(CultureInfo.InvariantCulture), ink = chosen ? look.Hex("onAccent") : isToday ? look.Accent : inMonth ? look.Primary : look.Tertiary;
+            FontWeight? weight = chosen || isToday ? FontWeights.SemiBold : null;
             var picked = day;
-            var cell = AgendaDraw.Face(look, label, AgendaText.Date(day, _today.Year), () => Pick(picked), 26, 6, new Thickness(0), chosen ? look.Accent : null, chosen ? look.Accent : null);
+            if (Under)
+            {
+                days.Children.Add(TwoLines(day, number, ink, weight, chosen, i == 0));
+                continue;
+            }
+            var label = AgendaDraw.Label(number, 12, ink, weight);
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            var cell = AgendaDraw.Face(look, label, AgendaText.Date(day, _today), () => Pick(picked), 26, 6, new Thickness(0), chosen ? look.Accent : null, chosen ? look.Accent : null);
             AgendaDraw.Fit(cell, label, 26);
             days.Children.Add(cell);
         }
-        stack.Children.Add(days);
+        stack.Children.Add(weekdays); stack.Children.Add(days);
         if (_clear is not null)
         {
             bool none = _chosen is null;
@@ -639,6 +772,20 @@ internal sealed class AgendaDatePopup
             stack.Children.Add(button);
         }
         _frame.Child = stack;
+    }
+
+    // A day with its date in the other calendar under it, cut to the cell's width.
+    private Button TwoLines(DateOnly day, string number, string ink, FontWeight? weight, bool chosen, bool first)
+    {
+        var look = _look;
+        var system = AgendaLocale.Current.Second!.Value;
+        double size = Loc.IsEnglish ? 8 : 9, width = (_frame.Width - 18) / 7;
+        var figure = AgendaDraw.Words(number, 12, 16, ink, weight);
+        var under = AgendaDraw.Words(AgendaDraw.Cut(CalendarSystems.Under(day, system, first) ?? "", size, width - 5), size, 11, chosen ? ink : look.Tertiary);
+        figure.TextAlignment = under.TextAlignment = TextAlignment.Center; under.TextTrimming = TextTrimming.None;
+        var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { figure, under } };
+        string name = AgendaText.Date(day, _today) + (CalendarSystems.Full(day, system) is { } full ? Loc.T("，", ", ") + full : "");
+        return AgendaDraw.Face(look, lines, name, () => Pick(day), UnderHeight, 6, new Thickness(0), chosen ? look.Accent : null, chosen ? look.Accent : null);
     }
 
     private void Pick(DateOnly? day)
@@ -663,7 +810,7 @@ internal sealed class AgendaChoicePopup
     public AgendaChoicePopup(PanelLook look)
     {
         _look = look;
-        _frame = new Border { Background = UI.Brush(look.Glass("popup")), BorderBrush = UI.Brush(look.Hex("popupBorder")), BorderThickness = new Thickness(1),
+        _frame = new SmoothBorder { Background = UI.Brush(look.Glass("popup")), BorderBrush = UI.Brush(look.Hex("popupBorder")), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(look.Corner(10)), Padding = new Thickness(4) };
         _popup = new OpenerPopup { Child = _frame };
     }
@@ -672,6 +819,14 @@ internal sealed class AgendaChoicePopup
     public void Show(FrameworkElement target, IReadOnlyList<Choice> choices)
     {
         if (_popup.Showing && ReferenceEquals(_popup.PlacementTarget, target)) { _popup.Close(); return; }
+        Fill(choices);
+        PanelTheme.Text(_frame, target);
+        _frame.Background = UI.Brush(_look.Glass("popup"));
+        _popup.Open(target);
+    }
+
+    private void Fill(IReadOnlyList<Choice> choices)
+    {
         var look = _look;
         bool ticks = choices.Any(choice => choice.Chosen);
         var stack = new StackPanel();
@@ -696,9 +851,6 @@ internal sealed class AgendaChoicePopup
             stack.Children.Add(button);
         }
         _frame.Child = stack;
-        PanelTheme.Text(_frame, target);
-        _frame.Background = UI.Brush(_look.Glass("popup"));
-        _popup.Open(target);
     }
 
     public void Close() => _popup.Close();
@@ -734,11 +886,13 @@ internal sealed class OpenerPopup : Popup
         Closed += (_, _) => { _presses?.Dispose(); _presses = null; };
     }
 
-    // The places offered, in screen pixels from the opener's top-left corner: above it, then below it.
+    // The places offered, in screen pixels from the opener's top-left corner: above it, then below it; the other way round with Below.
+    public bool Below { get; set; }
     private CustomPopupPlacement[] Place(Size popup, Size target, Point offset)
     {
         double gap = Gap * (PlacementTarget is { } opener ? VisualTreeHelper.GetDpi(opener).DpiScaleY : 1);
-        return [new(new Point(0, -popup.Height - gap), PopupPrimaryAxis.Horizontal), new(new Point(0, target.Height + gap), PopupPrimaryAxis.Horizontal)];
+        CustomPopupPlacement above = new(new Point(0, -popup.Height - gap), PopupPrimaryAxis.Horizontal), below = new(new Point(0, target.Height + gap), PopupPrimaryAxis.Horizontal);
+        return Below ? [below, above] : [above, below];
     }
 
     // Opens it from opener; while it leaves, it turns back from where it is.
@@ -809,12 +963,18 @@ internal sealed class OpenerPopup : Popup
 }
 
 // How an event repeats: the repeat icon, the rule in words for a series starting on First ("每周二") and a chevron; a click opens
-// the rules in an AgendaChoicePopup.
+// the rules in an AgendaChoicePopup: the Gregorian ones, then those by the other calendars the planner's month shows ("每年 农历八月十五").
 internal sealed class AgendaRepeatField : ContentControl
 {
     private static readonly AgendaRepeat[] Rules = [AgendaRepeat.None, AgendaRepeat.Daily, AgendaRepeat.Weekdays, AgendaRepeat.Weekly, AgendaRepeat.Monthly, AgendaRepeat.Yearly];
     private readonly InkCentredText _label;
     private AgendaRepeat _repeat;
+    private AgendaRule? _rule;
+    // The rule by another calendar as it was given or chosen, and the series' first day then: a day chosen and taken back leaves it as it was.
+    private (DateOnly First, AgendaRule Rule)? _set;
+    // The way to repeat as it was given, and whether another was chosen here.
+    private (AgendaRepeat Repeat, string? Rule) _given;
+    public bool Chosen { get; private set; }
     private DateOnly _first;
     public event Action? Changed;
     public AgendaChoicePopup Popup { get; }
@@ -823,12 +983,13 @@ internal sealed class AgendaRepeatField : ContentControl
     {
         var icon = AgendaDraw.CentredIcon(Icon, 12, look.Secondary);
         _label = AgendaDraw.Label("", 12, look.Primary);
+        _label.Text.TextWrapping = TextWrapping.NoWrap;
         _label.Margin = new Thickness(6, 0, 0, 0);
         var chevron = AgendaDraw.CentredIcon(AgendaDraw.Chevron, 11, look.Tertiary);
         chevron.Margin = new Thickness(6, 0, 0, 0);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, _label, chevron } };
         string rest = look.Fill;
-        var face = new Border { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 8, 0), Background = UI.Brush(rest), Child = row };
+        var face = new SmoothBorder { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 8, 0), Background = UI.Brush(rest), Child = row };
         _label.FitHeight(face, 28);
         Popup = new AgendaChoicePopup(look);
         Content = AgendaDraw.Bare(face, Loc.T("重复", "Repeat"), Open, (over, down) =>
@@ -836,18 +997,90 @@ internal sealed class AgendaRepeatField : ContentControl
         Show();
     }
 
-    public AgendaRepeat Repeat { get => _repeat; set { bool changed = value != _repeat; _repeat = value; Show(); if (changed) Changed?.Invoke(); } }
+    public AgendaRepeat Repeat => _repeat;
+    // The rule by another calendar (AgendaRule.ByCalendar); Repeat is None then. Null for the others.
+    public AgendaRule? Rule => _rule;
 
-    // The series' first day, which the weekly, monthly and yearly rules are worded by.
-    public DateOnly First { get => _first; set { _first = value; Show(); } }
+    // A Gregorian rule of another application shows as "不重复" and stays with the event (AgendaBook.UpdateEvent).
+    public void Set(AgendaRepeat repeat, AgendaRule? rule = null)
+    {
+        if (repeat != AgendaRepeat.None || rule is { ByCalendar: false }) rule = null;
+        bool changed = repeat != _repeat || rule?.Text != _rule?.Text;
+        _repeat = repeat; _rule = rule;
+        _set = rule is null ? null : (_first, rule);
+        _given = (repeat, rule?.Text);
+        Chosen = false;
+        Show();
+        if (changed) Changed?.Invoke();
+    }
+
+    private void Choose(AgendaRepeat repeat, AgendaRule? rule = null)
+    {
+        var given = _given;
+        Set(repeat, rule);
+        _given = given;
+        Chosen = (repeat, rule?.Text) != given;
+    }
+
+    // The event was read again in another time zone (AgendaEditor.MoveTimes): its own way to repeat as it is told now, unless another was
+    // chosen. The first day in the field stays.
+    public void Follow(AgendaEvent series)
+    {
+        if (Chosen) return;
+        var first = _first;
+        _first = series.FirstDay;
+        Set(series.Repeat, series.Rule);
+        First = first;
+    }
+
+    public void TakeFrom(AgendaRepeatField other)
+    {
+        (_first, _repeat, _rule, _set, _given, Chosen) = (other._first, other._repeat, other._rule, other._set, other._given, other.Chosen);
+        Show();
+    }
+
+    // The words give way where the field is wider than the room there is.
+    protected override Size MeasureOverride(Size available)
+    {
+        double room = double.IsFinite(available.Width) ? Math.Max(0, available.Width - Around) : double.PositiveInfinity;
+        if (_label.MaxWidth != room) _label.MaxWidth = room;
+        return base.MeasureOverride(available);
+    }
+    // The icon, the chevron, the room between them and the words, and the field's padding.
+    private const double Around = 12 + 6 + 6 + 11 + 9 + 8;
+
+    // The series' first day, which the weekly, monthly and yearly rules are worded by. A rule by another calendar takes that day's date in it.
+    public DateOnly First
+    {
+        get => _first;
+        set
+        {
+            if (value != _first && _set is { } set) _rule = value == set.First ? set.Rule : set.Rule.From(value);
+            _first = value;
+            Show();
+        }
+    }
 
     private void Show()
     {
-        _label.Text.Text = AgendaText.Repeat(_repeat, _first);
+        _label.Text.Text = _rule is { } rule ? AgendaText.Rule(rule, _first) : AgendaText.Repeat(_repeat, _first);
         _label.InvalidateMeasure(); _label.InvalidateArrange();
     }
 
-    private void Open() => Popup.Show(this, [.. Rules.Select(rule => new AgendaChoicePopup.Choice(AgendaText.Repeat(rule, _first), () => Repeat = rule, rule == _repeat))]);
+    private void Open() => Popup.Show(this, Choices());
+
+    private List<AgendaChoicePopup.Choice> Choices()
+    {
+        var choices = Rules.Select(repeat => new AgendaChoicePopup.Choice(AgendaText.Repeat(repeat, _first), () => Choose(repeat), _rule is null && repeat == _repeat)).ToList();
+        // The calendar the event repeats by stays offered after the month shows another.
+        var calendars = AgendaLocale.Current.RepeatCalendars.ToList();
+        if (_rule is { } now && !calendars.Contains(now.Calendar)) calendars.Add(now.Calendar);
+        var offered = calendars.SelectMany(system => AgendaRule.Offered(system, _first)).ToList();
+        // The event's own rule stands for the one offered that gives the same times, however another application wrote it.
+        if (_rule is { } own) { if (offered.FindIndex(rule => rule.SameAs(own, _first)) is >= 0 and var at) offered[at] = own; else offered.Add(own); }
+        foreach (var rule in offered) choices.Add(new(AgendaText.Rule(rule, _first), () => Choose(AgendaRepeat.None, rule), rule.Text == _rule?.Text));
+        return choices;
+    }
 
     private const string Icon = "m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3";
 }
@@ -888,7 +1121,7 @@ internal sealed class AgendaRemindField : ContentControl
         var bell = Bell(false);
         _bell = (Path)((Canvas)bell.Child).Children[0];
         var chipRow = new StackPanel { Orientation = Orientation.Horizontal, Children = { bell, _label, chevron } };
-        var face = new Border { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 8, 0), Background = UI.Brush(rest), Child = chipRow };
+        var face = new SmoothBorder { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 8, 0), Background = UI.Brush(rest), Child = chipRow };
         _label.FitHeight(face, 28);
         _chip = AgendaDraw.Bare(face, Loc.T("提醒", "Reminder"), Open, (over, down) => face.Background = UI.Brush(down ? look.Hex("pressed") : over ? look.FillSelected : rest));
 
@@ -907,13 +1140,13 @@ internal sealed class AgendaRemindField : ContentControl
         _unitLabel = AgendaDraw.Label("", 12, look.Primary);
         var unitChevron = AgendaDraw.CentredIcon(AgendaDraw.Chevron, 11, look.Tertiary);
         unitChevron.Margin = new Thickness(4, 0, 0, 0);
-        var unitFace = new Border { Height = 22, CornerRadius = new CornerRadius(look.Corner(6)), Padding = new Thickness(6, 0, 5, 0), Background = Brushes.Transparent,
+        var unitFace = new SmoothBorder { Height = 22, CornerRadius = new CornerRadius(look.Corner(6)), Padding = new Thickness(6, 0, 5, 0), Background = Brushes.Transparent,
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _unitLabel, unitChevron } } };
         _unitLabel.FitHeight(unitFace, 22);
         _unitButton = AgendaDraw.Bare(unitFace, Loc.T("单位", "Unit"), OpenUnits, (over, down) => unitFace.Background = UI.Brush(down ? look.Hex("pressed") : over ? look.FillSelected : "#00000000"));
         _unitButton.Margin = new Thickness(4, 0, 0, 0);
         _customRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { Bell(true), before, _amount, _unitButton } };
-        _custom = new Border { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 3, 0), Background = UI.Brush(rest), Child = _customRow };
+        _custom = new SmoothBorder { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 3, 0), Background = UI.Brush(rest), Child = _customRow };
 
         Content = _chip;
         Show();
@@ -948,6 +1181,20 @@ internal sealed class AgendaRemindField : ContentControl
             Changed?.Invoke();
         }
     }
+
+    // Takes over what another field shows, an amount that is not a reminder too.
+    public void TakeFrom(AgendaRemindField other)
+    {
+        _allDay = other._allDay; _remind = other._remind; _customMode = other._customMode;
+        Show();
+        if (!_customMode) return;
+        _unit = other._unit; ShowUnit();
+        SetAmount(other._amount.Text);
+        Typed();
+    }
+
+    // The box of the custom amount.
+    public TextBox Amount => _amount;
 
     private void Show()
     {

@@ -25,4 +25,9 @@ public static class MonitorSpeech
     // The collapsed row's GPU: its usage and, when the row shows the graphics memory, the share of it in use ("GPU 12%，显存 18%").
     public static string StripGpu(double usage, double? vram) =>
         "GPU " + MonitorFormat.Percent(usage) + "%" + (vram is { } memory ? Loc.T("，显存 ", ", VRAM ") + MonitorFormat.Percent(memory) + "%" : "");
+
+    // The collapsed row's engines, with the shares their outlines trace ("GPU 引擎 3D 12%、视频解码 0%"); a dash while the adapter sleeps.
+    public static string StripEngines(IEnumerable<(string Kind, double? Share)> engines) =>
+        Loc.T("GPU 引擎 ", "GPU engines ") + string.Join(Loc.T("、", ", "), engines.Select(engine =>
+            GpuEngines.Label(engine.Kind) + " " + (engine.Share is { } share ? MonitorFormat.Percent(share) + "%" : "—")));
 }

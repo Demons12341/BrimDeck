@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -13,6 +14,10 @@ internal sealed class ShelfRowList : ItemsControl
     private readonly Func<object, int, FrameworkElement> _build;
     private readonly Action<object, FrameworkElement>? _release;
     public ScrollViewer Viewer { get; }
+    // What a row shows of its item. Update builds a row again when this differs from what it was built with.
+    public Func<object, IReadOnlyList<object?>>? State { get; init; }
+    private readonly Dictionary<object, IReadOnlyList<object?>> _built = new(ReferenceEqualityComparer.Instance);
+    private ObservableCollection<object>? _shown;
 
     public ShelfRowList(Func<object, FrameworkElement> build, Action<object, FrameworkElement>? release = null, bool across = false)
         : this((item, _) => build(item), release, across) { }
@@ -51,12 +56,64 @@ internal sealed class ShelfRowList : ItemsControl
         {
             int index = ItemContainerGenerator.IndexFromContainer(element);
             presenter.Content = _build(item, index);
+            if (State is not null) _built[item] = State(item);
         }
     }
+
+    // Shows these items: only the rows of items that came, went or moved, and those whose State changed, are touched, so the
+    // rest of the list stays as it is on screen, its scroll position included. An item may be an array of entries that stand
+    // side by side; one with the same entries as before keeps its row.
+    public void Update(IEnumerable<object> items)
+    {
+        var next = items.ToList();
+        if (_shown is not { } shown) { Replace(); return; }
+        // Where much of a long list comes or goes (a search), the rows on screen are built again at once, which costs less than
+        // telling the list of every item.
+        const int Many = 100;
+        void Replace() => ItemsSource = _shown = new ObservableCollection<object>(next);
+        if (next.Count > 0 && next[0] is object[])
+        {
+            bool Same(int i) => ((object[])shown[i]).SequenceEqual((object[])next[i], ReferenceEqualityComparer.Instance);
+            int both = Math.Min(shown.Count, next.Count);
+            if (Math.Max(shown.Count, next.Count) - both + Enumerable.Range(0, both).Count(i => !Same(i)) > Many) { Replace(); return; }
+            // Taken out and put in rather than set: a list whose item is set gives the row's place the new item without handing
+            // the old row back (release).
+            for (int i = 0; i < next.Count; i++)
+            {
+                if (i < shown.Count && Same(i)) continue;
+                if (i < shown.Count) shown.RemoveAt(i);
+                shown.Insert(i, next[i]);
+            }
+            while (shown.Count > next.Count) shown.RemoveAt(shown.Count - 1);
+        }
+        else
+        {
+            var kept = new HashSet<object>(next, ReferenceEqualityComparer.Instance);
+            var had = new HashSet<object>(shown, ReferenceEqualityComparer.Instance);
+            if (next.Count(item => !had.Contains(item)) + shown.Count(item => !kept.Contains(item)) > Many) { Replace(); return; }
+            for (int i = shown.Count - 1; i >= 0; i--) if (!kept.Contains(shown[i])) shown.RemoveAt(i);
+            for (int i = 0; i < next.Count; i++)
+            {
+                if (i < shown.Count && ReferenceEquals(shown[i], next[i])) continue;
+                // Taken out and put in again rather than moved: its row is then built anew for its new place.
+                if (had.Contains(next[i])) shown.Remove(next[i]);
+                shown.Insert(i, next[i]);
+            }
+        }
+        if (State is null) return;
+        foreach (var (item, state) in _built.ToList())
+        {
+            if (state.SequenceEqual(State(item)) || ItemContainerGenerator.ContainerFromItem(item) is not ContentPresenter presenter) continue;
+            ClearContainerForItemOverride(presenter, item);
+            PrepareContainerForItemOverride(presenter, item);
+        }
+    }
+
     protected override void ClearContainerForItemOverride(DependencyObject element, object item)
     {
         if (element is not ContentPresenter presenter) return;
         if (presenter.Content is FrameworkElement row) _release?.Invoke(item, row);
         presenter.Content = null;
+        _built.Remove(item);
     }
 }

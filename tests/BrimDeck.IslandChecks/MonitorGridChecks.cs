@@ -16,6 +16,7 @@ internal static class MonitorGridChecks
         var app = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/BrimDeck;component/ShelfResources.xaml", UriKind.Relative) });
         PanelTheme.Main.PublishTo(app.Resources);
+        MonitorPowerChecks.Run(folder);
         var layout = MonitorLayout.For(434, 330, false);
         foreach (var language in new[] { Loc.Chinese, Loc.English })
         {

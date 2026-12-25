@@ -50,6 +50,9 @@ public partial class MainWindow
             separator.Margin = new Thickness(4 + density, 2 + density, 6 + density, 2 + density);
         foreach (var item in menu.Items.OfType<MenuItem>())
         {
+            // The rows' own 1 keeps two fills apart; above the first and below the last there is only the padding, as at the sides.
+            int at = menu.Items.IndexOf(item);
+            item.Margin = new Thickness(0, at == 0 ? 0 : 1, 0, at == menu.Items.Count - 1 ? 0 : 1);
             item.Height = 18 + 2 * density; item.Padding = new Thickness(4 + density, 0, 6 + density, 0);
             if (item.Header is TextBlock action) { action.FontSize = font; continue; }
             var row = (Grid)item.Header;

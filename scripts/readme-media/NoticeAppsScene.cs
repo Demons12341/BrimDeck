@@ -63,17 +63,17 @@ internal sealed partial class Renderer
         Cli(null, Loc.T("服务器监控", "server monitor"), Loc.T("磁盘使用率超过 90%", "Disk usage is over 90%"), 2);
         Cli(null, "Codex", Loc.T("已完成", "Done"), 1, agent: "codex");
         Cli(null, "My agent", Loc.T("已完成", "Done"), 1, agent: "myagent");
-        string wechat = WeChatRows.AppKey, qq = NoticeKeys.Windows("QQ"), dingtalk = DingTalkPopups.AppKey, feishu = FeishuBanners.AppKey;
-        Action<SettingsWindow> Installed(bool dingTalk, params string[] open) => window =>
+        string wechat = WeChatRows.AppKey, wecom = WeComApp.AppKey, qq = NoticeKeys.Windows("QQ"), dingtalk = DingTalkPopups.AppKey, feishu = FeishuBanners.AppKey, telegram = NoticeKeys.Windows(TelegramApp.InstalledId);
+        Action<SettingsWindow> Installed(bool telegramToo, params string[] open) => window =>
         {
-            Program.SetField(window, "AppInstalled", (Func<string, bool>)(id => dingTalk || id != "ali.dingtalk.release"));
+            Program.SetField(window, "AppInstalled", (Func<string, bool>)(id => id != TelegramApp.StoreId && (telegramToo || id != TelegramApp.InstalledId)));
             foreach (var key in open) ((HashSet<string>)Program.Field(window, "_noticeAppsOpen")!).Add(key);
         };
         await SettingsPage("notice-apps", 20, height: 1400, tips: true, theme: SettingsTheme.Light, prepare: Installed(false));
         await SettingsPage("notice-apps-dark", 20, height: 1400, theme: SettingsTheme.Dark, prepare: Installed(false));
         await SettingsPage("notice-apps-narrow", 20, height: 1400, width: 840, theme: SettingsTheme.Light, prepare: Installed(true));
-        await SettingsPage("notice-apps-open", 20, height: 2000, theme: SettingsTheme.Light, prepare: Installed(true, wechat, qq, dingtalk, feishu));
-        await SettingsPage("notice-apps-open-narrow", 20, height: 2000, width: 840, theme: SettingsTheme.Light, prepare: Installed(true, wechat, dingtalk, feishu));
+        await SettingsPage("notice-apps-open", 20, height: 2000, theme: SettingsTheme.Light, prepare: Installed(true, wechat, wecom, qq, dingtalk, feishu, telegram));
+        await SettingsPage("notice-apps-open-narrow", 20, height: 2000, width: 840, theme: SettingsTheme.Light, prepare: Installed(true, wechat, wecom, dingtalk, feishu, telegram));
         _settings.NoticeRule(wechat)!.ReadContent = true;
         _settings.NoticeRule(qq)!.Enabled = false;
         await SettingsPage("notice-apps-wechat-read", 20, height: 1100, theme: SettingsTheme.Light, prepare: Installed(true, wechat));

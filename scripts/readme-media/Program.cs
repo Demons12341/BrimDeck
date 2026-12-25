@@ -35,6 +35,9 @@ internal static class Program
         var language = args.Length > 1 ? args[1] : Loc.Chinese;
         Directory.CreateDirectory(output);
         int exit = 0;
+        // Pictures taken of the visual tree hold nothing the row's layer draws: only its own check turns the layer on.
+        if (Environment.GetEnvironmentVariable("BRIMDECK_ROW_LAYER") is null && !(args.Length > 2 && args[2].Split(',').Contains("row-layer-check")))
+            Environment.SetEnvironmentVariable("BRIMDECK_ROW_LAYER", "0");
         var app = new App();
         app.InitializeComponent();
         // App raises Startup as soon as the dispatcher runs, even without Application.Run. BrimDeck's OnStartup would
@@ -180,6 +183,10 @@ internal sealed partial class Renderer(App app, string output, string language, 
         {
             if (scenes.Contains("text-checks")) { await TextPages(folder, check: true); return; }
             if (scenes.Contains("notice-open-check")) { await CheckNoticeOpening(); return; }
+            if (scenes.Contains("track-notice-check")) { await CheckTrackNotice(); return; }
+            if (scenes.Contains("row-layer-check")) { await CheckRowLayer(); return; }
+            if (scenes.Contains("pixel-shift-check")) { await CheckPixelShift(); return; }
+            if (scenes.Contains("shelf-update-check")) { await CheckShelfUpdate(folder); return; }
             if (scenes.Contains("text-pages")) await TextPages(folder);
             if (scenes.Contains("text-frames") || scenes.Contains("text-settings-frames") || scenes.Contains("text-grid-frames") || scenes.Contains("text-calendar")) await TextFrames(folder);
             if (scenes.Contains("text-perf")) await TextPerf();
@@ -206,6 +213,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("shelf-layout")) { await ShelfLayouts(); await SettingsPage("shelf-layout-settings", 17); }
             // Every way the two columns show their entries, with their states; for checking, not for the README.
             if (scenes.Contains("shelf-views")) await ShelfViews();
+            if (scenes.Contains("shelf-names")) { await ShelfViews(names: true); await SettingsPage("shelf-names-settings", 14); }
             // What the pictures do not show, measured: see ShelfMeasures.
             if (scenes.Contains("shelf-measures")) await ShelfMeasures();
             // The clipboard sync page and its connecting windows in each state; for checking, not for the README.
@@ -214,6 +222,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("wetype-files")) await WeTypeFileScene(app, output, folder);
             // The line at the foot of the clipboard page that says why a click only copied, at the smallest panel and a usual one.
             if (scenes.Contains("shelf-notice")) await ShelfNotice();
+            if (scenes.Contains("shelf-trouble")) await ShelfTroubleScene();
             // The file transfer's settings, and the word beside the pointer while files are dragged out; for checking.
             if (scenes.Contains("transfer-settings")) { await DragHints(); await SettingsPage("transfer-settings", 14, tips: true); }
             // The open panel's clock giving way to the memory release's mark (MemoryMarkScene); for checking.
@@ -230,6 +239,10 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("music-wash-edges")) await MusicWashEdgesScene();
             // The empty music page's player tiles and the players' settings; for checking, not for the README.
             if (scenes.Contains("music-launchers")) await MusicLaunchersScene();
+            // The music page's rounded parts in each of its layouts; for checking.
+            if (scenes.Contains("music-corners")) await MusicCornersScene();
+            if (scenes.Contains("lyric-timing")) await LyricTimingScene();
+            if (scenes.Contains("media-apps")) await MediaApps();
             // The row of the notices' "Apps" settings that says brim is not on PATH, in each of its states; for checking.
             if (scenes.Contains("brim-path")) await BrimPathScene();
             // The AI coding tools' settings page with its switches for answering on the island; for checking.
@@ -239,6 +252,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("agent-tools")) await AgentToolsScene();
             // The off-peak week of an expanded application row in each of its states; for checking.
             if (scenes.Contains("offpeak")) await OffPeakScene();
+            // The app update with its download route and speed, in each of its states; for checking.
+            if (scenes.Contains("update-route")) await UpdateRouteScene();
             // The local lyrics page (音乐 › 本地歌词) in each of its states; for checking.
             if (scenes.Contains("local-lyrics")) await LocalLyricsScene();
             if (scenes.Contains("agent-styles")) await AgentStylesScene();
@@ -256,9 +271,13 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("rain-notice")) await RainNoticeScene();
             // The notices page's source filter and search at each width and in each state; for checking.
             if (scenes.Contains("notices-filter")) await NoticeFilterScene();
+            // The clipboard page's search box beside the button that receives files, and its moves; for checking.
+            if (scenes.Contains("header-search")) await HeaderSearchScene();
             // The tools of the notices list's head (unread, all read, the more button's menu) in each state, and "未读" measured at each
             // display scale; for checking.
             if (scenes.Contains("notice-head")) await NoticeHeadScene();
+            // The empty notices page at each height, state and language, and its parts while the height is dragged; for checking.
+            if (scenes.Contains("notice-empty")) await NoticeEmptyScene();
             if (scenes.Contains("notice-sessions")) await NoticeSessionsScene();
             // The notices page's two columns: the focus's head, the list's share and its line, and the wheel; for checking.
             if (scenes.Contains("notice-columns")) await NoticeColumnsScene();
@@ -272,6 +291,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("notice-apps")) await NoticeAppsScene();
             // The notices' "通用" page and the group titles' spacing on several pages; for checking.
             if (scenes.Contains("notice-general-check")) await NoticeGeneralCheckScene();
+            // The general page's "时区" with its list, and the planner through a change of time zone; for checking.
+            if (scenes.Contains("time-zone")) await TimeZoneScene();
             // About › 数据存储 with the data moved, parts kept apart (one unreachable) and files left behind, and the windows of a
             // move: its progress and the question at start when the data folder cannot be reached; for checking.
             if (scenes.Contains("data-storage")) await DataStorageScene();
@@ -307,6 +328,11 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("clock-settings")) await ClockSettingsScene();
             if (scenes.Contains("agenda")) await AgendaScene();
             if (scenes.Contains("agenda-pictures")) await AgendaPicturesScene();
+            if (scenes.Contains("agenda-calendar")) await AgendaCalendarScene();
+            // Repeating by another calendar: the choices, the editor's field and the day picker in each calendar; for checking.
+            if (scenes.Contains("agenda-repeat")) await AgendaRepeatScene();
+            // The month turned by the wheel and the arrows, frame by frame; for checking.
+            if (scenes.Contains("agenda-month")) await AgendaMonthTurnScene();
             // The weather page in each of its states, sizes and themes, the collapsed part, the alerts and the settings; for checking.
             if (scenes.Contains("weather")) await WeatherScene();
             // The window that adds a city with real search results, nothing found and the search unavailable; for checking.
@@ -342,6 +368,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("hover-frame")) await HoverFrames();
             // The model details' usage trend chart and its button; for checking.
             if (scenes.Contains("usage-trend")) await UsageTrendScene();
+            // The model details' table at each of its width tiers, with one row, many rows, extremes and no records; for checking.
+            if (scenes.Contains("usage-table")) await UsageTableScene();
             if (scenes.Contains("line-capsule")) { await LineCapsule(); _settings.Style = CompactStyle.Line; await SettingsPage("line-capsule-settings", 1, 1300, tips: true); }
         }
         finally
@@ -1913,7 +1941,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
     // Every way the clipboard and the file transfer show their entries (ClipView, FileView), at three sizes; then, at the default
     // size, entries under the pointer, several chosen, a file that is gone, one column alone, the stacked cards, an empty category
     // and an empty page; and the settings' cards. For checking the layout, not for the README.
-    private async Task ShelfViews()
+    private async Task ShelfViews(bool names = false)
     {
         const double scale = 1.5;
         var data = (ShelfData)_shelf.GetType().GetProperty("Data", Program.Any)!.GetValue(_shelf)!;
@@ -1952,6 +1980,20 @@ internal sealed partial class Renderer(App app, string output, string language, 
             Refresh(); Build();
             if (then is not null) await then();
             await Save(name, scale);
+        }
+        // The names without their extensions (ShelfFileExtensions), in every way of showing the files.
+        if (names)
+        {
+            string version = Path.Combine(folder, "v1.2");
+            Directory.CreateDirectory(version);
+            data.Files.Insert(1, new TransferFile { Path = version, Added = _now });
+            foreach (bool shown in new[] { true, false })
+            {
+                _settings.ShelfFileExtensions = shown;
+                string tag = shown ? "on" : "off";
+                foreach (var view in Enum.GetValues<FileView>()) await Shot($"names-{tag}-{view}", 620, 220, ClipView.Single, view, view == FileView.Column ? 20 : 40);
+            }
+            return;
         }
         foreach (var (width, height) in new (double, double)[] { (440, 140), (620, 220), (860, 320) })
         {
@@ -2488,7 +2530,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
         }
     }
 
-    private async Task SettingsPage(string name, int page, double height = 640, bool tips = false, Action<SettingsWindow>? prepare = null, double width = 960, SettingsTheme theme = SettingsTheme.Dark, double scale = 1.5, bool setDpi = false)
+    private async Task SettingsPage(string name, int page, double height = 640, bool tips = false, Action<SettingsWindow>? prepare = null, double width = 960, SettingsTheme theme = SettingsTheme.Dark, double scale = 1.5, bool setDpi = false, Action<DependencyObject>? shown = null)
     {
         _settings.Theme = theme;
         var window = new SettingsWindow(app);
@@ -2502,6 +2544,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
         TextOptions.SetTextFormattingMode(root, TextFormattingMode.Ideal);
         root.Measure(new Size(width, height)); root.Arrange(new Rect(0, 0, width, height));
         await Settle();
+        if (shown is not null) { shown(root); root.UpdateLayout(); await Settle(); }
         root.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)(width * scale), (int)(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bitmap.Render(root); bitmap.Freeze();

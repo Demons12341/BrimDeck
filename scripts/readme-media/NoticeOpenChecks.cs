@@ -6,6 +6,42 @@ namespace ReadmeMedia;
 
 internal sealed partial class Renderer
 {
+    // A track change borrows room for its title without changing the saved middle text or covering the row.
+    private async Task CheckTrackNotice()
+    {
+        _settings.Animations = false;
+        _settings.MusicTrackNotice = _settings.MusicTrackNoticeInPart = true;
+        _settings.MusicText = CompactMusicText.None;
+        _settings.NotchClock = _settings.CapsuleClock = true;
+        _settings.NotchWidth = _settings.CapsuleWidth = 620;
+        double Width() => ((CollapsedShape)Program.GetProperty(_deck, "Collapsed")!).Surface.Width;
+        object? Title() => Program.Field(_deck, "_compactMarquee");
+        foreach (var (style, auto) in new[] { (CompactStyle.Notch, true), (CompactStyle.Capsule, false) })
+        {
+            _settings.Style = style;
+            _settings.SetCompactAutoWidth(style, auto);
+            _deck.ApplySettings();
+            _deck.SetExpanded(false, true);
+            await Settle();
+            double before = Width();
+            if (Title() is not null || !(bool)Program.GetProperty(_deck, "TrackInPartPossible")!)
+                throw new InvalidOperationException($"{style}: expected a music area with no permanent title");
+            var item = new AttentionItem { Lane = "main", Key = "track", Kind = AttentionKind.Track, Level = NoticeLevel.Plain };
+            Program.Call(_deck, "AttentionStarted", [typeof(AttentionItem)], item);
+            await Settle();
+            if (Title() is not FrameworkElement { ActualWidth: > 0 } title || !title.IsVisible
+                || !Equals(Program.GetProperty(title, "Text"), _track.CaptionFor(_settings.MusicCaptionOrder))
+                || Program.Field(_deck, "_compactClock") is not FrameworkElement { IsVisible: true }
+                || item.Payload is not null || (auto ? Width() <= before : Width() != before))
+                throw new InvalidOperationException($"{style}: expected a temporary title beside the clock, width {before} -> {Width()}");
+            Program.Call(_deck, "AttentionEnded", [typeof(AttentionItem)], item);
+            await Settle();
+            if (Title() is not null || Width() != before || _settings.MusicText != CompactMusicText.None)
+                throw new InvalidOperationException($"{style}: the title or its space remained after the notice");
+            Console.WriteLine($"PASS {style}: temporary track title, auto width={auto}");
+        }
+    }
+
     // Exercise hover and click on ordinary notifications and copy notices with the real panel off screen.
     private async Task CheckNoticeOpening()
     {
@@ -25,7 +61,10 @@ internal sealed partial class Renderer
         foreach (var notice in new[] { ordinary, copy })
         foreach (bool page in new[] { false, true })
         foreach (bool click in new[] { false, true })
+        // With the switch off, a notice opens the page the panel opens on otherwise; copy notices never open the notices page.
+        foreach (bool opens in notice == ordinary ? new[] { true, false } : [true])
         {
+            _settings.NoticeOpensPage = opens;
             _settings.Style = style;
             _settings.NoticesPage = page;
             _settings.ClickToExpand = click;
@@ -51,19 +90,41 @@ internal sealed partial class Renderer
             var timer = Program.Field(window, "_hoverOpen")!;
             bool armed = (bool)Program.GetProperty(timer, "IsEnabled")!;
             Program.Call(timer, "Stop", []);
-            string test = $"{style}, {notice.AppKey}, notices page={page}, click={click}";
+            string test = $"{style}, {notice.AppKey}, notices page={page}, click={click}, opens page={opens}";
             if (armed == click || armed && (TimeSpan)Program.GetProperty(timer, "Interval")! != TimeSpan.FromMilliseconds(200))
                 throw new InvalidOperationException($"Wrong hover behavior: {test}");
             if (click) Program.Call(window, "Activate", [typeof(bool)], false);
-            else Program.Call(window, "OpenPage", [typeof(bool), typeof(bool)], false, false);
+            else Program.Call(window, "OpenPage", [typeof(bool), typeof(bool), typeof(bool)], false, false, false);
             var expected = notice == copy
                 ? (click ? DeckPage.Clipboard : DeckPage.Music)
-                : (page ? DeckPage.Notices : DeckPage.Music);
+                : (page && opens ? DeckPage.Notices : DeckPage.Music);
             if (!_deck.IsExpanded || !expected.Equals(Program.GetProperty(_deck, "CurrentPage")) || Program.Field(window, "_item") is not null)
                 throw new InvalidOperationException($"Notice did not hand over to {expected}: {test}");
             Console.WriteLine($"PASS {test} -> {expected}");
             Program.SetField(_deck, "_noticeWindow", null);
             window.Close();
+            _deck.SetExpanded(false, true);
+            await Settle();
+        }
+
+        // A rain alert with the weather page off opens the panel as any notice does, and is read only where the notice comes up.
+        Program.SetProperty(_deck, "Profile", null);
+        _settings.NoticesPage = true; _settings.WeatherPage = false; _settings.ClickToExpand = false;
+        foreach (bool opens in new[] { false, true })
+        {
+            _settings.NoticeOpensPage = opens;
+            _deck.ApplySettings();
+            await Settle();
+            var rain = hub.Receive(new NoticeInput
+            {
+                Origin = NoticeOrigin.Internal, AppKey = NoticeKeys.Internal("weather"), AppName = "Weather",
+                InstanceKey = "weather:rain:" + opens, Title = "Rain in 25 min"
+            }, _now).Notice!;
+            Program.Call(_deck, "OpenWeatherRainPage", [typeof(bool), typeof(Notice), typeof(bool)], false, rain, true);
+            var expected = opens ? DeckPage.Notices : DeckPage.Music;
+            if (!_deck.IsExpanded || !expected.Equals(Program.GetProperty(_deck, "CurrentPage")) || rain.Viewed != opens)
+                throw new InvalidOperationException($"Rain alert, opens page={opens}: page {Program.GetProperty(_deck, "CurrentPage")}, read {rain.Viewed}");
+            Console.WriteLine($"PASS rain alert, weather page off, opens page={opens} -> {expected}, read={rain.Viewed}");
             _deck.SetExpanded(false, true);
             await Settle();
         }

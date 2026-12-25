@@ -365,27 +365,41 @@ internal static class NoticeCoreTests
         defaults.Normalize();
         var odd = new DeckSettings
         {
-            NoticeHistoryHours = 100_000, NoticesWidth = double.PositiveInfinity, NoticeAppsListed = true,
+            NoticeHistoryHours = 100_000, NoticesWidth = double.PositiveInfinity, NoticeAppsListed = true, NoticeWeComListed = true,
             NoticeStyles = new() { Flash = new() { Color = "nonsense", Seconds = 0 }, Stay = new() { Color = "ff0000", Seconds = 30 } },
             NoticeWslDistros = ["Ubuntu", " ubuntu ", "", "Debian", @"..\..\server\share", "a b"],
             NoticeApps = [new() { Key = "a", AccentColor = "ff0000", Level = NoticeLevel.Lively }, new() { Key = "a" }, new() { Key = " " }, new() { Key = "windows:Off", Enabled = false, Level = (NoticeLevel)9 }]
         };
         odd.Normalize();
         check("Settings: default receiving rules and Normalize cleanup of WSL distros and app rules",
-            defaults.NoticeReceives("windows:QQ") && defaults.NoticeReceives("cli:make") && !defaults.NoticeReceives("flash:wecom")
+            defaults.NoticeReceives("windows:QQ") && defaults.NoticeReceives("cli:make") && defaults.NoticeReceives("flash:wecom") && !defaults.NoticeReceives("flash:qq")
             && odd.NoticeWslDistros.SequenceEqual(["Ubuntu", "Debian"]) && odd.NoticeApps.Count == 2 && !odd.NoticeReceives("windows:Off"));
+
+        // The list at the right by default, at the left as saved; a width of 720, the list at least 228 and the notice at least 170.
+        static double At(double line, bool left, double total = 720) => NoticeColumns.ShareAt(line, total, left, 228, 170);
+        check("Settings: the notice list's side is kept, and the dragged line gives the same share on either side within both least widths",
+            !defaults.NoticeListLeft && SettingsMigrations.Read("""{"NoticeListLeft":true}""").NoticeListLeft && !Profiles.IsProfileKey(nameof(DeckSettings.NoticeListLeft))
+            && At(288, true) == 40 && At(432, false) == 40
+            && At(0, true) == 31.7 && At(720, false) == 31.7 && At(-50, true) == 31.7
+            && At(720, true) == NoticeColumns.MaxShare && At(0, false) == NoticeColumns.MaxShare
+            && At(400, true, 420) == 59.5 && At(0, true, 300) == NoticeColumns.MaxShare);
 
         var older = new DeckSettings { NoticeApps = [new() { Key = "windows:QQ", Level = NoticeLevel.Silent }, new() { Key = "windows:Mail" }] };
         older.Normalize();
-        bool populated = older.NoticeApps.Count == 5 && older.NoticeRule("windows:QQ")!.Level == NoticeLevel.Silent && older.NoticeAppsListed;
+        bool populated = older.NoticeApps.Count == 6 && older.NoticeRule("windows:QQ")!.Level == NoticeLevel.Silent && older.NoticeAppsListed;
         older.NoticeApps.RemoveAll(rule => rule.Key == "windows:QQ");
         older.Normalize();
         const string clock = "windows:Microsoft.WindowsAlarms_8wekyb3d8bbwe!App";
         var listedClock = SettingsMigrations.Read($$"""{"AppVersion":"1.3.3","NoticeAppsListed":true,"NoticeApps":[{"Key":"windows:QQ","Name":"QQ"},{"Key":"{{clock}}","Name":"时钟","Enabled":true,"Level":0,"Styles":null,"AccentColor":""}]}""");
         var changedClock = SettingsMigrations.Read($$"""{"AppVersion":"1.3.3","NoticeAppsListed":true,"NoticeApps":[{"Key":"{{clock}}","Name":"时钟","Enabled":false}]}""");
+        var weComOff = SettingsMigrations.Read("""{"AppVersion":"1.4.3","NoticeAppsListed":true,"NoticeApps":[{"Key":"flash:wecom","Name":"企业微信","Enabled":false}]}""");
+        var full = new DeckSettings { NoticeAppsListed = true, NoticeApps = [.. Enumerable.Range(0, 500).Select(i => new NoticeAppRule { Key = "windows:" + i })] };
+        full.Normalize(); full.Normalize();
         var asideRead = SettingsMigrations.Read("""{"AppVersion":"1.3.3","NoticeApps":[{"Key":"flash:wechat","ReadContent":true,"SavedStyles":{"Flash":{"Seconds":5}}},{"Key":"flash:dingtalk","Styles":{},"SavedStyles":{},"Calls":false}]}""");
         check("Settings: default apps/Clock migration preserves user edits, saved styles, and Calls flag",
             populated && older.NoticeRule("windows:QQ") is null
+            && listedClock.NoticeReceives(WeComApp.AppKey) && !weComOff.NoticeReceives(WeComApp.AppKey) && weComOff.NoticeApps.Count == 1
+            && full.NoticeReceives(WeComApp.AppKey) && full.NoticeApps.Count == 500
             && listedClock.NoticeRule(clock) is null && listedClock.NoticeClockUnlisted && changedClock.NoticeRule(clock) is { Enabled: false }
             && asideRead.NoticeRule("flash:wechat") is { Calls: true, Styles: null, SavedStyles.Flash.Seconds: 5 }
             && asideRead.NoticeRule("flash:dingtalk") is { Calls: false, Styles: not null, SavedStyles: null });

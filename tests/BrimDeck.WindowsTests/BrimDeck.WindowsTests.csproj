@@ -38,6 +38,9 @@
     <Compile Include="..\..\src\BrimDeck\Native\PanelKeyboard.cs" Link="PanelKeyboard.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\DisplayPower.cs" Link="DisplayPower.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\NoticeQuiet.cs" Link="NoticeQuiet.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\QuietWindow.cs" Link="QuietWindow.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\WeChatTray.cs" Link="WeChatTray.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\WeChatReader.cs" Link="WeChatReader.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\NoticeProtection.cs" Link="NoticeProtection.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\TaskbarFlashWatch.cs" Link="TaskbarFlashWatch.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\NoticeBannerRegistry.cs" Link="NoticeBannerRegistry.cs" />
@@ -66,6 +69,7 @@
     <Compile Include="..\..\src\BrimDeck\Native\PipeOwner.cs" Link="PipeOwner.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\PhoneLinkBatteries.cs" Link="PhoneLinkBatteries.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\AppIdentity.cs" Link="AppIdentity.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\NoticeSenderIds.cs" Link="NoticeSenderIds.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\ShellAppIcon.cs" Link="ShellAppIcon.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\ProviderSecrets.cs" Link="ProviderSecrets.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\AppWindowSystem.cs" Link="AppWindowSystem.cs" />
@@ -96,6 +100,7 @@
     <Compile Include="..\..\src\BrimDeck\PixelClip.cs" Link="PixelClip.cs" />
     <!-- Outlines and clips kept as stream geometry: checked to draw exactly as the geometry they were made from. -->
     <Compile Include="..\..\src\BrimDeck\StreamedGeometry.cs" Link="StreamedGeometry.cs" />
+    <Compile Include="..\..\src\BrimDeck\SmoothBorder.cs" Link="SmoothBorder.cs" />
     <Compile Include="..\..\src\BrimDeck\IslandDecor.cs" Link="IslandDecor.cs" />
     <Compile Include="..\..\src\BrimDeck\CompactStylePreview.cs" Link="CompactStylePreview.cs" />
     <Compile Include="..\..\src\BrimDeck\UI.cs" Link="UI.cs" />

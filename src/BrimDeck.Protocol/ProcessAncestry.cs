@@ -97,7 +97,7 @@ public static class ProcessAncestry
         "vscode" => "VS Code",
         "vscode-insiders" => "VS Code Insiders",
         "vscodium" => "VSCodium",
-        "cursor" => "Cursor",
+        "cursor" => "Grok Build",
         "windsurf" => "Windsurf",
         "antigravity" => "Antigravity",
         "antigravity-ide" => "Antigravity IDE",

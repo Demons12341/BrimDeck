@@ -20,6 +20,9 @@ internal sealed class FxMark
     public readonly Rect Local;
     public readonly double LocalRadius;
     public readonly bool Ellipse;
+    // The element is drawn with the panel's own corners (SmoothBorder.Curved), so the mark over it has them too. Asked of the element
+    // and not of the mark's box, which is in another scale: a capsule there could seem to have a straight side.
+    public readonly bool Smooth;
     public readonly FxShapeSource Source;
     // Live, on the layer: the shape's box (snapped to device pixels), its corner, the box it shows through (scroll viewports),
     // and the product of the opacities above it (it fades with the content it belongs to).
@@ -33,11 +36,29 @@ internal sealed class FxMark
     public readonly HoverTimeline Timeline = new();
     public Rect GlideFrom = Rect.Empty;
     public double GlideFromRadius, GlideAt = double.NaN;
+    // The outlines last drawn: a mark is drawn on every frame while it fades, mostly at the same place, with a fill and up to three
+    // edges of each kind (hover, press, focus). Allocated with the first one.
+    private (Rect Box, double Radius, Geometry Shape)[]? _outlines;
+    private int _nextOutline;
     private readonly ScrollContentPresenter?[] _viewports = new ScrollContentPresenter?[ViewportLimit];
 
-    private FxMark(FrameworkElement control, FrameworkElement anchor, Rect local, double radius, bool ellipse, FxShapeSource source)
+    private FxMark(FrameworkElement control, FrameworkElement anchor, Rect local, double radius, bool ellipse, bool smooth, FxShapeSource source)
     {
-        Control = control; Anchor = anchor; Local = local; LocalRadius = radius; Ellipse = ellipse; Source = source;
+        Control = control; Anchor = anchor; Local = local; LocalRadius = radius; Ellipse = ellipse; Smooth = smooth; Source = source;
+    }
+
+    // Whether a rectangle of this mark is drawn with the panel's corners: not while a press has it so small that they fill a side.
+    public bool Curved(Rect r, double radius) => Smooth && 2 * radius < Math.Min(r.Width, r.Height);
+
+    public Geometry Outline(Rect box, double radius)
+    {
+        _outlines ??= new (Rect, double, Geometry)[8];
+        foreach (var (known, corner, outline) in _outlines)
+            if (outline is not null && known == box && corner == radius) return outline;
+        var shape = StreamedGeometry.SmoothRect(box, new CornerRadius(radius), keep: false);
+        _outlines[_nextOutline] = (box, radius, shape);
+        _nextOutline = (_nextOutline + 1) % _outlines.Length;
+        return shape;
     }
 
     // The control's visible shape; null when it shows nothing that can carry a mark.
@@ -59,9 +80,9 @@ internal sealed class FxMark
                 double side = Math.Min(size.Width, size.Height);
                 local = new Rect((size.Width - side) / 2, (size.Height - side) / 2, side, side);
             }
-            return new FxMark(control, anchor, local, shape.Ellipse ? local.Width / 2 : shape.Radius, shape.Ellipse, shape.Source);
+            return new FxMark(control, anchor, local, shape.Ellipse ? local.Width / 2 : shape.Radius, shape.Ellipse, shape.Element is SmoothBorder { Curved: true }, shape.Source);
         }
-        return new FxMark(control, control, new Rect(shape.Bounds.X, shape.Bounds.Y, shape.Bounds.Width, shape.Bounds.Height), shape.Radius, shape.Ellipse, shape.Source);
+        return new FxMark(control, control, new Rect(shape.Bounds.X, shape.Bounds.Y, shape.Bounds.Width, shape.Bounds.Height), shape.Radius, shape.Ellipse, shape.Element is SmoothBorder { Curved: true }, shape.Source);
     }
 
     // The control's visual tree as FxShapes reads it, boxes in the control's coordinates.

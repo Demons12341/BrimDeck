@@ -98,6 +98,10 @@ public static class WeatherText
     // "C", not the single "℃". Null where there is no value.
     public static string? Degree(double? celsius, TemperatureUnit unit) => Figure(celsius, unit) is { } figure ? figure + Unit(unit) : null;
 
+    // The temperature as the source gave it, to two decimals at most: "14.58°C", "14.5°C", "14°C" where it gives whole degrees.
+    public static string? Exact(double? celsius, TemperatureUnit unit)
+        => celsius is { } c && double.IsFinite(c) ? (Math.Round(Temperature(c, unit), 2, MidpointRounding.AwayFromZero) + 0.0).ToString("0.##", CultureInfo.InvariantCulture) + Unit(unit) : null;
+
     // The figure alone, "13", for the large temperature that sets its unit apart in smaller type.
     public static string? Figure(double? celsius, TemperatureUnit unit)
         => celsius is { } c && double.IsFinite(c) ? Whole(Temperature(c, unit)).ToString(CultureInfo.InvariantCulture) : null;

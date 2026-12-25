@@ -15,6 +15,10 @@ public interface IAppUpdateBackend
     // beta also offers betas; a backend without a beta channel checks releases only.
     Task<AppRelease?> CheckAsync(bool beta, CancellationToken cancellation) => CheckAsync(cancellation);
     Task DownloadAsync(AppRelease release, Action<int> progress, CancellationToken cancellation);
+    // The routes a package can be downloaded by; a backend without them downloads from the one address it has.
+    DownloadRoutes? Routes => null;
+    Task DownloadAsync(AppRelease release, UpdateDownload run, CancellationToken cancellation) => DownloadAsync(release, run.Progress, cancellation);
+    Task MeasureRoutesAsync(AppRelease release, string? except, CancellationToken cancellation) => Task.CompletedTask;
     void PrepareRestart();
     // Why the last restart into a new version kept this one; read once at startup.
     RestartFailure? LastRestartFailure => null;
@@ -63,6 +67,8 @@ public sealed class AppUpdateState
     public string? SkippedVersion { get; set; }
     public bool AutoCheck { get; set; } = true;
     public bool Beta { get; set; }
+    // The id of the download route the person chose; "" chooses automatically.
+    public string Route { get; set; } = "";
     // The version that ran last, and the one an update replaced until its notes are opened ("" when not recorded).
     public string? RunVersion { get; set; }
     public string? UpdatedFrom { get; set; }
@@ -82,7 +88,8 @@ public sealed class AppUpdates
     private Task? _check;
     // Background checks fail silently; a check that a person started or joined reports its error.
     private bool _quiet;
-    private CancellationTokenSource? _download;
+    private CancellationTokenSource? _download, _measuring;
+    private UpdateDownload? _run;
     public event Action? Changed;
     public AppUpdateStage Stage { get; private set; }
     public AppRelease? Release { get; private set; }
@@ -91,6 +98,9 @@ public sealed class AppUpdates
     public bool HasUpdate => Release is not null;
     public bool IsBusy => Stage is AppUpdateStage.Checking or AppUpdateStage.Downloading or AppUpdateStage.Installing;
     public int Progress { get; private set; }
+    // The download under way, reported once a second; null before its first report and when none runs.
+    public UpdateTransfer? Transfer { get; private set; }
+    public DownloadRoutes? Routes => _backend.Routes;
     public string? Error { get; private set; }
     public DateTimeOffset? LastChecked { get; private set; }
     // The restart into a new version failed and this version started again; the app shows the error once.
@@ -106,6 +116,7 @@ public sealed class AppUpdates
         LoadState(legacyFile);
         RecordRun(ranBefore);
         LastChecked = _state.LastSuccess;
+        if (backend.Routes is { } routes) routes.Changed += () => OnContext(Notify);
         var failure = backend.LastRestartFailure;
         Release = backend.PendingRelease;
         Stage = Release is null ? AppUpdateStage.Idle : AppUpdateStage.Ready;
@@ -127,6 +138,35 @@ public sealed class AppUpdates
         get => _state.AutoCheck;
         set { if (_state.AutoCheck == value) return; _state.AutoCheck = value; SaveState(); Notify(); }
     }
+
+    // The chosen download route, or null while it is chosen automatically. A running download moves to the new one.
+    public DownloadRoute? Route
+    {
+        get => Routes?.Find(_state.Route);
+        set
+        {
+            StopMeasuring();
+            var id = value?.Id ?? "";
+            if (_state.Route == id) return;
+            _state.Route = id; SaveState(); _run?.Choose(id); Notify();
+        }
+    }
+
+    // Tests how fast each route is, for the person choosing one; again drops the speeds known. A running download's own route is
+    // left out: its speed is known.
+    public async Task MeasureRoutesAsync(bool again)
+    {
+        if (Release is not { } release || Routes is not { } routes) return;
+        StopMeasuring();
+        if (again) routes.Forget();
+        using var measuring = new CancellationTokenSource();
+        _measuring = measuring;
+        try { await _backend.MeasureRoutesAsync(release, Stage == AppUpdateStage.Downloading ? Transfer?.Route : null, measuring.Token); }
+        catch (OperationCanceledException) { }
+        finally { if (_measuring == measuring) _measuring = null; }
+    }
+
+    public void StopMeasuring() => _measuring?.Cancel();
 
     // Checks also offer betas. Turning it off withdraws a beta that was found but not downloaded; a downloaded one stays ready.
     public bool Beta
@@ -259,21 +299,25 @@ public sealed class AppUpdates
         if (IsBusy || Release is null || !CanInstall || Stage == AppUpdateStage.Ready) return;
         var release = Release;
         using var download = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        _download = download; Stage = AppUpdateStage.Downloading; Progress = 0; Error = null; Notify();
+        _download = download; Stage = AppUpdateStage.Downloading; Progress = 0; Transfer = null; Error = null; Notify();
+        void Report(Action change) => OnContext(() => { if (Stage != AppUpdateStage.Downloading || _download != download) return; change(); Notify(); });
+        var run = _run = new UpdateDownload(Route?.Id ?? "", value => Report(() => Progress = Math.Clamp(value, 0, 100)), transfer => Report(() => Transfer = transfer));
         try
         {
-            await _backend.DownloadAsync(release, value =>
-            {
-                void Report() { if (Stage != AppUpdateStage.Downloading || _download != download) return; Progress = Math.Clamp(value, 0, 100); Notify(); }
-                if (_context is null) Report(); else _context.Post(_ => Report(), null);
-            }, download.Token);
-            download.Token.ThrowIfCancellationRequested();
+            // Cancelled too late, the backend has kept the package and the update is ready.
+            await _backend.DownloadAsync(release, run, download.Token);
             Progress = 100; Stage = AppUpdateStage.Ready;
         }
         catch (OperationCanceledException) when (download.IsCancellationRequested) { Stage = AppUpdateStage.Available; }
         catch (UpdateWriteException) { Stage = AppUpdateStage.Available; Error = Loc.T("无法保存更新包，请检查磁盘空间后重试。", "The update package could not be saved. Check the free disk space and try again."); }
-        catch (Exception) { Stage = AppUpdateStage.Available; Error = Loc.T("更新包下载或校验失败，请重试。", "The update package could not be downloaded or verified. Try again."); }
-        finally { _download = null; Notify(); }
+        catch (Exception)
+        {
+            Stage = AppUpdateStage.Available;
+            Error = Routes is null ? Loc.T("更新包下载或校验失败，请重试。", "The update package could not be downloaded or verified. Try again.")
+                : Routes.Find(run.Route) is { } route ? Loc.T($"无法通过 {route.Name} 下载，请更换线路后重试。", $"The update could not be downloaded by {route.Name}. Choose another route and try again.")
+                : Loc.T("所有线路均无法下载，请检查网络后重试。", "The update could not be downloaded by any route. Check the network and try again.");
+        }
+        finally { _download = null; _run = null; Transfer = null; Notify(); }
     }
 
     public void CancelDownload() => _download?.Cancel();
@@ -299,7 +343,7 @@ public sealed class AppUpdates
                 {
                     _state.LastSuccess = saved.LastSuccess is { } time && time <= _clock() ? time : null;
                     _state.AvailableVersion = saved.AvailableVersion; _state.PromptedVersion = saved.PromptedVersion;
-                    _state.SkippedVersion = saved.SkippedVersion; _state.AutoCheck = saved.AutoCheck; _state.Beta = saved.Beta;
+                    _state.SkippedVersion = saved.SkippedVersion; _state.AutoCheck = saved.AutoCheck; _state.Beta = saved.Beta; _state.Route = saved.Route ?? "";
                     _state.RunVersion = saved.RunVersion; _state.UpdatedFrom = saved.UpdatedFrom;
                 }
             }
@@ -324,5 +368,6 @@ public sealed class AppUpdates
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
+    private void OnContext(Action action) { if (_context is null) action(); else _context.Post(_ => action(), null); }
     private void Notify() => Changed?.Invoke();
 }

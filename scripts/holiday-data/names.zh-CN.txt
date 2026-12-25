@@ -1,0 +1,1181 @@
+# English name|简体中文名称. The translations are BrimDeck's own. Names not listed show in English.
+# generate.py translates "The day following X", "X (from 1pm)", "X Joint Holiday" and the like from X.
+New Year's Day|元旦
+New Year Holiday|新年假期
+New Year Holidays|新年假期
+New Year's Holiday|新年假期
+New Year's Eve|跨年夜
+New Year|新年
+Last Day of the Year|年末日
+Last Day of Year|年末日
+Christmas Day|圣诞节
+Christmas|圣诞节
+Christmas Holiday|圣诞假期
+Christmas Eve|平安夜
+Second Day of Christmas|圣诞节次日
+Christmas Second Day|圣诞节次日
+Christmas and Epiphany|圣诞与主显节
+Christmas and Family Day|圣诞与家庭日
+Christmas Day (by new style)|圣诞节（新历）
+Christmas Day (by old style)|圣诞节（旧历）
+Orthodox Christmas Day|东正教圣诞节
+Orthodox Christmas|东正教圣诞节
+Coptic Christmas Day|科普特圣诞节
+Armenian Orthodox Christmas Day|亚美尼亚圣诞节
+Catholic Christmas Day|天主教圣诞节
+Boxing Day|节礼日
+Good Friday|耶稣受难日
+Holy Saturday|圣周六
+Easter Saturday|复活节前周六
+Black Saturday|圣周六
+The Day before Easter|复活节前日
+Easter Sunday|复活节
+Easter Sunday (Pascha)|复活节
+Easter|复活节
+Easter Monday|复活节星期一
+Easter Tuesday|复活节星期二
+Orthodox Easter|东正教复活节
+Orthodox Easter Sunday|东正教复活节
+Orthodox Good Friday|东正教受难日
+Orthodox Holy Saturday|东正教圣周六
+Catholic Easter|天主教复活节
+Catholic Easter Sunday|天主教复活节
+Catholic Easter Monday|天主教复活节星期一
+Catholic Good Friday|天主教受难日
+Coptic Easter|科普特复活节
+Gregorian Easter Sunday|复活节（公历）
+Julian Easter Sunday|复活节（儒略历）
+Maundy Thursday|濯足节
+Holy Thursday|濯足节
+Labor Day|劳动节
+Labor Day Holiday|劳动节假期
+International Labor Day|国际劳动节
+National Labor Day|劳动节
+International Workers' Day|国际劳动节
+International Worker's Day|国际劳动节
+Workers' Day|劳动节
+Worker's Day|劳动节
+National Workers' Day|劳动节
+May Day|五一节
+May Day Bank Holiday|五一银行假日
+May Holidays|五月假期
+Agriculture and Labor Day|农业与劳动节
+Labor and Solidarity Day|劳动与团结日
+Labor Day and International Workers' Solidarity Day|劳动节
+International Workers' Solidarity Day|国际劳动者团结日
+Holiday of Spring and Labor|春天与劳动节
+Randol Fawkes Labor Day|劳动节
+Workers' Memorial Day|工人纪念日
+Independence Day|独立日
+Independence Day Holiday|独立日假期
+Independence Day Celebrations|独立日庆典
+National Independence Day|国家独立日
+Independence (National) Day|国庆日
+Independence and Republic Day|独立与共和国日
+Independence and Unity Day|独立与统一日
+Independence Declaration Day|独立宣言日
+Declaration of Independence|独立宣言日
+Independence Restoration Day|恢复独立日
+Restoration of Independence Day|恢复独立日
+Day of Restoration of Independence of Lithuania|立陶宛恢复独立日
+Day of Restoration of the State of Lithuania|立陶宛国家重建日
+Proclamation of Independence Day|宣布独立日
+Anniversary of the Proclamation of Independence|宣布独立纪念日
+Greek Independence Day|希腊独立日
+Cyprus Independence Day|塞浦路斯独立日
+Cyprus National Day|塞浦路斯国庆日
+Republic of Moldova Independence Day|摩尔多瓦独立日
+Independence Day of the Republic of Belarus (Day of the Republic)|白俄罗斯独立日
+Afghanistan Independence Day|阿富汗独立日
+Independence Movement Day|三一节
+National Day|国庆日
+National Day Holiday|国庆假期
+National Day of the People's Republic of China|国庆节
+National Holiday|国家假日
+Republic Day|共和国日
+Republic Proclamation Day|共和国宣告日
+Republic of Latvia Proclamation Day|拉脱维亚共和国宣告日
+Constitution Day|宪法日
+Constitution Day Holiday|宪法日假期
+Constitution and State Flag Day|宪法与国旗日
+Constitutional Assembly Convocation Day|制宪会议召开日
+Constitution Oath Day|宪法宣誓日
+Day of the Constitution of Ukraine|乌克兰宪法日
+Lao National Constitution Day|老挝宪法日
+Puerto Rico Constitution Day|波多黎各宪法日
+Socialist Constitution Day|社会主义宪法节
+Eid al-Fitr|开斋节
+Eid al-Fitr Holiday|开斋节假期
+Eid al-Adha|古尔邦节
+Eid al-Adha Holiday|古尔邦节假期
+Eid al-Ghadir|盖迪尔节
+Day of Arafah|阿拉法特日
+Prophet's Birthday|圣纪节
+Prophet Muhammad's Birthday|圣纪节
+Prophet's Baptism|先知命名日
+Islamic New Year|伊斯兰新年
+Islamic New Year Day|伊斯兰新年
+Ashura|阿舒拉节
+Tasua|塔苏阿日
+Arbaeen|四十日祭
+Isra' and Mi'raj|登霄节
+First Day of Ramadan|斋月首日
+Laylat al-Qadr|盖德尔夜
+Mid-Sha'ban|拜拉特夜
+Jumu'atul-Wida|斋月最后主麻
+Night of Power|盖德尔夜
+Anniversary of the revelation of the Quran|古兰经降示日
+Birthday of Mahdi|马赫迪诞辰
+Birthday of Imam Ali|伊玛目阿里诞辰
+Ali's Birthday|阿里诞辰
+Birthday of Muhammad and Imam Ja'far al-Sadiq|先知与伊玛目萨迪克诞辰
+Martyrdom of Imam Ali|伊玛目阿里殉难日
+Martyrdom of Fatima|法蒂玛殉难日
+Martyrdom of Ali al-Rida|伊玛目里达殉难日
+Martyrdom of Hasan al-Askari|伊玛目阿斯凯里殉难日
+Martyrdom of Imam Ja'far al-Sadiq|伊玛目萨迪克殉难日
+Death of Prophet Muhammad and Martyrdom of Hasan ibn Ali|先知归真与哈桑殉难日
+Death of Imam Khomeini|霍梅尼逝世纪念日
+15 Khordad Uprising|霍尔达德月起义日
+Iranian Oil Industry Nationalization Day|石油国有化日
+Islamic Revolution Day|伊斯兰革命日
+Islamic Republic Day|伊斯兰共和国日
+Nature's Day|自然日
+Nowruz|诺鲁孜节
+Nowruz Day|诺鲁孜节
+Nowruz Holiday|诺鲁孜节假期
+International Nowruz Day|诺鲁孜节
+Nooruz Holiday|诺鲁孜节
+Ascension Day|耶稣升天节
+The Day of Ascension of Jesus Christ into Heaven|耶稣升天节
+Pentecost|圣灵降临节
+Pentecost Monday|圣灵降临节星期一
+Pentecost Eve|圣灵降临节前夕
+Solemnity of Pentecost|圣灵降临节
+All Saints' Day|诸圣节
+All Saints' Eve|诸圣节前夕
+All Souls' Day|追思亡者节
+Dzyady (All Souls' Day)|追思亡者节
+Day of the Dead|亡灵节
+Assumption Day|圣母升天节
+Assumption Of Mary Day|圣母升天节
+Assumption of Mary Day|圣母升天节
+Assumption of Mary|圣母升天节
+Feast of the Assumption|圣母升天节
+Dormition of the Mother of God|圣母安息节
+Immaculate Conception|圣母无染原罪节
+Feast of the Immaculate Conception|圣母无染原罪节
+Day of Our Lady of Immaculate Conception and Timor-Leste Patroness|圣母无染原罪节
+Nativity Of Mary|圣母诞辰
+Nativity of Mary|圣母诞辰
+Feast of the Annunciation|圣母领报节
+Solemnity of Mary, Mother of God|天主之母节
+Glorifying Mother of God|圣母荣耀日
+Epiphany|主显节
+Epiphany Eve|主显节前夕
+Epiphany (Three Kings' Day and Orthodox Christmas)|主显节
+Three Kings Day|主显节
+Twelfth Night|主显节前夕
+Corpus Christi|基督圣体节
+Corpus Domini|基督圣体节
+Ash Wednesday|圣灰星期三
+Monday before Ash Wednesday|狂欢节星期一
+Shrove Monday|狂欢节星期一
+Fat Tuesday|狂欢节星期二
+Carnival|狂欢节
+Carnival Day|狂欢节
+Carnival Monday|狂欢节星期一
+Carnival Tuesday|狂欢节星期二
+Carnival Day - Last Lap|狂欢节终日
+Culturama Day - Last Lap|文化节终日
+Green Monday|洁净星期一
+Mi-Careme|四旬斋中日
+Candlemas|圣烛节
+Sacred Heart|圣心节
+Solemnity of Holy Trinity|圣三一主日
+Reformation Day|宗教改革日
+Great Prayer Day|大祈祷日
+Gospel Day|福音日
+Cook Islands Gospel Day|福音日
+Peniamina Gospel Day|福音日
+Missionary Day|传教士日
+White Sunday|白色星期日
+Halloween|万圣夜
+Valentine's Day|情人节
+Saint Patrick's Day|圣帕特里克节
+Mother's Day|母亲节
+Father's Day|父亲节
+Parents' Day|父母节
+National Mother's Day|母亲节
+National Father's Day|父亲节
+Family Day|家庭日
+Thanksgiving Day|感恩节
+National Day of Thanksgiving|感恩节
+Children's Day|儿童节
+National Children's Day|儿童节
+International Children's Day|国际儿童节
+Day of Children's Rights|儿童权利日
+Children's Rights Protection Day|儿童权利保护日
+Youth Day|青年节
+National Youth Day|青年节
+Robert Gabriel Mugabe National Youth Day|穆加贝国家青年日
+Students and Youth Day|学生与青年日
+Teacher's Day|教师节
+Teachers and Instructors Day|教师节
+International Women's Day|国际妇女节
+Women's Day|妇女节
+National Women's Day|妇女节
+International Women's Rights Day|国际妇女节
+Women's Rights Day|妇女权利日
+Motherhood and Beauty Day|母亲与美丽日
+Day of Family Sanctity and Respect for Parents|家庭与敬亲日
+Elders' Day|敬老日
+Senior Citizens Day|敬老日
+Respect for the Aged Day|敬老日
+Groundhog Day|土拨鼠日
+Martin Luther King Jr. Day|马丁·路德·金纪念日
+Washington's Birthday|华盛顿诞辰日
+Presidents' Day|总统日
+Presidents Day|总统日
+President's Day|总统日
+President's Day Holiday|总统日假期
+George Washington Day, Presidents' Day, and the Day of the Women and Men Heroes of Puerto Rico|总统日与波多黎各英雄日
+Memorial Day|阵亡将士纪念日
+Juneteenth National Independence Day|六月节
+Columbus Day|哥伦布日
+Columbus Day and Puerto Rico Friendship Day|哥伦布与波多黎各友谊日
+Veterans Day|退伍军人节
+Veteran's Day|退伍军人节
+Thai Veterans Day|泰国退伍军人日
+National War Veterans' Day|全国退伍军人日
+FSM Veterans of Foreign Wars Day|海外作战退伍军人日
+American Citizenship Day|美国公民日
+Citizenship Day|公民日
+Election Day|选举日
+General Election Day|大选日
+General Election Holiday|大选假期
+General Elections|大选日
+Local Election Day|地方选举日
+Local Government Elections|地方选举日
+Regional Election Day|地区选举日
+Municipal elections|市政选举日
+National Assembly Election Day|国会选举日
+Presidential Election Day|总统选举日
+Presidential Inauguration Day|总统就职日
+Election Partial Day Holiday|选举日（半天）
+Elections special (non-working) day|选举特别假日
+Polling Day|投票日
+Popular Consultation Day|全民公投日
+Local Self-Government Day|地方自治日
+Victoria Day|维多利亚日
+Canada Day|加拿大日
+National Day for Truth and Reconciliation|真相与和解日
+Remembrance Day|国殇纪念日
+Armistice Day|停战纪念日
+ANZAC Day|澳新军团日
+Australia Day|澳大利亚日
+Waitangi Day|怀唐伊日
+Matariki|玛塔里基节
+King's Birthday|国王诞辰日
+Sovereign's Birthday|君主诞辰日
+King's Day|国王节
+Spring Bank Holiday|春季银行假日
+Summer Bank Holiday|夏季银行假日
+Late Summer Bank Holiday|夏末银行假日
+Early May Bank Holiday|五月初银行假日
+Winter Midterm Bank Holiday|冬季银行假日
+May Bank Holiday|五月银行假日
+June Bank Holiday|六月银行假日
+August Bank Holiday|八月银行假日
+October Bank Holiday|十月银行假日
+TT Bank Holiday|曼岛赛车假日
+August Monday|八月星期一
+August Thursday|八月星期四
+Bank Holiday|银行假日
+Saint Andrew's Day|圣安德鲁节
+Saint Stephen's Day|圣斯德望日
+Saint Joseph's Day|圣若瑟节
+Feast of Saint Joseph|圣若瑟节
+Saint Joseph the Worker's Day|劳工圣若瑟节
+Saint Peter and Saint Paul's Day|圣伯多禄与圣保禄节
+Saints Peter and Paul Day|圣伯多禄与圣保禄节
+Saints Peter and Paul's Day|圣伯多禄与圣保禄节
+Feast of Saint Peter and Saint Paul|圣伯多禄与圣保禄节
+Feast of Saint Paul's Shipwreck|圣保禄海难日
+Feast of Saint Peter Chanel|圣伯多禄·沙内节
+Saints Cyril and Methodius Day|圣基里尔与美多德节
+Saint Anthony's Day|圣安东尼节
+Saint Brigid's Day|圣布里吉德节
+Saint Clement of Ohrid Day|奥赫里德圣克莱门特日
+Saint Devote's Day|圣德沃特节
+Saint Francis of Assisi, Patron Saint of Italy|圣方济各节
+Saint George's Caye Day|圣乔治岛战役日
+Saint George's Day|圣乔治节
+Saint George's Day, Day of the Bulgarian Army|圣乔治节与建军节
+Saint John the Baptist|圣若翰节
+Saint John the Evangelist's Day|圣史若望节
+Saint Marinus' Day, Anniversary of the Founding of the Republic|圣马力诺建国日
+Saint Maron's Day|圣马龙节
+Saint Nicholas' Eve|圣尼古拉斯节前夕
+Saint Olaf's Day|圣奥拉夫节
+Saint Olaf's Eve|圣奥拉夫节前夕
+Saint Vardanants' Day|圣瓦尔丹节
+Rose of Lima Day|利马圣罗莎日
+Day of Our Lady of the Seven Sorrows|七苦圣母节
+Day of Our Lady of the Rosary of Chiquinquirá|奇金基拉圣母日
+Our Lady of Aparecida|阿帕雷西达圣母日
+Our Lady of Mercedes Day|梅塞德斯圣母日
+Our Lady of Meritxell|梅里切尔圣母日
+Our Lady of Mount Carmel|加尔默罗圣母日
+Caacupe Virgin Day|卡库佩圣母日
+Lady of Altagracia|阿尔塔格拉西亚圣母日
+Lady of Camarin Day|卡马林圣母日
+Feast of Our Lady of the Angels|天使圣母日
+Feast of Lady of Perpetual Help, Patroness of Haiti|永援圣母日
+Feast of Holy Etchmiadzin|埃奇米亚津圣日
+Finding of True Cross|十字架节
+Finding of the True Cross|十字架节
+Holiday of Svetitskhovloba, Robe of Jesus|生命之柱节
+Meeting of Two Worlds' Day|两个世界相遇日
+Mother Teresa Canonization Day|特蕾莎修女封圣日
+Sheikh Karim'ul Makhdum Day|卡里姆·马赫杜姆日
+Founding Anniversary of Iglesia ni Cristo|菲律宾基督堂成立日
+Spiritual Baptist Liberation Day|灵浸会解放日
+National Spiritual Baptist Day|灵浸会日
+General Prayer Day|全国祈祷日
+National Prayer Day|全国祈祷日
+National Day of Prayer and Christian Heritage|全国祈祷与基督教传统日
+National Repentance Day|全国忏悔日
+Fasting and Prayer Day|斋戒祈祷日
+Day of Prayer and Thanksgiving|祈祷与感恩日
+Radunitsa (Day of Rejoicing)|扫墓节
+Day of Rejoicing|扫墓节
+Day of Remembrance for the Dead|亡者纪念日
+Commemoration of the Dead|亡者纪念日
+Remembrance of the Dead|亡者纪念日
+Day of Slavonic Alphabet, Bulgarian Enlightenment and Culture|斯拉夫文字与保加利亚文化节
+Chinese New Year|春节
+Chinese New Year's Day|春节
+Chinese Spring Festival|春节
+Lunar New Year|春节
+Chinese New Year's Eve|除夕
+Day before Chinese New Year's Eve|小年夜
+Lunar New Year's Eve|除夕
+29 of Lunar New Year|腊月二十九
+The second day of Chinese New Year|年初二
+The third day of Chinese New Year|年初三
+The fourth day of Chinese New Year|年初四
+Second Day of Lunar New Year|初二
+Third Day of Lunar New Year|初三
+Fourth Day of Lunar New Year|初四
+Fifth Day of Lunar New Year|初五
+Tomb-Sweeping Day|清明节
+Cheongmyeong Festival|清明节
+Dragon Boat Festival|端午节
+Mid-Autumn Festival|中秋节
+The Day following Mid-Autumn Festival|中秋节次日
+The Second Day following Mid-Autumn Festival|中秋节后第二天
+Double Ninth Festival|重阳节
+Winter Solstice|冬至
+The Buddha's Birthday|佛诞
+Buddha's Birthday|佛诞日
+Buddha Purnima|佛诞节
+Buddha Jayanti|佛诞节
+Hong Kong S.A.R. Establishment Day|香港特区成立纪念日
+Macao S.A.R. Establishment Day|澳门特区成立纪念日
+The first weekday after Christmas Day|圣诞节后首个平日
+The second weekday after Christmas Day|圣诞节后第二个平日
+Founding Day of the Republic of China|开国纪念日
+Peace Memorial Day|和平纪念日
+Confucius' Birthday|孔子诞辰纪念日
+Taiwan Restoration and Guningtou Victory Memorial Day|光复纪念日
+Armed Forces Day|军人节
+Taoism Day|道教节
+Arbor Day|植树节
+Dr. Sun Yat-sen's Memorial Day|孙中山逝世纪念日
+Dr. Sun Yat-sen's Birthday|孙中山诞辰纪念日
+Anti-Aggression Day|反侵略日
+Revolutionary Martyrs Memorial Day|革命先烈纪念日
+Commemoration Day of the Lifting of Martial Law|解严纪念日
+Taiwan United Nations Day|台湾联合国日
+Chinese Cultural Renaissance Day|中华文化复兴节
+Coming of Age Day|成人日
+Foundation Day|建国纪念日
+NF:Foundation Day|定居纪念日
+Emperor's Birthday|天皇诞生日
+Vernal Equinox Day|春分日
+Autumnal Equinox Day|秋分日
+Showa Day|昭和日
+Greenery Day|绿之日
+Marine Day|海之日
+Mountain Day|山之日
+Sports Day|体育日
+Culture Day|文化日
+Labor Thanksgiving Day|勤劳感谢日
+Substitute Holiday|补休日
+Korean New Year|春节
+The second day of Korean New Year|春节次日
+Chuseok|中秋节
+The second day of Chuseok|中秋节次日
+Daeboreum|正月十五
+Liberation Day|解放日
+National Foundation Day|开天节
+Hangul Day|韩文日
+Temporary Public Holiday|临时公休日
+Day of the Shining Star|光明星节
+Day of the Sun|太阳节
+Day of Songun|先军节
+Day of Victory in the Great Fatherland Liberation War|祖国解放战争胜利日
+Founding Day of the DPRK|朝鲜建国日
+Founding Day of the Korean People's Army|朝鲜建军节
+Founding Day of the Korean People's Revolutionary Army|朝鲜人民革命军成立日
+Foundation Day of the Workers' Party of Korea|朝鲜劳动党建党日
+Foundation Day of the Korean Children's Union|朝鲜少年团成立日
+Songkran Festival|宋干节
+Makha Bucha|万佛节
+Visakha Bucha|佛诞节
+Asarnha Bucha|三宝节
+Buddhist Lent Day|守夏节
+Loy Krathong|水灯节
+Chakri Memorial Day|却克里王朝纪念日
+Coronation Day|加冕日
+HM Queen Suthida's Birthday|素提达王后诞辰
+HM King Maha Vajiralongkorn's Birthday|哇集拉隆功国王诞辰
+HM Queen Sirikit The Queen Mother's Birthday|诗丽吉王太后诞辰
+HM Queen Sirikit The Queen Mother's Birthday Anniversary|诗丽吉王太后诞辰纪念日
+HM Queen Sirikit The Queen Mother's Royal Cremation Ceremony|诗丽吉王太后葬礼
+HM King Bhumibol Adulyadej Memorial Day|普密蓬国王纪念日
+HM King Bhumibol Adulyadej the Great's Birthday|普密蓬国王诞辰
+HM King Chulalongkorn Memorial Day|朱拉隆功国王纪念日
+HM King Ramkhamhaeng Memorial Day|兰甘亨国王纪念日
+National Aviation Day|国家航空日
+National Forest Conservation Day|国家护林日
+National Artist Day|国家艺术家日
+National Science Day|国家科学日
+Thai National Flag Day|泰国国旗日
+Royal Ploughing Ceremony|春耕节
+Bridge Public Holiday|衔接假日
+Khmer New Year's Day|柬埔寨新年
+Lao New Year's Day|老挝新年
+Myanmar New Year|缅甸新年
+Karen New Year|克伦新年
+Pchum Ben Day|亡人节
+Water Festival|送水节
+Visaka Bochea Day|佛诞节
+Day of Victory over the Genocidal Regime|推翻种族灭绝政权日
+Peace Day in Cambodia|柬埔寨和平日
+International New Year Day|国际新年
+HM King Norodom Sihamoni's Birthday|西哈莫尼国王诞辰
+HM King Norodom Sihamoni's Coronation Day|西哈莫尼国王加冕日
+HM King Norodom Sihanouk Mourning Day|西哈努克国王悼念日
+HM Queen Norodom Monineath Sihanouk the Queen-Mother's Birthday|莫尼列王太后诞辰
+Hung Kings' Commemoration Day|雄王节
+Liberation Day/Reunification Day|南方解放日
+Vietnam Cultural Day|越南文化日
+Full Moon Day of Kason|卡松月圆节
+Full Moon Day of Tabaung|德保月圆节
+Full Moon Day of Tazaungmon|德桑蒙月圆节
+Full Moon Day of Waso|瓦梭月圆节
+Thadingyut Holidays|点灯节
+Union Day|联邦节
+Peasants' Day|农民节
+Lao National Day|老挝国庆日
+Lao People's Armed Force Day|老挝建军节
+Lao People's Revolutionary Youth Union Day|老挝青年团日
+Lao Federation of Trade Union's Day|老挝工会日
+Lao National Mass Media and Publishing Day|老挝新闻出版日
+Establishment Day of the Lao People's Revolutionary Party|老挝人民革命党成立日
+Establishment Day of the Lao Women's Union|老挝妇联成立日
+President Kaysone Phomvihane's Birthday|凯山·丰威汉诞辰
+President Souphanouvong's Birthday|苏发努冯诞辰
+National Uprising Day|起义日
+National Arbor Day|植树节
+The National Day for Wildlife and Aquatic Animal Conservation|野生动物保护日
+Vesak Day|卫塞节
+Vesak|卫塞节
+Vesak Full Moon Poya Day|卫塞节
+Day Following Vesak Full Moon Poya Day|卫塞节次日
+Sinhala and Tamil New Year|僧伽罗与泰米尔新年
+Tamil Thai Pongal Day|丰收节
+Maha Sivarathri Day|湿婆节
+Diwali|排灯节
+Holi|洒红节
+Holika Dahan|霍利卡节
+Dussehra|十胜节
+Dussehra (Mahanavami)|十胜节（第九日）
+Dussehra (Mahashtami)|十胜节（第八日）
+Dussehra (Saptami)|十胜节（第七日）
+Maha Shivaratri|湿婆节
+Ram Navami|罗摩诞辰
+Janmashtami (Smarta)|黑天诞辰
+Janmashtami (Vaishnava)|黑天诞辰
+Shree Krishna Janmashtami|黑天诞辰
+Ganesh Chaturthi|象头神节
+Ganesh Chaturthi / Vinayak Chaturthi|象头神节
+Makar Sankranti|冬至丰收节
+Maghe Sankranti|冬至丰收节
+Pongal|丰收节
+Thaipusam|大宝森节
+Onam|欧南节
+Raksha Bandhan|兄妹节
+Janai Poornima|圣线节
+Rath Yatra|乘车节
+Ugadi|泰卢固新年
+Gudi Padwa|马拉地新年
+Chaitra Sukladi|印度历新年
+Cheti Chand|信德新年
+Parsi New Year|帕西新年
+Meshadi (Tamil New Year's Day)|泰米尔新年
+Vishu|毗湿节
+Vaisakhi|丰收节
+Vaisakhadi|丰收节
+Bohag Bihu|比胡节
+Magh Bihu|马格比胡节
+Bengali New Year's Day|孟加拉新年
+Dolyatra|洒红节
+Basant Panchami / Shri Panchami|春日节
+Bhai Duj|兄弟节
+Bhai Tika|兄弟节
+Govardhan Puja|牛增山节
+Gobardhan Pooja|牛增山节
+Karaka Chaturthi (Karwa Chouth)|祈福守斋日
+Naraka Chaturdashi|小排灯节
+Pratihar Shashthi or Surya Shashthi (Chhath Puja)|太阳神节
+Chhath Parva|太阳神节
+Mahatma Gandhi's Birthday|甘地诞辰
+Dr. B. R. Ambedkar's Birthday|安贝德卡尔诞辰
+Guru Gobind Singh's Birthday|戈宾德·辛格诞辰
+Guru Nanak's Birthday|那纳克诞辰
+Guru Rabindranath's Birthday|泰戈尔诞辰
+Guru Ravi Das's Birthday|拉维达斯诞辰
+Guru Tegh Bahadur's Martyrdom Day|特格·巴哈杜尔殉难日
+Maharishi Valmiki's Birthday|蚁垤诞辰
+Mahavira's Birthday|大雄诞辰
+Shivaji's Birthday|希瓦吉诞辰
+Swami Dayanand Saraswati's Birthday|达耶难陀诞辰
+Nepali New Year|尼泊尔新年
+Ghatasthapana|德赛节首日
+Fulpati|德赛节第七日
+Maha Ashtami|德赛节第八日
+Maha Navami|德赛节第九日
+Bijaya Dashami|德赛节第十日
+Ekadashi (Dashain)|德赛节第十一日
+Duwadashi (Dashain)|德赛节第十二日
+Dassain|德赛节
+Laxmi Pooja|财神节
+Gai Tihar|提哈节敬牛日
+Mha Pooja|尼瓦尔新年
+Tihar Holiday|提哈节假期
+Fagu Poornima|洒红节
+Fagu Poornima (Terai)|洒红节（特莱）
+Gyalpo Lhosar|藏历新年
+Sonam Lhochhar|索南洛萨新年
+Tamu Lhochhar|古隆新年
+Losar|不丹新年
+Traditional Day of Offering|供奉日
+Prithvi Jayanti|普里特维诞辰
+National Democracy Day|民主日
+First Sermon of Lord Buddha|佛陀初转法轮日
+Descending Day of Lord Buddha|佛陀天降日
+Lord Buddha's Parinirvana|佛陀涅槃日
+Blessed Rainy Day|吉祥雨日
+Birth Anniversary of Guru Rinpoche|莲花生大士诞辰
+Birth Anniversary of His Majesty the King|国王诞辰
+Birth Anniversary of the 3rd Druk Gyalpo|第三世国王诞辰
+Birth Anniversary of the 4th Druk Gyalpo - Constitution Day|第四世国王诞辰与宪法日
+Coronation of His Majesty the King|国王加冕日
+Death Anniversary of Zhabdrung|夏仲圆寂日
+Rosh Hashanah|犹太新年
+Yom Kippur|赎罪日
+Sukkot|住棚节
+Sukkot holiday|住棚节假期
+Simchat Torah / Shemini Atzeret|妥拉节
+Pesach|逾越节
+Pesach holiday|逾越节假期
+Seventh day of Pesach|逾越节第七日
+Shavuot|七七节
+Purim|普珥节
+Tisha B'Av|圣殿被毁日
+Jerusalem Day|耶路撒冷日
+Sigd|锡格德节
+Day off|调休放假
+Non-working day|非工作日
+Public Holiday|公众假日
+Special Public Holiday|特别公众假日
+Government Holiday|政府假日
+Public sector holiday|公共部门假日
+Additional holiday|额外假日
+Additional public holiday|额外公众假日
+Additional day off by Presidential decree|总统令额外假日
+Additional special (non-working) day|特别假日
+Pre-holiday day (workday shortened by 3 hours)|节前缩短工时日
+Squeeze day|衔接假日
+Morazan Weekend|莫拉桑周
+National Holidays (Special)|特别假日
+Victory Day|胜利日
+Freedom Day|自由日
+Unity Day|统一日
+National Unity Day|民族团结日
+German Unity Day|德国统一日
+Russia Day|俄罗斯日
+Defender of the Fatherland Day|祖国保卫者日
+Fatherland Defender's Day|祖国保卫者日
+Defender's Day|保卫者日
+Day of defenders of Ukraine|乌克兰保卫者日
+Ukrainian Statehood Day|乌克兰建国日
+Statehood Day|建国日
+Day of Remembrance and Victory over Nazism in World War II 1939-1945|二战胜利纪念日
+Day of People's Unity|人民团结日
+Day of Unity of the Peoples of Belarus and Russia|白俄罗斯与俄罗斯人民团结日
+Day of the Fatherland's Defenders and the Armed Forces of the Republic of Belarus|祖国保卫者日
+Day of the National Coat of Arms of the Republic of Belarus, the National Flag of the Republic of Belarus and the National Anthem of the Republic of Belarus|国徽、国旗与国歌日
+October Revolution Day|十月革命日
+Capital Day|首都日
+Kazakhstan's People Solidarity Holiday|哈萨克斯坦人民团结日
+Day of the People's April Revolution|四月人民革命日
+Days of History and Commemoration of Ancestors|历史与祖先纪念日
+Day of Memory and Honor|纪念与荣誉日
+International Neutrality Day|国际中立日
+Spring Festival|春节
+International Azerbaijanis Solidarity Day|世界阿塞拜疆人团结日
+National Flag Day|国旗日
+National Liberation Day|民族解放日
+National Revival Day|民族复兴日
+Victory over Fascism Day|反法西斯胜利日
+Day of Victory over Fascism|反法西斯胜利日
+Martyrs' Day|烈士纪念日
+Martyr's Day|烈士纪念日
+Army Day|建军节
+Military Day|军人节
+Navy Day|海军节
+Europe Day|欧洲日
+United Nations Day|联合国日
+Heritage Day|遗产日
+Human Rights Day|人权日
+Human Rights and Peace Day|人权与和平日
+International Human Rights Day|国际人权日
+Day of Reconciliation|和解日
+Reconciliation Day|和解日
+National Reconciliation Day|民族和解日
+Day of Goodwill|友好日
+Heroes' Day|英雄日
+National Heroes' Day|国家英雄日
+National Heroes Day|国家英雄日
+National Heroes and Heroines Day|国家英雄日
+National Heroes and Benefactors Day|国家英雄与恩人日
+Heroes and Foreparents Day|英雄与先辈日
+Zimbabwe Heroes' Day|英雄日
+Emancipation Day|奴隶解放日
+Emancipation Monday|解放纪念星期一
+Emancipation Tuesday|解放纪念星期二
+Emancipation Wednesday|解放纪念星期三
+African Emancipation Day|奴隶解放日
+Abolition of Slavery|废除奴隶制纪念日
+Africa Day|非洲日
+Africa Freedom Day|非洲自由日
+Africa Liberation Day|非洲解放日
+African Liberation Day|非洲解放日
+Africa/Heroes Day|非洲英雄日
+Democracy Day|民主日
+Democracy and Freedom Day|民主与自由日
+Freedom and Democracy Day|自由与民主日
+Democracy and Human Rights Day|民主与人权日
+Democracy and National Unity Day|民主与国家团结日
+National Day of Democracy|国家民主日
+Struggle for Freedom and Democracy Day|争取自由与民主日
+Struggle for Freedom and Democracy Day and International Students' Day|争取自由与民主日
+Revolution Day|革命日
+National Sovereignty Day|国家主权日
+Sovereignty Day|主权日
+People's Sovereignty Day|人民主权日
+National Sovereignty and Children's Day|国家主权与儿童节
+Commemoration of Atatürk, Youth and Sports Day|青年与体育节
+National Youth and Sports Day|青年与体育节
+Peace Agreement Day|和平协议日
+National Peace Day|国家和平日
+Peace and Reconciliation Day|和平与和解日
+Peace and National Reconciliation Day|和平与民族和解日
+Midsummer Day|仲夏节
+Midsummer Eve|仲夏节前夕
+Walpurgis Night|沃普尔吉斯之夜
+First Day of Summer|夏季首日
+Summer Day|夏日节
+Commerce Day|商业节
+Day of Dew and Saint John|圣约翰节
+Ohi Day|拒绝日
+Jan Hus Day|扬·胡斯纪念日
+Independent Czech State Restoration Day|捷克独立国家重建日
+Independent Czechoslovak State Day|捷克斯洛伐克独立日
+Day of the Establishment of the Slovak Republic|斯洛伐克共和国成立日
+Day of the Establishment of the Independent Czech-Slovak State|捷克斯洛伐克成立日
+Slovak National Uprising Anniversary|斯洛伐克民族起义纪念日
+State Foundation Day|国庆日
+National Day of the Third of May|五三宪法日
+Unification of the Romanian Principalities Day|罗马尼亚统一日
+Unification Day|统一日
+Anti-Fascist Struggle Day|反法西斯斗争日
+Victory and Homeland Thanksgiving Day and Croatian Veterans Day|胜利与祖国感恩日
+Prešeren's Day, the Slovenian Cultural Holiday|斯洛文尼亚文化节
+Primož Trubar Day|普里莫日·特鲁巴尔日
+Day of Uprising Against Occupation|反占领起义日
+Rudolf Maister Day|鲁道夫·迈斯特日
+Slovenian Sport's Day|体育日
+Science Day|科学日
+Triglav Day|特里格拉夫日
+Unification of Prekmurje Slovenes with the Mother Nation|普雷克穆列回归日
+Annexation of Prekmurje and Unification of Prekmurje Slovenes with the Mother Nation|普雷克穆列回归日
+Integration of Primorska into the Homeland|滨海地区回归日
+Return of Primorska into the Homeland|滨海地区回归日
+Ecological State Day|生态国家日
+Njegos Day|涅戈什日
+Macedonian Revolutionary Struggle Day|马其顿革命斗争日
+Flag and Independence Day|国旗与独立日
+Alphabet Day|字母日
+National Language Day|国语日
+Victory Day and Commemoration of the heroes fallen for Independence of Fatherland|胜利与英烈纪念日
+Citizen of the Republic of Armenia Day|亚美尼亚公民日
+Day of Remembrance of the Victims of Armenian Genocide|亚美尼亚大屠杀纪念日
+Victory and Peace Day|胜利与和平日
+Mother Language Day|母语日
+Knowledge and Literacy Day|知识日
+Armenian Cinema Day|亚美尼亚电影日
+Translators' Day|翻译家日
+State Symbols' Day|国家象征日
+Taxpayer Day|纳税人日
+Day of National Minorities of the Republic of Armenia|少数民族日
+Day of Remembrance of the Repressed|受迫害者纪念日
+Day of the Condemnation and Prevention of Genocides|谴责与防止种族灭绝日
+Day of Remembrance for the Fallen Defenders of the Fatherland|祖国保卫者纪念日
+Earthquake Victims Remembrance Day and Disaster Resilience Day|地震遇难者纪念日
+Day of Remembrance of the Victims of the Massacres Organized in the Azerbaijan SSR and the Protection of the Rights of the Deported Armenian Population|屠杀遇难者纪念日
+Day of Remembrance of the Victims of the Sinjar Yazidi Genocide of 2014|雅兹迪大屠杀纪念日
+Day of the Finnish Flag|芬兰国旗日
+Flag Day of the Finnish Defense Forces|芬兰国防军旗日
+Finland's Nature Day|芬兰自然日
+Finnish Swedish Heritage Day, svenska dagen|芬兰瑞典族传统日
+Aleksis Kivi Day, Day of Finnish Literature|芬兰文学日
+Eino Leino Day, Day of Summer and Poetry|夏日与诗歌日
+J. V. Snellman Day, Day of Finnish Heritage|芬兰传统日
+Jean Sibelius Day, Day of Finnish Music|芬兰音乐日
+Kalevala Day, Day of Finnish Culture|芬兰文化日
+Miina Sillanpää Day, Day of Civic Participation|公民参与日
+Mikael Agricola Day, Day of the Finnish Language|芬兰语日
+Minna Canth Day, Day of Equality|平等日
+Runeberg Day|鲁内贝里日
+Åland's Autonomy Day|奥兰自治日
+Portugal Day|葡萄牙日
+Day of Portugal, Camões, and the Portuguese Communities|葡萄牙日
+Prince's Day|摩纳哥亲王日
+Sette Giugno|六七纪念日
+Gibraltar National Day|直布罗陀国庆日
+Tynwald Day|马恩岛国庆日
+Anniversary of the Arengo|平民大会纪念日
+Anniversary of the Fall of Fascism and Freedom Day|法西斯倒台与自由日
+Anniversary of the Liberation of the Republic and Feast of Saint Agatha|共和国解放与圣亚加大节
+Investiture of Captains Regent|执政官就职日
+Anniversary of the Election of the Holy Father|教宗当选纪念日
+Anniversary of the Foundation of Vatican City|梵蒂冈建国日
+Name Day of the Holy Father|教宗主保日
+Genghis Khan's Birthday|成吉思汗诞辰
+National Festival and People's Revolution Anniversary|那达慕与人民革命纪念日
+National Freedom and Independence Day|民族自由与独立日
+Capital City Day|首都日
+Patriots' Day|爱国者日
+Patriots Day|爱国者日
+Memorial Day of Political Victims|政治受害者纪念日
+National Literary, Cultural and Book Days|文学、文化与图书日
+Health Protection Day|卫生保健日
+Environmental Protection Days|环境保护日
+Intellectual Property Protection Day|知识产权保护日
+New Harvest Days|丰收日
+January 25th Revolution and National Police Day|一·二五革命与警察日
+July 23 Revolution Day|七·二三革命日
+June 30 Revolution Day|六·三〇革命日
+Sinai Liberation Day|西奈解放日
+Throne Day|登基日
+Green March|绿色进军日
+Oued Ed-Dahab Day|黄金谷地回归日
+Amazigh New Year|柏柏尔新年
+Evacuation Day|撤军日
+Rafik Hariri Memorial Day|哈里里纪念日
+Resistance and Liberation Day|抵抗与解放日
+Anniversary of the tragedy of Beirut port explosion|贝鲁特港爆炸纪念日
+Tishreen Liberation War Day|十月解放战争日
+Founding Day Holiday|沙特建国日
+Qatar National Day|卡塔尔国庆日
+National Sports Day|国家体育日
+Sultan's Accession Day|苏丹登基日
+Commemoration of the Saddam Baath crimes against the Iraqi people|萨达姆政权罪行纪念日
+Anniversary of the February 17 Revolution|二·一七革命纪念日
+National Environmental Sanitation Day|国家环境卫生日
+Mojahedin's Victory Day|圣战者胜利日
+Islamic Emirate Victory Day|伊斯兰酋长国胜利日
+American Withdrawal Day|美军撤离日
+Pakistan Day|巴基斯坦日
+Quaid-e-Azam Day|真纳诞辰
+Iqbal Day|伊克巴尔日
+Kashmir Solidarity Day|克什米尔团结日
+Youm-e-Takbeer|核试验纪念日
+Martyrs' Day and International Mother Language Day|烈士日与国际母语日
+July Mass Uprising Day|七月起义日
+National Revolution and Solidarity Day|民族革命与团结日
+Malaysia Day|马来西亚日
+Birthday of HM Yang di-Pertuan Agong|最高元首诞辰
+Sultan Hassanal Bolkiah's Birthday|苏丹哈桑纳尔·博尔基亚诞辰
+Pancasila Day|建国五项原则日
+Day of Silence|静居日
+Rizal Day|黎刹日
+Bonifacio Day|博尼法西奥日
+Ninoy Aquino Day|尼诺·阿基诺日
+Day of Valor|勇士日
+EDSA People Power Revolution Anniversary|人民力量革命纪念日
+The Day Maldives Embraced Islam|马尔代夫皈依伊斯兰教日
+Natal Day|诞辰日
+Fiji Day|斐济日
+Girmit Day|契约劳工日
+Ratu Sir Lala Sukuna Day|苏库纳日
+Discovery Day|发现日
+Day of Indigenous Resistance|原住民抵抗日
+Indigenous Peoples' Resistance Day|原住民抵抗日
+National Indigenous Peoples Day|原住民日
+Indigenous People Day|原住民日
+Respect for Cultural Diversity Day|文化多样性尊重日
+Universal Fraternization Day|世界友爱日
+International Fraternalism Day|国际友爱日
+National Day of Zumbi and Black Awareness|黑人觉醒日
+Tiradentes' Day|蒂拉登特斯日
+Public Servant's Day|公务员日
+May Revolution Day|五月革命日
+National Day of Remembrance for Truth and Justice|真相与正义纪念日
+Veteran's Day and the Fallen in the Malvinas War|马岛战争纪念日
+Pass to the Immortality of General Don José de San Martín|圣马丁将军逝世纪念日
+Pass to the Immortality of General Don Manuel Belgrano|贝尔格拉诺将军逝世纪念日
+Pass to the Immortality of General Don Martín Miguel de Güemes|圭梅斯将军逝世纪念日
+State Worker's Day|公务员日
+Benito Juárez's birthday|贝尼托·华雷斯诞辰
+Change of Federal Government|联邦政府更迭日
+Battle of Boyacá|博亚卡战役纪念日
+Battle of Carabobo|卡拉沃沃战役纪念日
+Battle of Angamos Day|安加莫斯海战纪念日
+Battle of Arica and Flag Day|阿里卡战役与国旗日
+Battle of Ayacucho Day|阿亚库乔战役纪念日
+Battle of Junín Day|胡宁战役纪念日
+Battle of San Jacinto Day|圣哈辛托战役纪念日
+The Battle of Pichincha|皮钦查战役纪念日
+Boqueron Battle Day|博克龙战役纪念日
+Independence of Cartagena|卡塔赫纳独立日
+Independence of Cuenca|昆卡独立日
+Independence of Guayaquil|瓜亚基尔独立日
+Declaration of Independence of Quito|基多独立宣言日
+Birthday of Simon Bolivar|玻利瓦尔诞辰
+Peruvian Air Force Day|秘鲁空军日
+Great Military Parade Day|阅兵日
+Aymara New Year|艾马拉新年
+Plurinational State Foundation Day|多民族国成立日
+National Dignity Day|国家尊严日
+Chaco Armistice Day|查科停战日
+Asuncion Foundation's Day|亚松森建城日
+Panamerican Day|泛美日
+Army Abolition Day|废除军队日
+Juan Santamaría Day|胡安·圣玛丽亚日
+Annexation of the Party of Nicoya to Costa Rica|尼科亚并入纪念日
+Day of the Black Person and Afro-Costa Rican Culture|非裔文化日
+Colon Day|科隆日
+Separation Day|独立日（脱离哥伦比亚）
+Los Santos Uprising Day|洛斯桑托斯起义日
+National Mourning Day|国家哀悼日
+Juan Pablo Duarte Day|杜阿尔特日
+Restoration Day|复国日
+Commemoration of the Assault of the Moncada garrison|攻打蒙卡达兵营纪念日
+Day of the National Rebellion|全国起义日
+Celebrations of San Salvador|圣萨尔瓦多节
+Birth Anniversary of Jean-Jacques Dessalines|德萨林诞辰
+Death of Dessalines|德萨林逝世纪念日
+Commemoration of the Battle of Vertieres|韦尔蒂埃战役纪念日
+Flag Day and University Day|国旗与大学日
+Ancestry Day|祖先日
+Arrival Day|抵达日
+Indian Arrival Day|印度人抵达日
+Arrival of Indentured Laborers|契约劳工抵达日
+CARICOM Day|加勒比共同体日
+Errol Barrow Day|埃罗尔·巴罗日
+Kadooment Day|丰收节
+Garifuna Settlement Day|加里富纳定居日
+George Price Day|乔治·普赖斯日
+Commonwealth Day|英联邦日
+Majority Rule Day|多数统治日
+Bermuda Day|百慕大日
+Mary Prince Day|玛丽·普林斯日
+National Day of Community Service|社区服务日
+Jamhuri Day|共和国日
+Madaraka Day|自治日
+Mashujaa Day|英雄日
+Mazingira Day|环境日
+Uganda Martyrs' Day|乌干达殉道者日
+NRM Liberation Day|解放日
+Archbishop Janani Luwum Day|卢乌姆大主教日
+The Mwalimu Nyerere Day and Climax of the Uhuru Torch Race|尼雷尔日
+The Sheikh Abeid Amani Karume Day|卡鲁梅日
+Union Celebrations|联合日
+Zanzibar Revolution Day|桑给巴尔革命日
+International Trade Fair|国际贸易博览会日
+Memorial Day of Genocide perpetrated against the Tutsi in 1994|卢旺达大屠杀纪念日
+Umuganura Day|丰收节
+Ethiopian New Year|埃塞俄比亚新年
+Adwa Victory Day|阿杜瓦胜利日
+Ethiopian Martyrs' Day|埃塞俄比亚烈士日
+Ethiopian Patriots' Victory Day|爱国者胜利日
+Nations, Nationalities and Peoples Day|各民族日
+Fenkil Day|芬基尔日
+Kenneth Kaunda Day|卡翁达日
+Farmers' Day|农民节
+Founder's Day|国父日
+Shaqq Day|沙克日
+John Chilembwe Day|奇伦布韦日
+Kamuzu Day|卡穆祖日
+Moshoeshoe's Day|莫舒舒日
+Botswana Day|博茨瓦纳日
+Botswana Day Holiday|博茨瓦纳日假期
+Boxing Day Holiday|节礼日假期
+Sir Seretse Khama Day|塞雷茨·卡马日
+Defense Forces Day|国防军日
+Munhumutapa Day|穆胡穆塔帕日
+Cassinga Day|卡辛加日
+Genocide Remembrance Day|大屠杀纪念日
+Day of the Namibian Women and International Human Rights Day|纳米比亚妇女与国际人权日
+Vodoun Festival|伏都节
+National Concord Day|民族和睦日
+Grand Magal of Touba|图巴大朝圣
+Southern Africa Liberation Day|南部非洲解放日
+Liberation Movement Day|解放运动日
+SPLA Day|苏丹人民解放军日
+Victor Schoelcher Day|维克托·舍尔歇日
+Bounty Day|邦蒂日
+Territory Day|领地日
+Queen's Birthday|女王诞辰日
+Tuvalu Day|图瓦卢日
+Pitcairn Day|皮特凯恩日
+Falkland Day|福克兰日
+Peat Cutting Day|泥炭日
+Margaret Thatcher Day|撒切尔夫人日
+Antarctica Day|南极日
+Midwinter Day|仲冬节
+Mid-winter Day|仲冬节
+Environment Day|环境日
+Possession Day|占领日
+Shackleton Day|沙克尔顿日
+Guam Discovery Day|关岛历史与查莫罗传统日
+Liberation Day (Guam)|关岛解放日
+American Samoa Flag Day|美属萨摩亚国旗日
+Manu'a Islands Cession Day|马努阿群岛割让日
+Commonwealth Covenant Day|联邦盟约日
+Commonwealth Cultural Day|联邦文化日
+Curaçao Day|库拉索日
+National Anthem and Flag Day|国歌与国旗日
+Betico Day|贝蒂科日
+Sint Maarten Day|圣马丁日
+Transfer Day|移交日
+Liberty Day|自由日
+Virgin Islands Day|维尔京群岛日
+Anguilla Day|安圭拉日
+James Ronald Webster Day|韦伯斯特日
+JAGS McCartney Day|麦卡特尼日
+National Heritage Day|国家遗产日
+Decoration Day|扫墓日
+Day of the Maroons|马龙人日
+Day of Freedoms|自由日
+National Health Day|国家卫生日
+Angam Day|安加姆日
+Mothers' Day|母亲节
+Sir Vere Cornwall Bird Sr. Day|维尔·伯德日
+Visit of His Holiness Pope Leo XIV|教宗良十四世到访
+New Year's Day Holiday|元旦假期
+Act of Self Determination Day|自决日
+Commemoration of the Assassination of President Cyprien Ntaryamira|恩塔里亚米拉总统遇刺纪念日
+National Day of Patriotism and Commemoration of the Death of President Pierre Nkurunziza|爱国主义日
+Commemoration of the Assassination of National Hero, Prince Louis Rwagasore|鲁瓦加索尔王子遇刺纪念日
+Commemoration of the Assassination of President Melchior Ndadaye|恩达达耶总统遇刺纪念日
+National Hero Laurent Désiré Kabila Day|卡比拉纪念日
+National Hero Patrice Emery Lumumba Day|卢蒙巴纪念日
+Day of the Struggle of Simon Kimbangu and African Consciousness|金班古与非洲意识日
+Revolution and Armed Forces Day|革命与武装部队日
+Congolese Genocide Memorial Day|刚果大屠杀纪念日
+Barthélemy Boganda Day|博甘达日
+Day of the House of Ariki|阿里基议会日
+Uprising Day|起义日
+First Martyr|首位烈士纪念日
+Commencement of the Armed Struggle|武装斗争开始日
+Day of the Beginning of the Armed Struggle|武装斗争开始日
+Micronesian Culture and Tradition Day|密克罗尼西亚文化传统日
+Federated States of Micronesia Day|密克罗尼西亚联邦日
+July 22 Revolution Day|七·二二革命日
+Pidjiguiti Day|皮吉吉蒂日
+Ascension Joint Holiday|耶稣升天节共同假期
+State Funeral for Former Prime Minister Raila Odinga|前总理奥廷加国葬日
+National Day - Independence Anniversary|独立纪念日
+National Day (in honor of Unimwane)|国庆日（敬老翁）
+National Day (in honor of Unaine)|国庆日（敬老妇）
+Cheikh al Maarouf Day|马鲁夫教长日
+Maore Day|马约特日
+Day of the Admission of the Comoros to the United Nations|加入联合国纪念日
+Kim Collins Day|金·科林斯日
+J. J. Roberts Memorial Birthday|罗伯茨总统诞辰
+National Unification and Integration Day|国家统一与融合日
+Tubman Administration Goodwill Day|塔布曼亲善日
+Nuclear Victims Remembrance Day|核试验受害者纪念日
+Fisherman's Day|渔民节
+Dri-jerbal Day|劳动者节
+Manit Day|文化日
+National Day of the Republic of Mali|马里国庆日
+Festival Day|节庆日
+Burial ceremony of Dr. Sam Shafiishuna Nujoma|努乔马国葬日
+Anniversary of the CNSP Coup|军事政变纪念日
+Show Day|农展日
+Day of Mourning for President Muhammadu Buhari|布哈里总统悼念日
+Sir Hammer DeRoburt Day|德罗伯特日
+Takai Commission Holiday|环岛巡查日
+Matāri'i|玛塔里伊节
+Grand Chief Sir Michael Somare Remembrance Day|索马雷纪念日
+Papua New Guinea Remembrance Day|巴布亚新几内亚阵亡将士纪念日
+Puerto Rican Identity Day|波多黎各认同日
+National Day of Mourning for former President Jimmy Carter|前总统卡特悼念日
+Day of King Amador|阿马多尔国王日
+Agricultural Reform Day|土地改革日
+São Tomé Day|圣多美日
+Birthday of Late King Sobhuza|索布扎国王诞辰
+Anniversary of the Failed Attack on Lomé|洛美未遂袭击纪念日
+Tokehega Day|托克劳日
+Day of the Armed Forces for the National Liberation of Timor-Leste (FALINTIL)|民族解放武装力量日
+Birthday of the Reigning Sovereign of Tonga|汤加国王诞辰
+Birthday of the Heir to the Crown of Tonga|汤加王储诞辰
+Anniversary of the Coronation of HM King George Tupou I|图普一世国王加冕纪念日
+Canonization of José Gregorio Hernández and Mother Carmen Rendiles|封圣日
+Lavity Stoutt's Birthday|拉维蒂·斯托特诞辰
+The Great March of 1949 and Restoration Day|大游行与复兴日
+Father Lini Day|利尼神父日
+Custom Chief's Day|酋长日
+Commemoration Day|纪念日
+Death of Sheikh Khalifa bin Zayed Al Nahyan|哈利法·本·扎耶德逝世哀悼日
+Day after the General Election|大选次日
+Mourning the Death of Her Majesty The Queen Elizabeth II|伊丽莎白二世女王哀悼日
+Christmas Holidays|圣诞假期
+Day of Remembrance of the Dead|亡者纪念日
+National Census Day 2022|2022年全国人口普查日
+FIFA World Cup 2022 Victory Day|2022年世界杯夺冠日
+National Day of Mourning for Queen Elizabeth II|伊丽莎白二世女王全国哀悼日
+Presidential elections|总统选举日
+50th Anniversary of CARICOM Holiday|加勒比共同体50周年纪念日
+Sheikh Mujibur Rahman's Birthday|谢赫·穆吉布·拉赫曼诞辰日
+Day of Bulgarian Enlightenment and Culture and Slavonic Alphabet|保加利亚教育文化与斯拉夫字母日
+Flora Duffy Day|弗洛拉·达菲日
+The Coronation of His Majesty King Charles III|查尔斯三世国王加冕日
+State Funeral of Queen Elizabeth II|伊丽莎白二世女王国葬日
+Pan American Day|泛美日
+2024 African Cup of Nations Victory|2024年非洲杯夺冠日
+Proclamation of the SADR|阿拉伯撒哈拉民主共和国成立日
+Creation of the Polisario Front|波利萨里奥阵线成立日
+Downfall of the Dergue Regime Day|德格政权垮台日
+Queen Elizabeth II's Funeral|伊丽莎白二世女王葬礼日
+King Charles III's Coronation|查尔斯三世国王加冕日
+Platinum Jubilee of Elizabeth II|伊丽莎白二世登基70周年
+Coronation of Charles III|查尔斯三世加冕日
+CARICOM's 50th Anniversary|加勒比共同体50周年纪念日
+Queen's Platinum Jubilee Bank Holiday|女王登基70周年假日
+Extra Public Holiday for the Coronation of King Charles III|查尔斯三世国王加冕额外假日
+The visit of His Majesty King Charles III and Queen Camilla|查尔斯三世国王与卡米拉王后到访日
+Founders' Day|建国者日
+Kwame Nkrumah Memorial Day|克瓦米·恩克鲁玛纪念日
+75th Anniversary of VE Day|欧洲胜利日75周年
+Queen's Platinum Jubilee|女王登基70周年
+Special King's Coronation Bank Holiday|国王加冕特别假日
+Second Republic Day|第二共和国日
+AFCON Victory Against Ivory Coast|非洲杯战胜科特迪瓦庆祝日
+Toothfish Day|犬牙鱼日
+The Queen's Platinum Jubilee|女王登基70周年
+Day of Remembrance and Recognition|缅怀与致敬日
+Lohri|洛里节
+Vinayak Chaturthi|象头神节
+February 8 Revolution|二月八日革命纪念日
+July 14 Revolution|七月十四日革命纪念日
+July 17 Revolution|七月十七日革命纪念日
+Corn Riots Anniversary|谷物暴动纪念日
+Funeral of Her Majesty Queen Elizabeth II|伊丽莎白二世女王葬礼日
+Coronation of His Majesty King Charles III|查尔斯三世国王加冕日
+President Moi Memorial Day|莫伊总统纪念日
+Moi Day|莫伊日
+Utamaduni Day|文化日
+State Funeral for Former President Mwai Kibaki|前总统姆瓦伊·齐贝吉国葬日
+Day of Mourning for Queen Elizabeth II|伊丽莎白二世女王哀悼日
+Inauguration Day|就职日
+National Tree Growing Day|全国植树日
+Khmer New Year's Replacement Holiday|高棉新年补假
+Federal Election Victory Day|联邦选举胜利日
+50th Anniversary of the Establishment of the Caribbean Community (CARICOM)|加勒比共同体成立50周年
+2022 Gulf Insurance Inter-Primary Schools Championship|2022年小学校际田径锦标赛
+The Passing of His Excellency Sir Tapley Seaton|塔普利·西顿爵士逝世哀悼日
+Children's Carnival Day|儿童狂欢节
+Junior Cultural Street Parade|少年文化街头游行日
+First President Day|首任总统日
+Public Sector Holiday|公共部门假日
+Local Government Election Day|地方政府选举日
+Day of the Latvian Ice Hockey Team's Bronze Medal Win at the 2023 IIHF World Championship|拉脱维亚冰球队2023年世锦赛铜牌庆祝日
+Nationwide Latvian Song and Dance Celebration Final Day|拉脱维亚全国歌舞节闭幕日
+Overlapping of the Day following National Day of the People's Republic of China and the Day following Mid-Autumn Festival|国庆节次日与中秋节次日重叠
+National Day of Prayer and Thanksgiving|全国祈祷感恩日
+National Day of Mourning|全国哀悼日
+Coronation of King Charles III|查尔斯三世国王加冕日
+General election additional holiday|大选额外假日
+Burial ceremony of Dr. Hage Gottfried Geingob|哈格·根哥布博士葬礼日
+Day of National Mourning|全国哀悼日
+People War's Day|人民战争日
+RONPHOS Handover|瑙鲁磷酸盐公司移交日
+Ibumin Earoeni Day|伊布明·埃亚罗埃尼日
+Queen Elizabeth II Memorial Day|伊丽莎白二世女王悼念日
+Official Mourning|官方哀悼日
+Internal Autonomy Day|内部自治日
+State Funeral of Sir Mekere Morauta|梅克雷·莫劳塔爵士国葬日
+National Day of Mourning for Sir Michael Somare|迈克尔·索马雷爵士全国哀悼日
+State Funeral of Sir Rabbie Namaliu|拉比·纳马柳爵士国葬日
+Puerto Rican Culture and Discovery of Puerto Rico Day|波多黎各文化与发现日
+Holiday for the National Team's Victory in the World Cup|国家队世界杯胜利假日
+Queen Elizabeth II's Platinum Jubilee|伊丽莎白二世女王登基70周年
+Queen Elizabeth II's State Funeral|伊丽莎白二世女王国葬日
+The Duke of Edinburgh's Visit|爱丁堡公爵到访日
+Solidarity Day|团结日
+Day of Liberation and Renewal|解放与复兴日
+Funeral of Idriss Déby Itno|伊德里斯·代比·伊特诺葬礼日
+HM King Bhumibol Adulyadej the Great Memorial Day|普密蓬国王纪念日
+Parliamentary Election Day|议会选举日
+25th Anniversary Celebrations of the Popular Consultation|全民公决25周年庆祝日
+Visit of His Holiness Pope Francis to Timor-Leste|教皇方济各访问东帝汶
+Revolution and Youth Day|革命与青年日
+Heir to the Throne's Birthday|王位继承人生日
+Taiwan Retrocession Day|台湾光复节
+Tanzania General Election Day|坦桑尼亚大选日
+John Pombe Magufuli's Funeral|约翰·蓬贝·马古富力葬礼日
+National Population and Housing Census Day|全国人口与住房普查日
+Day of Victory over Nazism in World War II (Victory Day)|二战战胜纳粹胜利日
+Defender of Ukraine Day|乌克兰保卫者日
+Public Health Holiday|公共卫生假日
+Festival Monday|节庆周一
+Festival Tuesday|节庆周二
+Festival Wednesday|节庆周三
+Saint Ursula's Day|圣乌尔苏拉日
+40th Independence Anniversary|独立40周年
+Referendum Day|公投日
+Public Holiday by Presidential Decree|总统令假日
+National and Provincial Government Elections|全国与省级选举日
+Memorial Service for Kenneth Kaunda|肯尼思·卡翁达追悼日
+State Funeral of Kenneth Kaunda|肯尼思·卡翁达国葬日
+Inauguration Ceremony of President-elect and Vice-President-elect|当选总统与副总统就职典礼
+State Funeral of Rupiah Banda|鲁皮亚·班达国葬日
+Orthodox Christmas Eve|东正教平安夜
+Orthodox Easter Monday|东正教复活节星期一
+Catholic Christmas Eve|天主教平安夜
+Monday following Constitution Day|宪法日后的星期一
+Monday following Christmas Day|圣诞节后的星期一
+Monday following Epiphany|主显节后的星期一
+Nuzul Al-Quran Day|古兰经降示日
+Novruz|诺鲁孜节
+National Spring Holiday|国家春季节日
+Sham El Nessim|闻风节

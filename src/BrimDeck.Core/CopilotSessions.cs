@@ -88,7 +88,7 @@ internal sealed class CopilotSessions
         long read = u.Get("cacheReadTokens").Count(), write = u.Get("cacheWriteTokens").Count();
         if (input + output + read + write == 0) return null;
         string model = u.Get("model").Text();
-        return new("copilot:" + key, time.ToLocalTime(), model.Length is > 0 and <= 128 ? model : "unknown",
+        return new("copilot:" + key, time.Here(), model.Length is > 0 and <= 128 ? model : "unknown",
             Math.Max(0, input - read - write), read, write, 0, output);
     }
 }

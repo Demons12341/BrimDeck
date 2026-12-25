@@ -358,6 +358,14 @@ public sealed class IcsZones(TimeZoneInfo local, IEnumerable<IcsComponent>? time
         return text[0] == '-' ? -span : span;
     }
 
+    // The zone a value is in when that is not the PC's; null for a date, a time with no zone and one whose zone is not found.
+    public TimeZoneInfo? Away(IcsWhen when) => when.Form switch
+    {
+        IcsForm.Utc => TimeZoneInfo.Utc,
+        IcsForm.Zoned when when.Zone is not null && Find(when.Zone) is { } zone && zone.Id != Local.Id => zone,
+        _ => null
+    };
+
     // The wall time here of a value; a date stays its date at 00:00.
     public DateTime ToLocal(IcsWhen when)
     {
@@ -367,7 +375,7 @@ public sealed class IcsZones(TimeZoneInfo local, IEnumerable<IcsComponent>? time
             {
                 IcsForm.Utc => DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(when.Wall, DateTimeKind.Utc), Local), DateTimeKind.Unspecified),
                 IcsForm.Zoned when when.Zone is not null && Find(when.Zone) is { } zone && zone.Id != Local.Id
-                    => DateTime.SpecifyKind(TimeZoneInfo.ConvertTime(when.Wall, zone, Local), DateTimeKind.Unspecified),
+                    => AgendaZones.Convert(when.Wall, zone, Local),
                 _ => when.Wall
             };
         }
@@ -375,9 +383,7 @@ public sealed class IcsZones(TimeZoneInfo local, IEnumerable<IcsComponent>? time
     }
 
     // A wall time here written in the form of like: a date, a time with no zone, UTC, or in like's zone.
-    public IcsWhen FromLocal(DateTime local, IcsWhen like) => FromLocal(local, like, retry: true);
-
-    private IcsWhen FromLocal(DateTime local, IcsWhen like, bool retry)
+    public IcsWhen FromLocal(DateTime local, IcsWhen like)
     {
         local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
         try
@@ -385,20 +391,16 @@ public sealed class IcsZones(TimeZoneInfo local, IEnumerable<IcsComponent>? time
             return like.Form switch
             {
                 IcsForm.Date => new IcsWhen(local.Date, IcsForm.Date),
-                IcsForm.Utc => new IcsWhen(DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeToUtc(local, Local), DateTimeKind.Unspecified), IcsForm.Utc),
+                IcsForm.Utc => new IcsWhen(AgendaZones.Utc(local, Local), IcsForm.Utc),
                 IcsForm.Zoned when like.Zone is not null && Find(like.Zone) is { } zone && zone.Id != Local.Id
-                    => new IcsWhen(DateTime.SpecifyKind(TimeZoneInfo.ConvertTime(local, Local, zone), DateTimeKind.Unspecified), IcsForm.Zoned, like.Zone),
+                    // The second of two times that zone's clock shows alike can only be said as UTC.
+                    => AgendaZones.Convert(local, Local, zone) is var there && !Local.IsInvalidTime(local) && AgendaZones.Convert(there, zone, Local) != local
+                        ? new IcsWhen(AgendaZones.Utc(local, Local), IcsForm.Utc) : new IcsWhen(there, IcsForm.Zoned, like.Zone),
                 _ => like with { Wall = local }
             };
         }
-        // A wall time the clock skips (moving forward): written as the time an hour later.
-        catch (ArgumentException) { return like.Form == IcsForm.Date || !retry ? like with { Wall = local } : FromLocal(local.AddHours(1), like, retry: false); }
+        catch (ArgumentException) { return like with { Wall = local }; }
     }
 
-    public DateTime ToUtc(DateTime local)
-    {
-        local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
-        try { return DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeToUtc(local, Local), DateTimeKind.Unspecified); }
-        catch (ArgumentException) { return DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeToUtc(local.AddHours(1), Local), DateTimeKind.Unspecified); }
-    }
+    public DateTime ToUtc(DateTime local) => AgendaZones.Utc(local, Local);
 }

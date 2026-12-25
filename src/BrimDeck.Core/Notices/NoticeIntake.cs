@@ -9,7 +9,7 @@ public static class NoticeIntake
 {
     // A message from the local pipe (BrimDeck.Notify.exe on Windows, or brim-notify in WSL through it while the agent is not
     // running). The pipe only admits the current user, so a distribution named by such a sender is taken as a label.
-    // now and zone resolve a time-kind notice's times (NoticeTimeIntake); they default to the present and Windows' time zone.
+    // now and zone resolve a time-kind notice's times (NoticeTimeIntake); they default to the present and the time zone BrimDeck shows.
     public static NoticeInput FromPipe(NoticeMessage message, DateTimeOffset? now = null, TimeZoneInfo? zone = null)
     {
         string name = Name(message.AppName, "brim-notify");
@@ -51,7 +51,7 @@ public static class NoticeIntake
     // not switched on under notices, or a message that is not valid (NoticeProtocol.Validate). A coding agent's report of its
     // session shows on the collapsed row whether or not notices are on, as one from the pipe does.
     public static string? RefusalFromAgent(NoticeMessage message, bool noticesOn, bool distroOn)
-        => !noticesOn && message.Type != NoticeTypes.Agent ? "notices-off" : !distroOn ? "distro-off" : NoticeProtocol.Validate(message);
+        => !noticesOn && message.Type != NoticeTypes.Agent ? "notices-off" : !distroOn ? "distro-off" : NoticeProtocol.Validate(message, DeckTime.Zone);
 
     // Whether a refused message from a distribution's agent is answered: brim inside the distribution waits for the reply
     // through the agent, and hears why at once (core-M2).
@@ -74,7 +74,7 @@ public static class NoticeIntake
     // immediately builds a rejection reply for any CLI sender waiting on a reply (including agent reports).
     public static bool ValidateFromAgent(NoticeMessage message, out NoticeMessage? refusal)
     {
-        if (NoticeProtocol.Validate(message) is not { } problem) { refusal = null; return true; }
+        if (NoticeProtocol.Validate(message, DeckTime.Zone) is not { } problem) { refusal = null; return true; }
         refusal = AnswersFromAgent(message) ? NoticeProtocol.Reply(NoticeResults.Rejected, problem, message.EventId) : null;
         return false;
     }
@@ -140,7 +140,7 @@ public static class NoticeIntake
         Capabilities = capabilities | (origin == NoticeOrigin.Cli && Waits(message) ? NoticeCapabilities.Actions : 0),
         Actions = origin == NoticeOrigin.Cli ? Buttons(message, distro) : DesktopActions(message, capabilities),
         ExitCode = message.ExitCode, DurationMs = message.DurationMs, Command = Blank(message.Command),
-        Timing = NoticeTimeIntake.Resolve(message, now ?? DateTimeOffset.UtcNow, zone ?? TimeZoneInfo.Local),
+        Timing = NoticeTimeIntake.Resolve(message, now ?? DateTimeOffset.UtcNow, zone ?? DeckTime.Zone),
         StopTiming = message.Stop == true, TargetId = Blank(message.NoticeId),
         Transient = message.Transient == true,
         Level = NoticeKeys.Level(message.Level), Align = NoticeKeys.Align(message.Align),

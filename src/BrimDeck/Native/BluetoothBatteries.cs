@@ -314,7 +314,8 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
                 {
                     if (reader.Level is { } read)
                     {
-                        gatt.Add(new DeviceBattery("bt:" + address, endpoint.Name, kind, DeviceSource.Gatt, Devices.Clamp(read)) { Address = address, Hardware = hardware, Charging = charging });
+                        var own = Razer.Level(hardware, Devices.Clamp(read));
+                        gatt.Add(new DeviceBattery("bt:" + address, endpoint.Name, kind, DeviceSource.Gatt, own.Percent) { Address = address, Hardware = hardware, Charging = charging, Accuracy = own.Accuracy });
                         continue;
                     }
                     if (!reader.Done) continue;
@@ -323,8 +324,9 @@ internal sealed class BluetoothBatteries(Dispatcher dispatcher, Action<DeviceSou
             // A peripheral that reports nothing shows as not available. Anything else (a phone, a computer, a display, a network
             // device) is listed only with a level: without one it is a line that says nothing. The settings can switch each off.
             if (level is null && kind is DeviceKind.Other or DeviceKind.Phone) continue;
-            plain.Add(new DeviceBattery("bt:" + address, endpoint.Name, kind, DeviceSource.Bluetooth, level is { } l ? Devices.Clamp(l) : null)
-            { Address = address, Hardware = hardware, Charging = charging });
+            var shown = level is { } l ? Razer.Level(hardware, Devices.Clamp(l)) : new BatteryRead(null);
+            plain.Add(new DeviceBattery("bt:" + address, endpoint.Name, kind, DeviceSource.Bluetooth, shown.Percent)
+            { Address = address, Hardware = hardware, Charging = charging, Accuracy = shown.Accuracy });
         }
         foreach (var gone in _gatt.Keys.Where(address => !wanted.Contains(address)).ToList()) { _gatt[gone].Dispose(); _gatt.Remove(gone); }
         report(DeviceSource.Bluetooth, plain);

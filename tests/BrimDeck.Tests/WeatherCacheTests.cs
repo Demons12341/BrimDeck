@@ -66,7 +66,7 @@ static class WeatherCacheTests
             }
             finally { WeatherSources.All[0] = previousSource; }
 
-            // 逐小时从下一整点开始的来源：当前小时用同一来源实况补齐（超过 1 小时的旧实况不补）；已过去的预报保留，实况只补空白小时。
+            // 逐小时从下一整点开始的来源：当前小时用同一来源实况补齐（超过 1 小时的旧实况不补）；已过去的预报保留，有实况的小时用最接近整点的实况。
             var sameSource = new CurrentHourlySource();
             try
             {
@@ -78,24 +78,38 @@ static class WeatherCacheTests
                 sameSource.Current = new CurrentPart { ObservedAt = now, Temperature = 21, Code = 3 };
                 var snapshot = await FetchWeather(city, sameSource.Info.Id);
 
-                var historyKey = WeatherHourHistory.Key(city, sameSource.Info.Id);
-                var past = hourStart.AddHours(-5);
-                var ahead = hourStart.AddHours(2);
-                var gap = hourStart.AddHours(-2);
-                WeatherHourHistory.Record(historyKey, [new HourPoint { Time = Key(past), Temperature = 9, Code = 2 }], Key(past));
-                await FetchWeather(city, sameSource.Info.Id);
-                WeatherHourHistory.Fill(historyKey, new HourPoint { Time = Key(past), Temperature = 30, Code = 7 }, Key(hourStart));
-                WeatherHourHistory.Fill(historyKey, new HourPoint { Time = Key(ahead), Temperature = 30, Code = 7 }, Key(hourStart));
-                WeatherHourHistory.Fill(historyKey, new HourPoint { Time = Key(gap), Temperature = 30, Code = 7 }, Key(gap));
-                var filled = WeatherHourHistory.Read(historyKey);
-
                 sameSource.Current = new CurrentPart { ObservedAt = now.AddHours(-3), Temperature = 5, Code = 9 };
                 var oldReading = await FetchWeather(city with { Name = "Ningbo", LocationId = "station-stale" }, sameSource.Info.Id);
-                check("Current hour fills from fresh same-source observation, rejects stale >1h observation, and preserves recorded forecast hours",
+                check("Current hour fills from fresh same-source observation and rejects stale >1h observation",
                     snapshot.Hours[0].Time == Key(hourStart) && snapshot.Hours[0].Code == 3 && snapshot.Hours[0].Temperature == 21
-                    && filled.TryGetValue(Key(past), out var pastHour) && pastHour.Code == 2 && filled[Key(ahead)].Code == 1
-                    && filled.TryGetValue(Key(gap), out var gapHour) && gapHour.Code == 7
                     && !oldReading.Hours[0].HasData());
+
+                // 过去的小时用当时的实况：替换预报（保留降水概率），整点附近的实况优先，之后的预报不再改回；昨天的小时以来源为准。
+                var noon = new DateTimeOffset(2026, 1, 31, 12, 0, 0, TimeSpan.Zero);
+                var place = city with { LocationId = "station-observed" };
+                async Task<WeatherSnapshot> At(DateTimeOffset time, DateTimeOffset observed, double temperature)
+                {
+                    sameSource.Current = new CurrentPart { ObservedAt = observed, Temperature = temperature, Code = 3 };
+                    return await WeatherAggregator.FetchAsync(place, new(), sameSource.Info.Id, CancellationToken.None, null, new FixedClock(time));
+                }
+                sameSource.Hours = Enumerable.Range(-14, 20).Select(i => new HourPoint { Time = Key(noon.UtcDateTime.AddHours(i)), Temperature = 11, Code = 1, RainProb = 40 }).ToList();
+                await At(noon.AddMinutes(20), noon.AddMinutes(15), 13);
+                await At(noon.AddMinutes(55), noon.AddMinutes(45), 14);
+                var next = await At(noon.AddMinutes(65), noon.AddMinutes(58), 15);
+                var recorded = next.Earlier.Single(hour => hour.Time == Key(noon.UtcDateTime));
+                check("A past hour keeps the reading taken closest to it instead of its forecast, with the forecast's chance of rain",
+                    recorded is { Temperature: 13, Code: 3, RainProb: 40 } && next.Hours[0] is { Temperature: 15, RainProb: 40 }
+                    && next.Hours[1].Temperature == 11 && next.Earlier.Single(hour => hour.Time == Key(noon.UtcDateTime.AddHours(-1))).Temperature == 11);
+                var tomorrow = await At(noon.AddHours(13), noon.AddHours(13), 9);
+                check("The source's own hours of yesterday stand over the readings recorded on this PC",
+                    tomorrow.Earlier.Single(hour => hour.Time == Key(noon.UtcDateTime)).Temperature == 11);
+
+                static string? Hour(DateTimeOffset observed, DateTimeOffset at)
+                    => WeatherAggregator.ObservedHour(new CurrentPart { ObservedAt = observed, Temperature = 1 }, "UTC", new City("U", 0, 0), at)?.Time[11..13];
+                check("A reading belongs to the closest whole hour that has begun; one from a later hour or without a temperature to none",
+                    Hour(noon.AddMinutes(29), noon.AddMinutes(40)) == "12" && Hour(noon.AddMinutes(30), noon.AddMinutes(40)) == "12"
+                    && Hour(noon.AddMinutes(30), noon.AddMinutes(60)) == "13" && Hour(noon.AddMinutes(60), noon.AddMinutes(59)) is null
+                    && WeatherAggregator.ObservedHour(new CurrentPart { ObservedAt = noon }, "UTC", city, noon) is null);
             }
             finally { WeatherSources.All[0] = previousSource; }
 

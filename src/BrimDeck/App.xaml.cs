@@ -13,7 +13,9 @@ namespace BrimDeck;
 // resize the layered window or replace the collapsed row and its running animations.
 // PanelOnly: the window's own settings (whether a recording app may capture it), taken by ApplySettings without building the row.
 // ClickThrough: pass-through switches, applied by ClickThroughChanged without building the row.
-internal enum DeckRefresh { All, MusicPage, InstrumentalTitle, Clipboard, Notices, AgentStrip, PanelOnly, ClickThrough, None }
+// LyricLead: how far a player's lyrics are moved (LyricLeads), and the players added by hand; only the line on show, its sweep
+// and the players the empty music page opens follow it.
+internal enum DeckRefresh { All, MusicPage, InstrumentalTitle, LyricLead, Clipboard, Notices, AgentStrip, PanelOnly, ClickThrough, None }
 
 public partial class App : Application
 {
@@ -40,6 +42,7 @@ public partial class App : Application
     internal IReadOnlyList<ProviderSnapshot> RestoredUsage { get; set; } = [];
     public ProviderSecrets Secrets { get; private set; } = null!;
     public MiMoAccount MiMo { get; private set; } = null!;
+    public MuseAccount Muse { get; private set; } = null!;
     public DoubaoQuotaAccount DoubaoQuota { get; private set; } = null!;
     public Pricing Prices { get; private set; } = null!;
     public AppUpdates Updates { get; internal set; } = null!;
@@ -176,7 +179,7 @@ public partial class App : Application
         // lazily when estimates or devices are actually used so startup stays free of disk I/O while the setting is off.
         DeviceBatteryPaceStore.Start(folder);
         if (Settings.DeviceBatteryEstimates) { EnsureDevicePaceLoaded(); SyncDevicePaceTick(); }
-        UseLanguage(); UseFont();
+        UseLanguage(); UseFont(); UseTimeZone();
         PanelTheme.Use(Settings);
         ScheduleDaylight();
         // "跟随系统" follows the Windows app theme while BrimDeck runs.
@@ -193,13 +196,14 @@ public partial class App : Application
         Prices = new Pricing(folder);
         Updates = new AppUpdates(BrimDeck.Updates.GitHubUpdates.Create(DataHome.Folder(DataPart.Updates)), folder);
         MiMo = new MiMoAccount(folder);
+        Muse = new MuseAccount(folder);
         DoubaoQuota = new DoubaoQuotaAccount(folder);
         Lyrics = new LyricsService(appleLyricsFile: Path.Combine(folder, "apple-music-lyrics.json"), kugouLyricFolder: LyricsService.KugouLyricFolder);
         // The folders are listed again for changes made while BrimDeck was closed once start-up is over.
         LocalLyrics = new LocalLyricsLibrary(Path.Combine(folder, LocalLyricsLibrary.FileName));
         Lyrics.Local = LocalLyrics;
         LocalLyrics.Start(TimeSpan.FromSeconds(15));
-        Usage = new UsageService(new DesktopSources(MiMo, DoubaoQuota), secrets: Secrets, quotaCache: Path.Combine(folder, ClaudeQuotaCache.FileName),
+        Usage = new UsageService(new DesktopSources(MiMo, DoubaoQuota, Muse), secrets: Secrets, quotaCache: Path.Combine(folder, ClaudeQuotaCache.FileName),
             kimiQuotaCache: Path.Combine(folder, KimiQuotaCache.FileName), cursorPriceCache: Path.Combine(folder, CursorPrices.FileName));
         Notices = new NoticeCenter(this);
         Agents = new AgentCenter(Notices, Prices);
@@ -252,6 +256,8 @@ public partial class App : Application
             DisplayPower.Changed += OnUnseenChanged;
             DisplayPower.Changed += UpdateRuleTimerForDisplay;
             DisplayPower.Changed += UpdateDisplayPowerForDecks;
+            DisplayPower.Changed += SchedulePixelShift;
+            SchedulePixelShift();
             InstallMemorySessionWatch();
 #if MEM_BENCH
             MemBench.Install(this);
@@ -425,6 +431,9 @@ public partial class App : Application
             case ProviderId.MiMo:
                 MiMo.SignOut(key);
                 break;
+            case ProviderId.Muse:
+                Muse.SignOut(key);
+                break;
             case ProviderId.Doubao or ProviderId.Dola:
                 DoubaoQuota.SignOut(id, key);
                 break;
@@ -497,6 +506,9 @@ public partial class App : Application
         // Statuses and notes are worded when the data is read, so a new language reads the data again.
         bool languageChanged = Loc.Normalize(settings.Language) != Loc.Language;
         if (languageChanged) UseLanguage();
+        // The statistics' days begin at another midnight in another time zone, so the data is read again for it too.
+        UseZone(settings);
+        bool zoneChanged = TimeZoneChanged();
         PanelTheme.Use(settings);
         ScheduleDaylight();
         AssignDisplays();
@@ -511,6 +523,7 @@ public partial class App : Application
         else if (refresh == DeckRefresh.ClickThrough) foreach (var deck in Decks.ToList()) deck.ClickThroughChanged();
         else if (refresh != DeckRefresh.None)
             foreach (var deck in Decks.ToList()) deck.RefreshPageSettings(refresh);
+        SchedulePixelShift();
         Notices.ApplySettings();
         Agents.ApplyDesktopSettings();
         Mail.ApplySettings();
@@ -521,7 +534,7 @@ public partial class App : Application
         CollapsedChanged();
         ApplyProfileRules();
         if (profileChanged) _settingsWindow?.ProfilesChanged();
-        if (dataChanged || syncEnabled || languageChanged) _ = Deck.RefreshAutomaticallyAsync(queueIfBusy: true);
+        if (dataChanged || syncEnabled || languageChanged || zoneChanged) _ = Deck.RefreshAutomaticallyAsync(queueIfBusy: true);
     }
     // The settings window's size group follows changes made on the panel (a drag, or content that changed the auto width).
     internal void CollapsedChanged() => _settingsWindow?.CollapsedChanged();
@@ -874,7 +887,9 @@ public partial class App : Application
             // The drives' activity for the page's drives, which show it, and for a row that shows it.
             Page(ExpandedDemand.Storage) || stripActivity,
             // Per-process network speeds only while the process list is open and sorted by Network.
-            Page(ExpandedDemand.Processes) && (_presentingMonitor.Any(deck => deck.PanelSettings.MonitorSort == ProcessSort.Network) || _pageExtras && _pageProcessNetwork));
+            Page(ExpandedDemand.Processes) && (_presentingMonitor.Any(deck => deck.PanelSettings.MonitorSort == ProcessSort.Network) || _pageExtras && _pageProcessNetwork),
+            // The adapters' engines alone, for the row's engine boxes.
+            gpuEngines: (shown & CompactMonitorItems.Engines) != 0);
     }
     // The page reads the machine's power only where there may be something to read: not once the sampler knows there is neither a power
     // source nor a battery (a desktop with nothing), so such a page does not keep asking.
@@ -973,7 +988,7 @@ public partial class App : Application
 #if MEM_BENCH
         MemBench.Uninstall();
 #endif
-        DisplayPower.Uninstall(); UninstallMemorySessionWatch(); Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemThemeChanged; _tray?.Dispose(); DisposeHotkeys(); WindowDrags?.Dispose(); _listener?.Unregister(null); _settingsEvent?.Dispose();
+        DisplayPower.Uninstall(); UninstallMemorySessionWatch(); ReleaseTimeZone(); Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemThemeChanged; _tray?.Dispose(); DisposeHotkeys(); WindowDrags?.Dispose(); _listener?.Unregister(null); _settingsEvent?.Dispose();
         ClipboardSync?.Dispose(); DropHelper?.Dispose();
         if (Shelf is not null) { if (_clipboardNotices is not null) Shelf.CopyCaptured -= _clipboardNotices.Observe; Shelf.Exit(); Shelf.Dispose(); }
         Media?.Dispose(); _restingMedia?.Dispose(); Monitor?.Dispose(); SensorGuard.Finish(); Devices?.Dispose(); DeviceReadStore.Finish();

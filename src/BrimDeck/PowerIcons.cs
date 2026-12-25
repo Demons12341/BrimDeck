@@ -22,10 +22,17 @@ internal static class PowerIcons
     // Marks drawn filled rather than stroked.
     private static bool Solid(PowerIcon icon) => icon is PowerIcon.Bolt;
 
-    // The 8 by 8 squares of pixel art, one string a row.
-    private static readonly Dictionary<PowerIcon, string[]> Pixels = new()
+    // The squares of pixel art, one string a row, in a finer and a coarser drawing: a square is whole device pixels, so the finer one is
+    // about the right height at 100, 200 and 300 % and the coarser one between those. An even number of rows, so a mark is an even
+    // number of device pixels tall and its middle can lie on the edge between two pixels, where the collapsed row's midline is. The
+    // bolts are about as narrow for their height as the stroked one, so they fit the room the collapsed row keeps before the figure.
+    private static readonly Dictionary<PowerIcon, string[][]> Pixels = new()
     {
-        [PowerIcon.Bolt] = ["...###..", "..###...", ".###....", "..#####.", "....###.", "...###..", "..##....", "..#....."],
+        [PowerIcon.Bolt] =
+        [
+            ["....##.", "...##..", "...##..", "..###..", ".####..", ".######", "######.", "..####.", "..###..", "..##...", "..##...", ".##...."],
+            ["...#.", "..##.", ".##..", "####.", ".####", "..##.", ".##..", ".#..."]
+        ],
     };
 
     private static Geometry Frozen(string data) { var geometry = Geometry.Parse(data); geometry.Freeze(); return geometry; }
@@ -60,14 +67,15 @@ internal static class PowerIcons
         return Pens[(color, thickness, kind, dashed)] = pen;
     }
 
-    // The mark in the box (its shorter side is its size), in the color; dashed for an estimate. ppd: device pixels per DIP.
-    public static void Draw(DrawingContext drawing, PowerIcon icon, Rect box, string color, PowerStyle style, double ppd, bool dashed = false)
+    // The mark in the box (its shorter side is its size), in the color; dashed for an estimate. ppd: device pixels per DIP. least: where
+    // its room begins, which pixel art, a little wider or narrower as its squares come out, does not go left of.
+    public static void Draw(DrawingContext drawing, PowerIcon icon, Rect box, string color, PowerStyle style, double ppd, bool dashed = false, double least = double.NegativeInfinity)
     {
         double size = Math.Min(box.Width, box.Height);
         if (size < 3) return;
         var kind = TreatmentOf(style);
         double x = box.X + (box.Width - size) / 2, y = box.Y + (box.Height - size) / 2;
-        if (kind == Treatment.Pixel) { Pixel(drawing, icon, x, y, size, color, ppd, dashed); return; }
+        if (kind == Treatment.Pixel) { Pixel(drawing, icon, new Rect(x, y, size, size), color, ppd, dashed, least); return; }
         double scale = size / 16;
         // The stroke in DIP: a little heavier for the island.
         double dip = kind switch { Treatment.Round => 1.55, Treatment.Angular => 1.25, _ => 1.35 };
@@ -78,13 +86,17 @@ internal static class PowerIcons
         drawing.Pop();
     }
 
-    // Squares on whole device pixels (as the island's steps are): a dashed mark leaves every other square out.
-    private static void Pixel(DrawingContext drawing, PowerIcon icon, double x, double y, double size, string color, double ppd, bool dashed)
+    // Squares on whole device pixels (as the island's steps are), in the middle of the box: a dashed mark leaves every other square out.
+    private static void Pixel(DrawingContext drawing, PowerIcon icon, Rect box, string color, double ppd, bool dashed, double least)
     {
-        double cell = Math.Max(1, Math.Round(size / 8 * ppd)) / ppd;
-        double left = Math.Round(x * ppd) / ppd, top = Math.Round(y * ppd) / ppd;
+        // As near as whole squares come to the stroked bolt's height or a little over (6 sevenths of the box); the finer drawing first.
+        double wanted = box.Height * 6 / 7 * ppd;
+        int Square(string[] art) => Math.Max(1, (int)Math.Round(wanted / art.Length, MidpointRounding.AwayFromZero));
+        var rows = Pixels[icon].MinBy(art => Math.Abs(art.Length * Square(art) - wanted))!;
+        double cell = Square(rows) / ppd;
+        double left = CompactLine.Snap(box.X + (box.Width - rows[0].Length * cell) / 2, ppd), top = CompactLine.Snap(box.Y + (box.Height - rows.Length * cell) / 2, ppd);
+        if (left < least) left = Math.Ceiling(least * ppd - 1e-6) / ppd;
         var brush = UI.Brush(color);
-        var rows = Pixels[icon];
         for (int row = 0; row < rows.Length; row++)
             for (int column = 0; column < rows[row].Length; column++)
             {

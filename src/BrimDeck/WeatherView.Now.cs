@@ -369,7 +369,7 @@ internal sealed partial class WeatherView
         Grid.SetColumn(tail, 2); grid.Children.Add(tail);
         bool open = _warning is not null;
         string rest = AgendaDraw.Tint(color, tone == WarningTone.Yellow ? .13 : .15);
-        var face = new Border
+        var face = new SmoothBorder
         {
             Height = 24, CornerRadius = new CornerRadius(Look.Corner(8)), Padding = new Thickness(8, 0, 8, 0), Child = grid,
             Background = UI.Brush(rest), BorderBrush = open ? UI.Brush(color) : null, BorderThickness = new Thickness(open ? 1 : 0)
@@ -604,8 +604,8 @@ internal sealed partial class WeatherView
     // "14:05 更新" / "Updated 2:05 PM"; with the date when it is not today.
     private string Updated(WeatherSnapshot s)
     {
-        var at = s.FetchedAt.ToLocalTime().DateTime;
-        var today = (Clock?.Invoke() ?? DateTimeOffset.Now).ToLocalTime().Date;
+        var at = s.FetchedAt.Wall();
+        var today = (Clock?.Invoke() ?? DateTimeOffset.Now).Here().Date;
         string time = (at.Date == today ? "" : at.ToString("M/d ", System.Globalization.CultureInfo.InvariantCulture)) + WeatherText.Clock(at);
         return Loc.T(time + " 更新", "Updated " + time);
     }

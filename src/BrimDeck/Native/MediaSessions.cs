@@ -64,6 +64,9 @@ internal sealed class MediaSessions : IDisposable
     private (int Pid, string AppId) _cloudyOwner;
     public bool CloudyFullControl { get => Cloudy.Enabled; set => Cloudy.Enabled = value; }
     public bool CloudyControlsWanted { set => Cloudy.ControlsWanted = value; }
+    // Why Cloudy's full control does not work while it is on, for the player's row in the settings. The music page does not
+    // show it: Cloudy's song, transport and lyrics go on through its system session, and the message would take the lyrics' place.
+    public string? CloudyError => Cloudy.Enabled ? Cloudy.Error : null;
     private readonly BodianConnection _bodian = new();
     // Bodian Music's progress bar is read and clicked (BodianProgress) only with its full control on.
     public bool BodianFullControl { get => _bodian.FullControl; set => _bodian.FullControl = value; }
@@ -91,7 +94,7 @@ internal sealed class MediaSessions : IDisposable
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private bool _reading, _again, _disposed, _sessionListDirty = true, _visible, _systemVisible, _requestingManager, _announcedRestarting;
     private DateTimeOffset _recoveryAt;
-    private string? _selected, _pinned, _pinnedSource, _announcedPin;
+    private string? _selected, _pinned, _pinnedSource, _announcedPin, _announcedCloudyError;
     public IReadOnlyList<MediaTrack> Tracks { get; private set; } = [];
     public MediaTrack? Current { get; private set; }
     public BitmapSource? Cover { get; private set; }
@@ -491,7 +494,7 @@ internal sealed class MediaSessions : IDisposable
                         }
                     }
                     if (track is null) continue;
-                    tracks.Add(track); covers[track.Id] = artwork;
+                    tracks.Add(track = track with { AppId = AppIdOf(route) }); covers[track.Id] = artwork;
                 }
                 if (_disposed) return;
                 _routes.Clear(); foreach (var route in routes) _routes[route.Id] = route;
@@ -514,13 +517,13 @@ internal sealed class MediaSessions : IDisposable
                 if (current is { State: MediaState.Stopped } && _stack.BrieflyStopped(current.Id, now)) current = current with { State = MediaState.Paused };
                 var cover = current is null ? null : covers.GetValueOrDefault(current.Id);
                 var currentRoute = routes.FirstOrDefault(r => r.Id == current?.Id);
-                // Cloudy shown through its system session alone while full control is on: why full control cannot read it.
-                string? connectionError = currentRoute?.Connection?.Error
-                    ?? (currentRoute is { Connection: null, System: { } shownSystem } && Cloudy.Enabled && IsCloudySession(shownSystem.App) ? Cloudy.Error : null);
+                // Cloudy's error is told in the settings alone (CloudyError).
+                string? connectionError = currentRoute?.Connection is { } shownConnection && shownConnection != Cloudy ? shownConnection.Error : null;
+                string? cloudyError = CloudyError;
                 // The end of a restart changes nothing else once the player is back, yet the entries it disabled must return.
                 bool restarting = RestartingNetease;
-                bool changed = Error != connectionError || !Tracks.SequenceEqual(tracks) || Current != current || Cover != cover || _announcedPin != _pinned || _announcedRestarting != restarting;
-                _announcedPin = _pinned; _announcedRestarting = restarting;
+                bool changed = Error != connectionError || !Tracks.SequenceEqual(tracks) || Current != current || Cover != cover || _announcedPin != _pinned || _announcedRestarting != restarting || _announcedCloudyError != cloudyError;
+                _announcedPin = _pinned; _announcedRestarting = restarting; _announcedCloudyError = cloudyError;
                 Tracks = tracks; Current = current; Cover = cover;
                 Error = connectionError;
                 // The music page's full control entry for KuGou needs the file's state once a KuGou song shows.
@@ -553,11 +556,23 @@ internal sealed class MediaSessions : IDisposable
         .Where(route => !route.Departed && !MediaAppTarget.Ignores(_ignored, route.System?.App ?? "", route.ProcessName))
         .Select(route =>
         {
-            string appId = route.System?.App ?? (route.ProcessName == "kugou" ? "kugou" : route.ProcessName + ".exe");
+            string appId = AppIdOf(route);
             var owner = new MediaAppOwner(route.Connection?.ProcessId, MediaAppTarget.ProcessName(appId), appId);
             return new IgnoredMediaApp(appId, SourceName(appId), AppIdentity.FindImage(owner));
         })
         .DistinctBy(app => app.AppId, StringComparer.OrdinalIgnoreCase).ToList();
+    // A program chosen by its file, under the id its media session reports: the one it plays under now, else the one Windows knows
+    // it by, which a player may have chosen for itself. An id Windows made from the program's path is not one it reports; such
+    // a player, and one Windows does not know, reports its file name.
+    public static async Task<IgnoredMediaApp> ForExecutableAsync(IReadOnlyList<IgnoredMediaApp> playing, string path, string name)
+    {
+        string file = System.IO.Path.GetFileName(path);
+        string? id = playing.FirstOrDefault(app => string.Equals(app.Path, path, StringComparison.OrdinalIgnoreCase))?.AppId;
+        // A well-known player is known by its file name whatever id it reports.
+        if (id is null && LyricLeads.AdaptedApp(file) is null) id = (await NoticeSenderIds.ForExecutableAsync(path))?.AppId;
+        return new(id is null || id.Contains('\\') || id.StartsWith("Microsoft.AutoGenerated", StringComparison.OrdinalIgnoreCase) ? file : id, name, path);
+    }
+    private static string AppIdOf(Route route) => route.System?.App ?? (route.ProcessName == "kugou" ? "kugou" : route.ProcessName + ".exe");
     private bool IsCloudySession(string app) => MediaAppTarget.SessionOf(app, "Cloudy") ||
         app.Length > 0 && app.Equals(_cloudyOwner.AppId, StringComparison.OrdinalIgnoreCase);
     private List<Route> BuildRoutes()

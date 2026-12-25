@@ -596,7 +596,8 @@ public sealed class BrowserLabel : TextBlock
         // again at every new place. Not while things move (a list scrolling under the glow, the column changing its width, a
         // page arriving): text that has its bitmap keeps it over the few pixels it moves, new or changed text is drawn in
         // grayscale, which serves at any place, and all of it is drawn for the glow once the layout has rested (SettledLayout).
-        if (glow is not null && !settled && !(_painted && _glow == glow))
+        // At the same place with another fill over the glow (a button under the pointer) it is drawn at once.
+        if (glow is not null && !settled && !(_painted && _grid == grid && _glow is { } last && last.Glow == glow.Glow && last.Bounds == glow.Bounds))
         {
             if (_painted && !_dirty && _glow is not null && _grid == grid && _ground == ground) return;
             ground = null; glow = null;

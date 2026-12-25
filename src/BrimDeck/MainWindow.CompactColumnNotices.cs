@@ -58,7 +58,7 @@ public partial class MainWindow
         _agentStripShown = AgentStripKey(sessions); _compactAgents = null; _agentElapsed = null;
         if (AgentStacks.Of(sessions) is not { } stack) { StopAgentClock(); return null; }
         var lines = new List<FrameworkElement>();
-        var icons = ColumnIcons([.. stack.Shown.Select(session => (Func<(FrameworkElement, double)>)(() => (CompactStacks.State(AgentIcon(session, s), session.State, s, Look, Animates), CompactStacks.RingPad(s))))], s, rows);
+        var icons = ColumnIcons([.. stack.Shown.Select(session => (Func<(FrameworkElement, double)>)(() => (CompactStacks.State(AgentIcon(session, s), session.State, s, Look, Animates, RowCycles), CompactStacks.RingPad(s))))], s, rows);
         widest = Math.Max(widest, icons.Tag is double cell ? cell : 0);
         lines.Add(icons);
         bool waits = stack.Label is AgentLabel.Approval or AgentLabel.Question or AgentLabel.Waiting;
@@ -118,7 +118,7 @@ public partial class MainWindow
         if (stack is null && count == 0) { StopAgentClock(); return null; }
         var order = AgentStacks.Order(sessions);
         var items = new List<Func<(FrameworkElement, double)>>();
-        void Session(AgentSession session) => items.Add(() => (CompactStacks.State(AgentIcon(session, s), session.State, s, Look, Animates), CompactStacks.RingPad(s)));
+        void Session(AgentSession session) => items.Add(() => (CompactStacks.State(AgentIcon(session, s), session.State, s, Look, Animates, RowCycles), CompactStacks.RingPad(s)));
         foreach (var session in order.Where(AgentStacks.Waits)) Session(session);
         if (count > 0)
         {

@@ -97,9 +97,9 @@ internal static class AppIdentity
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return ("", ""); }
     }
 
-    // The executable of a running process of the application: the package's for a packaged id, otherwise one named by the
-    // id. "" when none runs or the id names no process (an id of the application's own choosing).
-    public static string FindImage(MediaAppOwner owner)
+    // The executable of the application: of a running process, the package's for a packaged id, otherwise one named by the id;
+    // else the program its id stands for. "" when neither is found. windows: ask the open windows too, a third of a second at first.
+    public static string FindImage(MediaAppOwner owner, bool windows = true)
     {
         if (owner.ProcessId is { } pid && ImagePath(pid) is { Length: > 0 } own) return own;
         if (owner.PackageFamily is { } family)
@@ -117,8 +117,20 @@ internal static class AppIdentity
             foreach (var process in Process.GetProcessesByName(owner.ProcessName))
                 using (process)
                     if (ImagePath(process.Id) is { Length: > 0 } path) return path;
-        return "";
+        // An id of the application's own choosing ("top.izuna.foliamajor") names no process: its Start menu entry tells the
+        // program, and for one without an entry (a portable program) the window that carries the id does.
+        if (owner.AppId.Length == 0 || owner.PackageFamily is not null) return "";
+        if (ShellAppIcon.Target(@"shell:AppsFolder\" + owner.AppId) is { } target
+            && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(target)) return target;
+        return !windows || MediaAppTarget.ProcessName(owner.AppId).Length > 0 ? ""
+            : NoticeSenderIds.Running().FirstOrDefault(sender => string.Equals(sender.AppId, owner.AppId, StringComparison.OrdinalIgnoreCase))?.Path ?? "";
     }
+
+    // The executable of an application kept in the settings: the one found when it was added while it is still there (an update
+    // may move it to a folder named by the new version), else as it is found now, without asking the open windows for it: the
+    // settings page looks each one up as it is built.
+    public static string FindImage(string appId, string path) => path.Length > 0 && File.Exists(path) ? path
+        : FindImage(new MediaAppOwner(null, MediaAppTarget.ProcessName(appId), appId), windows: false) is { Length: > 0 } found ? found : path;
 
     // The name Windows lists an application under: the display name it registered with its id, or its Start menu entry's.
     // Null when it has neither; cached, since the Start menu lookup reads the shell's application list.

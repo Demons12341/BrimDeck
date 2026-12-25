@@ -265,7 +265,7 @@ internal sealed partial class Renderer
         var look = Program.GetProperty(_deck, "Look")!;
         Brush Brush(string key) => new SolidColorBrush((Color)ColorConverter.ConvertFromString((string)Program.Call(look, "Hex", [typeof(string)], key)!));
         // The menu's own padding (MediaSourceMenu).
-        var frame = new Border { Child = rows, Background = Brush("popup"), BorderBrush = Brush("popupBorder"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = (Thickness)new ContextMenu { Style = (Style)_deck.FindResource("MediaSourceMenu") }.Padding };
+        var frame = new Border { Child = rows, Background = Brush("popup"), BorderBrush = Brush("popupBorder"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = (Thickness)new ContextMenu { Style = (Style)_deck.FindResource("MediaSourceMenu") }.Padding };
         // The music source menu shares the rows' style: two sources, the second under the pointer, a line, an action.
         var music = new StackPanel { Width = 240 };
         MenuItem Source(string text, bool chosen, string tag) => new() { Style = (Style)_deck.FindResource("MediaSourceMenuItem"), Header = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center }, IsCheckable = tag != "action", IsChecked = chosen, Tag = tag };
@@ -274,7 +274,7 @@ internal sealed partial class Renderer
         music.Children.Add(Source("Spotify", false, ""));
         music.Children.Add(new Separator { Style = (Style)_deck.FindResource("MediaSourceMenuSeparator") });
         music.Children.Add(Source(Loc.T("重新启动网易云音乐", "Restart NetEase Cloud Music"), false, "action"));
-        var musicFrame = new Border { Child = music, Background = Brush("popup"), BorderBrush = Brush("popupBorder"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = frame.Padding, Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top,
+        var musicFrame = new Border { Child = music, Background = Brush("popup"), BorderBrush = Brush("popupBorder"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = frame.Padding, Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top,
             };
         TextElement.SetForeground(musicFrame, new SolidColorBrush((Color)ColorConverter.ConvertFromString((string)Program.GetProperty(look, "Primary")!)));
         TextElement.SetFontFamily(musicFrame, (FontFamily)_deck.FindResource("FontPanel"));

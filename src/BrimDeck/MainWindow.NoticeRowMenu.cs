@@ -50,9 +50,10 @@ public partial class MainWindow
         }
 
         if (menu.Items.Count > 0) menu.Items.Add(Separator());
-        bool merged = NoticeHub.FromWindowsCenter(notice);
-        menu.Items.Add(Item(merged ? RowEverywhereName(notice) : RowDeleteName(notice), () => { if (merged) DeleteEverywhereRow(members); else DeleteRow(members); },
-            MenuIcons.Delete, danger: true));
+        // While the menu is open a notice may be replaced by its source's next one, which takes its record over (NoticeHub.Receive):
+        // that one arrived later (ReceivedAt) and is not what the menu was opened for, so it stays.
+        var arrived = members.ToDictionary(member => member.Id, member => member.ReceivedAt, StringComparer.Ordinal);
+        menu.Items.Add(Item(RowDeleteName(notice), () => DeleteRow(members.Where(member => member.ReceivedAt == arrived[member.Id]).ToList()), MenuIcons.Delete, danger: true));
         return menu;
     }
 
@@ -77,7 +78,7 @@ public partial class MainWindow
     {
         if (IsSession(notice)) return Loc.T("从列表中删除这个会话", "Delete this session from the list");
         int count = RowMembers(notice).Count;
-        return count > 1 ? Loc.T($"删除这个会话的 {count} 条记录", $"Delete this conversation's {count} notices") : Loc.T("删除这条记录", "Delete this notice");
+        return count > 1 ? Loc.T($"删除这个会话的 {count} 条通知", $"Delete this conversation's {count} notices") : Loc.T("删除这条通知", "Delete this notice");
     }
 
     // The row's bin: what the delete of its menu does, for a session's row or a notice's.
@@ -87,42 +88,15 @@ public partial class MainWindow
         DeleteRow(RowMembers(notice));
     }
 
-    // Deletes the conversation the row stands for, as the delete button of its focus does: from BrimDeck's records only.
+    // Deletes the conversation the row stands for, as the delete button of its focus does: from BrimDeck's records and,
+    // for notices read there, from Windows' notification center (NoticeCenter.DeleteEverywhere).
     private void DeleteRow(List<Notice> members)
-    {
-        var center = _app.Notices;
-        bool focused = _noticeFocus is { } id && members.Any(member => member.Id == id);
-        center.Delete(members);
-        if (focused) _noticeFocus = null;
-        if (!UpdateNoticeRows()) RenderNotices();
-    }
-
-    // The red bin of a row: what the gray one does (DeleteFromRow), and for a notice the notification center read, tells Windows
-    // to take it out of its center too, so the next sync does not bring it back (NoticeCenter.DeleteEverywhere).
-    private void DeleteEverywhereFromRow(Notice notice)
-    {
-        if (IsSession(notice)) { if (SessionOf(notice) is { } session) ForgetSession(session, _app.Notices); return; }
-        DeleteEverywhereRow(RowMembers(notice));
-    }
-
-    // Deletes the conversation the row stands for, as DeleteRow does, and removes its Windows notifications from the center too.
-    private void DeleteEverywhereRow(List<Notice> members)
     {
         var center = _app.Notices;
         bool focused = _noticeFocus is { } id && members.Any(member => member.Id == id);
         center.DeleteEverywhere(members);
         if (focused) _noticeFocus = null;
         if (!UpdateNoticeRows()) RenderNotices();
-    }
-
-    // What the red bin of a row tells a screen reader, as the gray one calls it (RowDeleteName): the row's delete, with the
-    // notifications Windows' center holds taken out as well.
-    private string RowEverywhereName(Notice notice)
-    {
-        if (IsSession(notice)) return Loc.T("删除这个会话并从 Windows 通知中心移除", "Delete this session and remove it from the notification center");
-        int count = RowMembers(notice).Count;
-        return count > 1 ? Loc.T($"删除这个会话的 {count} 条记录并从 Windows 通知中心移除", $"Delete this conversation's {count} notices and remove them from the notification center")
-            : Loc.T("删除这条记录并从 Windows 通知中心移除", "Delete this notice and remove it from the notification center");
     }
 
     // The conversation's newest notice is not seen again: the row has its dot back, and the collapsed count and the page switch's

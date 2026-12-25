@@ -122,7 +122,7 @@ internal static class CompactStacks
         phone.HorizontalAlignment = HorizontalAlignment.Center; phone.VerticalAlignment = VerticalAlignment.Center;
         grid.Children.Add(phone);
         if (animate)
-            new DrivenMotion(grid, t =>
+            new DrivenMotion(s_ringing, grid, t =>
             {
                 double p = (t % 1.6) / 1.6;
                 double ease = 1 - (1 - p) * (1 - p);
@@ -255,8 +255,10 @@ internal static class CompactStacks
     private static readonly (double At, double Value)[] s_popFrames = [(0.0, 1.0), (1.68, 1.0), (1.87, 1.25), (2.06, 1.0)];
 
     // The front icon of the agents in its state's ring, with its badge. animate false leaves everything still.
-    public static FrameworkElement State(FrameworkElement icon, AgentState state, double s, PanelLook look, bool animate)
+    // cycles: the time its motion is at (MotionCycle), kept by the window whose row it stands in.
+    public static FrameworkElement State(FrameworkElement icon, AgentState state, double s, PanelLook look, bool animate, RowCycles? cycles = null)
     {
+        cycles ??= s_cycles;
         double size = Diameter(s), pad = RingPad(s), whole = size + 2 * pad, stroke = Math.Max(1, Math.Round(1.25 * s * 2) / 2);
         var grid = new Grid { Width = whole, Height = whole, IsHitTestVisible = false, UseLayoutRounding = false };
         // The ring and the icon, under the badge: they are cut away round the badge, so that it stands apart by a gap.
@@ -274,7 +276,7 @@ internal static class CompactStacks
             body.Children.Add(ring);
             var spinner = new SpinnerSprite(whole, stroke, color);
             body.Children.Add(spinner);
-            if (animate) motion = new(spinner, t => spinner.SetPhase((t % 1.1) / 1.1), spinner.Rest);
+            if (animate) motion = new(cycles.Turning, spinner, t => spinner.SetPhase((t % 1.1) / 1.1), spinner.Rest);
         }
         else
         {
@@ -297,7 +299,7 @@ internal static class CompactStacks
                 icon.RenderTransform = nudge;
                 var pop = new ScaleTransform(1, 1, badge.Width / 2, badge.Height / 2);
                 badge.RenderTransform = pop;
-                motion = new(grid, t =>
+                motion = new(cycles.Waiting, grid, t =>
                 {
                     double pulse = t % 1.6;
                     double u = pulse <= .8 ? pulse / .8 : (1.6 - pulse) / .8;
@@ -443,7 +445,8 @@ internal static class CompactStacks
 
         public void SetPhase(double phase)
         {
-            if (_frames is null) return;
+            // Not drawn yet: the first drawing (OnRender) shows the arc where it is now.
+            if (_frames is null) { _index = (int)(phase * FrameCount) % FrameCount; return; }
             int count = FrameCount;
             if (_frames.Length != count) { _frames = FramesFor(_size, _stroke, _color, _dpi, count); _index = -1; _shown = -1; }
             int idx = (int)(phase * count) % count;
@@ -463,12 +466,11 @@ internal static class CompactStacks
             _drawing.ImageSource = _frames[idx];
         }
 
-        // The spinner stops turning (hidden, unloaded, the display off): it rests at its first picture, drawn here.
+        // The spinner stops turning (hidden, unloaded, the display off): it rests where it is, drawn here.
         public void Rest()
         {
             _piece.Leave();
             FromLayer();
-            if (_frames is not null && _index != 0) { _index = 0; _drawing.ImageSource = _frames[0]; }
         }
 
         // The layer no longer draws the arc: the drawing takes its picture back.
@@ -492,8 +494,11 @@ internal static class CompactStacks
         protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
         {
             base.OnDpiChanged(oldDpi, newDpi);
+            // The arc keeps the place it is at for the next drawing: an element made for a display at another scale than the system's
+            // is told of the change as it enters the window.
+            if (_shown >= 0) _index = _shown;
             _piece.Leave(); _onLayer = false; _shown = -1;
-            _dpi = 0; _frames = null; _index = -1;
+            _dpi = 0; _frames = null;
             InvalidateVisual();
         }
 
@@ -579,19 +584,51 @@ internal static class CompactStacks
         }
     }
 
+    // The time a repeating motion has run, kept while elements that show it come and go. The row's icons are built again whenever a
+    // session, a notice or an icon changes: timed from its own start, each new ring turned from the top again, so the arc jumped
+    // back in the middle of a turn, and for a frame the old arc and the new one both showed (2026-12-24).
+    // It counts only the time the motion was seen to move. While held says that a still picture of the row stands in for it (a notice
+    // coming or leaving, MainWindow.RowPictured) it stands, and after a stall of the UI thread it goes on from where it stood: counted
+    // on meanwhile, the arc leapt by a third of a turn when the picture gave way to the row.
+    // rests: when nothing has asked for it for two seconds the motion begins anew (a shake, a ring that spreads) instead of going on.
+    // A hold is no such pause: the picture shows the pulse where it stood, and it goes on from there.
+    internal sealed class MotionCycle(bool rests, Func<bool>? held = null)
+    {
+        private const double Stall = .1, Pause = 2;
+        private double _time, _asked = double.NaN;
+        public double At(double now)
+        {
+            if (now <= _asked) return _time;
+            double gap = double.IsNaN(_asked) ? 0 : now - _asked;
+            _asked = now;
+            if (held?.Invoke() == true) return _time;
+            if (rests && gap > Pause) return _time = 0;
+            return _time += gap > Stall ? 1d / Math.Max(1, RowFrames.Plan.AgentFrames) : gap;
+        }
+    }
+    // The cycles of one window's row: each window has its own, as a notice holds only the one it covers.
+    internal sealed class RowCycles(Func<bool>? held = null)
+    {
+        public readonly MotionCycle Turning = new(false, held), Waiting = new(true, held);
+    }
+    private static readonly RowCycles s_cycles = new();
+    private static readonly MotionCycle s_ringing = new(true);
+
     // Drives the visible repeating collapsed-row animations (agent spinners, waiting pulses, ringing calls) on the row clock
     // (RowFrames) at the memory mode's MemoryPlan.AgentFrames (15, 30 or 60 a second), on the frames the bars and the scrolling
     // text also take, instead of per-element WPF RepeatBehavior.Forever AnimationClocks, which woke MediaContext at the display's
     // refresh rate. At 30 the spinner turns 12° a frame. Each frame makes the layered window compose again, so the rate is what the
     // spinners cost: 15 a second used about 3.5 points of a core less than 30, and 60 about 4 more (2026-12-10). Nothing runs
     // when nothing is visible or the display is off.
-    private sealed class DrivenMotion(FrameworkElement element, Action<double> step, Action reset)
+    // cycle: the time the motion is at, shared by every element that moves the same way.
+    private sealed class DrivenMotion(MotionCycle cycle, FrameworkElement element, Action<double> step, Action reset)
     {
         private bool _running, _watchingDisplay;
-        private double _start;
 
         public void Attach()
         {
+            // The first frame can be drawn before Loaded: it already shows the motion where it is.
+            step(cycle.At(Eased.Now));
             element.IsVisibleChanged += (_, _) => Update();
             element.Loaded += (_, _) => { WatchDisplay(true); Update(); };
             element.Unloaded += (_, _) => { WatchDisplay(false); Update(); };
@@ -609,8 +646,7 @@ internal static class CompactStacks
             _running = run;
             if (run)
             {
-                _start = Eased.Now;
-                step(0);
+                step(cycle.At(Eased.Now));
                 RowFrames.Start(this, Advance, static plan => plan.AgentFrames);
             }
             else
@@ -619,7 +655,7 @@ internal static class CompactStacks
                 reset();
             }
         }
-        private bool Advance(double now) { step(now - _start); return _running; }
+        private bool Advance(double now) { step(cycle.At(now)); return _running; }
     }
 
     // Where the picture's opaque part lies (relative to its size), whether it is a plate or a mark on a transparent ground, and

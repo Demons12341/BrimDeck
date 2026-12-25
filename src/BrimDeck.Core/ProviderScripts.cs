@@ -329,6 +329,8 @@ public static class ProviderScripts
             expire(metrics, s.expires_at);
             return { plan: data.planName || "", scope: "plan", metrics };
           }
+          // A key of a subscription group whose subscription has expired or was never opened gets neither subscription nor balance.
+          if (data.balance == null) throw new Error(t("这个密钥没有有效订阅，可能已到期或尚未开通。", "This key has no active subscription. It may have expired or not been opened yet."));
           metrics.push({ id: "wallet", kind: "balance", label: "账户余额", amount: number(data.balance, "balance"), currency: data.unit || "USD" });
           const today = data.usage && data.usage.today;
           if (today && typeof today.actual_cost === "number") metrics.push({ id: "today", kind: "spend", label: "今日扣费", amount: today.actual_cost, currency: data.unit || "USD" });

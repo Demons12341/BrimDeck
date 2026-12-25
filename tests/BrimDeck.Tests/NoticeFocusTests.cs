@@ -151,6 +151,11 @@ internal static class NoticeFocusTests
             && NoticeAppWindows.TryFocus(WeChat, minimised, Self) && minimised.Raised is [(3, true)]
             && !NoticeAppWindows.TryFocus(WeChat, refused, Self) && refused.Raised.Count == 1);
 
+        var copies = new Fake().Add(2, 6, WeChatPath).Add(3, 8, WeChatPath);
+        check("Focus selection: a given process has its own window raised, and no other when it has none",
+            NoticeAppWindows.TryFocus(WeChat, copies, Self, 8) && copies.Raised is [(3, false)]
+            && !NoticeAppWindows.TryFocus(WeChat, copies, Self, 9) && copies.Raised.Count == 1);
+
         var skipped = new Fake()
             .Add(1, 6, WeChatPath, i => i with { Visible = false })
             .Add(2, 6, WeChatPath, i => i with { Cloaked = true })

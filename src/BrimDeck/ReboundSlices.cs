@@ -32,13 +32,13 @@ internal static class ReboundSlices
         double MidBottomYDip,
         double MidBottomHDip);
 
+    // BendDip: how much of a cap, from its outer end, its curves take; the rest is as straight as the middle.
     internal sealed record BodySlice(
         BitmapSource Left,
         BitmapSource Right,
         double CapDip,
+        double BendDip,
         double HeightDip,
-        Geometry? LeftClip,
-        Geometry? RightClip,
         double MidTopRimDip,
         double MidBottomRimDip,
         Brush? MidFill,
@@ -67,14 +67,12 @@ internal static class ReboundSlices
         int BlQ,
         int BrQ,
         int DpiQ,
-        int PixelQ,
         int RimQ,
         int TopRimQ,
         uint SurfaceArgb,
         uint GradTopArgb,
         uint GradBotArgb,
         uint RimArgb,
-        uint BevelArgb,
         int SurfOpQ,
         int RimOpQ);
 
@@ -151,13 +149,11 @@ internal static class ReboundSlices
         double shoulderDip,
         CornerRadius corners,
         double dpi,
-        double pixelDip,
         double rimWidth,
         double topRimOpacity,
         Color surfaceColor,
         Brush? gradient,
         Brush rimBrush,
-        Brush? bevelBrush,
         double surfaceOpacity,
         double rimOpacity)
     {
@@ -181,86 +177,52 @@ internal static class ReboundSlices
         // Only solid rim brushes can be stretched horizontally as a 3-slice.
         if (rimWidth > 0 && rimBrush is not SolidColorBrush) return null;
         Color rimCol = rimBrush is SolidColorBrush rsb ? ScaleAlpha(rsb.Color, rsb.Opacity) : Colors.Transparent;
-        Color bevelCol = bevelBrush is SolidColorBrush bsb ? ScaleAlpha(bsb.Color, bsb.Opacity) : Colors.Transparent;
 
         int hPx = Math.Max(2, (int)Math.Round(hDip * dpi));
-        int shQ = Math.Max(0, (int)Math.Round(shoulderDip * dpi));
-        int tlQ = Math.Max(0, (int)Math.Round(corners.TopLeft * dpi));
-        int trQ = Math.Max(0, (int)Math.Round(corners.TopRight * dpi));
-        int blQ = Math.Max(0, (int)Math.Round(corners.BottomLeft * dpi));
-        int brQ = Math.Max(0, (int)Math.Round(corners.BottomRight * dpi));
+        int shQ = Hundredths(shoulderDip * dpi);
+        int tlQ = Hundredths(corners.TopLeft * dpi);
+        int trQ = Hundredths(corners.TopRight * dpi);
+        int blQ = Hundredths(corners.BottomLeft * dpi);
+        int brQ = Hundredths(corners.BottomRight * dpi);
         int dpiQ = (int)Math.Round(dpi * 100);
-        int pixelQ = (int)Math.Round(pixelDip * 100);
         int rimQ = (int)Math.Round(rimWidth * 100);
         int topRimQ = (int)Math.Round(Math.Clamp(topRimOpacity, 0, 1) * 100);
         int surfOpQ = (int)Math.Round(Math.Clamp(surfaceOpacity, 0, 1) * 1000);
         int rimOpQ = (int)Math.Round(Math.Clamp(rimOpacity, 0, 1) * 1000);
 
         var key = new BodyKey(
-            form, hPx, shQ, tlQ, trQ, blQ, brQ, dpiQ, pixelQ, rimQ, topRimQ,
+            form, hPx, shQ, tlQ, trQ, blQ, brQ, dpiQ, rimQ, topRimQ,
             PackArgb(surfaceColor.A, surfaceColor.R, surfaceColor.G, surfaceColor.B),
             hasVGrad ? PackArgb(gradTop.A, gradTop.R, gradTop.G, gradTop.B) : 0u,
             hasVGrad ? PackArgb(gradBot.A, gradBot.R, gradBot.G, gradBot.B) : 0u,
             PackArgb(rimCol.A, rimCol.R, rimCol.G, rimCol.B),
-            PackArgb(bevelCol.A, bevelCol.R, bevelCol.G, bevelCol.B),
             surfOpQ, rimOpQ);
 
         if (BodyCache.TryGetValue(key, out var cached)) return cached;
         if (BodyCache.Count >= 16) BodyCache.Clear();
 
-        double step = PixelStairs.Step(pixelDip, dpi);
-        double sideCurve = Math.Max(Math.Max(corners.BottomLeft, corners.BottomRight), shoulderDip > 0 ? 0 : Math.Max(corners.TopLeft, corners.TopRight));
-        int capPx = Math.Max(4, (int)Math.Ceiling((shoulderDip + sideCurve + Math.Max(2, rimWidth + 1) + (step > 0 ? step : 0)) * dpi));
+        double sideCurve = SideCurve(form == IslandForm.Notch, hDip, shoulderDip, corners.TopLeft, corners.TopRight, corners.BottomLeft, corners.BottomRight);
+        int capPx = Math.Max(4, (int)Math.Ceiling((shoulderDip + sideCurve + Math.Max(2, rimWidth + 1)) * dpi));
         double capDip = capPx / dpi;
         double hExact = hPx / dpi;
 
         BitmapSource leftBmp, rightBmp;
-        Geometry? leftClip = null, rightClip = null;
-        double midTopRim = rimWidth, midBotRim = rimWidth;
         Brush? topRimBrushOut = null, botRimBrushOut = null;
 
         double surfOp = Math.Clamp(surfaceOpacity, IslandBorder.LeastSurface, 1);
         double effRimOp = Math.Clamp(rimOpacity, 0, 1);
         double topRim = Math.Clamp(topRimOpacity, 0, 1);
 
-        if (step > 0)
+        // Smooth capsule or notch: exact SDF anti-aliased Left/Right caps.
+        var geom = new ShapeGeom(form == IslandForm.Notch, 2 * capPx + 8, hPx, shQ / 100.0, tlQ / 100.0, trQ / 100.0, blQ / 100.0, brQ / 100.0);
+        double rimPx = rimWidth * dpi;
+        (leftBmp, rightBmp) = RasterizeSmoothBodyCaps(
+            geom, capPx, hPx, dpi, surfaceColor, hasVGrad ? (LinearGradientBrush)gradient! : null,
+            surfOp, rimCol, rimPx, effRimOp, topRim);
+        if (rimWidth > 0 && effRimOp > 0)
         {
-            // Pixel theme: stepped outline + bevel rendered once at small reference width, cropped to Left/Right caps.
-            double refW = 2 * capDip + Math.Max(8, 4 * step);
-            int refPxW = 2 * capPx + Math.Max(8, (int)Math.Ceiling(Math.Max(8, 4 * step) * dpi));
-            refW = refPxW / dpi;
-            var stairs = BuildPixelStairs(refW, hExact, shoulderDip, corners, step);
-            double bevelThick = PixelStairs.Step(rimWidth, dpi);
-            midTopRim = bevelThick;
-            midBotRim = bevelThick;
-            (leftBmp, rightBmp) = RasterizePixelBodyCaps(
-                stairs, refPxW, hPx, capPx, dpi, surfaceColor, hasVGrad ? (LinearGradientBrush)gradient! : null,
-                surfOp, rimWidth > 0 ? rimCol : Colors.Transparent, bevelBrush is not null ? bevelCol : Colors.Transparent,
-                bevelThick, effRimOp, topRim);
-            if (stairs.Count >= 3)
-            {
-                (leftClip, rightClip) = BuildCapClips(stairs, refW, capDip, hExact);
-            }
-            if (rimWidth > 0 && effRimOp > 0)
-            {
-                if (topRim > 0) topRimBrushOut = MakeSolid(ScaleAlpha(rimCol, effRimOp * topRim));
-                var botCol = bevelBrush is not null ? bevelCol : rimCol;
-                botRimBrushOut = MakeSolid(ScaleAlpha(botCol, effRimOp));
-            }
-        }
-        else
-        {
-            // Smooth capsule or notch: exact SDF anti-aliased Left/Right caps.
-            var geom = new ShapeGeom(form == IslandForm.Notch, 2 * capPx + 8, hPx, shQ, tlQ, trQ, blQ, brQ);
-            double rimPx = rimWidth * dpi;
-            (leftBmp, rightBmp) = RasterizeSmoothBodyCaps(
-                geom, capPx, hPx, dpi, surfaceColor, hasVGrad ? (LinearGradientBrush)gradient! : null,
-                surfOp, rimCol, rimPx, effRimOp, topRim);
-            if (rimWidth > 0 && effRimOp > 0)
-            {
-                if (topRim > 0) topRimBrushOut = MakeSolid(ScaleAlpha(rimCol, effRimOp * topRim));
-                botRimBrushOut = MakeSolid(ScaleAlpha(rimCol, effRimOp));
-            }
+            if (topRim > 0) topRimBrushOut = MakeSolid(ScaleAlpha(rimCol, effRimOp * topRim));
+            botRimBrushOut = MakeSolid(ScaleAlpha(rimCol, effRimOp));
         }
 
         // Middle fill brush (solid or vertical composite of surface + vertical gradient)
@@ -285,19 +247,32 @@ internal static class ReboundSlices
         }
 
         return BodyCache[key] = new BodySlice(
-            leftBmp, rightBmp, capDip, hExact, leftClip, rightClip,
-            midTopRim, midBotRim, midFill, topRimBrushOut, botRimBrushOut);
+            leftBmp, rightBmp, capDip, Math.Min(capDip, shoulderDip + sideCurve), hExact,
+            rimWidth, rimWidth, midFill, topRimBrushOut, botRimBrushOut);
     }
+
+    // How far the corners' curves reach in from the island's straight sides, which the caps have to hold: the notch's lower
+    // corners take more than their radius (CornerCurve), the capsule's ends just that.
+    private static double SideCurve(bool gradual, double h, double shoulder, double tl, double tr, double bl, double br)
+    {
+        double bottom = Math.Max(bl, br);
+        if (gradual && shoulder > 0) return Math.Max(bottom, CornerCurve.For(bottom, h - shoulder).Reach);
+        return Math.Max(bottom, shoulder > 0 ? 0 : Math.Max(tl, tr));
+    }
+
+    // The shoulder's and the corners' sizes in a key, in hundredths of a device pixel: the island draws them where they are, not
+    // on whole pixels, and at a scale such as 118.75 % they are not whole.
+    private static int Hundredths(double px) => Math.Max(0, (int)Math.Round(px * 100));
 
     private static ShapeKey MakeShapeKey(IslandForm form, double hDip, double shoulderDip, CornerRadius corners, double k, double dpi)
         => new(
             form,
             Math.Max(2, (int)Math.Round(hDip * dpi)),
-            Math.Max(0, (int)Math.Round(shoulderDip * dpi)),
-            Math.Max(0, (int)Math.Round(corners.TopLeft * dpi)),
-            Math.Max(0, (int)Math.Round(corners.TopRight * dpi)),
-            Math.Max(0, (int)Math.Round(corners.BottomLeft * dpi)),
-            Math.Max(0, (int)Math.Round(corners.BottomRight * dpi)),
+            Hundredths(shoulderDip * dpi),
+            Hundredths(corners.TopLeft * dpi),
+            Hundredths(corners.TopRight * dpi),
+            Hundredths(corners.BottomLeft * dpi),
+            Hundredths(corners.BottomRight * dpi),
             Math.Max(1, (int)Math.Round(k * 100)),
             Math.Max(1, (int)Math.Round(dpi * 100)));
 
@@ -311,6 +286,7 @@ internal static class ReboundSlices
         bool notch = form == IslandForm.Notch;
         int hPx = key.HPx;
         double kd = k * dpi;
+        double sh = key.ShQ / 100.0, tl = key.TlQ / 100.0, tr = key.TrQ / 100.0, bl = key.BlQ / 100.0, br = key.BrQ / 100.0;
 
         // Blur radii (3-pass box blur approximating Gaussian sigma)
         double shadeSigma = 5.5 * kd;
@@ -325,9 +301,9 @@ internal static class ReboundSlices
         int glowPad = glowR * 3 + (int)Math.Ceiling(wideHalf) + 2;
         int glowTopPad = notch ? 0 : glowPad;
 
-        double sideCurve = Math.Max(Math.Max(key.BlQ, key.BrQ), key.ShQ > 0 ? 0 : Math.Max(key.TlQ, key.TrQ));
+        double sideCurve = SideCurve(notch, hPx, sh, tl, tr, bl, br);
         // Cap width needs enough horizontal span for curves + lateral fade from 0.6 at outer end to 1.0 at middle.
-        int capShape = Math.Max(8, (int)Math.Ceiling(key.ShQ + sideCurve + 4 * dpi));
+        int capShape = Math.Max(8, (int)Math.Ceiling(sh + sideCurve + 4 * dpi));
         int maxPad = Math.Max(shadePad, glowPad);
         int sampleW = 2 * (capShape + maxPad) + 8;
         int shadeCapTotal = capShape + shadePad;
@@ -339,14 +315,14 @@ internal static class ReboundSlices
 
         // Reference island width inside sampleW: from x = maxPad to x = sampleW - maxPad
         int refW = sampleW - 2 * maxPad;
-        var geom = new ShapeGeom(notch, refW, hPx, key.ShQ, key.TlQ, key.TrQ, key.BlQ, key.BrQ);
+        var geom = new ShapeGeom(notch, refW, hPx, sh, tl, tr, bl, br);
         double notchMaskStart = 1.0 * kd;
-        double notchMaskEnd = Math.Max(2.0 * kd, key.ShQ * 7.0 / 16.0);
+        double notchMaskEnd = Math.Max(2.0 * kd, sh);
 
         // 1) Shade alpha field: outline grown by 2*k, blurred with sigma = 5.5*k
         int shadeW = 2 * shadeCapTotal + 8;
         int shadeRefW = shadeW - 2 * shadePad;
-        var shadeGeom = new ShapeGeom(notch, shadeRefW, hPx, key.ShQ, key.TlQ, key.TrQ, key.BlQ, key.BrQ);
+        var shadeGeom = new ShapeGeom(notch, shadeRefW, hPx, sh, tl, tr, bl, br);
         var shadeBuf = new byte[shadeW * shadeH];
         double shadeGrow = 2.0 * kd;
         int shadeHalfW = (shadeW + 1) / 2;
@@ -358,7 +334,7 @@ internal static class ReboundSlices
             for (int x = 0; x < shadeHalfW; x++)
             {
                 double px = x + 0.5 - shadePad;
-                double sd = shadeGeom.SignedDistance(px, py) - shadeGrow;
+                double sd = shadeGeom.SignedDistance(px, py, shadeGrow + 1) - shadeGrow;
                 if (sd < 0.5)
                 {
                     byte a = sd <= -0.5 ? (byte)255 : (byte)Math.Clamp(Math.Round((0.5 - sd) * 255), 0, 255);
@@ -372,7 +348,7 @@ internal static class ReboundSlices
         // 2) Glow alpha field: blurred wide stroke + crisp core stroke, with notch top fade and lateral 0.6->1.0 fade
         int glowW = 2 * glowCapTotal + 8;
         int glowRefW = glowW - 2 * glowPad;
-        var glowGeom = new ShapeGeom(notch, glowRefW, hPx, key.ShQ, key.TlQ, key.TrQ, key.BlQ, key.BrQ);
+        var glowGeom = new ShapeGeom(notch, glowRefW, hPx, sh, tl, tr, bl, br);
         var glowWide = new byte[glowW * glowH];
         var glowCore = new byte[glowW * glowH];
         int glowHalfW = (glowW + 1) / 2;
@@ -386,7 +362,7 @@ internal static class ReboundSlices
             for (int x = 0; x < glowHalfW; x++)
             {
                 double px = x + 0.5 - glowPad;
-                double d = Math.Abs(glowGeom.OpenDistance(px, py));
+                double d = Math.Abs(glowGeom.OpenDistance(px, py, wideHalf + 1));
                 if (d < wideHalf + 0.5)
                 {
                     double covW = Math.Clamp(wideHalf + 0.5 - d, 0, 1);
@@ -424,7 +400,7 @@ internal static class ReboundSlices
 
         // 3) Edge light alpha field (height = hPx, pad = 0): exact exponential falloff inside outline from EdgeInset..EdgeInset+6
         int edgeW = 2 * capShape + 8;
-        var edgeGeom = new ShapeGeom(notch, edgeW, hPx, key.ShQ, key.TlQ, key.TrQ, key.BlQ, key.BrQ);
+        var edgeGeom = new ShapeGeom(notch, edgeW, hPx, sh, tl, tr, bl, br);
         var edgeBuf = new byte[edgeW * edgeH];
         int edgeHalfW = (edgeW + 1) / 2;
         double insetPx = EdgeInset * kd;
@@ -438,9 +414,9 @@ internal static class ReboundSlices
             for (int x = 0; x < edgeHalfW; x++)
             {
                 double px = x + 0.5;
-                double sd = edgeGeom.SignedDistance(px, py);
-                if (sd >= -insetPx + 0.5) continue;
-                double openIn = -edgeGeom.OpenDistance(px, py);
+                double open = edgeGeom.OpenDistance(px, py, maxEdgePx + 1);
+                if (edgeGeom.Closed(px, py, open) >= -insetPx + 0.5) continue;
+                double openIn = -open;
                 if (openIn < insetPx - 0.5 || openIn > maxEdgePx) continue;
                 double aa = Math.Clamp(openIn - (insetPx - 0.5), 0, 1);
                 double dDip = Math.Max(0, (openIn - insetPx) / kd);
@@ -579,7 +555,7 @@ internal static class ReboundSlices
             for (int x = 0; x < capPx; x++)
             {
                 double px = x + 0.5;
-                double sd = geom.SignedDistance(px, py);
+                double open = geom.OpenDistance(px, py, rimPx + 1), sd = geom.Closed(px, py, open);
                 if (sd >= 0.5) continue;
                 double shapeCov = Math.Clamp(0.5 - sd, 0, 1);
 
@@ -599,7 +575,7 @@ internal static class ReboundSlices
                     }
                     else
                     {
-                        double openIn = -geom.OpenDistance(px, py);
+                        double openIn = -open;
                         double openCov = openIn < rimPx + 0.5 ? Math.Clamp(rimPx + 0.5 - openIn, 0, 1) * shapeCov : 0;
                         double topCov = topRimOp > 0 && py < rimPx + 0.5 ? Math.Clamp(rimPx + 0.5 - py, 0, 1) * shapeCov * topRimOp : 0;
                         rimCov = Math.Max(openCov, topCov);
@@ -633,184 +609,22 @@ internal static class ReboundSlices
         return (leftBmp, rightBmp);
     }
 
-    private static IReadOnlyList<Point> BuildPixelStairs(double w, double h, double shoulder, CornerRadius corners, double step)
-    {
-        var smooth = IslandBorder.BuildOutline(w, h, shoulder, corners);
-        if (smooth.IsEmpty()) return [];
-        var flat = smooth.GetFlattenedPathGeometry(.02, ToleranceType.Absolute);
-        var matrix = flat.Transform?.Value ?? Matrix.Identity;
-        var edges = new List<((double X, double Y) A, (double X, double Y) B)>();
-        foreach (var figure in flat.Figures)
-        {
-            var pts = new List<Point> { figure.StartPoint };
-            foreach (var seg in figure.Segments)
-                if (seg is PolyLineSegment poly) pts.AddRange(poly.Points);
-                else if (seg is LineSegment line) pts.Add(line.Point);
-            for (int i = 0; i < pts.Count; i++)
-            {
-                Point a = matrix.Transform(pts[i]), b = matrix.Transform(pts[(i + 1) % pts.Count]);
-                edges.Add(((a.X, a.Y), (b.X, b.Y)));
-            }
-        }
-        var bounds = smooth.Bounds;
-        double curve = Math.Max(Math.Max(Math.Max(corners.TopLeft, corners.TopRight), Math.Max(corners.BottomLeft, corners.BottomRight)), shoulder);
-        return [.. PixelStairs.Build(edges, bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, curve, step).Select(p => new Point(p.X, p.Y))];
-    }
-
-    private static (Geometry? Left, Geometry? Right) BuildCapClips(IReadOnlyList<Point> stairs, double refW, double capDip, double hDip)
-    {
-        var poly = new StreamGeometry();
-        using (var g = poly.Open())
-        {
-            g.BeginFigure(stairs[0], true, true);
-            for (int i = 1; i < stairs.Count; i++) g.LineTo(stairs[i], true, false);
-        }
-        poly.Freeze();
-        var left = StreamedGeometry.From(Geometry.Combine(poly, new RectangleGeometry(new Rect(0, 0, capDip, hDip)), GeometryCombineMode.Intersect, null));
-        var rightRaw = Geometry.Combine(poly, new RectangleGeometry(new Rect(refW - capDip, 0, capDip, hDip)), GeometryCombineMode.Intersect, null);
-        var rightClone = rightRaw.Clone();
-        rightClone.Transform = new TranslateTransform(-(refW - capDip), 0);
-        var right = StreamedGeometry.From(rightClone);
-        return (left, right);
-    }
-
-    private static (BitmapSource Left, BitmapSource Right) RasterizePixelBodyCaps(
-        IReadOnlyList<Point> stairs, int refPxW, int hPx, int capPx, double dpi,
-        Color surface, LinearGradientBrush? vGrad, double surfOp,
-        Color rim, Color bevel, double bevelThickDip, double rimOp, double topRimOp)
-    {
-        var full = new byte[refPxW * hPx * 4];
-        if (stairs.Count >= 3)
-        {
-            // Fill orthogonal stepped polygon by horizontal scanlines
-            var xs = new List<double>(16);
-            for (int y = 0; y < hPx; y++)
-            {
-                double yd = (y + 0.5) / dpi;
-                xs.Clear();
-                for (int i = 0; i < stairs.Count; i++)
-                {
-                    Point a = stairs[i], b = stairs[(i + 1) % stairs.Count];
-                    if ((a.Y <= yd && b.Y > yd) || (b.Y <= yd && a.Y > yd))
-                        xs.Add(a.X + (yd - a.Y) / (b.Y - a.Y) * (b.X - a.X));
-                }
-                xs.Sort();
-                Color fillCol = vGrad is not null ? CompositeOver(surface, (y + 0.5) / hPx is var t ? SampleLinearGradient(vGrad, t) : default) : surface;
-                Color premul = ScaleAlpha(fillCol, surfOp);
-                byte pb = (byte)((premul.B * premul.A + 127) / 255);
-                byte pg = (byte)((premul.G * premul.A + 127) / 255);
-                byte pr = (byte)((premul.R * premul.A + 127) / 255);
-                byte pa = premul.A;
-                int row = y * refPxW * 4;
-                for (int k = 0; k + 1 < xs.Count; k += 2)
-                {
-                    int x0 = Math.Clamp((int)Math.Floor(xs[k] * dpi + 0.5), 0, refPxW);
-                    int x1 = Math.Clamp((int)Math.Floor(xs[k + 1] * dpi + 0.5), 0, refPxW);
-                    for (int x = x0; x < x1; x++)
-                    {
-                        int o = row + x * 4;
-                        full[o] = pb; full[o + 1] = pg; full[o + 2] = pr; full[o + 3] = pa;
-                    }
-                }
-            }
-
-            // Paint bevel strips matching IslandBorder.Bevel
-            if (bevelThickDip > 0 && rimOp > 0)
-            {
-                double top = stairs.Min(p => p.Y);
-                bool hasBevel = bevel.A > 0;
-                Color shadeCol = hasBevel ? bevel : rim;
-                for (int i = 0; i < stairs.Count; i++)
-                {
-                    Point a = stairs[i], b = stairs[(i + 1) % stairs.Count];
-                    Rect r;
-                    Color c;
-                    double op = rimOp;
-                    if (Math.Abs(a.Y - b.Y) < 1e-9)
-                    {
-                        if (a.X < b.X)
-                        {
-                            bool isTop = Math.Abs(a.Y - top) < 1e-6;
-                            if (isTop && topRimOp <= 0) continue;
-                            if (isTop) op *= topRimOp;
-                            r = new Rect(a.X, a.Y, b.X - a.X, bevelThickDip);
-                            c = rim;
-                        }
-                        else
-                        {
-                            r = new Rect(b.X, a.Y - bevelThickDip, a.X - b.X, bevelThickDip);
-                            c = shadeCol;
-                        }
-                    }
-                    else if (a.Y < b.Y)
-                    {
-                        r = new Rect(a.X - bevelThickDip, a.Y, bevelThickDip, b.Y - a.Y);
-                        c = shadeCol;
-                    }
-                    else
-                    {
-                        r = new Rect(a.X, b.Y, bevelThickDip, a.Y - b.Y);
-                        c = rim;
-                    }
-                    BlendRect(full, refPxW, hPx, r, dpi, ScaleAlpha(c, op));
-                }
-            }
-        }
-
-        var leftBmp = CropPbgra(full, refPxW, 0, capPx, hPx, dpi);
-        var rightBmp = CropPbgra(full, refPxW, refPxW - capPx, capPx, hPx, dpi);
-        return (leftBmp, rightBmp);
-    }
-
-    private static void BlendRect(byte[] buf, int w, int h, Rect rectDip, double dpi, Color src)
-    {
-        if (src.A == 0) return;
-        int x0 = Math.Clamp((int)Math.Round(rectDip.Left * dpi), 0, w);
-        int x1 = Math.Clamp((int)Math.Round(rectDip.Right * dpi), 0, w);
-        int y0 = Math.Clamp((int)Math.Round(rectDip.Top * dpi), 0, h);
-        int y1 = Math.Clamp((int)Math.Round(rectDip.Bottom * dpi), 0, h);
-        double sa = src.A / 255.0;
-        double sr = (src.R / 255.0) * sa, sg = (src.G / 255.0) * sa, sb = (src.B / 255.0) * sa;
-        double inv = 1.0 - sa;
-        for (int y = y0; y < y1; y++)
-        {
-            int row = y * w * 4;
-            for (int x = x0; x < x1; x++)
-            {
-                int o = row + x * 4;
-                double db = buf[o] / 255.0, dg = buf[o + 1] / 255.0, dr = buf[o + 2] / 255.0, da = buf[o + 3] / 255.0;
-                buf[o] = (byte)Math.Clamp(Math.Round((sb + db * inv) * 255), 0, 255);
-                buf[o + 1] = (byte)Math.Clamp(Math.Round((sg + dg * inv) * 255), 0, 255);
-                buf[o + 2] = (byte)Math.Clamp(Math.Round((sr + dr * inv) * 255), 0, 255);
-                buf[o + 3] = (byte)Math.Clamp(Math.Round((sa + da * inv) * 255), 0, 255);
-            }
-        }
-    }
-
-    private static BitmapSource CropPbgra(byte[] full, int fullW, int x0, int sw, int h, double dpi)
-    {
-        var dst = new byte[sw * h * 4];
-        int rowBytes = sw * 4;
-        for (int y = 0; y < h; y++)
-            Buffer.BlockCopy(full, (y * fullW + x0) * 4, dst, y * rowBytes, rowBytes);
-        var bmp = BitmapSource.Create(sw, h, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32, null, dst, rowBytes);
-        bmp.Freeze();
-        return bmp;
-    }
-
     // Exact signed distance and open-top distance for capsule or notch in device-pixel coordinates.
     private sealed class ShapeGeom
     {
         private readonly bool _notch;
         private readonly double _w, _h, _sh, _depth, _tl, _tr, _bl, _br;
         private readonly (double X, double Y)[] _leftShoulder = [];
+        // The notch's lower left corner (IslandBorder.OutlineFrame gives it the same room), as a line of points.
+        private readonly CornerCurve _corner;
+        private readonly (double X, double Y)[] _leftCorner = [];
 
         public ShapeGeom(bool notch, double w, double h, double sh, double tl, double tr, double bl, double br)
         {
             _notch = notch && sh > 0;
             _w = w; _h = h;
             _sh = _notch ? Math.Clamp(sh, 0, Math.Min(w / 4, h / 2)) : 0;
-            _depth = _sh * (7.0 / 16.0);
+            _depth = _sh;
             double left = _sh, right = w - _sh;
             double limit = Math.Max(0, Math.Min(_sh > 0 ? Math.Min(h - _depth, h / 2) : h / 2, (right - left) / 2));
             _bl = Math.Clamp(bl, 0, limit);
@@ -820,31 +634,38 @@ internal static class ReboundSlices
 
             if (_notch)
             {
-                // Sample left shoulder C2 cubic pair (mirror of IslandBorder.BuildOutline right shoulder)
-                const int N = 12;
-                _leftShoulder = new (double, double)[2 * N + 1];
-                for (int i = 0; i <= N; i++)
+                // The left shoulder as a line of points, from the screen's edge to the side (IslandBorder.BuildOutline).
+                _leftShoulder = [.. CornerCurve.OfReach(_sh).Points(1).Select(p => (_sh - p.U, p.V))];
+                if (_bl > 0)
                 {
-                    double t = i / (double)N;
-                    _leftShoulder[i] = Cubic(0, 0, _sh * .28, 0, _sh * .64, 0, _sh * .82, _depth * .18, t);
-                }
-                for (int i = 1; i <= N; i++)
-                {
-                    double t = i / (double)N;
-                    _leftShoulder[N + i] = Cubic(_sh * .82, _depth * .18, _sh, _depth * .36, _sh, _depth * .72, _sh, _depth, t);
+                    _corner = CornerCurve.For(_bl, Math.Min(h - _depth, (right - left) * _bl / (_bl + _br)));
+                    _leftCorner = [.. _corner.Points(1).Select(p => (_sh + p.U, _h - p.V))];
                 }
             }
         }
 
-        private static (double X, double Y) Cubic(double x0, double y0, double x1, double y1, double x2, double y2, double x3, double y3, double t)
+        // The signed distance to the whole outline. Assumes symmetric shape: caller evaluates left half (x <= _w / 2). within: as
+        // for OpenDistance.
+        public double SignedDistance(double x, double y, double within = double.PositiveInfinity) => Closed(x, y, OpenDistance(x, y, within));
+
+        // The same from the distance to the boundary without the top edge, where that is known already.
+        public double Closed(double x, double y, double open)
         {
-            double u = 1 - t;
-            double b0 = u * u * u, b1 = 3 * u * u * t, b2 = 3 * u * t * t, b3 = t * t * t;
-            return (b0 * x0 + b1 * x1 + b2 * x2 + b3 * x3, b0 * y0 + b1 * y1 + b2 * y2 + b3 * y3);
+            if (!_notch) return open;
+            if (y < 0)
+            {
+                // Above top edge: outside
+                double dx = x < 0 ? -x : (x > _w ? x - _w : 0);
+                return Math.Sqrt(dx * dx + y * y);
+            }
+            // Inside notch: distance to top edge y=0 vs open boundary
+            return open < 0 ? Math.Max(open, -y) : open;
         }
 
-        // Assumes symmetric shape: caller evaluates left half (x <= _w / 2).
-        public double SignedDistance(double x, double y)
+        // Signed distance to the boundary excluding top edge y=0 (for notch openTop strokes & edge light).
+        // Negative = inside shape, positive = outside shape. within: how far the caller tells distances apart; a point further
+        // away may be said to lie just that far, which spares it the curves.
+        public double OpenDistance(double x, double y, double within = double.PositiveInfinity)
         {
             if (!_notch)
             {
@@ -856,94 +677,57 @@ internal static class ReboundSlices
                 return Math.Sqrt(Math.Max(qx, 0) * Math.Max(qx, 0) + Math.Max(qy, 0) * Math.Max(qy, 0))
                     + Math.Min(Math.Max(qx, qy), 0) - r;
             }
-            double open = OpenDistance(x, y);
-            if (y < 0)
-            {
-                // Above top edge: outside
-                double dx = x < 0 ? -x : (x > _w ? x - _w : 0);
-                return Math.Sqrt(dx * dx + y * y);
-            }
-            // Inside notch: distance to top edge y=0 vs open boundary
-            if (open < 0) return Math.Max(open, -y);
-            return open;
-        }
-
-        // Signed distance to the boundary excluding top edge y=0 (for notch openTop strokes & edge light).
-        // Negative = inside shape, positive = outside shape.
-        public double OpenDistance(double x, double y)
-        {
-            if (!_notch) return SignedDistance(x, y);
             double mx = x <= _w * 0.5 ? x : _w - x;
-            bool inside = IsInsideNotchHalf(mx, y);
-            double minSq = double.PositiveInfinity;
+            double minSq = within * within;
 
-            // 1) Left shoulder polyline
-            for (int i = 0; i < _leftShoulder.Length - 1; i++)
-            {
-                double d2 = SegDistSq(mx, y, _leftShoulder[i].X, _leftShoulder[i].Y, _leftShoulder[i + 1].X, _leftShoulder[i + 1].Y);
-                if (d2 < minSq) minSq = d2;
-            }
-            // 2) Vertical left wall: x = _sh, y in [_depth, _h - _bl]
-            if (_h - _bl > _depth)
-            {
-                double d2 = SegDistSq(mx, y, _sh, _depth, _sh, _h - _bl);
-                if (d2 < minSq) minSq = d2;
-            }
-            // 3) Bottom-left corner arc: center (_sh + _bl, _h - _bl), radius _bl, third quadrant
-            if (_bl > 0)
-            {
-                double acx = _sh + _bl, acy = _h - _bl;
-                double dx = mx - acx, dy = y - acy;
-                if (dx <= 0 && dy >= 0)
-                {
-                    double dist = Math.Abs(Math.Sqrt(dx * dx + dy * dy) - _bl);
-                    if (dist * dist < minSq) minSq = dist * dist;
-                }
-                else
-                {
-                    double d1 = (mx - _sh) * (mx - _sh) + (y - acy) * (y - acy);
-                    double d2 = (mx - acx) * (mx - acx) + (y - _h) * (y - _h);
-                    if (d1 < minSq) minSq = d1;
-                    if (d2 < minSq) minSq = d2;
-                }
-            }
-            // 4) Bottom straight edge: y = _h, x in [_sh + _bl, _w / 2]
-            {
-                double d2 = SegDistSq(mx, y, _sh + _bl, _h, _w * 0.5, _h);
-                if (d2 < minSq) minSq = d2;
-            }
+            // The straight lines first: they rule out most of the curves. The left wall runs from the shoulder to the corner,
+            // the bottom edge from the corner to the middle.
+            if (_h - _corner.Reach > _depth) minSq = Math.Min(minSq, SegDistSq(mx, y, _sh, _depth, _sh, _h - _corner.Reach));
+            minSq = Math.Min(minSq, SegDistSq(mx, y, _sh + _corner.Reach, _h, _w * 0.5, _h));
+            Nearest(_leftShoulder, mx, y, ref minSq);
+            Nearest(_leftCorner, mx, y, ref minSq);
 
             double d = Math.Sqrt(minSq);
-            return inside ? -d : d;
+            return IsInsideNotchHalf(mx, y) ? -d : d;
         }
+
+        // The least squared distance to a line of points, looked for in stretches of it: one whose box lies no nearer than
+        // what is found already is left out. Both curves run one way in x and in y, so a stretch's ends are its box.
+        private static void Nearest((double X, double Y)[] line, double x, double y, ref double minSq)
+        {
+            const int stretch = 6;
+            for (int from = 0; from < line.Length - 1; from += stretch)
+            {
+                int to = Math.Min(from + stretch, line.Length - 1);
+                var (a, b) = (line[from], line[to]);
+                double dx = Math.Max(0, Math.Max(Math.Min(a.X, b.X) - x, x - Math.Max(a.X, b.X)));
+                double dy = Math.Max(0, Math.Max(Math.Min(a.Y, b.Y) - y, y - Math.Max(a.Y, b.Y)));
+                if (dx * dx + dy * dy >= minSq) continue;
+                for (int i = from; i < to; i++) minSq = Math.Min(minSq, SegDistSq(x, y, line[i].X, line[i].Y, line[i + 1].X, line[i + 1].Y));
+            }
+        }
+
+        // Where the left side lies in the row asked for last: the callers go through a picture row by row.
+        private double _row = double.NaN, _side;
 
         private bool IsInsideNotchHalf(double mx, double y)
         {
             if (y < 0 || y > _h || mx < 0) return false;
-            if (y < _depth)
+            if (y != _row) (_row, _side) = (y, y < _depth ? Across(_leftShoulder, y) : y > _h - _corner.Reach ? Across(_leftCorner, y) : _sh);
+            return mx >= _side;
+        }
+
+        // The x at which a line of points, whose y runs one way, passes y.
+        private double Across((double X, double Y)[] line, double y)
+        {
+            for (int i = 0; i < line.Length - 1; i++)
             {
-                // Find shoulder x at y (monotone increasing y along _leftShoulder)
-                double sx = _sh;
-                for (int i = 0; i < _leftShoulder.Length - 1; i++)
-                {
-                    var a = _leftShoulder[i];
-                    var b = _leftShoulder[i + 1];
-                    if (y >= a.Y && y <= b.Y)
-                    {
-                        double span = b.Y - a.Y;
-                        sx = span > 1e-9 ? a.X + (y - a.Y) / span * (b.X - a.X) : b.X;
-                        break;
-                    }
-                }
-                return mx >= sx;
+                var (a, b) = (line[i], line[i + 1]);
+                if (y < Math.Min(a.Y, b.Y) || y > Math.Max(a.Y, b.Y)) continue;
+                double span = b.Y - a.Y;
+                return Math.Abs(span) > 1e-9 ? a.X + (y - a.Y) / span * (b.X - a.X) : b.X;
             }
-            if (mx < _sh) return false;
-            if (_bl > 0 && mx < _sh + _bl && y > _h - _bl)
-            {
-                double dx = (_sh + _bl) - mx, dy = y - (_h - _bl);
-                return dx * dx + dy * dy <= _bl * _bl;
-            }
-            return true;
+            return _sh;
         }
 
         private static double SegDistSq(double px, double py, double ax, double ay, double bx, double by)
@@ -1023,7 +807,7 @@ internal static class ReboundSlices
             (byte)Math.Clamp(Math.Round(ob), 0, 255));
     }
 
-    private static Color SampleLinearGradient(LinearGradientBrush brush, double pos)
+    internal static Color SampleLinearGradient(LinearGradientBrush brush, double pos)
     {
         var stops = brush.GradientStops;
         if (stops.Count == 0) return Colors.Transparent;

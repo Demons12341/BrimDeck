@@ -612,7 +612,7 @@ internal sealed class DeviceInks(MonitorColors colors, IReadOnlyList<DeviceChoic
     public string Detail(DeviceBattery device)
     {
         if (SystemParameters.HighContrast) return SystemColors.WindowTextColor.ToString();
-        return device.Charging || Level(device) == MemoryLevel.Critical ? Text(Ring(device)) : Look.Tertiary;
+        return device.Charging || Level(device) != MemoryLevel.Normal ? Text(Ring(device)) : Look.Tertiary;
     }
 
     private string? Graphic(string? color) => color is null ? null : Look.Readable(color);

@@ -1,6 +1,11 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using BrimDeck.Core;
 
@@ -95,6 +100,13 @@ public sealed partial class SettingsWindow
         AutomationProperties.SetName(progress, Loc.T("更新下载进度", "Update download progress"));
         var error = TextLine("", 12, _palette.Dark ? "#F0A6AA" : "#B12E3A"); error.Margin = inline ? new Thickness(0, 0, 0, 14) : new Thickness(0, 12, 0, 0); error.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetLiveSetting(error, AutomationLiveSetting.Assertive);
+        // The route sits by the progress it changes: above the notes on the About page, above the buttons in the dialog.
+        var route = updates.CanInstall && updates.Routes is { } routes ? RouteRow(updates, routes) : null;
+        if (route is not null)
+        {
+            if (inline) { progress.Margin = new Thickness(0, 2, 0, 4); error.Margin = new Thickness(0); }
+            else route.Root.Margin = new Thickness(0, 10, 0, 0);
+        }
         var primary = ActionButton(Loc.T("下载更新", "Download update"), () =>
         {
             if (updates.Stage == AppUpdateStage.Ready) _app.InstallUpdate();
@@ -117,7 +129,9 @@ public sealed partial class SettingsWindow
             // The primary action keeps the right edge; its gap is collapsed together with it.
             primary.Margin = new Thickness(8, 0, 0, 0); skip.Margin = new Thickness(0, 0, 8, 0); actions.Children.Add(skip); actions.Children.Add(check); actions.Children.Add(cancel); actions.Children.Add(primary);
             actions.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(actions, 1); header.Children.Add(actions);
-            var panel = new StackPanel(); panel.Children.Add(header); panel.Children.Add(progress); panel.Children.Add(error); panel.Children.Add(noteScroll);
+            var panel = new StackPanel(); panel.Children.Add(header); panel.Children.Add(progress); panel.Children.Add(error);
+            if (route is not null) panel.Children.Add(route.Root);
+            panel.Children.Add(noteScroll);
             panel.Children.Add(new Border { Height = 1, Background = UI.Brush(_palette.RowDivider) });
             panel.Children.Add(Toggle(Loc.T("自动检查更新", "Check for updates automatically"), updates.AutoCheck, value => updates.AutoCheck = value));
             panel.Children.Add(Toggle(Loc.T("接收测试版更新", "Receive beta updates"), updates.Beta, value =>
@@ -132,7 +146,8 @@ public sealed partial class SettingsWindow
         {
             var content = new StackPanel { Margin = new Thickness(20, 18, 20, 18) };
             content.Children.Add(title); content.Children.Add(detail); content.Children.Add(noteScroll); content.Children.Add(progress); content.Children.Add(error);
-            actions.Margin = new Thickness(0, 18, 0, 0); content.Children.Add(actions);
+            if (route is not null) content.Children.Add(route.Root);
+            actions.Margin = new Thickness(0, route is null ? 18 : 12, 0, 0); content.Children.Add(actions);
             primary.MinWidth = 112; primary.Margin = new Thickness(0, 0, 8, 0); actions.Children.Add(primary); actions.Children.Add(check); actions.Children.Add(cancel);
             skip.Margin = new Thickness(8, 0, 0, 0); actions.Children.Add(skip);
             var card = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Child = content };
@@ -149,19 +164,31 @@ public sealed partial class SettingsWindow
                 _ when release is not null => Loc.T($"发现新版本 {release.Version}", $"Version {release.Version} is available"),
                 _ when updates.LastChecked is not null && updates.Error is null && updates.NoticeVersion is null => Loc.T("已是最新版本", "BrimDeck is up to date"), _ => Loc.T("保持 BrimDeck 为最新版本", "Keep BrimDeck up to date")
             };
+            var transfer = stage == AppUpdateStage.Downloading ? updates.Transfer : null;
             detail.Text = stage switch
             {
-                AppUpdateStage.Downloading => Loc.T($"{updates.Progress}% · 下载完成后可安装并重启。", $"{updates.Progress}% · When the download finishes, BrimDeck can install it and restart."),
+                AppUpdateStage.Downloading => transfer is null ? Loc.T("正在连接…", "Connecting…") : TransferText.Rest(transfer),
                 AppUpdateStage.Ready => Loc.T($"{updates.CurrentVersion} → {release?.Version} · 重启后生效，现有设置将保留。", $"{updates.CurrentVersion} → {release?.Version} · Takes effect after a restart. Your settings are kept."),
                 AppUpdateStage.Installing => Loc.T("正在退出 BrimDeck，完成后将重新打开。", "BrimDeck is closing and will open again when the update is done."),
                 _ when release is not null && updates.IsSkipped(release.Version) => Loc.T("已跳过此版本，不再提示；仍可手动下载。", "This version is skipped and will not be announced again. You can still download it."),
                 _ when release is not null && !updates.CanInstall => Loc.T("当前程序不是通过安装包或免安装压缩包获得的，无法在应用内更新。请前往下载页面下载新版本。",
                     "This copy did not come from the installer or the portable package and cannot update itself. Download the new version from the download page."),
                 _ when release is not null => Loc.T($"{updates.CurrentVersion} → {release.Version} · 约 {release.Size / 1048576d:0.#} MB", $"{updates.CurrentVersion} → {release.Version} · About {release.Size / 1048576d:0.#} MB"),
-                _ when updates.LastChecked is { } time => Loc.T("上次检查 ", "Last checked ") + time.ToLocalTime().ToString("MM-dd HH:mm"),
+                _ when updates.LastChecked is { } time => Loc.T("上次检查 ", "Last checked ") + time.Here().ToString("MM-dd HH:mm"),
                 _ => updates.AutoCheck ? Loc.T("BrimDeck 会在启动后和每 6 小时于后台检查一次新版本，打开设置时也会检查；也可以随时手动检查。", "BrimDeck checks for a new version in the background after startup and every 6 hours, and when settings open. You can also check at any time.")
                     : Loc.T("自动检查更新已关闭，可以随时手动检查。", "Automatic update checks are off. You can check at any time.")
             };
+            // The speed stands out before the rest of the line.
+            if (transfer?.Speed is { } speed)
+            {
+                var words = new Run(TransferText.Speed(speed)); words.SetResourceReference(TextElement.ForegroundProperty, "SettingsTextPrimary");
+                var rest = detail.Text; detail.Text = ""; detail.Inlines.Add(words); detail.Inlines.Add(new Run(" · " + rest));
+            }
+            if (route is not null)
+            {
+                route.Root.Visibility = RouteShown(updates) ? Visibility.Visible : Visibility.Collapsed;
+                route.Refresh();
+            }
             // Release notes laid out as in the What's new window (FillNotes), only as text: remote release content cannot run
             // HTML or scripts. Rebuilt only when the notes change, not on every download progress report.
             var text = release?.Notes.For(Loc.Language) ?? "";
@@ -180,5 +207,109 @@ public sealed partial class SettingsWindow
             AutomationProperties.SetName(primary, primary.Content.ToString());
         }
         Refresh(); return new UpdateView(root, Refresh);
+    }
+
+    // The download route: chosen automatically, GitHub or one of its mirrors. The list tests how fast each route is while it is
+    // open; choosing one moves a running download there.
+    private UpdateView RouteRow(AppUpdates updates, DownloadRoutes routes)
+    {
+        string title = Loc.T("下载线路", "Download route"), automatic = Loc.T("自动选择", "Automatic"), shown = "";
+        var words = TextLine("", 12, TextPrimary); words.VerticalAlignment = VerticalAlignment.Center;
+        var arrow = new Path { Data = Geometry.Parse("M0.5,0.5 L4.5,4.5 L8.5,0.5"), Width = 9, Height = 5, StrokeThickness = 1.25, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 1, 0, 0) };
+        arrow.SetResourceReference(Shape.StrokeProperty, "SettingsTextSecondary");
+        var content = new DockPanel(); DockPanel.SetDock(arrow, Dock.Right); content.Children.Add(arrow); content.Children.Add(words);
+        // Drawn as the settings' other boxes are (SettingsCombo).
+        var select = new DropDownButton { Style = (Style)FindResource("SettingsButton"), Value = () => shown, Width = RouteBoxWidth, Height = 31, Padding = new Thickness(9, 0, 10, 0),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = content };
+        select.SetResourceReference(Control.BackgroundProperty, "SettingsInput"); select.SetResourceReference(Control.BorderBrushProperty, "SettingsInputBorder");
+        AutomationProperties.SetName(select, title); AutomationProperties.SetAutomationId(select, "download-route");
+
+        var menu = new Popup { PlacementTarget = select, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 4 };
+        RouteList? list = null;
+        // Built each time it opens, so that the choice made last is the one marked.
+        select.Click += (_, _) => { if (!menu.IsOpen) using (OwnFonts()) { list = RouteMenu(updates, routes, () => menu.IsOpen = false); menu.Child = list.Root; } };
+        TogglePopup(select, menu);
+        menu.Opened += (_, _) =>
+        {
+            select.CloseMenu = () => menu.IsOpen = false;
+            _ = updates.MeasureRoutesAsync(false);
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => { if (menu.IsOpen) list?.Current.Focus(); });
+        };
+        // Closed with the keyboard, the box has the focus again.
+        menu.Closed += (_, _) => { if (list?.Root.IsKeyboardFocusWithin == true) select.Focus(); select.CloseMenu = null; updates.StopMeasuring(); };
+        void Shut() => menu.IsOpen = false;
+        select.Unloaded += (_, _) => Shut();
+        // The list keeps the colors it was built with.
+        menu.Opened += (_, _) => PaletteChanged += Shut;
+        menu.Closed += (_, _) => PaletteChanged -= Shut;
+
+        void Refresh()
+        {
+            var transfer = updates.Transfer;
+            shown = updates.Route is { } chosen ? chosen.Name
+                : transfer is null ? automatic
+                : transfer.Testing ? Loc.T("自动选择（正在测速…）", "Automatic (testing speeds…)")
+                : routes.Find(transfer.Route) is { } used ? Loc.T($"自动选择（{used.Name}）", $"Automatic ({used.Name})") : automatic;
+            words.Text = shown;
+            // The download ended with the list open: the row is gone, and the tests with it.
+            if (!RouteShown(updates)) Shut();
+            if (menu.IsOpen) list?.Refresh();
+        }
+        var row = Row(title, select, help: () => Loc.T("自动选择：先从 GitHub 下载，较慢时改用更快的线路。\n下载过程中可以更换线路，已下载的部分会保留。",
+            "Automatic: downloads from GitHub first, and uses a faster route when GitHub is slow.\nYou can change the route during the download; what has been downloaded is kept."));
+        return new UpdateView(row, Refresh);
+    }
+    private const double RouteBoxWidth = 220;
+    private static bool RouteShown(AppUpdates updates) => updates.HasUpdate && updates.Stage is AppUpdateStage.Available or AppUpdateStage.Downloading;
+
+    private sealed record RouteList(Border Root, Button Current, Action Refresh);
+    private RouteList RouteMenu(AppUpdates updates, DownloadRoutes routes, Action close)
+    {
+        var speeds = new List<(DownloadRoute Route, TextBlock Text)>();
+        var items = new StackPanel { Width = RouteBoxWidth - 12 };
+        Button Add(DownloadRoute? route)
+        {
+            var name = route?.Name ?? Loc.T("自动选择", "Automatic");
+            var item = MenuEntry(name, route is null ? "" : " ", true, updates.Route == route);
+            if (route is not null) speeds.Add((route, (TextBlock)((DockPanel)item.Content).Children[0]));
+            AutomationProperties.SetName(item, name);
+            item.Click += (_, _) => { close(); updates.Route = route; };
+            items.Children.Add(item);
+            return item;
+        }
+        var current = Add(null);
+        foreach (var route in routes.All)
+            if (Add(route) is var item && updates.Route == route) current = item;
+        items.Children.Add(new Border { Height = 1, Background = UI.Brush(_palette.Divider), Margin = new Thickness(9, 4, 9, 4) });
+        var again = MenuEntry(Loc.T("重新测速", "Test speeds again"), "", true, false);
+        AutomationProperties.SetName(again, Loc.T("重新测速", "Test speeds again"));
+        again.Click += (_, _) => { _ = updates.MeasureRoutesAsync(true); };
+        items.Children.Add(again);
+        items.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { close(); e.Handled = true; return; }
+            if (e.Key is not (Key.Down or Key.Up)) return;
+            var buttons = items.Children.OfType<Button>().ToList();
+            int at = buttons.FindIndex(button => button.IsKeyboardFocused);
+            buttons[at < 0 ? 0 : (at + (e.Key == Key.Down ? 1 : buttons.Count - 1)) % buttons.Count].Focus();
+            e.Handled = true;
+        };
+        void Refresh()
+        {
+            foreach (var (route, text) in speeds)
+            {
+                // The route in use shows the speed of the download itself.
+                var measured = routes.SpeedOf(route.Id);
+                bool testing = routes.Testing == route.Id;
+                double? speed = updates.Transfer is { } transfer && transfer.Route == route.Id ? transfer.Speed : measured?.BytesPerSecond;
+                bool unreachable = !testing && speed is null && measured is { BytesPerSecond: null };
+                text.Text = testing ? Loc.T("正在测速…", "Testing…") : unreachable ? Loc.T("无法连接", "Can’t connect") : speed is { } known ? TransferText.Speed(known) : "";
+                text.Foreground = UI.Brush(unreachable ? _palette.Negative : TextTertiary);
+            }
+        }
+        Refresh();
+        return new RouteList(new Border { Child = items, Background = UI.Brush(_palette.Popup), BorderBrush = UI.Brush(_palette.Border), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(5) }, current, Refresh);
     }
 }

@@ -11,6 +11,8 @@ public readonly record struct SensorStates(SensorState Cpu, SensorState Gpu, Sen
     public SensorState Frames { get; init; }
     // Whether the drives' activity can be read (Windows' PhysicalDisk counters): None where the counters are missing.
     public SensorState DiskActivity { get; init; }
+    // Whether the graphics adapters' engines can be read (Windows' GPU Engine counters): None where the counters are missing.
+    public SensorState Engines { get; init; }
     public static SensorStates Unknown => default;
 }
 
@@ -99,6 +101,36 @@ public static class CompactFrames
         parts is null ? null : [.. new[] { Icon }.Where(part => parts.Any(chosen => string.Equals(chosen?.Trim(), part, StringComparison.OrdinalIgnoreCase)))];
 }
 
+// The kinds of graphics engine the collapsed row's engine reading shows (CompactReading.Sources): a box each with the kind's short name
+// inside (GpuEngines.Short), its outline tracing the engine's share. A chosen kind the adapter shown does not have takes no box.
+public static class CompactEngines
+{
+    // Without a choice, those most work goes to: drawing, and playing and recording video.
+    public static readonly IReadOnlyList<string> Default = ["3D", "VideoDecode", "VideoEncode"];
+    public static IReadOnlyList<string> Of(CompactReading reading) => reading.Sources is { Count: > 0 } sources ? sources : Default;
+
+    // A choice in the page's order (GpuEngines.Rank, then by name), each kind once and the usual ones by the names Windows gives them,
+    // which their short names go by (GpuEngines.Short); no choice left is the default (null).
+    public static List<string>? Normalize(IEnumerable<string?>? kinds)
+    {
+        var kept = (kinds ?? []).Select(kind => GpuEngines.Kind(kind?.Trim() ?? "")).Where(kind => kind.Length is > 0 and <= 40)
+            .Select(kind => GpuEngines.Usual.FirstOrDefault(usual => usual.Equals(kind, StringComparison.OrdinalIgnoreCase)) ?? kind).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(GpuEngines.Rank).ThenBy(kind => kind, StringComparer.OrdinalIgnoreCase).ToList();
+        return kept.Count > 0 ? kept : null;
+    }
+
+    // The chosen kinds among those an adapter has, in the order they are chosen.
+    public static string[] Shown(CompactReading reading, IReadOnlyList<string> kinds) => [.. Of(reading).Where(kind => kinds.Contains(kind, StringComparer.OrdinalIgnoreCase))];
+
+    // An engine's share in this snapshot; null while the adapter lists none (asleep).
+    public static double? Share(string kind, MonitorSnapshot? snapshot)
+    {
+        if (snapshot?.Gpu.OrDefault is not { } gpu) return null;
+        for (int i = 0; i < gpu.Engines.Count; i++) if (gpu.Engines[i].Kind.Equals(kind, StringComparison.OrdinalIgnoreCase)) return gpu.Engines[i].Usage;
+        return null;
+    }
+}
+
 // The drive letters the collapsed row's drive reading shows (CompactReading.Sources): a box each with the letter inside, its
 // outline tracing the volume's space in use or its physical drive's busy share (DriveGauge); the letters of one physical drive
 // side by side, then, as chosen (CompactFigures), that drive's read and write rates once, the boxes' shares as figures and the
@@ -112,6 +144,7 @@ public static class CompactSources
     // A choice in letter order, each once; anything but a letter is dropped, and an empty choice is the default (null).
     public static List<string>? Normalize(CompactMonitorItems item, IEnumerable<string?>? sources)
     {
+        if (item == CompactMonitorItems.Engines) return CompactEngines.Normalize(sources);
         if (item != CompactMonitorItems.Storage || sources is null) return null;
         var kept = sources.Select(source => source?.Trim().ToUpperInvariant())
             .Where(text => text is { Length: 2 } && text[0] is >= 'A' and <= 'Z' && text[1] == ':').OfType<string>().Distinct().OrderBy(Rank).ToList();

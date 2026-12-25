@@ -138,7 +138,7 @@ public static class NotifyCli
             input = document.RootElement.Clone();
         }
         catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { return Print(AgentHook.Quiet(hook.Format, "")); }
-        return await SendHookAsync(hook, sender, AgentHook.Plan(hook.Format, hook.Id, hook.Name, input, chinese, hook.Event), ProcessAncestry.DetectCurrent());
+        return await SendHookAsync(hook, sender, AgentHook.Plan(hook.Format, hook.Id, hook.Name, input, chinese, hook.Event, AgentHook.LaunchFolder(hook.Id, Environment.GetEnvironmentVariable)), ProcessAncestry.DetectCurrent());
     }
 
     private static async Task<int> SendHookAsync(AgentHookCommand hook, NotifySender sender, AgentHookPlan plan, HostAttribution? host)
@@ -314,10 +314,10 @@ public static class NotifyCli
         return 0;
     }
 
-    // One notice on one line: its id, when it came, where from, its key and state, and its words.
+    // One notice on one line: its id, when it came (in the time zone BrimDeck shows, which it is sent in), where from, its key and state, and its words.
     private static string Line(NoticeEntry notice)
     {
-        var line = new StringBuilder(notice.Id).Append("  ").Append(notice.ReceivedAt.ToLocalTime().ToString("MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture))
+        var line = new StringBuilder(notice.Id).Append("  ").Append(notice.ReceivedAt.ToString("MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture))
             .Append("  ").Append(notice.Source);
         if (notice.Origin != "cli") line.Append(" (").Append(notice.Origin).Append(')');
         if (notice.Key is { Length: > 0 } key) line.Append("  key=").Append(key);

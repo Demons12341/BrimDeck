@@ -47,7 +47,7 @@ public static partial class WindowsNoticeApps
     private static readonly (string Id, string Name, string? English)[] KnownApps =
     [
         ("BiliBiliPC", "哔哩哔哩", "Bilibili"), ("ali.dingtalk.release", "钉钉", "DingTalk"), ("com.electron.Feishu", "飞书", "Feishu"), ("Weixin", "微信", "WeChat"), ("WeChat", "微信", "WeChat"),
-        ("com.google.gemini.windows", "Gemini", null), ("Microsoft.VisualStudioCode", "Visual Studio Code", null), ("Anysphere.Cursor", "Cursor", null),
+        ("com.google.gemini.windows", "Gemini", null), ("Microsoft.VisualStudioCode", "Visual Studio Code", null), ("Anysphere.Cursor", "Grok Build", null),
         ("QuarkCloudDrive", "夸克网盘", "Quark Drive"), ("md.obsidian", "Obsidian", null), ("party.mihomo.app", "Clash Party", null),
         ("io.github.clash-verge-rev.clash-verge-rev", "Clash Verge", null), ("com.nvidia.nvapp", "NVIDIA App", null), ("Adobe.CreativeCloud", "Adobe Creative Cloud", null),
         ("Microsoft.Office.OUTLOOK.EXE.15", "Outlook", null), ("Microsoft.Office.OUTLOOK.EXE.16", "Outlook", null), ("Microsoft.Office.lync.exe.15", "Skype for Business", null),
@@ -96,9 +96,11 @@ public static partial class WindowsNoticeApps
             name = SiteName(site) + " · " + name;
         }
         string title = texts.Count > 0 ? texts[0] : "";
-        string body = string.Join("\n", texts.Skip(1));
+        bool telegram = TelegramApp.Is(appId);
+        string body = telegram ? TelegramApp.Body(texts) : string.Join("\n", texts.Skip(1));
         name = Clip(name, maxName);
-        return new Identity(appKey, name, title, body, Category(appId), ReadsAsCall(appKey, name, title, body));
+        // Telegram's notifications are messages only (TelegramApp): one that reads "来电" is a message about a call.
+        return new Identity(appKey, name, title, body, Category(appId), !telegram && ReadsAsCall(appKey, name, title, body));
     }
 
     // The application's name: Windows' display name, else the registered one, else something better than the raw id.
@@ -110,6 +112,7 @@ public static partial class WindowsNoticeApps
         if (appId.StartsWith(TrayPrefix, StringComparison.OrdinalIgnoreCase)) return Loc.T("托盘程序", "Tray app");
         foreach (var (id, known, english) in KnownApps)
             if (string.Equals(appId, id, StringComparison.OrdinalIgnoreCase)) return english is null ? known : Loc.T(known, english);
+        if (TelegramApp.Is(appId)) return "Telegram";
         // Squirrel installs Electron apps (Discord, Slack, GitHub Desktop, the classic Teams) as "com.squirrel.<package>.<exe>".
         if (appId.StartsWith("com.squirrel.", StringComparison.OrdinalIgnoreCase) && appId.LastIndexOf('.') is int dot && dot < appId.Length - 1
             && appId[(dot + 1)..] is { } exe && exe.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))

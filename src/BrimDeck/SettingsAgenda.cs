@@ -14,7 +14,7 @@ using BrimDeck.Core.Agenda;
 namespace BrimDeck;
 
 // "日程与待办" (AgendaSettingsPage): the planner page's settings. What the collapsed planner part shows (whether it shows at all is
-// each style's switch under 收起外观 › 显示内容), the month's first day, a new event's length and reminders, the snooze, where
+// each style's switch under 收起外观 › 显示内容), the festivals and the month's calendars (SettingsAgenda.Holidays), a new event's length and reminders, the snooze, where
 // unfinished and ticked to-dos go, events found in notices, and agenda.json: where it is, export and import. Whether the planner
 // page shows and its size are under 展开外观.
 public sealed partial class SettingsWindow
@@ -32,10 +32,8 @@ public sealed partial class SettingsWindow
 
         AgendaStripSection();
 
-        SectionTitle(Loc.T("月历", "Month"));
-        Group(MusicChoice(Loc.T("每周第一天", "Week starts on"), S.AgendaWeekStart,
-            [(AgendaWeekStart.Monday, Loc.T("周一", "Monday")), (AgendaWeekStart.Sunday, Loc.T("周日", "Sunday"))],
-            value => Change(s => s.AgendaWeekStart = value), width: 216));
+        AgendaHolidaySection();
+        AgendaMonthSection();
 
         SectionTitle(Loc.T("日程", "Events"));
         var lengths = AgendaCalendar.EventLengths;
@@ -204,9 +202,9 @@ public sealed partial class SettingsWindow
     {
         if (_app.Agenda is not { } agenda) return;
         var dialog = new SaveFileDialog { Title = Loc.T("导出日程与待办", "Export events and to-dos"), Filter = ExportFilter, DefaultExt = "ics", AddExtension = true,
-            OverwritePrompt = true, FileName = "BrimDeck-agenda-" + DateTime.Today.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".ics" };
+            OverwritePrompt = true, FileName = "BrimDeck-agenda-" + DeckTime.Today.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".ics" };
         if (dialog.ShowDialog(this) != true) return;
-        try { File.WriteAllText(dialog.FileName, AgendaIcsItems.Export(agenda.Book.Snapshot(), TimeZoneInfo.Local, DateTime.UtcNow, agenda.NotePicture), new UTF8Encoding(false)); }
+        try { File.WriteAllText(dialog.FileName, AgendaIcsItems.Export(agenda.Book.Snapshot(), DeckTime.Zone, DateTime.UtcNow, agenda.NotePicture), new UTF8Encoding(false)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { AgendaResult(Loc.T("无法写入这个文件", "The file could not be written"), true); return; }
         AgendaResult(Loc.T("已导出", "Exported"), false);
@@ -225,7 +223,7 @@ public sealed partial class SettingsWindow
         {
             var bytes = File.ReadAllBytes(dialog.FileName);
             data = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF', ' ', '\r', '\n', '\t').StartsWith("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase)
-                ? AgendaIcsItems.Import(bytes, TimeZoneInfo.Local)
+                ? AgendaIcsItems.Import(bytes, DeckTime.Zone)
                 : AgendaStore.Parse(Encoding.UTF8.GetString(bytes));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException

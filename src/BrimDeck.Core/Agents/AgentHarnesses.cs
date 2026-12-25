@@ -108,7 +108,9 @@ public sealed record AgentHarness(
     // Whether the tool expects hook timeout values in milliseconds instead of seconds (Gemini CLI, Augment Code).
     bool TimeoutInMilliseconds = false,
     // Whether the tool uses Copilot's hook schema ({type, powershell/bash, timeoutSec} with --event <Event>).
-    bool CopilotFormat = false) : IAgentTool
+    bool CopilotFormat = false,
+    // A separately installed CLI with its own hooks, controlled by the same switch.
+    AgentHarness? Cli = null) : IAgentTool
 {
     // The tool shows no approval prompt, or no question, of its own while its hook waits on the island (AgentHook says which
     // tools, and how that is known). Such a one is answered on the island only when the user chose so (AgentAsks); otherwise
@@ -343,6 +345,21 @@ public static class AgentHarnesses
                 () => Loc.T("把“Hooks 命令运行方式”改为“本地自动运行”。", "Set how hook commands run to local, not sandboxed.")
             ]);
 
+    // Grok Build 2.x ignores flat .cursor entries by default. Its native groups take an argv array
+    // and use StopFailure / StopCancelled instead of the editor's stop status.
+    private static readonly AgentHarness GrokCli = new("cursor", "Grok Build", AgentHookFormats.Cursor, () => "CLI",
+        p => p.Under("GROK_HOME", ".grok", "hooks", "brimdeck.json"),
+        p => [p.Under("GROK_HOME", ".grok", "bin", "grok.exe"), p.Under("GROK_HOME", ".grok", "bin", "grok"),
+            p.Under("GROK_HOME", ".grok", "hooks", "brimdeck.json"), .. p.OnPath("grok.exe")],
+        HookFileShape.Nested, HookCommandStyle.Exec,
+        [
+            new("SessionStart", null, false), new("UserPromptSubmit", null, false),
+            new("PostToolUse", null, false), new("PostToolUseFailure", null, false),
+            new("SubagentStart", null, false), new("SubagentStop", null, false),
+            new("Stop", null, false), new("StopFailure", null, false), new("StopCancelled", null, false),
+            new("SessionEnd", null, false)
+        ], Approvals: false, Questions: false, Async: false);
+
     public static IReadOnlyList<AgentHarness> All { get; } =
     [
         new("claude", "Claude Code", AgentHookFormats.Claude, () => Loc.T("命令行、桌面版、IDE 扩展", "CLI, desktop app, IDE extensions"),
@@ -362,10 +379,12 @@ public static class AgentHarnesses
             p => [Path.Combine(p.Local, "agy", "bin", "agy.exe"), Path.Combine(p.Local, "Programs", "antigravity", "Antigravity.exe"), Path.Combine(p.Home, ".gemini", "antigravity"), Path.Combine(p.Home, ".gemini", "antigravity-ide"), Path.Combine(p.Home, ".gemini", "antigravity-cli")],
             // It has no event for an approval; its question tool's hook only tells of the question.
             HookFileShape.Named, HookCommandStyle.Cmd, AntigravityHooks, Approvals: false, Questions: false, Forms: [new(null, AgentAnswer.None, AgentAnswer.Notice)]),
-        new("cursor", "Cursor", AgentHookFormats.Cursor, () => Loc.T("编辑器、命令行", "Editor, CLI"),
+        new("cursor", "Grok Build", AgentHookFormats.Cursor, () => Loc.T("桌面版、命令行", "Desktop app, CLI"),
             p => Path.Combine(p.Home, ".cursor", "hooks.json"),
             p => [Path.Combine(p.Local, "Programs", "cursor", "Cursor.exe"), Path.Combine(p.Home, ".cursor", "cli-config.json"), Path.Combine(p.Home, ".cursor", "hooks.json"), Path.Combine(p.EditorData("Cursor"), "User", "globalStorage", "state.vscdb"), .. p.OnPath("cursor-agent.cmd"), .. p.OnPath("cursor-agent.exe"), .. p.OnPath("cursor.cmd")],
-            HookFileShape.Flat, HookCommandStyle.PowerShell, CursorHooks, Approvals: true, Questions: false, Versioned: true),
+            HookFileShape.Flat, HookCommandStyle.PowerShell, CursorHooks, Approvals: true, Questions: false, Versioned: true,
+            Forms: [new(() => Loc.T("桌面版", "Desktop app"), AgentAnswer.Choice, AgentAnswer.None),
+                new(() => "CLI 2.x", AgentAnswer.None, AgentAnswer.None)], Cli: GrokCli),
         new("copilot", "GitHub Copilot", AgentHookFormats.Copilot, () => Loc.T("Copilot 桌面版、CLI、VS Code", "Copilot app, CLI, VS Code"),
             p => Path.Combine(p.Under("COPILOT_HOME", ".copilot"), "hooks", "brimdeck.json"),
             p => [Path.Combine(p.Under("COPILOT_HOME", ".copilot"), "hooks"), p.Under("COPILOT_HOME", ".copilot"), Path.Combine(p.EditorData("Code"), "User", "globalStorage", "github.copilot-chat"), Path.Combine(p.EditorData("Code - Insiders"), "User", "globalStorage", "github.copilot-chat"), .. p.OnPath("copilot.exe"), .. p.OnPath("copilot.cmd")],
@@ -470,7 +489,7 @@ public static class AgentHarnesses
 
     public static bool Detected(AgentHarness harness, AgentPaths paths, Func<string, bool> exists, Func<string, string?>? runningData = null)
     {
-        if (harness.Evidence(paths).Any(exists)) return true;
+        if (harness.Evidence(paths).Any(exists) || harness.Cli?.Evidence(paths).Any(exists) == true) return true;
         // An editor can have no default profile at all. Its running profile is evidence of
         // installation only; the global hooks still live under the user's home.
         if (runningData is null) return false;
@@ -908,6 +927,12 @@ public static class AgentHookFiles
         {
             string file = harness.SettingsFile(paths);
             var state = AgentHarnesses.State(harness, Read(file), Program(harness, brim));
+            if (harness.Cli is { } cli && cli.Evidence(paths).Any(File.Exists))
+            {
+                var other = State(cli, paths, brim);
+                if (other == HookState.Unreadable || state == HookState.Unreadable) return HookState.Unreadable;
+                return state == other ? state : HookState.Outdated;
+            }
             if (harness.Registration is not { } registration || state == HookState.Unreadable) return state;
             var named = registration.State(Read(registration.File(paths)), registeredFile ?? file);
             // Both in place, or neither; a plugin file nothing loads, or a row that loads none, needs installing again.
@@ -922,12 +947,22 @@ public static class AgentHookFiles
         string file = harness.SettingsFile(paths);
         string target = registeredFile ?? file;
         return Change(file, text => AgentHarnesses.Installed(harness, text, Program(harness, brim)), plugin: harness.Shape == HookFileShape.PluginFile)
+            ?? (harness.Cli is { } cli && cli.Evidence(paths).Any(File.Exists) ? Install(cli, paths, brim) : null)
             ?? (harness.Registration is { } registration ? Change(registration.File(paths), text => registration.Installed(text, target), emptyGoes: true) : null);
     }
 
     public static string? Uninstall(AgentHarness harness, AgentPaths paths)
-        => (harness.Registration is { } registration ? Change(registration.File(paths), text => text is null ? null : registration.Removed(text), missingIsDone: true, emptyGoes: true) : null)
+        => (harness.Cli is { } cli ? RemoveCli(cli, paths) : null)
+            ?? (harness.Registration is { } registration ? Change(registration.File(paths), text => text is null ? null : registration.Removed(text), missingIsDone: true, emptyGoes: true) : null)
             ?? Change(harness.SettingsFile(paths), text => text is null ? null : AgentHarnesses.Removed(harness, text), missingIsDone: true, plugin: harness.Shape == HookFileShape.PluginFile);
+
+    private static string? RemoveCli(AgentHarness cli, AgentPaths paths)
+        => Change(cli.SettingsFile(paths), text =>
+        {
+            if (AgentHarnesses.State(cli, text, "") == HookState.Missing) return text;
+            var remaining = AgentHarnesses.Removed(cli, text);
+            return remaining?.Trim() == "{}" ? "" : remaining;
+        }, missingIsDone: true, emptyGoes: true);
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "GetShortPathNameW")]
     private static extern uint GetShortPathName(string longPath, System.Text.StringBuilder shortPath, uint size);

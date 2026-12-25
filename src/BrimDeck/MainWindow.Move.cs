@@ -150,6 +150,8 @@ public partial class MainWindow
         // A notice that shows on the island leaves it and waits for the move to end (HoldsNotices), as one that arrives meanwhile does.
         if (_noticeWindow?.Item is { } shown) { _noticeWindow.HandOver(); ShowAfterBoot(shown); }
         else if (NoticeCovering) _noticeWindow?.Abort();
+        // The overlay takes the surface up at its own place.
+        FollowPixelShift();
         _hover.Stop(); _pointerInside = false;
         SetHoverEdge(ResizeEdges.None);
         _grips.Cursor = Cursors.SizeAll;

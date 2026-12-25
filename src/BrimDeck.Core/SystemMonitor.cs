@@ -203,6 +203,9 @@ public static class GpuEngines
 {
     // The engines worth a column of their own, in the order Task Manager lists them; other kinds follow by name.
     private static readonly string[] Known = ["3D", "Compute", "Copy", "VideoDecode", "VideoEncode", "VideoProcessing"];
+    public static IReadOnlyList<string> Usual => Known;
+    // A kind's place in that order; the others share the place after them.
+    public static int Rank(string kind) => Array.FindIndex(Known, known => known.Equals(kind, StringComparison.OrdinalIgnoreCase)) is var i and >= 0 ? i : Known.Length;
     // "Compute_0" and "Compute_1" are one kind; the suffix numbers engines of a kind.
     public static string Kind(string engineType)
     {
@@ -211,12 +214,13 @@ public static class GpuEngines
     }
     public static IReadOnlyList<GpuEngine> Order(IEnumerable<GpuEngine> engines) => engines
         .GroupBy(engine => Kind(engine.Kind), StringComparer.OrdinalIgnoreCase).Select(group => new GpuEngine(group.Key, Math.Clamp(group.Max(e => e.Usage), 0, 1)))
-        .OrderBy(engine => Array.FindIndex(Known, known => known.Equals(engine.Kind, StringComparison.OrdinalIgnoreCase)) is var i and >= 0 ? i : Known.Length)
+        .OrderBy(engine => Rank(engine.Kind))
         .ThenBy(engine => engine.Kind, StringComparer.OrdinalIgnoreCase).ToList();
     public static string Label(string kind) => kind switch
     {
         "3D" => "3D", "Compute" => Loc.T("计算", "Compute"), "Copy" => Loc.T("复制", "Copy"), "VideoDecode" => Loc.T("视频解码", "Video decode"),
-        "VideoEncode" => Loc.T("视频编码", "Video encode"), "VideoProcessing" => Loc.T("视频处理", "Video processing"), _ => kind
+        "VideoEncode" => Loc.T("视频编码", "Video encode"), "VideoProcessing" => Loc.T("视频处理", "Video processing"), "Security" => Loc.T("安全", "Security"),
+        "LegacyOverlay" => Loc.T("旧式叠加层", "Legacy overlay"), _ => kind
     };
     // Two or three letters under a narrow column.
     public static string Short(string kind) => kind switch

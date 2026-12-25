@@ -33,11 +33,11 @@ internal sealed partial class PlannerPage
 
     // The editor (AgendaEditor) over the day's column, or over the whole page where the month is above or the page is low, and what
     // it is for: "new", "event:<id>", "todo:<id>" (a to-do opened whole) or "convert:<id>" (a to-do becoming an event). For an
-    // event, the day the time of it that was opened starts on (a repeating event's "只删除这一次" deletes that one).
+    // event, when the time of it that was opened starts (a repeating event's "只删除这一次" deletes that one).
     // _closing: an editor shrinking back to its row, taken away when it is done.
     private AgendaEditor? _editor;
     private string? _editorFor;
-    private DateOnly _editorTime;
+    private DateTime _editorTime;
     private AgendaEditor? _closing;
     // The rows drawn last, by the Id of their event or to-do: where the editor grows from and shrinks back to.
     private readonly Dictionary<string, FrameworkElement> _rows = new(StringComparer.Ordinal);
@@ -74,13 +74,14 @@ internal sealed partial class PlannerPage
     // ---- What the panel asks ----
 
     // The page holds the panel open while a month of it is open, and while the user types in it (the panel has the foreground).
-    public bool Holds(bool active) => _dayPopup?.IsOpen == true || _addChip?.Popup.IsOpen == true || _editor?.PopupOpen == true
+    public bool Holds(bool active) => _dayPopup?.IsOpen == true || _monthPopup?.IsOpen == true || _addChip?.Popup.IsOpen == true || _editor?.PopupOpen == true
         || active && (_editor is not null || _editingTodo is not null || IsKeyboardFocusWithin);
 
     // Esc leaves a month, the editor, a to-do's words and the typing, in that order, before it closes the panel.
     public bool Escape()
     {
         if (_dayPopup?.IsOpen == true) { _dayPopup.Close(); return true; }
+        if (_monthPopup?.IsOpen == true) { _monthPopup.Close(); return true; }
         if (_addChip?.Popup.IsOpen == true) { _addChip.Popup.Close(); return true; }
         if (_editor?.PopupOpen == true) { _editor.ClosePopups(); return true; }
         if (_editor is not null) { CloseEditor(null); return true; }
@@ -128,7 +129,7 @@ internal sealed partial class PlannerPage
     public void Closed()
     {
         Flush();
-        _dayPopup?.Close(); _addChip?.Popup.Close();
+        _dayPopup?.Close(); _monthPopup?.Close(); _addChip?.Popup.Close();
         bool hadTransient = _editor is not null || _marked is not null;
         // The editor goes without saving, as Esc takes it; the page is drawn again when the panel opens if transient state cleared.
         if (_editor is not null) { PlannerTrace.FormClosed("the panel closed"); DropEditor(); }
@@ -148,13 +149,25 @@ internal sealed partial class PlannerPage
     }
 
     // Another theme or language: the kept parts drew their colors and words from the old one, so they are made anew, with what was
-    // typed in them kept (the note saved, a to-do's words kept, the to-do box's words carried over). An open editor closes.
+    // typed in them kept (the note saved, a to-do's words kept, the to-do box's words and the editor's fields carried over).
     private void Restyle()
     {
         SaveNote();
         CommitTodo();
         _dayPopup?.Close(); _dayPopup = null;
-        if (_editor is not null) DropEditor();
+        _monthPopup?.Close(); _monthPopup = null;
+        if (_editor is { } old)
+        {
+            int typing = old.TypingIn;
+            old.ClosePopups();
+            _editor = null;
+            Detach(old); CutUnderEditor();
+            // Its place on the page is the new frame's to give (PlaceEditor).
+            var editor = _editor = _makeEditor!();
+            editor.TakeFrom(old);
+            Attend(editor);
+            if (typing >= 0) Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_editor, editor) && editor.IsVisible) editor.TypeIn(typing, _deck.AgendaBeginTyping); }, System.Windows.Threading.DispatcherPriority.Input);
+        }
         Finish();
         string typed = _todoInput?.Text ?? "";
         _addChip?.Popup.Close();
@@ -289,7 +302,7 @@ internal sealed partial class PlannerPage
         Grid.SetColumn(text, 4); grid.Children.Add(text);
 
         string rest = marked ? AgendaDraw.Tint(Look.Accent, .16) : editing ? Look.Fill : "#00000000";
-        var row = new Border { Padding = new Thickness(RowInset, 5, RowInset, 5), CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(rest), Child = grid, Cursor = Cursors.Hand };
+        var row = new SmoothBorder { Padding = new Thickness(RowInset, 5, RowInset, 5), CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(rest), Child = grid, Cursor = Cursors.Hand };
         Hover(row, rest);
         row.MouseLeftButtonUp += (_, e) => { e.Handled = true; OpenEvent(item, row); };
         AutomationProperties.SetName(row, item.Title + " " + (segment.AllDay ? Loc.T("全天", "All day") : AgendaText.Times(segment)));
@@ -523,14 +536,15 @@ internal sealed partial class PlannerPage
     private void OpenEvent(AgendaEvent? item, FrameworkElement from)
     {
         var series = item is null ? null : Book.FindEvent(item.Id) ?? item;
-        var editor = NewEditor(AgendaEditor.Kind.Event, item is null ? Loc.T("新建日程", "New event") : Loc.T("编辑日程", "Edit event"),
+        AgendaEditor Make() => NewEditor(AgendaEditor.Kind.Event, item is null ? Loc.T("新建日程", "New event") : Loc.T("编辑日程", "Edit event"),
             item is null ? Loc.T("添加", "Add") : Loc.T("保存", "Save"), delete: item is not null, convert: false, series?.Source);
+        var editor = Make();
         if (series is not null)
         {
-            editor.FillEvent(series.Title, series.Detail, series.Start, series.End, series.AllDay, series.Repeat, series.Remind);
-            _editorTime = item!.FirstDay;
+            editor.FillEvent(series.Title, series.Detail, series.Start, series.End, series.AllDay, series.Repeat, series.Remind, series.Rule);
+            _editorTime = item!.Start;
             editor.Series = series.Repeats;
-            editor.SeriesHasEarlier = series.OccursBefore(_editorTime);
+            editor.SeriesHasEarlier = series.OccursBefore(DateOnly.FromDateTime(_editorTime), _editorTime);
         }
         else
         {
@@ -539,17 +553,22 @@ internal sealed partial class PlannerPage
             var start = AgendaCalendar.NewEventStart(_day, Now);
             editor.FillEvent("", null, start, AgendaCalendar.NewEventEnd(start, habits.AgendaEventMinutes), false, AgendaRepeat.None, habits.AgendaRemind(false));
         }
-        Open(editor, item is null ? "new" : "event:" + item.Id, from, select: false);
+        Open(editor, Make, item is null ? "new" : "event:" + item.Id, from, select: false);
     }
 
     // A to-do opened whole ("展开"), for words longer than its row: its day, "转为日程" and its words, which take the column.
     private void OpenTodo(AgendaTodo todo, FrameworkElement from)
     {
-        var editor = NewEditor(AgendaEditor.Kind.Todo, Loc.T("编辑待办", "Edit to-do"), Loc.T("保存", "Save"), delete: true, convert: true, todo.Source);
-        editor.FillTodo(todo.Text, todo.Day);
         string id = todo.Id;
-        editor.Converting += () => { if (Book.FindTodo(id) is { } kept) Convert(kept, editor.TodoText, editor.Todo is { } typed ? typed.Day : kept.Day, null); };
-        Open(editor, "todo:" + id, from, select: false);
+        AgendaEditor Make()
+        {
+            var made = NewEditor(AgendaEditor.Kind.Todo, Loc.T("编辑待办", "Edit to-do"), Loc.T("保存", "Save"), delete: true, convert: true, todo.Source);
+            made.Converting += () => { if (Book.FindTodo(id) is { } kept) Convert(kept, made.TodoText, made.Todo is { } typed ? typed.Day : kept.Day, null); };
+            return made;
+        }
+        var editor = Make();
+        editor.FillTodo(todo.Text, todo.Day);
+        Open(editor, Make, "todo:" + id, from, select: false);
     }
 
     // "转为日程": the to-do's words as a new event's (NoticeAgenda.Untitled: whole as the title when short enough; else the title is
@@ -559,11 +578,12 @@ internal sealed partial class PlannerPage
     private void Convert(AgendaTodo todo, string text, DateOnly? day, FrameworkElement? from)
     {
         var words = NoticeAgenda.Untitled(text);
-        var editor = NewEditor(AgendaEditor.Kind.Event, Loc.T("转为日程", "Make it an event"), Loc.T("转为日程", "Make it an event"), delete: false, convert: false, todo.Source);
+        AgendaEditor Make() => NewEditor(AgendaEditor.Kind.Event, Loc.T("转为日程", "Make it an event"), Loc.T("转为日程", "Make it an event"), delete: false, convert: false, todo.Source);
+        var editor = Make();
         var habits = AgendaCenter.Habits;
         var start = AgendaCalendar.NewEventStart(day ?? _day, Now);
         editor.FillEvent(words.Title, words.Body, start, AgendaCalendar.NewEventEnd(start, habits.AgendaEventMinutes), false, AgendaRepeat.None, habits.AgendaRemind(false));
-        Open(editor, "convert:" + todo.Id, from, select: words.Confirm);
+        Open(editor, Make, "convert:" + todo.Id, from, select: words.Confirm);
     }
 
     private AgendaEditor NewEditor(AgendaEditor.Kind kind, string heading, string submit, bool delete, bool convert, AgendaSource? source)
@@ -581,28 +601,32 @@ internal sealed partial class PlannerPage
     }
 
     // Puts the editor over the page and grows it from where it was opened. select: the title's words are selected for the user to
-    // keep or replace (a title taken from words too long to be one).
-    private void Open(AgendaEditor editor, string what, FrameworkElement? from, bool select)
+    // keep or replace (a title taken from words too long to be one). make: makes the like of it, empty, for another theme or language.
+    private void Open(AgendaEditor editor, Func<AgendaEditor> make, string what, FrameworkElement? from, bool select)
     {
         CommitTodo();
         _dayPopup?.Close();
         var origin = from is not null && from.IsVisible && AgendaDraw.Within(from, this) ? Bounds(from) : Rect.Empty;
         if (_editor is not null) DropEditor();
         Finish();
-        editor.Submitted += () => SubmitEditor(editor);
-        editor.Cancelled += () => { if (ReferenceEquals(_editor, editor)) CloseEditor(null); };
-        editor.Deleted += scope => DeleteEditor(editor, scope);
-        _editor = editor; _editorFor = what;
-        if (Look.Translucent)
-        {
-            editor.Swept += CutUnderEditorSoon;
-            editor.SizeChanged += (_, _) => CutUnderEditorSoon();
-        }
+        _editor = editor; _editorFor = what; _makeEditor = make;
+        Attend(editor);
         PlannerTrace.FormOpened(what);
         PlaceEditor();
         editor.Grow(() => InEditor(editor, origin), !origin.IsEmpty && Soft.For(_deck.PanelSettings));
         Show(force: true);
         editor.FocusText(_deck.AgendaBeginTyping, select);
+    }
+
+    private Func<AgendaEditor>? _makeEditor;
+    private void Attend(AgendaEditor editor)
+    {
+        editor.Submitted += () => SubmitEditor(editor);
+        editor.Cancelled += () => { if (ReferenceEquals(_editor, editor)) CloseEditor(null); };
+        editor.Deleted += scope => DeleteEditor(editor, scope);
+        if (!Look.Translucent) return;
+        editor.Swept += CutUnderEditorSoon;
+        editor.SizeChanged += (_, _) => CutUnderEditorSoon();
     }
 
     // The editor over the day's column where the month is beside it, over the whole page where it is above or the page is low; and
@@ -632,6 +656,15 @@ internal sealed partial class PlannerPage
         return new Rect(rect.X - at.X, rect.Y - at.Y, rect.Width, rect.Height);
     }
 
+    // The events' times moved with the time zone (AgendaCenter.Rezoned): so do those of the one in the editor.
+    internal void Rezoned(IReadOnlyDictionary<string, TimeSpan> moved, Func<string, DateTime, DateTime> movedTime)
+    {
+        if (_editor is not { } editor || _editorFor is not { } what || !what.StartsWith("event:", StringComparison.Ordinal)
+            || Book.FindEvent(what[6..]) is not { } series) return;
+        _editorTime = movedTime(what[6..], _editorTime);
+        editor.MoveTimes(moved.GetValueOrDefault(series.Id), series);
+    }
+
     private void SubmitEditor(AgendaEditor editor)
     {
         if (!ReferenceEquals(_editor, editor) || _editorFor is not { } what) return;
@@ -651,16 +684,16 @@ internal sealed partial class PlannerPage
             if (what.StartsWith("event:", StringComparison.Ordinal))
             {
                 string id = what[6..];
-                saved = (Book.UpdateEvent(id, value.Title, value.Start, value.End, value.AllDay, value.Body, value.Repeat, value.Remind)
-                    ?? Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind))?.Id;
+                saved = (Book.UpdateEvent(id, value.Title, value.Start, value.End, value.AllDay, value.Body, value.Repeat, value.Remind, value.Rule, editor.RepeatChosen)
+                    ?? Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind, rule: value.Rule))?.Id;
             }
             else if (what.StartsWith("convert:", StringComparison.Ordinal))
             {
-                var made = Book.TodoToEvent(what[8..], value.Title, value.Start, value.End, value.AllDay, value.Body, value.Repeat, value.Remind)
-                    ?? Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind);
+                var made = Book.TodoToEvent(what[8..], value.Title, value.Start, value.End, value.AllDay, value.Body, value.Repeat, value.Remind, value.Rule)
+                    ?? Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind, rule: value.Rule);
                 if (made is not null) { ShowMade(made); saved = made.Id; }
             }
-            else saved = Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind)?.Id;
+            else saved = Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind, rule: value.Rule)?.Id;
         }
         CloseEditor(saved);
     }
@@ -683,13 +716,13 @@ internal sealed partial class PlannerPage
     private void DeleteEditor(AgendaEditor editor, AgendaDeleteScope scope)
     {
         if (!ReferenceEquals(_editor, editor) || _editorFor is not { } what) return;
-        var time = _editorTime;
+        var (time, start) = (DateOnly.FromDateTime(_editorTime), _editorTime);
         DropEditor();
         if (what.StartsWith("event:", StringComparison.Ordinal))
             _ = scope switch
             {
-                AgendaDeleteScope.This => Book.SkipOccurrence(what[6..], time),
-                AgendaDeleteScope.Later => Book.EndBefore(what[6..], time),
+                AgendaDeleteScope.This => Book.SkipOccurrence(what[6..], time, start),
+                AgendaDeleteScope.Later => Book.EndBefore(what[6..], time, start),
                 _ => Book.RemoveEvent(what[6..])
             };
         else if (what.StartsWith("todo:", StringComparison.Ordinal)) Book.RemoveTodo(what[5..]);
@@ -789,6 +822,9 @@ internal sealed partial class PlannerPage
         return scroll;
     }
 
+    // The height of a line of a to-do's words, and of the band its box, first line and actions are centred in.
+    private const double TodoLine = 18;
+
     // A to-do: its box, its words (wrapping; struck through when done) and the source under them, standing RowInset in from the
     // row's fill. Under the pointer the end shows its actions over the words: open it whole ("展开"), move it to another day ("改日期"),
     // make it an event ("转为日程"), delete it. A click on the words changes them in place.
@@ -805,24 +841,23 @@ internal sealed partial class PlannerPage
         check.Checked += (_, _) => Book.SetDone(id, true, Now, _day);
         check.Unchecked += (_, _) => Book.SetDone(id, false, Now);
         var text = new StackPanel();
-        TextBlock firstLine;
         if (_editingTodo == todo.Id && _todoEdit is { } edit)
         {
             Detach(edit);
             text.Children.Add(edit);
-            firstLine = AgendaDraw.Words(InkCentredText.HasChinese(todo.Text) ? "中" : "H", 12.5, 18, Look.Primary);
         }
         else
         {
-            var words = AgendaDraw.Words(todo.Text, 12.5, 18, todo.Done ? Look.Tertiary : Look.Primary, wrap: true);
+            var words = AgendaDraw.Words(todo.Text, 12.5, TodoLine, todo.Done ? Look.Tertiary : Look.Primary, wrap: true);
             if (todo.Done) words.TextDecorations = TextDecorations.Strikethrough;
             words.Cursor = Cursors.IBeam; words.Background = Brushes.Transparent;
             words.MouseLeftButtonUp += (_, e) => { e.Handled = true; BeginTodoEdit(todo); };
-            text.Children.Add(words);
-            firstLine = words;
+            text.Children.Add(new InkCentredText(words) { Band = TodoLine, HalfUp = true, VerticalAlignment = VerticalAlignment.Top });
         }
-        // The box level with the middle of the first line's letters (InkLineAligned), at any display scale.
-        grid.Children.Add(new InkLineAligned(firstLine, check));
+        // The box, the first line's letters and the actions all have their middle at the middle of the first line. Placed by their
+        // line box the letters sat 1.5 pixels low in it, and the box, set level with them, 2 pixels below the row's middle.
+        check.VerticalAlignment = VerticalAlignment.Center;
+        grid.Children.Add(new Grid { Height = TodoLine, VerticalAlignment = VerticalAlignment.Top, Children = { check } });
         if (Second(todo.Source, [], null, false, marked, 11, 15, Look.Tertiary) is { } second) { second.Margin = new Thickness(0, 1, 0, 0); text.Children.Add(second); }
         Grid.SetColumn(text, 2); grid.Children.Add(text);
         Border row = null!;
@@ -833,7 +868,7 @@ internal sealed partial class PlannerPage
         move = Act(Loc.T("改日期", "Change date"), Loc.T("改日期", "Change the date"), () => PickDay(id, move));
         actions.Children.Add(move);
         actions.Children.Add(Act(Loc.T("转为日程", "Make event"), Loc.T("转为日程", "Make it an event"), () => { if (Book.FindTodo(id) is { } kept) Convert(kept, kept.Text, kept.Day, row); }));
-        var remove = AgendaDraw.IconButton(Look, "M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6", Loc.T("删除", "Delete"), () => Book.RemoveTodo(id));
+        var remove = AgendaDraw.IconButton(Look, "M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6", Loc.T("删除", "Delete"), () => Book.RemoveTodo(id), height: 20, icon: 13);
         remove.Margin = new Thickness(2, 0, 0, 0);
         actions.Children.Add(remove);
         // Over a see-through surface an opaque shield would show as a block of the surface's full color, and a see-through one would
@@ -850,7 +885,7 @@ internal sealed partial class PlannerPage
         grid.Children.Add(over);
 
         string rest = marked ? AgendaDraw.Tint(Look.Accent, .16) : "#00000000";
-        row = new Border { Padding = new Thickness(RowInset, 4, RowInset, 4), CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(rest), Child = grid };
+        row = new SmoothBorder { Padding = new Thickness(RowInset, 4, RowInset, 4), CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(rest), Child = grid };
         Feedback.SetOwnHover(row, true);
         void Paint(bool over)
         {
@@ -888,9 +923,11 @@ internal sealed partial class PlannerPage
     // An action at the end of a to-do's row: its words, a fill under the pointer.
     private Button Act(string words, string name, Action click)
     {
-        var label = AgendaDraw.Label(words, 11.5, Look.Secondary);
-        var button = AgendaDraw.Face(Look, label, name, click, 20, 6, new Thickness(6, 0, 6, 0));
-        AgendaDraw.Fit(button, label, 20);
+        // The fill is 20 high at every scale, not fitted to the letters (AgendaDraw.Fit): a pixel taller, it sat half a pixel low in
+        // the row. In a band, so that the words of all the actions stand on one line, not each centred by its own letters.
+        const double height = 20;
+        var label = new InkCentredText(AgendaDraw.Words(words, 11.5, height, Look.Secondary)) { Band = height, HalfUp = true, VerticalAlignment = VerticalAlignment.Top };
+        var button = AgendaDraw.Face(Look, label, name, click, height, 6, new Thickness(6, 0, 6, 0));
         button.VerticalAlignment = VerticalAlignment.Center;
         return button;
     }
@@ -913,8 +950,12 @@ internal sealed partial class PlannerPage
         if (_editor is not null) CloseEditor(null);
         var box = AgendaFields.Box(Look, _deck.AgendaKeyboard, 12.5, ring: false);
         box.TextWrapping = TextWrapping.Wrap; box.Text = todo.Text;
-        TextBlock.SetLineHeight(box, 18); TextBlock.SetLineStackingStrategy(box, LineStackingStrategy.BlockLineHeight);
+        TextBlock.SetLineHeight(box, TodoLine); TextBlock.SetLineStackingStrategy(box, LineStackingStrategy.BlockLineHeight);
+        Typography.SetNumeralAlignment(box, FontNumeralAlignment.Tabular);
         box.Margin = new Thickness(-2, 0, -2, 0);
+        // Its first line where the row's words are (TodoRow), however many lines it has.
+        ((LetterBox)box).FirstLine = TodoLine;
+        ((LetterBox)box).Sample = InkCentredText.HasChinese(todo.Text) ? "中" : "H";
         AutomationProperties.SetName(box, Loc.T("待办内容", "To-do"));
         box.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; CommitTodo(endTyping: true); } };
         box.LostKeyboardFocus += (_, _) => { if (!_rebuilding && ReferenceEquals(_todoEdit, box)) Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_todoEdit, box) && !box.IsKeyboardFocusWithin) CommitTodo(); }); };
@@ -996,7 +1037,7 @@ internal sealed partial class PlannerPage
             var field = new Grid { Children = { input, hint } };
             Grid.SetColumn(field, 1); grid.Children.Add(field);
             Grid.SetColumn(_addChip, 2); grid.Children.Add(_addChip);
-            var bar = new Border { MinHeight = 28, CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(Look.Fill), Padding = new Thickness(RowInset - 1.5, 0, 6.5, 0), Child = grid,
+            var bar = new SmoothBorder { MinHeight = 28, CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(Look.Fill), Padding = new Thickness(RowInset - 1.5, 0, 6.5, 0), Child = grid,
                 BorderThickness = new Thickness(1.5), BorderBrush = Brushes.Transparent, Cursor = Cursors.IBeam };
             input.GotKeyboardFocus += (_, _) => bar.BorderBrush = UI.Brush(Look.Accent);
             input.LostKeyboardFocus += (_, _) => bar.BorderBrush = Brushes.Transparent;

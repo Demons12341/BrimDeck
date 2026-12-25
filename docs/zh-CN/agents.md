@@ -25,9 +25,27 @@ Cline、Roo Code 和 Kilo Code 的审批与提问需要在编辑器内处理。C
 
 ### 查看用量和打开应用窗口
 
-在会话详情右上角，将鼠标移到输出速度上，可以查看本轮的 Token 数、平均首 Token 耗时、模型和预计费用。费用优先采用工具记录的金额，其余按模型价格估算。只有会话汇总数据时，将鼠标移到“会话用量”上查看。
+在通知页打开一个会话，标题上方写有模型和推理强度，标题下方列出本轮的用量。待批准或待回答时，用量在命令或问题的下方。
 
-模型每回复一次算一步。如果本轮每一步都有完整的计时数据，输出速度按本轮输出 Token 总数除以各步实际输出用时之和计算。否则速度沿用原来的算法。平均首 Token 耗时只统计记录了首次响应时间的步骤。整轮都没有记录时显示“—”。
+在 设置 › 通知 › Agent 最后的“会话用量”中设置：
+
+- **布局**：“分格”为名称在上、数字在下；“表格”为名称在左、数字在右。
+- **显示的项目**：可以选择以下项目，会话中按同样的顺序显示。一个都不选时，不显示用量。
+
+| 分类 | 项目 | 说明 |
+| --- | --- | --- |
+| 费用 | 本轮预计费用 | 优先采用工具记录的金额，其余按模型价格估算 |
+| | 会话累计费用 | 优先采用工具报告的金额，其余为 BrimDeck 记录到的各轮费用之和；有一轮无法计算费用时显示“—” |
+| Token | 输入、缓存写入、缓存读取、输出 | 本轮各次回应的合计，输出包含思考 |
+| | 缓存命中率 | 缓存读取 ÷（输入 + 缓存写入 + 缓存读取） |
+| | 总思考长度、平均思考长度 | 本轮思考的 Token 数，以及平均每次思考的 Token 数；没有思考的回应不计入平均值 |
+| 响应 | 速度、回应次数、生成用时 | 模型每回应一次计一次；速度为输出除以生成用时 |
+| | 首 Token 时间 | 从发出请求到返回第一个 Token 的平均时间 |
+| | 平均思考时间 | 平均每次思考所用的时间 |
+
+已选择但工具没有记录的项目显示“—”。例如 Codex 不记录思考时间，Grok Build 不记录思考 Token。只报告会话合计的工具，在费用、输入和输出的位置显示整个会话的数字。会话没有任何用量数据时，不显示用量。
+
+如果本轮每次回应都有完整的计时数据，生成用时只计算实际输出的时间，否则从发出请求时算起。首 Token 时间只统计有记录的回应。
 
 点击会话详情右下角的“打开”按钮（例如“打开 Codex”），可以返回原来的应用窗口。空间不足时，按钮只显示打开图标。若同一窗口打开了多个对话或终端标签页，仍需在应用内选择对应的标签页。
 
@@ -63,7 +81,7 @@ Cline、Roo Code 和 Kilo Code 的审批与提问需要在编辑器内处理。C
 
 ## 支持的工具
 
-表中列出默认位置。TRAE 和 Cursor 的 `--user-data-dir` 只改变编辑器数据目录，全局 Hook 仍在用户主目录下。BrimDeck 检测运行中的编辑器时会检查数据目录，安装、检查和卸载 Hook 时始终使用工具的全局配置文件。
+表中列出默认位置。TRAE 和 Grok Build 的 `--user-data-dir` 只改变编辑器数据目录，全局 Hook 仍在用户主目录下。BrimDeck 检测运行中的编辑器时会检查数据目录，安装、检查和卸载 Hook 时始终使用工具的全局配置文件。
 
 - OpenCode 优先使用 `OPENCODE_CONFIG_DIR\plugins`，其次是 `XDG_CONFIG_HOME\opencode\plugins`。
 - MiMo Code 优先使用 `MIMOCODE_HOME\config\plugins`，其次是 `XDG_CONFIG_HOME\mimocode\plugins`。
@@ -75,7 +93,8 @@ Cline、Roo Code 和 Kilo Code 的审批与提问需要在编辑器内处理。C
 | Claude Code（CLI、桌面版、IDE 扩展） | `%USERPROFILE%\.claude\settings.json`（或 `CLAUDE_CONFIG_DIR`） | 显示状态、完成通知、审批（允许、拒绝，以及 Claude Code 提供的总是允许等选项）、回答提问 |
 | Codex（CLI、桌面版） | `%USERPROFILE%\.codex\hooks.json`（或 `CODEX_HOME`） | 显示状态、完成通知、审批（允许、拒绝；需打开开关）；计划模式提问时提醒 |
 | Antigravity（桌面版、IDE、CLI） | `%USERPROFILE%\.gemini\config\hooks.json` | 显示状态、完成通知；提问时提醒 |
-| Cursor（编辑器、CLI） | `%USERPROFILE%\.cursor\hooks.json` | 显示状态、子代理活动、完成通知、审批（允许、拒绝；需打开开关） |
+| Grok Build（桌面版） | `%USERPROFILE%\.cursor\hooks.json` | 显示状态、子代理活动、完成通知、审批（允许、拒绝；需打开开关） |
+| Grok Build（CLI 2.x） | `%USERPROFILE%\.grok\hooks\brimdeck.json` | 显示状态、子代理活动、完成和失败通知，审批在终端中处理 |
 | GitHub Copilot（桌面版、CLI、VS Code） | `%USERPROFILE%\.copilot\hooks\brimdeck.json`（或 `COPILOT_HOME`） | 显示状态、子代理活动、完成/出错通知、审批（允许、拒绝；需打开开关） |
 | Windsurf（Cascade） | `%USERPROFILE%\.codeium\windsurf\hooks.json` | 显示状态、完成通知、审批（允许、拒绝，退出码 2 阻断；需打开开关） |
 | Gemini CLI | `%USERPROFILE%\.gemini\settings.json`（或 `%GEMINI_CLI_HOME%\.gemini\settings.json`） | 显示状态、完成通知、审批（允许、拒绝；需打开开关） |
@@ -106,11 +125,11 @@ Cline、Roo Code 和 Kilo Code 的审批与提问需要在编辑器内处理。C
 - **Claude Code** 的提问与审批一样经过审批钩子：Claude Code 自己的提问框照常显示，岛上也可以回答，先回答的一方生效。
 - **Codex** 只运行用户审阅过的钩子。安装后，在 Codex 中输入 `/hooks`（桌面版在“设置 › 钩子”中），审阅并信任 BrimDeck 的钩子后才会生效。钩子内容改变（例如“更新”之后）需要重新审阅。Codex 确认框中的“允许类似命令”不能由钩子选择；打开“在岛上审批”后，需要时点岛上的“在 Codex 中处理”，回到 Codex 中选择。Codex 选择“帮我批准”（自动审查）时，审批由 Codex 的自动审查处理，岛上不显示。Codex 桌面版每轮结束后自己发出的后台请求不会显示为会话。
 - **Antigravity** 的桌面版、IDE 与 CLI 读取同一个钩子文件，算作一个工具。它的钩子没有审批事件，审批仍在 Antigravity 中进行；提问时岛上显示一条提醒，在 Antigravity 中回答后自动收起。
-- **Cursor** 通过 `beforeShellExecution` 钩子支持命令允许/拒绝审批（需在设置中打开“仅在岛上审批”，交回或超时返回 `{"permission":"ask"}`），并通过 `postToolUse`、`afterFileEdit`、`afterShellExecution`、`afterMCPExecution`、`subagentStart`、`subagentStop` 上报执行与子代理活动。
+- **Grok Build 桌面版**通过 `beforeShellExecution` 钩子支持命令允许/拒绝审批（需在设置中打开“仅在岛上审批”，交回或超时返回 `{"permission":"ask"}`），并通过 `postToolUse`、`afterFileEdit`、`afterShellExecution`、`afterMCPExecution`、`subagentStart`、`subagentStop` 上报执行与子代理活动。
 - **GitHub Copilot** 使用 `~/.copilot/hooks/brimdeck.json`。开启后请新建会话。桌面版、Copilot CLI 和 VS Code 的 Copilot 模式会自动加载用户钩子。使用 VS Code 本地模式时，可在 `chat.hookFilesLocations` 中加入 `~/.copilot/hooks`。
 - **Windsurf、Augment Code、Kiro** 的执行前钩子通过退出码 `2` 拒绝操作（关闭或超时时采用 fail-closed 退出码 `2` 直接拦截，不会误放行，也不提供“在工具中处理”交回按钮）；**Gemini CLI** 严格通过 stdout JSON 返回 `{"decision":"allow|deny"}`（拒绝会立即拦截，通过钩子不覆盖 Gemini CLI 原生 `ASK_USER` 终端确认策略）。四者均默认“仅提醒”，勾选后在岛上审批。
 - **ACP** 需要编辑器或插件将同一条连接中双向传递的消息复制给同一个 `brim hook acp` 进程。通过标准输入按原顺序写入，每行一条 UTF-8 编码的 JSON-RPC 消息。BrimDeck 根据请求编号匹配会话创建和任务结束的回复。审批只在岛上提醒，仍由原工具处理。仅需上报会话状态时，也可以使用下文的 `brim agent report`。
-- **Cursor** 默认还会运行 Claude Code 设置文件中的钩子。BrimDeck 只按 Cursor 自己的钩子显示它的会话，所以要显示 Cursor 的会话，需要安装 Cursor 一行的钩子。
+- **Grok Build** 的桌面版与 CLI 共用一个开关。先开启桌面版、后安装 CLI 时，在这一行选择“更新 Hooks”。在交互式 CLI 中，只有项目文件夹受信任后，钩子才会运行。设置了 `GROK_HOME` 时，CLI 的钩子位于该目录下的 `hooks\brimdeck.json`。Grok Build 也会读取 Claude Code 的钩子，BrimDeck 会忽略这部分重复上报。
 - **CodeAgent、Qoder、Qoder CN** 的钩子格式与 Claude Code 相同，BrimDeck 按 Claude Code 的格式安装和回复。Qoder 与 Qoder CN 的命令行在提问时，自己的提问框与岛上同时有效；桌面版与 CodeAgent 在岛上等待期间不显示提问框。开启 Qoder 或 Qoder CN 时，BrimDeck 还会为当前用户设置环境变量 `QODER_EXPOSE_TOKEN_USAGE=1`（Qoder CN 为 `QODERCN_EXPOSE_TOKEN_USAGE=1`），也就是 设置 › 配额与统计 中的“CLI 与桌面版 Token”开关，让命令行和桌面版记录 Token 数，用于会话的输出速度和 Token 统计；关闭时不改动这个开关。开启时已经在运行的 Qoder 命令行和桌面版需要重新打开才开始记录，命令行要在新打开的终端中启动。
 - **Qoder IDE、Qoder CN IDE** 与桌面版读取同一个设置文件，但钩子行为不同：IDE 先等待钩子返回，再显示自己的审批卡片和提问，所以审批默认只在岛上提醒，打开“在岛上审批（Qoder IDE）”后在岛上审批；提问时岛上只提醒，在 IDE 中回答。IDE 每轮结束都会结束会话，岛上的会话保留为空闲。
 - **WorkBuddy、WorkBuddy AI** 的钩子不能添加“总是允许”规则，也不能回答提问（提问的钩子在你回答之后才运行），所以岛上只有“允许”“拒绝”，提问仍在应用中回答。两者默认直接运行命令、不请求审批，这时岛上不会出现审批；沙箱规则要求的确认（例如“写入文件命中询问规则，需要确认”）不经过钩子，也只在应用中出现。WorkBuddy AI 提问时岛上显示一条提醒，在 WorkBuddy AI 中回答后自动收起。
@@ -121,7 +140,7 @@ Cline、Roo Code 和 Kilo Code 的审批与提问需要在编辑器内处理。C
 - **Kimi Code** 的钩子写在 `config.toml` 末尾的 `[[hooks]]` 表中，安装后需要重新启动 Kimi Code。它的钩子不能作出决定：需要审批或提问时，岛上显示一条留在岛上的提醒，在 Kimi Code 中处理后提醒自动收起。
 - **TRAE、TRAE CN** 各有自己的 `hooks.json`，分别安装。安装后，还需要在 TRAE 的“设置 › Hooks”中打开“已配置的 Hooks”，并把“Hooks 命令运行方式”从默认的“沙箱运行”改为“本地自动运行”：在沙箱中钩子不会运行，也没有任何提示。它的钩子不能回答 TRAE 自己的确认框：TRAE 等待审批或回答时，岛上显示一条留在岛上的提醒，在 TRAE 中处理后提醒自动收起。在 TRAE 中中断时没有任何钩子事件，会话会一直显示为运行中，30 分钟没有消息后移除。
 - **ZCode** 的配置文件钩子默认关闭。安装时 BrimDeck 在该文件的 `hooks` 中打开 `enabled`，卸载时只在其中没有其他钩子时一并移除。安装只作用于 ZCode 自带的代理；在 ZCode 中选用的 Claude Code、Codex 等内置代理使用各自的配置，不受影响。
-- Codex、Antigravity、Cursor、GitHub Copilot、Windsurf、Gemini CLI、Augment Code 与 Kiro 没有可由钩子回答的提问，它们的提问仍在工具中回答。
+- Codex、Antigravity、Grok Build、GitHub Copilot、Windsurf、Gemini CLI、Augment Code 与 Kiro 没有可由钩子回答的提问，它们的提问仍在工具中回答。
 - Antigravity、Kimi Code 通过命令行运行钩子。BrimDeck 的安装路径带空格时，写入的是它的短路径（例如 `C:\PROGRA~1\BrimDeck\brim.exe`），这些工具才能正确运行。Codex 通过 PowerShell 运行钩子，路径带空格时写成 `& 'C:\Program Files\BrimDeck\brim.exe' hook codex`。
 
 以下工具暂不支持，查找时不会列出：
@@ -145,7 +164,7 @@ Cline、Roo Code 和 Kilo Code 的审批与提问需要在编辑器内处理。C
 
 ### 等待期间工具不显示确认框
 
-适用于 Codex、Cursor、GitHub Copilot、Windsurf、Gemini CLI、Augment Code、Kiro、WorkBuddy、WorkBuddy AI、Qoder IDE、Qoder CN IDE 的审批，Command Code、DeepSeek Harness 的审批与提问，CodeAgent、Qoder 桌面版、Qoder CN 桌面版、ZCode 的提问。这些工具先等待钩子返回，再显示自己的确认框或提问框（或按钩子退出码决定放行/拒绝）。
+适用于 Codex、Grok Build、GitHub Copilot、Windsurf、Gemini CLI、Augment Code、Kiro、WorkBuddy、WorkBuddy AI、Qoder IDE、Qoder CN IDE 的审批，Command Code、DeepSeek Harness 的审批与提问，CodeAgent、Qoder 桌面版、Qoder CN 桌面版、ZCode 的提问。这些工具先等待钩子返回，再显示自己的确认框或提问框（或按钩子退出码决定放行/拒绝）。
 
 - 默认：岛上只提醒，不带按钮和选项；工具照常显示自己的确认框，在工具中处理后提醒自动收起。
 - 在 设置 › 通知 › Agent 的表格中，把该工具的“审批”或“提问”一项从“仅提醒”改为“仅在岛上审批”或“仅在岛上回答”后：改为在岛上回答，期间工具不显示自己的确认框。以下情况交回工具，按工具原来的方式确认：
@@ -247,7 +266,7 @@ brim agent report --tool "工具名称" --session 会话ID --turn 轮次ID --out
 
 - `--output-tokens` 为这一轮到目前为止的输出 Token 数，`--gen-ms` 为模型生成这些输出所用的毫秒数（从发出请求到回应完成，运行工具和等待用户的时间不计入）。两项必须同时给出。
 - 每次都报告这一轮的累计值，不是新增的部分；重复发送或漏发一次都不会算错。
-- 可选：`--responses` 为回应次数，`--input-tokens`、`--cache-write`、`--cache-read` 为输入、缓存写入与缓存读取的 Token 数。给出的数字会列在速度的悬浮提示中，没有给出的不列出。
+- 可选：`--responses` 为回应次数，`--input-tokens`、`--cache-write`、`--cache-read` 为输入、缓存写入与缓存读取的 Token 数。给出的数字显示在会话的用量中，没有给出的显示“—”。
 - `--turn` 指定是哪一轮：开始新一轮的报告（带 `--state working` 和 `--title`）带上 `--turn` 时，这一轮就以它为编号；报告速度时不带 `--turn`，则记在会话的最后一轮上。
 - 只报告速度时可以省略 `--state`，会话的状态不变；也可以和状态一起报告，例如 `--state done` 加上这一轮最终的速度。
 - 会话或轮次不存在时，命令以退出码 2 结束并说明原因。

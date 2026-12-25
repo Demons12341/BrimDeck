@@ -51,7 +51,7 @@ internal static class AgentSpeedGroupCTests
 
             long baseSec = new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds();
             // Step 1: DONE planner response (4.000s, 400 output -> 100 tok/s)
-            InsertStep(db, 1, 15, 3, StepMeta(baseSec, 0, baseSec + 4, 0, input: 1000, output: 400, cw: 50, cr: 2000, id: "m1"));
+            InsertStep(db, 1, 15, 3, StepMeta(baseSec, 0, baseSec + 4, 0, input: 1000, output: 400, cw: 50, cr: 2000, id: "m1", thinking: 120));
             // Step 2: tool step without usage (DONE)
             InsertStep(db, 2, 21, 3, StepMeta(baseSec + 4, 0, null, 0, input: 0, output: 0, cw: 0, cr: 0, id: ""));
             // Step 3: ERROR response (status=7) must NOT be timed
@@ -86,7 +86,7 @@ internal static class AgentSpeedGroupCTests
             var second = feed!.Read(now.AddSeconds(5)).ToList();
             var speed2 = TranscriptSpeed.Between(second, target.TurnStarted - TimeSpan.FromSeconds(5), now.AddSeconds(10));
             check("AntigravitySpeed: picks up step once finished and deduplicates by message_id",
-                second.Count == 2 && speed2 is { Input: 1300, CacheWrite: 50, CacheRead: 4400, Output: 600, Millis: 6000, Responses: 2 });
+                second.Count == 2 && speed2 is { Input: 1300, CacheWrite: 50, CacheRead: 4400, Output: 600, Millis: 6000, Responses: 2, Thinking: { Tokens: 120, Responses: 1 } });
 
             check("AntigravitySpeed: Find rejects invalid session ids and wildcards",
                 AntigravitySpeed.Find("*", [dir]) is null && AntigravitySpeed.Find("../x", [dir]) is null && AntigravitySpeed.Find(convId, [dir]) == dbPath);
@@ -370,7 +370,7 @@ internal static class AgentSpeedGroupCTests
         => Exec(db, $"INSERT INTO steps(idx, step_type, status, has_subtrajectory, metadata) VALUES ({idx}, {stepType}, {status}, 0, X'{Convert.ToHexString(metadata)}');");
 
     private static byte[] StepMeta(long createdSec, int createdNanos, long? finishedSec, int finishedNanos,
-        long input, long output, long cw, long cr, string id)
+        long input, long output, long cw, long cr, string id, long thinking = 0)
     {
         var ms = new MemoryStream();
         WriteBytes(ms, 1, Timestamp(createdSec, createdNanos));
@@ -382,6 +382,8 @@ internal static class AgentSpeedGroupCTests
             WriteVarintField(u, 3, (ulong)output);
             WriteVarintField(u, 4, (ulong)cw);
             WriteVarintField(u, 5, (ulong)cr);
+            if (thinking > 0) WriteVarintField(u, 9, (ulong)thinking);
+            if (output > thinking) WriteVarintField(u, 10, (ulong)(output - thinking));
             if (id.Length > 0) WriteBytes(u, 7, Encoding.UTF8.GetBytes(id));
             WriteBytes(ms, 9, u.ToArray());
         }

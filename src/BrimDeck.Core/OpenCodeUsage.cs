@@ -74,7 +74,7 @@ internal static class OpenCodeSqliteReader
     {
         if (long.TryParse(text, out var millis))
         {
-            try { time = DateTimeOffset.FromUnixTimeMilliseconds(millis).ToLocalTime(); return true; }
+            try { time = DateTimeOffset.FromUnixTimeMilliseconds(millis).Here(); return true; }
             catch (ArgumentOutOfRangeException) { }
         }
         time = default;
@@ -259,8 +259,8 @@ public static class OpenCodeUsage
     {
         snapshot.Entries = result.Entries;
         snapshot.UsageComplete = result.Complete;
-        snapshot.UsageNote = Loc.T($"本机 OpenCode {start.LocalDateTime:yyyy-MM-dd} 起 · {result.Sessions} 个会话 · {result.Entries.Count} 次模型请求",
-            $"Local OpenCode since {start.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(result.Sessions, "session", "sessions") + " · " + Loc.Count(result.Entries.Count, "model request", "model requests"));
+        snapshot.UsageNote = Loc.T($"本机 OpenCode {start.Wall():yyyy-MM-dd} 起 · {result.Sessions} 个会话 · {result.Entries.Count} 次模型请求",
+            $"Local OpenCode since {start.Wall():yyyy-MM-dd} · " + Loc.Count(result.Sessions, "session", "sessions") + " · " + Loc.Count(result.Entries.Count, "model request", "model requests"));
         if (!result.Complete) snapshot.UsageNote += Loc.T(" · 部分记录未能读取", " · Some records could not be read");
     }
 
