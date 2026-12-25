@@ -217,28 +217,34 @@ public sealed class AgendaBook
     public AgendaEvent? UpdateEvent(string id, string title, DateTime start, DateTime? end, bool allDay, string? detail, AgendaRepeat? repeat = null)
         => Update(id, title, start, end, allDay, detail, repeat, null, null, keepRemind: true);
 
-    // remind: the new reminder, null for none. rule: the rule by another calendar it repeats by, with a repeat of None.
-    public AgendaEvent? UpdateEvent(string id, string title, DateTime start, DateTime? end, bool allDay, string? detail, AgendaRepeat? repeat, int? remind, AgendaRule? rule = null)
-        => Update(id, title, start, end, allDay, detail, repeat, remind, rule, keepRemind: false);
+    // remind: the new reminder, null for none. rule: the rule by another calendar it repeats by, with a repeat of None. chosen: the user chose
+    // this way to repeat, so None ends a rule of another application too.
+    public AgendaEvent? UpdateEvent(string id, string title, DateTime start, DateTime? end, bool allDay, string? detail, AgendaRepeat? repeat, int? remind, AgendaRule? rule = null, bool chosen = false)
+        => Update(id, title, start, end, allDay, detail, repeat, remind, rule, keepRemind: false, chosen);
 
-    private AgendaEvent? Update(string id, string title, DateTime start, DateTime? end, bool allDay, string? detail, AgendaRepeat? repeat, int? remind, AgendaRule? rule, bool keepRemind)
+    private AgendaEvent? Update(string id, string title, DateTime start, DateTime? end, bool allDay, string? detail, AgendaRepeat? repeat, int? remind, AgendaRule? rule, bool keepRemind,
+        bool chosen = false)
     {
         int index = _events.FindIndex(item => item.Id == id);
         if (index < 0) return null;
         var old = _events[index];
         if (keepRemind) remind = old.Remind;
         var kind = repeat ?? old.Repeat;
-        if (repeat is null || rule is null && old.Rule is { ByCalendar: false } || rule is not null && rule.Text == old.Rule?.Text) rule = old.Rule;
+        if (repeat is null || rule is null && !chosen && old.Rule is { ByCalendar: false } || rule is not null && rule.Text == old.Rule?.Text) rule = old.Rule;
         var changes = kind == old.Repeat && (kind != AgendaRepeat.None || rule == old.Rule) ? old.Changes : null;
         var (zones, until, skipped) = (old.Zones, old.Until, old.Skipped);
         if (zones is not null)
         {
-            zones = allDay || kind != old.Repeat || rule != old.Rule ? null : AgendaTime.Minute(start) == old.Start ? zones : zones.Moved(AgendaTime.Minute(start));
-            if (zones is null && old.Zones!.Shift is not 0 and var shift)
+            bool same = kind == old.Repeat && rule == old.Rule;
+            zones = allDay || !same ? null : AgendaTime.Minute(start) == old.Start ? zones : zones.Moved(AgendaTime.Minute(start), rule?.NamesDays ?? kind == AgendaRepeat.Weekdays);
+            if (zones is null)
             {
-                until = until?.AddDays(shift);
-                skipped = skipped.Select(day => day.AddDays(shift)).ToList();
-                changes = changes?.Select(change => change with { Day = change.Day.AddDays(shift) }).ToList();
+                // The days here instead: the same rule's move with its first one; for another rule they are those the times showed on.
+                int shift = old.Zones!.Shift;
+                DateOnly Here(DateOnly day) => same ? AgendaZones.Plus(day, shift) : DateOnly.FromDateTime(old.Zones.At(day));
+                until = until is { } last ? Here(last) : null;
+                skipped = skipped.Select(Here).ToList();
+                changes = changes?.Select(change => change with { Day = Here(change.Day) }).ToList();
             }
         }
         if (Shape(id, title, start, end, allDay, detail, old.Source, old.Created, kind, until, skipped, remind, rule, changes, zones) is not { } shaped) return null;
@@ -251,28 +257,28 @@ public sealed class AgendaBook
 
     // Deletes the time of a series that starts on day: the day it was due on is skipped (for a time changed alone, the day of the
     // rule, not the day it was moved to). A series left without any time is removed whole, as is an event that does not repeat.
-    // Returns the series as it is now; null when it was removed or has no time on day.
-    public AgendaEvent? SkipOccurrence(string id, DateOnly day)
+    // Returns the series as it is now; null when it was removed or has no time on day. start: when that time starts (AgendaEvent.DueDay).
+    public AgendaEvent? SkipOccurrence(string id, DateOnly day, DateTime? start = null)
     {
         int index = _events.FindIndex(item => item.Id == id);
-        if (index < 0 || _events[index].DueDay(day) is not { } due) return null;
+        if (index < 0 || _events[index].DueDay(day, start) is not { } due) return null;
         var item = _events[index];
         if (!item.Repeats) { RemoveEvent(id); return null; }
         day = due;
         var changed = item with { Skipped = [.. item.Skipped, day], Changes = item.Changes.Where(change => change.Day != day).ToList() };
-        if (changed.Until is { } until && !changed.DueBefore(until.AddDays(1))) { RemoveEvent(id); return null; }
+        if (changed.Until is { } until && !changed.DueBefore(AgendaZones.Plus(until, 1))) { RemoveEvent(id); return null; }
         _events[index] = changed; Raise();
         return changed;
     }
 
     // Deletes the times of a series from day on: its last day becomes the day before. A series without a time before day is
     // removed whole, as is an event that does not repeat. Returns the series as it is now; null when it was removed or not there.
-    public AgendaEvent? EndBefore(string id, DateOnly day)
+    public AgendaEvent? EndBefore(string id, DateOnly day, DateTime? start = null)
     {
         int index = _events.FindIndex(item => item.Id == id);
         if (index < 0) return null;
         var item = _events[index];
-        if (item.Repeats && item.DueDay(day) is { } due) day = due;
+        if (item.Repeats && item.DueDay(day, start) is { } due) day = due;
         if (!item.Repeats || !item.DueBefore(day)) { RemoveEvent(id); return null; }
         var changed = item with
         {

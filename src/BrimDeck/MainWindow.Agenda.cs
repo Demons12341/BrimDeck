@@ -114,10 +114,10 @@ public partial class MainWindow
     }
 
     // The events' times moved with the time zone: an open editor of one, here or on the notices page, follows.
-    private void AgendaRezoned(IReadOnlyDictionary<string, TimeSpan> moved)
+    private void AgendaRezoned(IReadOnlyDictionary<string, TimeSpan> moved, Func<string, DateTime, DateTime> movedTime)
     {
-        _agenda?.Rezoned(moved);
-        if (_noticeForm is { EventId: { } id } form && moved.TryGetValue(id, out var by)) form.Editor.MoveTimes(by);
+        _agenda?.Rezoned(moved, movedTime);
+        if (_noticeForm is { EventId: { } id } form && _app.Agenda.Book.FindEvent(id) is { } series) form.Editor.MoveTimes(moved.GetValueOrDefault(id), series);
     }
 
     // "查看" from a notices page: meant for this panel (or any), while it is open; another open panel may have taken it already.

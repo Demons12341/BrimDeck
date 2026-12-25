@@ -113,6 +113,9 @@ public sealed partial record AgendaRule
         return list;
     }
 
+    // Whether the rule names the days it takes, or leaves them to the first one.
+    public bool NamesDays => ByCalendar || Days.Count > 0 || MonthDays.Count > 0 || Months.Count > 0 || Positions.Count > 0;
+
     // Whether a time of a series that started on first starts on day (a day after first; the first day always has one).
     public bool Matches(DateOnly first, DateOnly day)
     {

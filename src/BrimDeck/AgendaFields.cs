@@ -1007,6 +1007,9 @@ internal sealed class AgendaRepeatField : ContentControl
     private AgendaRule? _rule;
     // The rule by another calendar as it was given or chosen, and the series' first day then: a day chosen and taken back leaves it as it was.
     private (DateOnly First, AgendaRule Rule)? _set;
+    // The way to repeat as it was given, and whether another was chosen here.
+    private (AgendaRepeat Repeat, string? Rule) _given;
+    public bool Chosen { get; private set; }
     private DateOnly _first;
     public event Action? Changed;
     public AgendaChoicePopup Popup { get; }
@@ -1040,13 +1043,34 @@ internal sealed class AgendaRepeatField : ContentControl
         bool changed = repeat != _repeat || rule?.Text != _rule?.Text;
         _repeat = repeat; _rule = rule;
         _set = rule is null ? null : (_first, rule);
+        _given = (repeat, rule?.Text);
+        Chosen = false;
         Show();
         if (changed) Changed?.Invoke();
     }
 
+    private void Choose(AgendaRepeat repeat, AgendaRule? rule = null)
+    {
+        var given = _given;
+        Set(repeat, rule);
+        _given = given;
+        Chosen = (repeat, rule?.Text) != given;
+    }
+
+    // The event was read again in another time zone (AgendaEditor.MoveTimes): its own way to repeat as it is told now, unless another was
+    // chosen. The first day in the field stays.
+    public void Follow(AgendaEvent series)
+    {
+        if (Chosen) return;
+        var first = _first;
+        _first = series.FirstDay;
+        Set(series.Repeat, series.Rule);
+        First = first;
+    }
+
     public void TakeFrom(AgendaRepeatField other)
     {
-        (_first, _repeat, _rule, _set) = (other._first, other._repeat, other._rule, other._set);
+        (_first, _repeat, _rule, _set, _given, Chosen) = (other._first, other._repeat, other._rule, other._set, other._given, other.Chosen);
         Show();
     }
 
@@ -1082,14 +1106,14 @@ internal sealed class AgendaRepeatField : ContentControl
 
     private List<AgendaChoicePopup.Choice> Choices()
     {
-        var choices = Rules.Select(repeat => new AgendaChoicePopup.Choice(AgendaText.Repeat(repeat, _first), () => Set(repeat), _rule is null && repeat == _repeat)).ToList();
+        var choices = Rules.Select(repeat => new AgendaChoicePopup.Choice(AgendaText.Repeat(repeat, _first), () => Choose(repeat), _rule is null && repeat == _repeat)).ToList();
         // The calendar the event repeats by stays offered after the month shows another.
         var calendars = AgendaLocale.Current.RepeatCalendars.ToList();
         if (_rule is { } now && !calendars.Contains(now.Calendar)) calendars.Add(now.Calendar);
         var offered = calendars.SelectMany(system => AgendaRule.Offered(system, _first)).ToList();
         // The event's own rule stands for the one offered that gives the same times, however another application wrote it.
         if (_rule is { } own) { if (offered.FindIndex(rule => rule.SameAs(own, _first)) is >= 0 and var at) offered[at] = own; else offered.Add(own); }
-        foreach (var rule in offered) choices.Add(new(AgendaText.Rule(rule, _first), () => Set(AgendaRepeat.None, rule), rule.Text == _rule?.Text));
+        foreach (var rule in offered) choices.Add(new(AgendaText.Rule(rule, _first), () => Choose(AgendaRepeat.None, rule), rule.Text == _rule?.Text));
         return choices;
     }
 

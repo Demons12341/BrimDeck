@@ -28,7 +28,10 @@ static class AgendaRuleTests
             CalendarEdges(check);
             OtherFiles(check);
             Zones(check);
+            ZoneClocks(check);
+            ZoneEdits(check);
             Kept(check);
+            KeptFiles(check);
         }
         finally { Loc.Use(language); }
     }
@@ -427,5 +430,155 @@ static class AgendaRuleTests
         check("Agenda rules: a new way to repeat replaces one the planner cannot follow, and zones of one name stay apart in an export",
             Replaced(New(weekly)) && Replaced(AgendaIcsItems.Write(AgendaFileItem.Of(weekly), Bytes(file), China, UtcNow))
             && both.Select(each => each.Start).SequenceEqual([T("2027-01-04 14:00"), T("2027-01-04 12:00")]));
+    }
+
+    private static AgendaEvent Read(string text, TimeZoneInfo zone) => AgendaIcsItems.Read(Bytes(text), zone, "f")!.Event!;
+    private static string Alone(string series, string lines) => series.Replace("END:VCALENDAR", $"BEGIN:VEVENT\nUID:z\n{lines}\nEND:VEVENT\nEND:VCALENDAR");
+    private const string Before15 = "\nBEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT15M\nEND:VALARM";
+
+    // The hours clocks show twice or skip, there and here, and reminders far off or of a time changed alone.
+    private static void ZoneClocks(Action<string, bool> check)
+    {
+        // 01:30 on 1 November is twice in New York, 02:30 on 8 March not at all; Lord Howe skips half an hour from 02:00 on 4 October.
+        const string twice = "DTSTART;TZID=America/New_York:20261031T013000\nRRULE:FREQ=DAILY;", none = "DTSTART;TZID=America/New_York:20260307T023000\nRRULE:FREQ=DAILY;";
+        var fold = Import(Event(twice + "COUNT=3" + Before15));
+        check("Agenda zones: a time shown twice is the first, one skipped is as long after as before, and UNTIL is compared as a moment",
+            Starts(fold, "2026-10-31", "2026-11-02").SequenceEqual([T("2026-10-31 13:30"), T("2026-11-01 13:30"), T("2026-11-02 14:30")])
+            && AgendaReminders.Due([fold], T("2026-11-01 00:00"), T("2026-11-02 00:00")).Single().At == T("2026-11-01 13:15")
+            && Starts(Import(Event(twice + "UNTIL=20261101T061500Z")), "2026-10-31", "2026-11-30").Count == 2
+            && Starts(Import(Event(none + "UNTIL=20260308T073000Z")), "2026-03-07", "2026-03-31").SequenceEqual([T("2026-03-07 15:30"), T("2026-03-08 15:30")])
+            && Starts(Import(Event(none + "UNTIL=20260308T072959Z")), "2026-03-07", "2026-03-31").Count == 1
+            && Starts(Import(Event("DTSTART;TZID=Australia/Lord_Howe:20261003T021500\nRRULE:FREQ=DAILY;COUNT=3")), "2026-10-01", "2026-10-31").SequenceEqual([T("2026-10-02 23:45"), T("2026-10-03 23:45"), T("2026-10-04 23:15")]));
+
+        // The second 01:30, a time changed alone, stays the second in a new file; UNTIL is compared to the second.
+        var second = Import(Alone(Event("DTSTART;TZID=America/New_York:20261025T100000\nDURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3"), "RECURRENCE-ID;TZID=America/New_York:20261101T100000\nDTSTART:20261101T063000Z\nDTEND:20261101T073000Z"));
+        check("Agenda zones: a changed time in the hour shown twice keeps its moment in a new file, and UNTIL leaves out a time seconds later",
+            Starts(second, "2026-11-01", "2026-11-01").SequenceEqual([T("2026-11-01 14:30")]) && Starts(Import(New(second)), "2026-11-01", "2026-11-01").SequenceEqual([T("2026-11-01 14:30")])
+            && Starts(Import(Event("DTSTART:20260925T180037Z\nRRULE:FREQ=DAILY;UNTIL=20260926T180000Z")), "2026-09-26", "2026-10-31").Count == 1);
+
+        // An hour before 03:30 on the day the clock here goes from 02:00 to 03:00 is 01:30.
+        var skipped = Read(Event("DTSTART:20260307T073000Z\nRRULE:FREQ=DAILY;COUNT=3\nBEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT1H\nEND:VALARM"), NewYork);
+        // The last time, due 25 October there, is moved to 24 November; in the second series only that one reminds.
+        string moved = Alone(Event("DTSTART:20260925T180000Z\nRRULE:FREQ=MONTHLY;COUNT=2" + Before15), "RECURRENCE-ID:20261025T180000Z\nDTSTART:20261124T060000Z\nDTEND:20261124T070000Z" + Before15);
+        var late = Import(moved);
+        var only = Import(moved.Replace("COUNT=2" + Before15, "COUNT=2"));
+        var far = Import(Event("DTSTART:99991230T180000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY" + Before15));
+        var after = T("2026-10-26 00:00");
+        check("Agenda zones: a reminder in an hour skipped here, of the last time moved far off, of a time changed alone only, and in the year 9999",
+            AgendaReminders.Next([skipped], T("2026-03-07 12:00")) == T("2026-03-08 01:30") && AgendaReminders.Next([skipped with { Remind = 120 }], T("2026-03-07 12:00")) == T("2026-03-08 00:30")
+            && AgendaReminders.Next([skipped with { Remind = 1440 }], T("2026-03-07 00:00")) == T("2026-03-07 03:30") && AgendaReminders.Due([skipped], T("2026-03-08 01:00"), T("2026-03-08 01:45")).Count == 1
+            && AgendaReminders.Next([late], after) == after.AddDays(29) && AgendaReminders.Next([only], after) == after.AddDays(29) && AgendaReminders.Next([late, only], T("2026-11-24 13:45")) is null
+            && only.Remind is null && AgendaReminders.Due([only], after, T("2026-12-31 00:00")).Single().At == T("2026-11-24 13:45")
+            && AgendaReminders.Next([far], after) == after.AddDays(29));
+
+        // 23:30 on 4 November in New York, a time of a series that started in summer, is 12:30 the next day in China: not its first one's 12 hours.
+        const string daily = "DTSTART:20261029T043000Z\nRRULE:FREQ=DAILY;COUNT=10";
+        check("Agenda zones: a time of a series is found again at its moment in another zone",
+            Starts(Read(Event(daily), NewYork), "2026-11-04", "2026-11-04").Contains(T("2026-11-04 23:30"))
+            && Read(Event(daily), China).Moved(Read(Event(daily), NewYork), T("2026-11-04 23:30")) == T("2026-11-05 12:30"));
+        // One time made all-day alone stays on its day, where the others move, and reminds by the clock; deleting it deletes that one. A changed
+        // time that names its moment moves though its series does not.
+        var bogota = TimeZoneInfo.FindSystemTimeZoneById("SA Pacific Standard Time");
+        string day = Alone(Event("DTSTART:20260306T150000Z\nRRULE:FREQ=DAILY;COUNT=14"), "RECURRENCE-ID:20260308T150000Z\nDTSTART;VALUE=DATE:20260308\nBEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:PT9H\nEND:VALARM");
+        string own = Alone(Event("DTSTART:20260925T020000\nDURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=5"), "RECURRENCE-ID:20261009T020000\nDTSTART:20261009T070000Z");
+        var there = Read(day, bogota);
+        check("Agenda zones: a time made all-day alone stays on its day in another zone, and one changed alone to a moment moves with it",
+            there.Moved(Read(day, NewYork), T("2026-03-08 00:00")) == T("2026-03-08 00:00") && there.DueDay(D("2026-03-08"), T("2026-03-08 00:00")) == D("2026-03-08")
+            && AgendaReminders.Next([Read(day, NewYork)], T("2026-03-08 00:00")) == T("2026-03-08 09:00")
+            && Read(own, bogota).Moved(Read(own, China), T("2026-10-09 15:00")) == T("2026-10-09 02:00") && Read(own, bogota).Moved(Read(own, China), T("2026-10-02 02:00")) == T("2026-10-02 02:00"));
+
+        // 11:30 in New York shows at 00:30 and 23:30 on the day after its clock goes forward, 14 March 2027 there.
+        var twiceADay = Import(Event("DTSTART;TZID=America/New_York:20270312T113000\nRRULE:FREQ=DAILY;COUNT=5"));
+        var pair = Starts(twiceADay, "2027-03-14", "2027-03-14");
+        check("Agenda zones: of two times on one day the one that starts then is deleted", pair.SequenceEqual([T("2027-03-14 00:30"), T("2027-03-14 23:30")])
+            && Starts(new AgendaBook(new AgendaData { Events = { twiceADay } }).SkipOccurrence("z", D("2027-03-14"), pair[1])!, "2027-03-14", "2027-03-14").SequenceEqual([pair[0]]));
+
+        string Says(string lines, TimeZoneInfo zone) => AgendaText.Repeat(Read(Event(lines), zone).Occurrences(D("2026-08-01"), D("2026-12-31")).Last())!;
+        check("Agenda zones: a day of the month or week that is not one day here is a custom repeat",
+            Says("DTSTART:20260901T190000Z\nRRULE:FREQ=MONTHLY;COUNT=4", China) == "每月 2 日" && Says("DTSTART:20260928T190000Z\nRRULE:FREQ=MONTHLY;COUNT=2", China) == "按自定义规则重复"
+            && Says("DTSTART;TZID=America/New_York:20261029T113000\nRRULE:FREQ=WEEKLY;BYDAY=TH,FR;COUNT=4", China) == "按自定义规则重复" && Says("DTSTART;TZID=America/New_York:20261029T113000\nRRULE:FREQ=DAILY;COUNT=4", China) == "每天"
+            // New York's and London's clocks change some weeks apart.
+            && Says("DTSTART;TZID=America/New_York:20260105T193000\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE", TimeZoneInfo.FindSystemTimeZoneById("Europe/London")) == "按自定义规则重复");
+    }
+
+    // An edit leaves the book and its file saying the same, whether the file is written over or made anew.
+    private static void ZoneEdits(Action<string, bool> check)
+    {
+        (AgendaEvent Item, string File) Edit(string text, TimeZoneInfo zone, string? start = null, AgendaRepeat? repeat = null)
+        {
+            var read = Read(text, zone);
+            var at = start is null ? read.Start : T(start);
+            var made = new AgendaBook(new AgendaData { Events = { read } }).UpdateEvent("z", "改名", at, at + (read.End - read.Start), false, null, repeat ?? read.Repeat, null, repeat is null ? read.Rule : null)!;
+            var file = AgendaIcsItems.Write(AgendaFileItem.Of(made), Bytes(text), zone, UtcNow);
+            string Times(AgendaEvent item) => string.Join("|", item.Occurrences(D("2026-09-01"), D("2027-12-31")).Select(time => $"{time.Start:s} {time.End:s} {time.Title}"));
+            foreach (var each in new[] { file, AgendaIcsItems.Write(AgendaFileItem.Of(made), null, zone, UtcNow) })
+                if (Times(Read(each, zone)) != Times(made)) throw new InvalidOperationException($"the file says otherwise: {Times(made)} / {Times(Read(each, zone))}");
+            return (made, file);
+        }
+
+        // A yearly rule with a day and no month is that day of every month.
+        var yearly = Edit(Event("DTSTART:20260925T180000Z\nRRULE:FREQ=YEARLY;BYMONTHDAY=25;COUNT=4"), China);
+        check("Agenda zones: a yearly rule by the day of the month alone is every month's, and an edit keeps it",
+            Starts(yearly.Item, "2026-09-01", "2027-12-31").Select(time => time.Month).SequenceEqual([9, 10, 11, 12]) && yearly.File.Contains("RRULE:FREQ=YEARLY;BYMONTHDAY=25;COUNT=4\r\n"));
+
+        // Moved over midnight there, a series counts the days here: its changed times keep theirs, and COUNT and UNTIL give the same last time.
+        const string changes = "RECURRENCE-ID;TZID=America/New_York:20261102T113000\nSUMMARY:A\nX-OTHER:keep\nDTSTART:20261102T030000Z\nEND:VEVENT\nBEGIN:VEVENT\nUID:z\nRECURRENCE-ID;TZID=America/New_York:20261103T113000\nSUMMARY:B\nDTSTART:20261103T040000Z";
+        var both = Edit(Alone(Event("DTSTART;TZID=America/New_York:20261029T113000\nRRULE:FREQ=DAILY;COUNT=8"), changes), China, "2026-10-29 02:00");
+        var until = Edit(Event("DTSTART:20261022T120000Z\nRRULE:FREQ=WEEKLY;BYDAY=TH,FR;UNTIL=20261030T120000Z"), NewYork, "2026-10-22 22:00");
+        var other = Edit(Event("DTSTART;TZID=America/New_York:20261207T090000\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;UNTIL=20261220T235959Z"), China, "2026-12-07 02:00");
+        var count = Edit(Event("DTSTART;TZID=America/New_York:20261022T113000\nRRULE:FREQ=WEEKLY;BYDAY=TH,FR;COUNT=4"), China, "2026-10-23 02:00");
+        check("Agenda zones: a series moved over midnight there keeps each changed time and its last time, in the book and in the file",
+            both.Item.Occurrences(D("2026-10-01"), D("2026-12-31")).Where(time => time.Title is "A" or "B").Select(time => time.Title + time.Start.Day).SequenceEqual(["A2", "B3"])
+            && both.File.Contains("RECURRENCE-ID:20261102T020000\r\n") && both.File.Contains("RECURRENCE-ID:20261103T020000\r\n") && both.File.Contains("X-OTHER:keep\r\n")
+            && Starts(until.Item, "2026-10-01", "2026-12-31").Last() == T("2026-10-30 22:00") && Starts(other.Item, "2026-12-01", "2026-12-31").Count == 1 && count.File.Contains("UNTIL=") && !count.File.Contains("COUNT="));
+
+        // A series at one time a day apart there, moved over midnight, is still told apart from its changed time in a third zone.
+        var hawaii = Edit(Alone(Event("DTSTART:20260925T090000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=5"), "RECURRENCE-ID:20260927T090000Z\nDTSTART:20260927T120000Z\nSUMMARY:A"), China, "2026-09-25 02:00");
+        // 14:30 on 1 November is the second 01:30 in New York.
+        var again = Edit(Event("DTSTART;TZID=America/New_York:20261101T100000\nDURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=4"), China, "2026-11-01 14:30");
+        check("Agenda zones: a series that takes the days here has its changed times' days written so too, and one moved to a time shown twice there keeps it",
+            hawaii.File.Contains("RECURRENCE-ID:20260927T020000\r\n") && Read(hawaii.File, TimeZoneInfo.FindSystemTimeZoneById("Hawaiian Standard Time")).Changes.Single().Day == D("2026-09-27")
+            && Starts(again.Item, "2026-11-01", "2026-11-08").SequenceEqual([T("2026-11-01 14:30"), T("2026-11-08 14:30")])
+            && Starts(Edit(Event("DTSTART;TZID=America/New_York:20261031T200000\nDURATION:PT1H\nRRULE:FREQ=WEEKLY"), China, "2026-11-01 14:30").Item, "2026-11-01", "2026-11-08").SequenceEqual([T("2026-11-01 14:30"), T("2026-11-08 14:30")]));
+
+        // "不重复" chosen ends a rule the editor does not show, and only then.
+        var hidden = Import(Event("DTSTART:20260921T180000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=5"));
+        AgendaEvent None(bool chosen) => new AgendaBook(new AgendaData { Events = { hidden } }).UpdateEvent("z", "改名", hidden.Start, hidden.End, false, null, AgendaRepeat.None, null, null, chosen)!;
+        check("Agenda zones: an edit keeps a rule the editor does not show unless no repeat is chosen", None(false).Rule == hidden.Rule && None(true) is { Repeats: false, Zones: null, Kept: null });
+
+        // Another way to repeat keeps the deleted day and the last one as they showed here, each by the clocks of its own day.
+        var changed = Edit(Event("DTSTART;TZID=America/New_York:20261029T113000\nRRULE:FREQ=WEEKLY;BYDAY=TH,FR;COUNT=4\nEXDATE:20261105T163000Z"), China, repeat: AgendaRepeat.Daily).Item;
+        var endless = Edit(Event("DTSTART:20260925T180000Z\nRRULE:FREQ=MONTHLY;UNTIL=99991231T235959Z"), China, repeat: AgendaRepeat.Weekly).Item;
+        check("Agenda zones: a new way to repeat keeps the deleted and last days as they showed here, up to the last there is",
+            changed.Skipped.Single() == D("2026-11-06") && changed.Until == D("2026-11-07") && endless.Until == DateOnly.MaxValue && Starts(endless, "2026-10-01", "2026-10-10").SequenceEqual([T("2026-10-03 02:00"), T("2026-10-10 02:00")])
+            && new AgendaBook(new AgendaData { Events = { endless } }).SkipOccurrence("z", D("2026-10-03"))?.Skipped.Single() == D("2026-10-03"));
+
+        var node = AgendaStore.Node(yearly.Item);
+        node["kept"] = "BEGIN:VCALENDAR";
+        check("Agenda zones: an indexed event whose zone cannot be read is not taken from the index", AgendaStore.Event(node, China) is null);
+    }
+
+    // What a new file has of the old one, to the second, and its zones in an export.
+    private static void KeptFiles(Action<string, bool> check)
+    {
+        // 05:30 UTC is the first 01:30 of 1 November in New York.
+        string[] hourly = ["DTSTART:20261101T053000Z", "DTEND:20261101T073000Z", "RRULE:FREQ=HOURLY;COUNT=6", "EXDATE:20261101T063000Z"];
+        string[] seconds = ["DTSTART:20270104T090037Z", "DURATION:PT1H", "RRULE:FREQ=YEARLY;BYWEEKNO=1", "EXDATE:20280103T090037Z"];
+        bool Same(string[] lines, TimeZoneInfo zone) => AgendaIcsItems.Write(AgendaFileItem.Of(Read(Event(string.Join("\n", lines)), zone)), null, zone, UtcNow) is var file && lines.All(line => file.Contains(line + "\r\n"));
+        var blank = Import(Event("DTSTART:20270104T090000Z\nRRULE:FREQ=YEARLY;BYWEEKNO=1").Replace("UID:z", "UID:"));
+        check("Agenda rules: a new file has the start its deleted times go by, to the second, and the Id given to an event without one",
+            Same(hourly, NewYork) && Same(seconds, China) && Same([hourly[0], "DTEND:20261101T054530Z", hourly[2]], NewYork) && Same(["DTSTART:20261101T054500Z", "DTEND:20261101T061500Z", hourly[2]], NewYork)
+            && Same([seconds[0], "DURATION:PT30S", seconds[2]], China) && Import(New(blank)).Id == blank.Id && blank.Id.Length > 0);
+
+        static string Zone(string name, string offset) => $"BEGIN:VTIMEZONE\nTZID:{name}\nBEGIN:STANDARD\nDTSTART:19700101T000000\nTZOFFSETFROM:{offset}\nTZOFFSETTO:{offset}\nEND:STANDARD\nEND:VTIMEZONE\n";
+        const string rule = "DTSTART;TZID=Office:20270104T090000\nRRULE:FREQ=YEARLY;BYWEEKNO=1";
+        AgendaEvent Named(string id, string text) => Import(text.Replace("UID:z", "UID:" + id));
+        // The second file has an "Office 2" of its own; the third has the second's "Office".
+        List<AgendaEvent> items = [Named("a", Event(rule, Zone("Office", "+0300"))),
+            Named("b", Event(rule + "\nRDATE;TZID=Office 2:20270201T090000", Zone("Office", "+0500") + Zone("Office 2", "+0700"))), Named("c", Event(rule, Zone("Office", "+0500")))];
+        var export = AgendaIcsItems.Export(new AgendaData { Events = [.. items] }, China, UtcNow);
+        check("Agenda rules: an export has each zone once under a name of its own, and each time in its zone",
+            AgendaIcsItems.Import(Encoding.UTF8.GetBytes(export), China).Events.Select(each => each.Start).SequenceEqual(items.Select(each => each.Start))
+            && export.Split("BEGIN:VTIMEZONE").Length == 4 && export.Contains("DTSTART;TZID=Office 3:20270104T090000\r\n") && export.Contains("RDATE;TZID=Office 2:20270201T090000\r\n"));
     }
 }

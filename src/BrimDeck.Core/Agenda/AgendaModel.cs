@@ -78,7 +78,17 @@ public sealed record AgendaEvent
     internal JsonObject? Extra { get; init; }
 
     // When BrimDeck reminds of this time of the event, or null when it does not.
-    public DateTime? RemindAt => Remind is { } minutes ? Start.AddMinutes(-minutes) : null;
+    public DateTime? RemindAt
+    {
+        get
+        {
+            if (Remind is not { } minutes) return null;
+            var at = Start.AddMinutes(-minutes);
+            // Before a time of another zone, minutes and hours are that long before it as a moment, whatever the clock here does between; days
+            // keep the clock time, unless the clock skips it.
+            return !AllDay && Zones is { } zones && (minutes % (24 * 60) != 0 || zones.Local.IsInvalidTime(at)) ? AgendaZones.Convert(AgendaZones.Utc(Start, zones.Local).AddMinutes(-minutes), TimeZoneInfo.Utc, zones.Local) : at;
+        }
+    }
 
     public DateOnly FirstDay => DateOnly.FromDateTime(Start);
     // The last day the event shows on: an all-day event's last date; a timed one ending at exactly 00:00 does not reach that day.
@@ -144,9 +154,9 @@ public sealed record AgendaEvent
             yield break;
         }
         int reach = Zones is null ? 0 : AgendaZones.Reach;
-        var from = first.AddDays(-(DayCount - 1) - reach);
+        var from = AgendaZones.Plus(first, -(DayCount - 1) - reach);
         if (from < FirstDue) from = FirstDue;
-        var to = last.AddDays(reach);
+        var to = AgendaZones.Plus(last, reach);
         if (to > Until) to = Until.Value;
         if (Changes.Count == 0 && Zones is null)
         {
@@ -165,21 +175,40 @@ public sealed record AgendaEvent
     }
 
     // The day by its rule of the time that starts on day: day itself, or the day a time changed alone or one of another zone was due on.
-    // Null when no time starts on day.
-    public DateOnly? DueDay(DateOnly day)
+    // Null when no time starts on day. start: when it starts, to tell it from another that starts the same day.
+    public DateOnly? DueDay(DateOnly day, DateTime? start = null)
     {
+        if (start is { } exact && DueAt(exact) is { } known) return known;
         if (Repeats && Zones is { } zones)
         {
             for (int away = -AgendaZones.Reach; away <= AgendaZones.Reach; away++)
-                if (day.AddDays(away) is var due && Change(due) is null && Occurs(due) && DateOnly.FromDateTime(zones.At(due)) == day) return due;
+                if (AgendaZones.Plus(day, away) is var due && Change(due) is null && Occurs(due) && DateOnly.FromDateTime(zones.At(due)) == day) return due;
         }
         else if (Occurs(day) && (Change(day) is not { } change || DateOnly.FromDateTime(change.Start) == day)) return day;
         foreach (var each in Changes) if (DateOnly.FromDateTime(each.Start) == day && Occurs(each.Day)) return each.Day;
         return null;
     }
 
-    // Whether the series has a time before the one that starts on day (to tell whether deleting the times from a day on leaves any).
-    public bool OccursBefore(DateOnly day) => DueBefore(DueDay(day) ?? day);
+    // The day the time that starts at start is due on; null when there is none.
+    private DateOnly? DueAt(DateTime start)
+    {
+        foreach (var change in Changes) if (change.Start == start && Occurs(change.Day)) return change.Day;
+        var day = DateOnly.FromDateTime(start);
+        for (int away = -AgendaZones.Reach; away <= AgendaZones.Reach; away++)
+            if (AgendaZones.Plus(day, away) is var due && Change(due) is null && Occurs(due) && Occurrence(due).Start == start) return due;
+        return null;
+    }
+
+    // Where the time of before, the event as it was in another time zone of the planner's, that started at start starts now. The day it is due
+    // on is the same in both: it is counted in the event's own zone, or that zone has the days here.
+    public DateTime Moved(AgendaEvent before, DateTime start)
+    {
+        if (!Repeats || !before.Repeats) return start == before.Start ? Start : start;
+        return before.DueAt(start) is { } due && Occurs(due) ? Occurrence(due).Start : start;
+    }
+
+    // Whether the series has a time before the one that starts on day, at start (to tell whether deleting the times from a day on leaves any).
+    public bool OccursBefore(DateOnly day, DateTime? start = null) => DueBefore(DueDay(day, start) ?? day);
 
     // The same for a day a time is due on.
     internal bool DueBefore(DateOnly day)

@@ -196,6 +196,8 @@ public sealed class AgendaStore(string directory)
         int? remind = node["remind"] is System.Text.Json.Nodes.JsonValue minutes && minutes.TryGetValue<int>(out var read) ? read : null;
         var kept = Text(node["kept"]);
         var zones = kept is not null && local is not null && AgendaTime.Parse(Text(node["zoneStart"])) is { } zoneStart ? AgendaIcsItems.KeptZones(kept, local, zoneStart) : null;
+        // Without its zone the event would repeat on other days: it is not read (AgendaFolder then reads its file).
+        if (local is not null && zones is null && node["zoneStart"] is not null) return null;
         var item = AgendaBook.Shape(Id(node), title, start, end, allDay, Text(node["detail"]), Source(node["source"]), created, repeat, AgendaTime.ParseDay(Text(node["until"])), skipped, remind,
             rule, changes, zones);
         return item is null ? null : item with { Kept = kept, Extra = Rest(node, unknown ? EventKeys[..^5] : EventKeys) };

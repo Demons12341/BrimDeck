@@ -361,7 +361,12 @@ public sealed class AgendaFolder(string dataFolder, bool mustExist = false)
                 if (each is not JsonObject node || Str(node["path"]) is not { } file || Long(node["length"]) is not { } length || Long(node["time"]) is not { } ticks) continue;
                 long? order = Long(node["order"]);
                 AgendaFileItem? item = null;
-                if (node["event"] is JsonObject ev && AgendaStore.Event(ev, zone) is { } readEvent) item = AgendaFileItem.Of(readEvent, order);
+                if (node["event"] is JsonObject ev)
+                {
+                    // One that cannot be read is read from its file.
+                    if (AgendaStore.Event(ev, zone) is not { } readEvent) continue;
+                    item = AgendaFileItem.Of(readEvent, order);
+                }
                 else if (node["todo"] is JsonObject todo && AgendaStore.Todo(todo) is { } readTodo) item = AgendaFileItem.Of(readTodo, order);
                 else if (AgendaTime.ParseDay(Str(node["day"])) is { } day && Str(node["note"]) is { } note)
                     item = AgendaFileItem.Of(day, note) with { Pictures = IndexPictures(node["pictures"]) };

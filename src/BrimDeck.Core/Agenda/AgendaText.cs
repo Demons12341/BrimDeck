@@ -170,15 +170,38 @@ public static class AgendaText
 
     // How an event repeats, for its row: the planner's rule (Repeat), or one by another calendar or of another application (Rule); null when it does not repeat.
     public static string? Repeat(AgendaEvent item)
-        => item.Rule is not { } rule ? item.Repeats ? Repeat(item.Repeat, item.FirstDay) : null
-            : Here(rule, item.Zones?.Shift ?? 0) is { } here ? Rule(here, item.FirstDay) : Loc.T("按自定义规则重复", "Custom repeat");
-
-    // A rule that counts its days in another zone (AgendaZones) by the days its times fall on here, shift days later: "周一、三" there is
-    // "周二、四". Null for one whose days of the month have no such name here.
-    private static AgendaRule? Here(AgendaRule rule, int shift)
     {
+        if (!item.Repeats) return null;
+        if (item.Zones is { } zones)
+        {
+            string custom = Loc.T("按自定义规则重复", "Custom repeat");
+            if (item.Rule is { } theirs) return Here(theirs, zones) is { } here ? Rule(here, item.FirstDay) : custom;
+            bool said = item.Repeat switch
+            {
+                AgendaRepeat.Daily => true,
+                AgendaRepeat.Weekly => zones.Steady is not null,
+                AgendaRepeat.Weekdays => zones.Steady == 0,
+                _ => SameDayOfMonth(zones)
+            };
+            if (!said) return custom;
+        }
+        return item.Rule is { } rule ? Rule(rule, item.FirstDay) : Repeat(item.Repeat, item.FirstDay);
+    }
+
+    // Whether the day of the month a series of another zone is due on is always one day of the month here: not where the clocks move it, nor
+    // at the end of a month (the 1st there is the 30th or the 31st here).
+    private static bool SameDayOfMonth(AgendaZones zones)
+        => zones.Steady is { } shift && (shift == 0 || zones.First.Day <= 28 && zones.First.Day + shift is >= 1 and <= 28);
+
+    // A rule that counts its days in another zone (AgendaZones) by the days its times fall on here: "周一、三" there may be "周二、四". Null for
+    // one whose days have no such name here.
+    private static AgendaRule? Here(AgendaRule rule, AgendaZones zones)
+    {
+        bool names = rule.ByCalendar || rule.MonthDays.Count > 0 || rule.Months.Count > 0 || rule.Positions.Count > 0 || rule.Days.Any(each => each.Nth != 0);
+        if (rule.Frequency == AgendaFrequency.Daily && !names && rule.Days.Count == 0) return rule;
+        if (zones.Steady is not { } shift) return null;
         if (shift == 0) return rule;
-        if (rule.ByCalendar || rule.MonthDays.Count > 0 || rule.Months.Count > 0 || rule.Positions.Count > 0 || rule.Days.Any(each => each.Nth != 0)) return null;
+        if (names || rule.Frequency is AgendaFrequency.Monthly or AgendaFrequency.Yearly && (rule.Days.Count > 0 || !SameDayOfMonth(zones))) return null;
         return rule with { Days = rule.Days.Select(each => (0, (DayOfWeek)(((int)each.Day + shift + 7) % 7))).ToList() };
     }
 

@@ -113,7 +113,7 @@ public partial class MainWindow
         if (state.EventId is { } eventId && book.FindEvent(eventId) is not null)
         {
             if (asTodo) { if (book.EventToTodo(eventId, todo!.Value.Day) is { } made) book.SetTodoText(made.Id, todo.Value.Text); }
-            else { var v = item!.Value; book.UpdateEvent(eventId, v.Title, v.Start, v.End, v.AllDay, v.Body, v.Repeat, v.Remind, v.Rule); }
+            else { var v = item!.Value; book.UpdateEvent(eventId, v.Title, v.Start, v.End, v.AllDay, v.Body, v.Repeat, v.Remind, v.Rule, state.Editor.RepeatChosen); }
         }
         else if (state.TodoId is { } todoId && book.FindTodo(todoId) is not null)
         {

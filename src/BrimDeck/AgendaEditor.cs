@@ -248,10 +248,16 @@ internal sealed class AgendaEditor : ClipGrid
     }
 
     // The event's times moved with the time zone (AgendaCenter.Rezoned): those in the fields, changed or not, move as much, so they
-    // still name the same moments. A time that cannot be read is left, and an all-day event's days are the same everywhere.
-    public void MoveTimes(TimeSpan by)
+    // still name the same moments. A time that cannot be read is left, and an all-day event's days are the same everywhere. series: the event
+    // as it is now, whose days, and with them its rule, may be told in another way.
+    public void MoveTimes(TimeSpan by, AgendaEvent series)
     {
-        if (AllDay.IsChecked == true) return;
+        if (by != TimeSpan.Zero && AllDay.IsChecked != true) MoveTimes(by);
+        Repeat.Follow(series);
+    }
+
+    private void MoveTimes(TimeSpan by)
+    {
         var start = AgendaTime.Midnight(StartDay.Date) + (StartTime.Value ?? TimeSpan.Zero) + by;
         var end = AgendaTime.Midnight(EndDay.Date) + EndTime.Value + by;
         if (StartTime.Value is not null) { StartDay.Date = DateOnly.FromDateTime(start); StartTime.Set(start.TimeOfDay); }
@@ -288,6 +294,9 @@ internal sealed class AgendaEditor : ClipGrid
 
     // The days written again, in the calendar dates are written in now.
     public void WriteDays() { StartDay.Write(); EndDay.Write(); Repeat.First = StartDay.Date; _todoDay.Day = _todoDay.Day; }
+
+    // Whether the user chose another way to repeat than the event's (AgendaBook.UpdateEvent).
+    public bool RepeatChosen => Repeat.Chosen;
 
     // The event the editor describes, or null while it cannot be one.
     public (string Title, string? Body, DateTime Start, DateTime End, bool AllDay, AgendaRepeat Repeat, AgendaRule? Rule, int? Remind)? Event

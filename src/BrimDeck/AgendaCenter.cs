@@ -58,9 +58,9 @@ internal sealed class AgendaCenter : IDisposable
     private TimeZoneInfo _zone = DeckTime.Zone;
     // _rezoning: the files are being read again for another zone. _reread: they were, but what was read was not taken into the book.
     private bool _rezoning, _reread;
-    // The clock jumped forward with the zone: the wall time it jumped from, and the events that moved with their moment. The times
+    // The clock jumped forward with the zone: the wall time it jumped from, and the events that keep their moment. The times
     // jumped over have come for the others.
-    private (DateTime From, IReadOnlyDictionary<string, TimeSpan> Moved)? _jumped;
+    private (DateTime From, IReadOnlySet<string> Anchored)? _jumped;
     // The readings and writes of the folder in the background, one after another.
     private Task _work = Task.CompletedTask;
     // _loaded: the folder was read, so it may be written. _dirty: changes not written yet. _indexStale: the folder's index is
@@ -99,8 +99,10 @@ internal sealed class AgendaCenter : IDisposable
     }
     // Raised after the data changed or was read, and after the reading or saving state changed.
     public event Action? Changed;
-    // Raised once the book's times are in another time zone: the events whose times moved, and by how much. BrimDeck's own stay.
-    public event Action<IReadOnlyDictionary<string, TimeSpan>>? Rezoned;
+    // Raised once the book's times are in another time zone: the events whose first times moved, and by how much. BrimDeck's own stay.
+    // The function gives where a time of an event that started at the wall time given starts now: clocks that change move a series' times by
+    // different amounts, the first one maybe by none.
+    public event Action<IReadOnlyDictionary<string, TimeSpan>, Func<string, DateTime, DateTime>>? Rezoned;
 
     // "查看" from elsewhere (the notices page): the planner page shows Day, switched to View, with ItemId marked. The request
     // waits in PendingReveal until a page takes it (TakeReveal), so a page opened afterwards still finds it.
@@ -193,28 +195,33 @@ internal sealed class AgendaCenter : IDisposable
             }
             var from = _zone;
             var before = Book.Events.Where(item => !item.AllDay).ToDictionary(item => item.Id, item => item.Start);
+            var known = Book.Events.ToDictionary(item => item.Id, StringComparer.Ordinal);
+            var anchored = known.Values.Where(item => item.Zones is not null).Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
             _zone = zone;
             _reread = false;
             Merge(scan);
             DateTime Moved(DateTime wall) => TimeZoneInfo.ConvertTime(DeckTime.Moment(wall, from), zone).DateTime;
             var moved = Book.Events.Where(item => !item.AllDay && before.TryGetValue(item.Id, out var start) && item.Start != start && item.Start == Moved(start))
                 .ToDictionary(item => item.Id, item => item.Start - before[item.Id]);
+            anchored.UnionWith(moved.Keys);
+            anchored.UnionWith(Book.Events.Where(item => item.Zones is not null).Select(item => item.Id));
+            DateTime MovedTime(string id, DateTime start) => known.TryGetValue(id, out var old) && Book.FindEvent(id) is { } item ? item.Moved(old, start) : start;
             for (int i = 0; i < _snoozed.Count; i++)
             {
                 var (id, start, at, atStart) = _snoozed[i];
-                start += moved.GetValueOrDefault(id);
+                start = MovedTime(id, start);
                 _snoozed[i] = (id, start, atStart ? start : Moved(at), atStart);
             }
             // The reminders were checked up to this moment, which another wall time names now.
             if (_checkedTo is { } checkedTo)
             {
                 _checkedTo = Moved(checkedTo);
-                _jumped = _checkedTo > checkedTo ? (checkedTo, moved) : null;
+                _jumped = _checkedTo > checkedTo ? (checkedTo, anchored) : null;
             }
             _rezoning = false;
             // The index says which zone its times are in.
             _indexStale = true; QueueSave();
-            if (moved.Count > 0) Rezoned?.Invoke(moved);
+            Rezoned?.Invoke(moved, MovedTime);
             MoveLeftTodos();
             ScheduleReminders();
             Keep(AgendaTime.Second(Clock()));
@@ -261,7 +268,7 @@ internal sealed class AgendaCenter : IDisposable
         if (Notices is { } notices)
         {
             var dues = AgendaReminders.Due(Reminding, from, now);
-            if (_jumped is { } jumped) dues.InsertRange(0, AgendaReminders.Due(Reminding.Where(item => !jumped.Moved.ContainsKey(item.Id)), jumped.From, from));
+            if (_jumped is { } jumped) dues.InsertRange(0, AgendaReminders.Due(Reminding.Where(item => !jumped.Anchored.Contains(item.Id)), jumped.From, from));
             _jumped = null;
             foreach (var due in dues)
                 if (_given.Add((due.Event.Id, DeckTime.Moment(due.At, _zone)))) gave |= Give(notices, due.Event, due.At, now);

@@ -33,11 +33,11 @@ internal sealed partial class PlannerPage
 
     // The editor (AgendaEditor) over the day's column, or over the whole page where the month is above or the page is low, and what
     // it is for: "new", "event:<id>", "todo:<id>" (a to-do opened whole) or "convert:<id>" (a to-do becoming an event). For an
-    // event, the day the time of it that was opened starts on (a repeating event's "只删除这一次" deletes that one).
+    // event, when the time of it that was opened starts (a repeating event's "只删除这一次" deletes that one).
     // _closing: an editor shrinking back to its row, taken away when it is done.
     private AgendaEditor? _editor;
     private string? _editorFor;
-    private DateOnly _editorTime;
+    private DateTime _editorTime;
     private AgendaEditor? _closing;
     // The rows drawn last, by the Id of their event or to-do: where the editor grows from and shrinks back to.
     private readonly Dictionary<string, FrameworkElement> _rows = new(StringComparer.Ordinal);
@@ -542,9 +542,9 @@ internal sealed partial class PlannerPage
         if (series is not null)
         {
             editor.FillEvent(series.Title, series.Detail, series.Start, series.End, series.AllDay, series.Repeat, series.Remind, series.Rule);
-            _editorTime = item!.FirstDay;
+            _editorTime = item!.Start;
             editor.Series = series.Repeats;
-            editor.SeriesHasEarlier = series.OccursBefore(_editorTime);
+            editor.SeriesHasEarlier = series.OccursBefore(DateOnly.FromDateTime(_editorTime), _editorTime);
         }
         else
         {
@@ -657,12 +657,12 @@ internal sealed partial class PlannerPage
     }
 
     // The events' times moved with the time zone (AgendaCenter.Rezoned): so do those of the one in the editor.
-    internal void Rezoned(IReadOnlyDictionary<string, TimeSpan> moved)
+    internal void Rezoned(IReadOnlyDictionary<string, TimeSpan> moved, Func<string, DateTime, DateTime> movedTime)
     {
         if (_editor is not { } editor || _editorFor is not { } what || !what.StartsWith("event:", StringComparison.Ordinal)
-            || !moved.TryGetValue(what[6..], out var by) || Book.FindEvent(what[6..]) is not { } series) return;
-        _editorTime = DateOnly.FromDateTime(AgendaTime.Midnight(_editorTime) + (series.Start - by).TimeOfDay + by);
-        editor.MoveTimes(by);
+            || Book.FindEvent(what[6..]) is not { } series) return;
+        _editorTime = movedTime(what[6..], _editorTime);
+        editor.MoveTimes(moved.GetValueOrDefault(series.Id), series);
     }
 
     private void SubmitEditor(AgendaEditor editor)
@@ -684,7 +684,7 @@ internal sealed partial class PlannerPage
             if (what.StartsWith("event:", StringComparison.Ordinal))
             {
                 string id = what[6..];
-                saved = (Book.UpdateEvent(id, value.Title, value.Start, value.End, value.AllDay, value.Body, value.Repeat, value.Remind, value.Rule)
+                saved = (Book.UpdateEvent(id, value.Title, value.Start, value.End, value.AllDay, value.Body, value.Repeat, value.Remind, value.Rule, editor.RepeatChosen)
                     ?? Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind, rule: value.Rule))?.Id;
             }
             else if (what.StartsWith("convert:", StringComparison.Ordinal))
@@ -716,13 +716,13 @@ internal sealed partial class PlannerPage
     private void DeleteEditor(AgendaEditor editor, AgendaDeleteScope scope)
     {
         if (!ReferenceEquals(_editor, editor) || _editorFor is not { } what) return;
-        var time = _editorTime;
+        var (time, start) = (DateOnly.FromDateTime(_editorTime), _editorTime);
         DropEditor();
         if (what.StartsWith("event:", StringComparison.Ordinal))
             _ = scope switch
             {
-                AgendaDeleteScope.This => Book.SkipOccurrence(what[6..], time),
-                AgendaDeleteScope.Later => Book.EndBefore(what[6..], time),
+                AgendaDeleteScope.This => Book.SkipOccurrence(what[6..], time, start),
+                AgendaDeleteScope.Later => Book.EndBefore(what[6..], time, start),
                 _ => Book.RemoveEvent(what[6..])
             };
         else if (what.StartsWith("todo:", StringComparison.Ordinal)) Book.RemoveTodo(what[5..]);
