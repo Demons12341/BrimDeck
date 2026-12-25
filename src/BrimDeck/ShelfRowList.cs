@@ -66,24 +66,37 @@ internal sealed class ShelfRowList : ItemsControl
     public void Update(IEnumerable<object> items)
     {
         var next = items.ToList();
-        if (_shown is not { } shown) { ItemsSource = _shown = new ObservableCollection<object>(next); return; }
+        if (_shown is not { } shown) { Replace(); return; }
+        // Where much of a long list comes or goes (a search), the rows on screen are built again at once, which costs less than
+        // telling the list of every item.
+        const int Many = 100;
+        void Replace() => ItemsSource = _shown = new ObservableCollection<object>(next);
         if (next.Count > 0 && next[0] is object[])
         {
+            bool Same(int i) => ((object[])shown[i]).SequenceEqual((object[])next[i], ReferenceEqualityComparer.Instance);
+            int both = Math.Min(shown.Count, next.Count);
+            if (Math.Max(shown.Count, next.Count) - both + Enumerable.Range(0, both).Count(i => !Same(i)) > Many) { Replace(); return; }
+            // Taken out and put in rather than set: a list whose item is set gives the row's place the new item without handing
+            // the old row back (release).
             for (int i = 0; i < next.Count; i++)
-                if (i >= shown.Count) shown.Add(next[i]);
-                else if (!((object[])shown[i]).SequenceEqual((object[])next[i], ReferenceEqualityComparer.Instance)) shown[i] = next[i];
+            {
+                if (i < shown.Count && Same(i)) continue;
+                if (i < shown.Count) shown.RemoveAt(i);
+                shown.Insert(i, next[i]);
+            }
             while (shown.Count > next.Count) shown.RemoveAt(shown.Count - 1);
         }
         else
         {
             var kept = new HashSet<object>(next, ReferenceEqualityComparer.Instance);
+            var had = new HashSet<object>(shown, ReferenceEqualityComparer.Instance);
+            if (next.Count(item => !had.Contains(item)) + shown.Count(item => !kept.Contains(item)) > Many) { Replace(); return; }
             for (int i = shown.Count - 1; i >= 0; i--) if (!kept.Contains(shown[i])) shown.RemoveAt(i);
             for (int i = 0; i < next.Count; i++)
             {
                 if (i < shown.Count && ReferenceEquals(shown[i], next[i])) continue;
                 // Taken out and put in again rather than moved: its row is then built anew for its new place.
-                int from = shown.IndexOf(next[i]);
-                if (from >= 0) shown.RemoveAt(from);
+                if (had.Contains(next[i])) shown.Remove(next[i]);
                 shown.Insert(i, next[i]);
             }
         }

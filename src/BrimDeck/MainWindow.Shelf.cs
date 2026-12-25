@@ -246,7 +246,7 @@ public partial class MainWindow
     {
         _pendingTiles.Clear();
         _shelfRows.Clear(); _rowRules.Clear(); _shelfTimes.Clear(); _shelfFacts.Clear(); _shelfTabs.Clear();
-        _shelfShows = null; _clipRows = null; _fileRows = null; _shelfHeaders.Clear();
+        _shelfShows = null; _clipRows = null; _fileRows = null; _shelfHeaders.Clear(); _shelfBodies.Clear(); _pickerSheet = null;
         _fileFrame = null; _fileTotal = null; _divider = null; _acrossViewer = null; _acrossGlide = null;
     }
     // During a resize, and while the divider between the columns is dragged, the page is built again only where its sizes step (row
@@ -314,6 +314,7 @@ public partial class MainWindow
     private void AddClipBody(Grid column, ShelfLayout layout, List<ClipEntry> clips)
     {
         FrameworkElement body;
+        _pickerSheet = null;
         if (_shelfEdit is not null) body = TextEditor(layout);
         else if (PickerShown is { } page) body = PickerBody(page, layout);
         else
@@ -322,7 +323,7 @@ public partial class MainWindow
             body = clips.Count == 0 ? ClipEmpty(layout) : Banded(ClipList(clips, layout), ShelfSide.Clipboard);
             if (!Searching && _clipTab == ShelfData.Favorites) body = FavoritesBody(layout, body);
         }
-        Grid.SetRow(body, 1); column.Children.Add(body);
+        AddBody(column, ShelfSide.Clipboard, body);
     }
     private Grid FileColumn(ShelfLayout layout, List<TransferFile> files)
     {
@@ -338,11 +339,12 @@ public partial class MainWindow
         var frame = new SmoothRectangle { Radius = corner, StrokeThickness = 1, StrokeDashArray = [4, 3], Margin = new Thickness(-left, -ListGap, -(left - 4), -4), IsHitTestVisible = false };
         Grid.SetRow(frame, 1); column.Children.Add(frame); _fileFrame = frame; ShowDropFrame();
         AddHeader(column, ShelfSide.Files, layout, null, files);
-        // In the way the settings choose for the file transfer (MainWindow.ShelfViews.cs).
-        var body = files.Count == 0 ? FileEmpty(layout) : Banded(FileList(files, layout), ShelfSide.Files);
-        Grid.SetRow(body, 1); column.Children.Add(body);
+        AddFileBody(column, layout, files);
         return column;
     }
+    // In the way the settings choose for the file transfer (MainWindow.ShelfViews.cs).
+    private void AddFileBody(Grid column, ShelfLayout layout, List<TransferFile> files) =>
+        AddBody(column, ShelfSide.Files, files.Count == 0 ? FileEmpty(layout) : Banded(FileList(files, layout), ShelfSide.Files));
     private void ShowDropFrame()
     {
         if (_fileFrame is null) return;
@@ -723,9 +725,12 @@ public partial class MainWindow
     }
     private void ChooseShelfTab(ShelfSide side, Guid? id)
     {
+        // The change of category marks every panel's page out of date (InitializeShelf); this one is brought up to date here.
+        bool stale = _shelfStale;
         if (side == ShelfSide.Clipboard) _clipTab = id; else _fileTab = id;
+        _shelfStale = stale;
         _picked.Clear();
-        BuildShelf(lazy: false, resetScroll: side);
+        UpdateShelf(resetScroll: side);
     }
 
     // A filter: its text, a dot in the category's color, and the underline when it is the one shown.

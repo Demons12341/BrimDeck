@@ -111,6 +111,7 @@ public partial class MainWindow
         var sheet = new PickerSheet(new PickerSheet.Sizes(sizes.Cell, sizes.Emoji, sizes.Symbol, sizes.Head, layout.Body), palette,
             [.. groups.Select(group => new PickerSheet.Section(group.Id, group.Name, group.Items))],
             searching ? [] : PickerItems(page, ShelfData.PickerFavorites(page)), searching ? [] : PickerItems(page, ShelfData.Recent(page)), results, () => PickerPixels);
+        if (!searching) { _pickerSheet = sheet; _pickerLists = PickerLists(page); }
         var viewer = new ScrollViewer { Content = sheet, Focusable = false, UseLayoutRounding = true };
         var glide = new WheelGlide(viewer, WheelStep(sizes.Cell));
         // Built again as it was (a copy arrived), the list stays where it was; for another page or another search, at its top.
@@ -127,6 +128,19 @@ public partial class MainWindow
         // Apply this to both the strip and the cell tips, including search results.
         body.Resources[SystemParameters.ToolTipPopupAnimationKey] = PopupAnimation.None;
         return body;
+    }
+
+    // The sheet shown (none while a search is) and the favorites and recent ones it was given. Those chosen on this page it is
+    // told of at once; those chosen on another display's panel, when the page is next brought up to date (UpdateShelf).
+    private PickerSheet? _pickerSheet;
+    private string _pickerLists = "";
+    private string PickerLists(PickerPage page) => string.Join(' ', ShelfData.PickerFavorites(page)) + "\n" + string.Join(' ', ShelfData.Recent(page));
+    private void RefreshPicker()
+    {
+        if (_pickerSheet is not { } sheet || PickerShown is not { } page || PickerLists(page) is var lists && lists == _pickerLists) return;
+        _pickerLists = lists;
+        sheet.SetFavorites(PickerItems(page, ShelfData.PickerFavorites(page)));
+        sheet.SetRecent(PickerItems(page, ShelfData.Recent(page)));
     }
 
     // Keep the header and file column in place. Stacked cards also show a count on the

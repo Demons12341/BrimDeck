@@ -80,18 +80,7 @@ public partial class MainWindow
                 Stretch = Stretch.Uniform, Width = 12, Height = 12, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0, 0, 0), IsHitTestVisible = false });
             // The text starts 28 in (the box's padding 26 and the text box's own 2), where the caret blinks; the hint starts just after
             // it, so the caret does not cross its first letter.
-            // It names the columns shown (DeckSettings.ShelfShown), and so does the box.
-            // On "表情" and "符号" the clipboard's side looks through the page shown (MainWindow.ShelfPicker.cs).
-            var page = Settings.ShelfShown == ShelfShown.Files ? null : PickerShown;
-            bool alone = Settings.ShelfShown == ShelfShown.Clipboard;
-            string what = page is PickerPage.Emoji ? (alone ? Loc.T("搜索表情", "Search emoji") : Loc.T("搜索表情与文件", "Search emoji and files"))
-                : page is PickerPage.Symbols ? (alone ? Loc.T("搜索符号", "Search symbols") : Loc.T("搜索符号与文件", "Search symbols and files"))
-                : Settings.ShelfShown switch
-            {
-                ShelfShown.Clipboard => Loc.T("搜索剪贴板", "Search clipboard"),
-                ShelfShown.Files => Loc.T("搜索文件", "Search files"),
-                _ => Loc.T("搜索剪贴板与文件", "Search clipboard and files")
-            };
+            string what = ShelfSearchHint();
             AutomationProperties.SetName(box, what);
             var hint = Label(what, 12.5, Look.Tertiary, HorizontalAlignment.Left, left: 30);
             hint.IsHitTestVisible = false; hint.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; hint.Tag = "hint";
@@ -123,6 +112,30 @@ public partial class MainWindow
             ShelfToolbar.Children.Add(receive);
         }
     }
+    // It names the columns shown (DeckSettings.ShelfShown), and so does the box.
+    // On "表情" and "符号" the clipboard's side looks through the page shown (MainWindow.ShelfPicker.cs).
+    private string ShelfSearchHint()
+    {
+        var page = Settings.ShelfShown == ShelfShown.Files ? null : PickerShown;
+        bool alone = Settings.ShelfShown == ShelfShown.Clipboard;
+        return page is PickerPage.Emoji ? (alone ? Loc.T("搜索表情", "Search emoji") : Loc.T("搜索表情与文件", "Search emoji and files"))
+            : page is PickerPage.Symbols ? (alone ? Loc.T("搜索符号", "Search symbols") : Loc.T("搜索符号与文件", "Search symbols and files"))
+            : Settings.ShelfShown switch
+        {
+            ShelfShown.Clipboard => Loc.T("搜索剪贴板", "Search clipboard"),
+            ShelfShown.Files => Loc.T("搜索文件", "Search files"),
+            _ => Loc.T("搜索剪贴板与文件", "Search clipboard and files")
+        };
+    }
+    // Another category chosen while the box is open can change what it looks through. The box itself stays, and with it the
+    // keyboard and what an input method is composing.
+    private void ShowSearchHint()
+    {
+        if (!_shelfSearching || _searchBox is not { Parent: Grid host } box) return;
+        string what = ShelfSearchHint();
+        AutomationProperties.SetName(box, what);
+        foreach (var hint in host.Children.OfType<TextBlock>().Where(text => Equals(text.Tag, "hint"))) hint.Text = what;
+    }
     private Button ToolbarGlyph(string data, string name, Action click)
     {
         var path = new Path { Data = CachedGeometry(data), StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
@@ -144,11 +157,11 @@ public partial class MainWindow
             _shelfQuery = box.Text;
             if (box.Parent is Grid host) foreach (var hint in host.Children.OfType<TextBlock>().Where(t => Equals(t.Tag, "hint"))) hint.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             if (!_shelfSearching || !IsShelfPage) return;
-            if (box.Text.Length == 0) { _searchDebounce?.Stop(); RenderShelf(); return; }
+            if (box.Text.Length == 0) { _searchDebounce?.Stop(); UpdateShelf(); return; }
             if (_searchDebounce is null)
             {
                 _searchDebounce = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(150) };
-                _searchDebounce.Tick += (_, _) => { _searchDebounce.Stop(); if (_shelfSearching && IsShelfPage) RenderShelf(); };
+                _searchDebounce.Tick += (_, _) => { _searchDebounce.Stop(); if (_shelfSearching && IsShelfPage) UpdateShelf(); };
             }
             _searchDebounce.Stop(); _searchDebounce.Start();
         };
@@ -158,7 +171,7 @@ public partial class MainWindow
     {
         _searchDebounce?.Stop();
         _shelfSearching = true; _shelfDetail = null; _shelfQuery = _searchBox?.Text ?? "";
-        RenderShelf();
+        UpdateSearch();
         BeginTyping(_searchBox);
     }
     private void CloseSearch()
@@ -167,7 +180,7 @@ public partial class MainWindow
         _shelfSearching = false; _shelfQuery = "";
         if (_searchBox is not null) _searchBox.Text = "";
         EndTyping();
-        RenderShelf();
+        UpdateSearch();
     }
 
     // Esc leaves the menu, the typing, the search or the details, in that order, before it closes the panel.
