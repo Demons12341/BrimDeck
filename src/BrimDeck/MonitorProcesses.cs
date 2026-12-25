@@ -443,8 +443,9 @@ internal sealed class ProcessListView : RasterTextElement
         }
         if (_compactRows) { CompactHeader(drawing, ppd, baseline); return; }
         var strip = new Rect(_sortRects[0].X - 1, 0, _sortRects[^1].Right - _sortRects[0].X + 2, line);
-        drawing.DrawRoundedRectangle(UI.Brush(Look.Fill), null, strip, line / 2, line / 2);
-        double now = Eased.Now, radius = (line - 2) / 2;
+        // The corners of the panel's other switches: the chosen pill's lie 1 inside the strip's.
+        double now = Eased.Now, outer = Look.Corner(6), radius = Look.Corner(5);
+        drawing.DrawRoundedRectangle(UI.Brush(Look.Fill), null, strip, outer, outer);
         for (int i = 0; i < pills.Length; i++)
         {
             double hover = Math.Clamp(_pillHover[i].At(now), 0, 1);

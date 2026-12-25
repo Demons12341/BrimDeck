@@ -152,8 +152,8 @@ public partial class MainWindow
 
     private Button AllReadButton(NoticeCenter center, bool sessions)
     {
-        var mark = new Path { Data = AllReadMark, Stroke = UI.Brush(Look.Secondary), StrokeThickness = 2.2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
-        var icon = new Viewbox { Width = 12, Height = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = new Canvas { Width = 24, Height = 24, Children = { mark } } };
+        var mark = new Path { Data = AllReadMark, Stroke = UI.Brush(Look.Secondary), StrokeThickness = 1.9, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+        var icon = new Viewbox { Width = 14, Height = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = new Canvas { Width = 24, Height = 24, Children = { mark } } };
         var (button, _) = HeadButton(icon, () => false);
         ToolTipService.SetShowOnDisabled(button, true);
         int previous = -1;
@@ -192,7 +192,7 @@ public partial class MainWindow
     private Button HeadMoreButton(NoticeCenter center, bool sessions)
     {
         string name = Loc.T("更多操作", "More");
-        var glyph = new BrowserLabel { Text = "", FontFamily = NoticeIconFont, FontSize = 12, Foreground = UI.Brush(UI.Secondary), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var glyph = new BrowserLabel { Text = "", FontFamily = NoticeIconFont, FontSize = 14, Foreground = UI.Brush(UI.Secondary), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         Button? self = null;
         bool Open() => self is not null && _shelfMenu is { IsOpen: true } open && ReferenceEquals(open.PlacementTarget, self);
         var (button, face) = HeadButton(glyph, Open);

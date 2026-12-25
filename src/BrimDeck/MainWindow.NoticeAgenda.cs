@@ -449,10 +449,11 @@ public partial class MainWindow
     }
 
     // "×" at the strip's right end: closes the strip for this notice, which then offers nothing more for the planner (kept with
-    // the notice, NoticeHub.DismissAgenda). What it added stays in the planner.
+    // the notice, NoticeHub.DismissAgenda). What it added stays in the planner. As high as the words beside it (StripLink), so
+    // that it does not make the narrow strip's row of actions higher.
     private Button StripClose(Notice notice)
     {
-        var close = AgendaDraw.IconButton(Look, CloseIcon, Loc.T("关闭", "Close"), () => _app.Notices.Hub.DismissAgenda(notice.Id));
+        var close = AgendaDraw.IconButton(Look, CloseIcon, Loc.T("关闭", "Close"), () => _app.Notices.Hub.DismissAgenda(notice.Id), height: 20);
         close.Margin = new Thickness(4, 0, 0, 0); close.VerticalAlignment = VerticalAlignment.Center;
         return close;
     }

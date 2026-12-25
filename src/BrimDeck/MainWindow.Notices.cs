@@ -1767,6 +1767,8 @@ public partial class MainWindow
         };
         TextBlock.SetLineHeight(box, lineHeight); TextBlock.SetLineStackingStrategy(box, LineStackingStrategy.BlockLineHeight);
         if (line) { box.Height = lineHeight; box.VerticalContentAlignment = VerticalAlignment.Center; }
+        // A text box keeps 2 beside its words, which would stand 2 in from the picture and the rule above and below them.
+        else box.Margin = new Thickness(-2, 0, -2, 0);
         box.PreviewMouseLeftButtonDown += (_, _) => TakeKeyboardForWords();
         WatchWords(box);
         return box;
@@ -2447,7 +2449,8 @@ public partial class MainWindow
         var glyph = new Viewbox
         {
             Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
-            Child = new Grid { Width = 16, Height = 16, Children = { new Path { Data = NoticesBell.Data, Stretch = Stretch.None, Stroke = UI.Brush(UI.Secondary), StrokeThickness = 1 } } }
+            Child = new Grid { Width = 16, Height = 16, Children = { new Path { Data = NoticesBell.Data, Stretch = Stretch.None, Stroke = UI.Brush(UI.Secondary), StrokeThickness = NoticesBell.StrokeThickness,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round } } }
         };
         bell.Children.Add(glyph);
         empty.Children.Add(bell);

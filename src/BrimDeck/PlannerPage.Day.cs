@@ -866,7 +866,7 @@ internal sealed partial class PlannerPage
         move = Act(Loc.T("改日期", "Change date"), Loc.T("改日期", "Change the date"), () => PickDay(id, move));
         actions.Children.Add(move);
         actions.Children.Add(Act(Loc.T("转为日程", "Make event"), Loc.T("转为日程", "Make it an event"), () => { if (Book.FindTodo(id) is { } kept) Convert(kept, kept.Text, kept.Day, row); }));
-        var remove = AgendaDraw.IconButton(Look, "M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6", Loc.T("删除", "Delete"), () => Book.RemoveTodo(id));
+        var remove = AgendaDraw.IconButton(Look, "M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6", Loc.T("删除", "Delete"), () => Book.RemoveTodo(id), height: 20, icon: 13);
         remove.Margin = new Thickness(2, 0, 0, 0);
         actions.Children.Add(remove);
         // Over a see-through surface an opaque shield would show as a block of the surface's full color, and a see-through one would

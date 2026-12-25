@@ -130,8 +130,9 @@ internal static class AgendaDraw
         return button;
     }
 
-    // A small icon button (24 x 20, the icon at 13): the month's arrows, a to-do's actions.
-    public static Button IconButton(PanelLook look, string data, string name, Action click, double width = 24, double height = 20, double icon = 13)
+    // A small icon button (24 x 24, the icon at 14, as the panel's other icon buttons): the month's arrows, a strip's actions. A to-do's
+    // delete button gives its own size: its row has 20 for it.
+    public static Button IconButton(PanelLook look, string data, string name, Action click, double width = 24, double height = 24, double icon = 14)
     {
         var glyph = Icon(data, icon, look.Secondary);
         glyph.HorizontalAlignment = HorizontalAlignment.Center; glyph.VerticalAlignment = VerticalAlignment.Center;
@@ -321,7 +322,11 @@ internal static class AgendaFields
     public static TextBox Box(PanelLook look, Action<TextBox> keyboard, double size = 12.5, bool ring = true)
     {
         var frame = new FrameworkElementFactory(typeof(Border), "Frame");
-        frame.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        // The fill has a layer of its own under the frame: Border draws its fill inside its edge, which is there, seen or not, so the
+        // fill stood 1.5 in from the fields without an edge above and below it.
+        var ground = new FrameworkElementFactory(typeof(Border));
+        ground.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        ground.SetValue(Border.CornerRadiusProperty, new CornerRadius(look.Corner(8)));
         frame.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
         frame.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
         frame.SetValue(Border.CornerRadiusProperty, new CornerRadius(look.Corner(8)));
@@ -336,9 +341,12 @@ internal static class AgendaFields
         layers.AppendChild(bands);
         layers.AppendChild(host);
         frame.AppendChild(layers);
+        var root = new FrameworkElementFactory(typeof(Grid));
+        root.AppendChild(ground);
+        root.AppendChild(frame);
         var box = new LetterBox
         {
-            Template = new ControlTemplate(typeof(TextBox)) { VisualTree = frame }, FontFamily = UI.PanelFont, FontSize = size, Foreground = UI.Brush(look.Primary),
+            Template = new ControlTemplate(typeof(TextBox)) { VisualTree = root }, FontFamily = UI.PanelFont, FontSize = size, Foreground = UI.Brush(look.Primary),
             CaretBrush = UI.Brush(look.Primary), SelectionBrush = UI.Brush(look.Accent), Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
             BorderThickness = new Thickness(0), Padding = new Thickness(0), VerticalContentAlignment = VerticalAlignment.Center, FocusVisualStyle = null
         };

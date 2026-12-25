@@ -449,7 +449,7 @@ public partial class MainWindow
         string name = side == ShelfSide.Clipboard ? Loc.T("剪贴板", "Clipboard") : Loc.T("文件中转", "File transfer");
         // The name and the filters, left to right; "分类 ⌄" last takes what room is left, its word trimmed to it.
         var tabs = new DockPanel { LastChildFill = false, VerticalAlignment = VerticalAlignment.Center };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, -4, 0) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, -3, 0) };
         Grid.SetColumn(buttons, 1);
         row.Children.Add(tabs); row.Children.Add(buttons);
         var title = Label(name, layout.Title, Look.Primary, HorizontalAlignment.Left); title.FontWeight = FontWeights.SemiBold;
@@ -682,14 +682,14 @@ public partial class MainWindow
         owner.Unloaded += (_, _) => tip.IsOpen = false;
         return tip;
     }
-    // "清除": a bin, 22 DIP square with 2 at its right; what it clears is said when the pointer rests on it.
+    // "清除": a bin, 24 DIP square; what it clears is said when the pointer rests on it.
     private const double ClearWidth = 24;
     private const string BinIcon = "M 2.5,4.5 H 13.5 M 6,4.5 V 3 H 10 V 4.5 M 4,4.5 L 4.7,13.5 H 11.3 L 12,4.5 M 6.8,7 V 11 M 9.2,7 V 11";
     private Border ClearButton(string tip, Action click)
     {
         var glyph = MenuGlyph(BinIcon, Look.Secondary); glyph.Margin = new Thickness(0); glyph.HorizontalAlignment = HorizontalAlignment.Center;
-        var button = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
-            Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 2, 0) };
+        var button = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
+            Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
         HoverTip(button, tip);
         AutomationProperties.SetName(button, tip);
         button.MouseEnter += (_, _) => { button.Background = UI.Brush(Look.Hex("hover")); glyph.Stroke = UI.Brush(Look.Primary); };
@@ -705,8 +705,8 @@ public partial class MainWindow
     private Border DragAllButton()
     {
         var glyph = MenuGlyph(DragOutIcon, Look.Secondary); glyph.Margin = new Thickness(0); glyph.HorizontalAlignment = HorizontalAlignment.Center;
-        var button = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
-            Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 2, 0) };
+        var button = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
+            Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center };
         var tip = HoverTip(button, Loc.T("拖出全部文件", "Drag out all files"));
         AutomationProperties.SetName(button, Loc.T("拖出全部文件", "Drag out all files"));
         button.MouseEnter += (_, _) => { button.Background = UI.Brush(Look.Hex("hover")); glyph.Stroke = UI.Brush(Look.Primary); };
