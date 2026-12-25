@@ -168,7 +168,7 @@ public static class AgendaText
         _ => Loc.T("不重复", "Does not repeat")
     };
 
-    // How an event repeats, for its row: the planner's rule (Repeat) or another application's (Rule); null when it does not repeat.
+    // How an event repeats, for its row: the planner's rule (Repeat), or one by another calendar or of another application (Rule); null when it does not repeat.
     public static string? Repeat(AgendaEvent item) => item.Rule is { } rule ? Rule(rule, item.FirstDay) : item.Repeats ? Repeat(item.Repeat, item.FirstDay) : null;
 
     // How a rule of another calendar application repeats: "每两周的周一、三", "每月第二个周二", "每月最后一个工作日", "每年 3月第二个周日"
@@ -177,6 +177,7 @@ public static class AgendaText
     public static string Rule(AgendaRule rule, DateOnly first)
     {
         string custom = Loc.T("按自定义规则重复", "Custom repeat");
+        if (rule.ByCalendar) return InCalendar(rule, first) ?? custom;
         bool plainDays = rule.Days.All(each => each.Nth == 0);
         var days = rule.Days.Select(each => each.Day).Distinct().OrderBy(day => ((int)day + 6) % 7).ToList();
         switch (rule.Frequency)
@@ -199,6 +200,22 @@ public static class AgendaText
                 if (InMonth(rule, first, days, plainDays) is not { } day) return custom;
                 return Every(rule.Interval, AgendaFrequency.Yearly, Loc.T(" " + months + day.Replace(" ", ""), $"{day} of {months}"));
         }
+    }
+
+    // A rule by another calendar, by the month and day it names: a time of it may fall on another (the 29th for the 30th). "每年 农历八月十五", "每月 农历初一",
+    // "每年 农历腊月最后一天", "每年 波斯历10月4日" ("Yearly on month 8, day 15 (Chinese lunar)", "Yearly on 4 Dey (Persian)"). Null outside the
+    // calendar's table.
+    private static string? InCalendar(AgendaRule rule, DateOnly first)
+    {
+        var system = rule.Calendar;
+        if (CalendarSystems.Numbered(first, system) is not { } from) return null;
+        var (number, leap, day) = rule.Named(from);
+        bool last = rule.OnLastDay, lunar = system is CalendarSystem.Chinese or CalendarSystem.Korean, yearly = rule.Frequency == AgendaFrequency.Yearly;
+        string name = CalendarSystems.Name(system), month = yearly ? CalendarSystems.NumberedMonthName(number, leap, system) : "";
+        if (!Loc.IsEnglish) return (yearly ? $"每年 {name}{month}" : $"每月 {name}") + (last ? "最后一天" : lunar ? CalendarSystems.LunarDay(day) : $"{day}日");
+        if (lunar) month = month.ToLowerInvariant();
+        string when = !yearly ? last ? "the last day" : $"day {day}" : last ? $"the last day of {month}" : lunar ? $"{month}, day {day}" : $"{day} {month}";
+        return $"{(yearly ? "Yearly" : "Monthly")} on {when} ({name})";
     }
 
     // Which days of a month a rule takes, in words, or null for one too involved to say.

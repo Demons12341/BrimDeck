@@ -31,9 +31,7 @@ public sealed partial class SettingsWindow
         var where = Row(Loc.T("国家或地区", "Countries or regions"), chips, help: () => Loc.T("“跟随时区”随“常规 › 时区”变化，也可以添加其他国家或地区。同一天有多个节日时，按这里的顺序显示。",
             "\"Follow time zone\" changes with General › Time zone. Other countries or regions can be added. A day's holidays are listed in this order."));
         where.IsEnabled = S.AgendaHolidays;
-        Group(Toggle(Loc.T("显示节日", "Show holidays"), S.AgendaHolidays, value => { Change(s => s.AgendaHolidays = value); where.IsEnabled = value; },
-            help: Loc.T("在月历的日期下方显示节日名称。中国的放假和补班日期另外标出“休”和“班”。数据随软件更新，不需要联网。",
-                "Names the holidays under the month's dates. China's days off and make-up workdays are also marked 休 and 班. The data comes with BrimDeck's updates; nothing is downloaded.")), where);
+        Group(Toggle(Loc.T("显示节日", "Show holidays"), S.AgendaHolidays, value => { Change(s => s.AgendaHolidays = value); where.IsEnabled = value; }), where);
     }
 
     // "跟随时区：中国"; without a country for the zone, "跟随时区".
@@ -131,9 +129,8 @@ public sealed partial class SettingsWindow
         Group(weekRow,
             Row(calendar, ProfileCombo(calendar, [.. mains.Select(choice => choice == AgendaMainCalendar.Region ? Follow(CalendarSystems.Name(AgendaLocale.MainOf(choice, country))) : CalendarSystems.Name(AgendaLocale.MainOf(choice, country)))],
                     Array.IndexOf(mains, S.AgendaMainCalendar), index => { Change(s => s.AgendaMainCalendar = mains[index]); FillSecond(); }, width),
-                help: () => Loc.T("决定计划页和时钟旁日期的年份、月份和日期。可选公历、波斯历、佛历。已添加的日程不受影响，重复日程仍按公历计算。",
-                    "The years, months and days of the planner and of the date beside the clock: Gregorian, Persian or Buddhist. Events already added are not changed, and repeating events still follow the Gregorian calendar.")),
-            Row(second, secondHost, help: () => Loc.T("用小字同时显示另一种历法，也可以不显示。选择农历时同时显示节气。伊斯兰历可能与当地公布的日期相差一天。",
-                "Another calendar's dates in small letters, or none. With the Chinese lunar calendar the solar terms show too. Islamic dates may differ from those announced locally by a day.")));
+                help: () => Loc.T("决定计划页和时钟旁日期的年份、月份和日期。重复日程默认按公历计算。",
+                    "The years, months and days of the planner and of the date beside the clock. Repeating events follow the Gregorian calendar unless another is chosen.")),
+            Row(second, secondHost));
     }
 }

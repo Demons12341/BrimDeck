@@ -257,7 +257,7 @@ public static class AgendaIcsItems
     // The planner's own rule that says the same as rule, or None.
     private static AgendaRepeat Plain(AgendaRule rule, DateOnly first)
     {
-        if (rule.Interval != 1 || rule.Positions.Count > 0 || rule.Days.Any(each => each.Nth != 0)) return AgendaRepeat.None;
+        if (rule.ByCalendar || rule.Interval != 1 || rule.Positions.Count > 0 || rule.Days.Any(each => each.Nth != 0)) return AgendaRepeat.None;
         var days = rule.Days.Select(each => each.Day).Distinct().ToList();
         bool Only(IReadOnlyList<int> list, int value) => list.Count == 0 || list.Count == 1 && list[0] == value;
         return rule.Frequency switch
@@ -335,7 +335,7 @@ public static class AgendaIcsItems
         main.Set("DTSTAMP", Utc(utcNow));
         switch (item.Kind)
         {
-            case AgendaFileKind.Event: FillEvent(main, item.Event!, zones); FillChanges(calendar, main, item.Event!, zones, utcNow); break;
+            case AgendaFileKind.Event: if (!FillEvent(main, item.Event!, zones)) FillChanges(calendar, main, item.Event!, zones, utcNow); break;
             case AgendaFileKind.Todo: FillTodo(main, item.Todo!, zones); break;
             default: FillNote(main, item, zones, carried); break;
         }
@@ -356,13 +356,15 @@ public static class AgendaIcsItems
         if (at < 0 || at > component.Properties.Count) component.Properties.Add(property); else component.Properties.Insert(at, property);
     }
 
-    private static void FillEvent(IcsComponent main, AgendaEvent item, IcsZones zones)
+    // Whether the file keeps a rule the planner cannot follow, whose times changed alone the event does not have either: they stay as they are.
+    private static bool FillEvent(IcsComponent main, AgendaEvent item, IcsZones zones)
     {
         // What the file said before, read the way the planner reads it, to tell what the planner wrote from what it keeps.
         var oldStart = IcsWhen.Of(main.Get("DTSTART"));
         bool wasAllDay = oldStart?.Form == IcsForm.Date;
         var oldRule = oldStart is { } before ? Rule(main, zones.ToLocal(before), wasAllDay, zones) : (AgendaRepeat.None, null, null, true, false);
         var oldAlarm = Alarm(main, wasAllDay).Alarm;
+        bool keeps = !item.Repeats && oldRule.Present && !oldRule.Known;
 
         main.SetText("SUMMARY", item.Title);
         main.SetText("DESCRIPTION", item.Detail);
@@ -382,7 +384,7 @@ public static class AgendaIcsItems
             foreach (var day in item.Skipped.Order())
                 main.Properties.Add((item.AllDay ? new IcsWhen(AgendaTime.Midnight(day), IcsForm.Date) : zones.FromLocal(day.ToDateTime(TimeOnly.FromDateTime(item.Start)), start)).Property("EXDATE"));
         }
-        else if (!(oldRule.Present && !oldRule.Known))
+        else if (!keeps)
         {
             main.Remove("RRULE");
             main.Remove("EXDATE");
@@ -403,6 +405,7 @@ public static class AgendaIcsItems
             main.Components.Add(alarm);
         }
         Common(main, item.Created, item.Source, item.Extra, zones);
+        return keeps;
     }
 
     // The times changed alone (RECURRENCE-ID) as the event has them: one the event no longer has (deleted, or the series ended

@@ -43,8 +43,8 @@ public sealed class AgendaFolder(string dataFolder, bool mustExist = false)
     public const string FolderName = "agenda", Events = "events", Todos = "todos", Notes = "notes", Meta = ".brimdeck";
     private const string IndexName = "index.json", StateName = "state.json";
     // 2: a note's pictures (Key, type, size) are kept with it. 3: an event's full rule and its changed times. 4: a picture's line and width.
-    // 5: a picture's place in its line.
-    private const int IndexFormat = 5;
+    // 5: a picture's place in its line. 6: a rule by another calendar (AgendaRule.ByCalendar), which was kept as an event that does not repeat.
+    private const int IndexFormat = 6;
     public string DataFolder { get; } = dataFolder;
     public string RootPath => Path.Combine(DataFolder, FolderName);
     private string MetaPath => Path.Combine(RootPath, Meta);

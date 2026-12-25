@@ -28,8 +28,8 @@ A holiday's name stands under its date, cut with "…" where it does not fit; th
 
 Under Settings › Planner › Events and to-dos › Month:
 
-- **Calendar**: Gregorian, Persian or Buddhist. The month, the date pickers and the date beside the collapsed clock use it. Events already added are not changed, and repeating events still follow the Gregorian calendar.
-- **Under the dates**: another calendar's dates in small letters: Gregorian, Chinese lunar (with the solar terms), Korean lunar, Islamic, Hebrew or Persian, or none.
+- **Calendar**: Gregorian, Persian or Buddhist. The month, the date pickers and the date beside the collapsed clock use it. Events already added are not changed, and repeating events follow the Gregorian calendar unless another is chosen (see Repeat under Events).
+- **Under the dates**: another calendar's dates in small letters: Gregorian, Chinese lunar (with the solar terms), Korean lunar, Islamic, Hebrew or Persian, or none. The date pickers of events and to-dos show it too.
 
 Both can follow the country or region of the chosen time zone. After an update from an earlier version the calendar stays Gregorian and the week starts on the same day as before; change them in settings if needed.
 
@@ -37,7 +37,11 @@ Both can follow the country or region of the chosen time zone. After an update f
 
 - **Two views**: "List" lists the day's events by time, with the time (or "All day"), the title and the first line of the notes; "Blocks" draws them on a timeline that starts an hour before the day's first event, or at 8:00 when there is none. Events that have ended turn gray.
 - **Adding and changing**: click "Add event" at the bottom, or an event, and fill in the title, notes, start and end dates and times, or choose "All day". A new event's default length and reminder are set in settings.
-- **Repeat**: does not repeat, daily, every weekday, weekly, monthly or yearly. Deleting a repeating event offers "This one only", "This one and later ones" or "All of them".
+- **Repeat**: does not repeat, daily, every weekday, weekly, monthly or yearly. While the month shows the Chinese lunar, Korean lunar, Persian, Islamic or Hebrew calendar, an event can also repeat every month or year by that calendar, such as "Yearly on month 8, day 15 (Chinese lunar)"; the date is worked out from the start date.
+  - An event on the 30th falls on the last day of a month that has no 30th. When the start date is the 29th and the last day of its month, "Yearly on the last day of month 12 (Chinese lunar)" can be chosen, which suits Chinese New Year's Eve.
+  - An event in an ordinary month appears once, in that month, in a year that also has a leap month of the same number. An event in a leap month appears in the ordinary month of the same number in years without it (the Hebrew calendar's Adar I becomes Adar).
+  - These rules are saved with an extension of the iCalendar standard (RFC 7529). A calendar application that does not support it may show only the first time, or not show the event.
+- **Deleting a repeating event** offers "This one only", "This one and later ones" or "All of them".
 - **Reminders**: choose how long before the event to be reminded; the reminder arrives as a notice on the island, from which you can view the event or be reminded later. How much later is chosen in settings. A reminder missed while BrimDeck was not running or the PC was asleep is listed as an unread notice until the event ends, and not after.
 
 ### Time zone

@@ -103,14 +103,15 @@ public static class AgendaReminders
         return due;
     }
 
-    // The first reminder after after, or null when there is none within four weeks and a day.
+    // The first reminder after after. When there is none within four weeks and a day but one may come later, the end of that time, to look again
+    // from; null when none is to come.
     public static DateTime? Next(IEnumerable<AgendaEvent> events, DateTime after)
     {
         DateTime? next = null;
         var limit = after.AddDays(Largest / (24 * 60) + 1);
         foreach (var item in events)
             if (item.Remind is { } minutes && InRange(item, minutes, after, next ?? limit).FirstOrDefault() is { } due) next = due.At;
-        return next;
+        return next ?? (events.Any(item => item.Remind is not null && (item.Repeats ? !(item.Until < DateOnly.FromDateTime(after)) : item.RemindAt > after)) ? limit : null);
     }
 
     // A series' reminder moves by exactly as many whole days as its start, including reminders after midnight for all-day events.

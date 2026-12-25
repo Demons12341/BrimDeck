@@ -108,6 +108,9 @@ public sealed class AgendaLocale
         return second == main || second == CalendarSystem.Gregorian && main == CalendarSystem.Buddhist ? null : second;
     }
 
+    // The calendars the month shows, other than the Gregorian one, whose months and days an event may repeat by (AgendaRule.Offered).
+    public IEnumerable<CalendarSystem> RepeatCalendars => new[] { Main, Second ?? Main }.Distinct().Where(system => system is not (CalendarSystem.Gregorian or CalendarSystem.Buddhist));
+
     // ---- The month ----
 
     // Whether anything stands under the dates, which the month makes room for.

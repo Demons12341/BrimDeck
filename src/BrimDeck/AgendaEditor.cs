@@ -217,15 +217,15 @@ internal sealed class AgendaEditor : ClipGrid
     // ---- Filling and reading ----
 
     // An event's values: an all-day event's end is its last day; a timed one ending at 00:00 ends at 24:00 of the day before. For a
-    // series, its first time and how it repeats. remind: its reminder (AgendaEvent.Remind), null for none. An all-day event's hidden
+    // series, its first time and how it repeats (rule: AgendaEvent.Rule, shown when it is by another calendar). remind: its reminder (AgendaEvent.Remind), null for none. An all-day event's hidden
     // times, shown when it is made timed, are a new event's.
-    public void FillEvent(string title, string? body, DateTime start, DateTime end, bool allDay, AgendaRepeat repeat, int? remind)
+    public void FillEvent(string title, string? body, DateTime start, DateTime end, bool allDay, AgendaRepeat repeat, int? remind, AgendaRule? rule = null)
     {
         _title.Text = title;
         _body.Text = body ?? "";
         StartDay.Date = DateOnly.FromDateTime(start);
         Repeat.First = StartDay.Date;
-        Repeat.Repeat = repeat;
+        Repeat.Set(repeat, rule);
         StartTime.Set(start.TimeOfDay);
         if (allDay)
         {
@@ -272,7 +272,7 @@ internal sealed class AgendaEditor : ClipGrid
     {
         Series = other.Series; SeriesHasEarlier = other.SeriesHasEarlier;
         StartDay.Date = other.StartDay.Date; EndDay.Date = other.EndDay.Date;
-        Repeat.First = StartDay.Date; Repeat.Repeat = other.Repeat.Repeat;
+        Repeat.TakeFrom(other.Repeat);
         AllDay.IsChecked = other.AllDay.IsChecked;
         AllDayChanged();
         Remind.TakeFrom(other.Remind);
@@ -290,7 +290,7 @@ internal sealed class AgendaEditor : ClipGrid
     public void WriteDays() { StartDay.Write(); EndDay.Write(); Repeat.First = StartDay.Date; _todoDay.Day = _todoDay.Day; }
 
     // The event the editor describes, or null while it cannot be one.
-    public (string Title, string? Body, DateTime Start, DateTime End, bool AllDay, AgendaRepeat Repeat, int? Remind)? Event
+    public (string Title, string? Body, DateTime Start, DateTime End, bool AllDay, AgendaRepeat Repeat, AgendaRule? Rule, int? Remind)? Event
     {
         get
         {
@@ -301,12 +301,12 @@ internal sealed class AgendaEditor : ClipGrid
             if (allDay)
             {
                 if (EndDay.Date < StartDay.Date) return null;
-                return (title, body, AgendaTime.Midnight(StartDay.Date), AgendaTime.Midnight(EndDay.Date), true, Repeat.Repeat, Remind.Remind);
+                return (title, body, AgendaTime.Midnight(StartDay.Date), AgendaTime.Midnight(EndDay.Date), true, Repeat.Repeat, Repeat.Rule, Remind.Remind);
             }
             if (StartTime.Value is not { } from || EndTime.Value is not { } to || from >= TimeSpan.FromHours(24)) return null;
             var start = AgendaTime.Midnight(StartDay.Date) + from;
             var end = AgendaTime.Midnight(EndDay.Date) + to;
-            return end > start ? (title, body, start, end, false, Repeat.Repeat, Remind.Remind) : null;
+            return end > start ? (title, body, start, end, false, Repeat.Repeat, Repeat.Rule, Remind.Remind) : null;
         }
     }
 

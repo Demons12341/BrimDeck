@@ -704,15 +704,7 @@ internal sealed partial class PlannerPage : ClipGrid
     private string Fitted(string text, double size, double width)
     {
         if (_fitted.TryGetValue((text, size, width), out var kept)) return kept;
-        string shown = text;
-        // A name that fits whole may come a little nearer the fill's edges than a cut one.
-        if (AgendaDraw.Width(text, size) > width + 3)
-        {
-            int[] starts = StringInfo.ParseCombiningCharacters(text);
-            int count = starts.Length - 1;
-            do shown = text[..starts[count]].TrimEnd() + "…"; while (AgendaDraw.Width(shown, size) > width && --count > 0);
-        }
-        return _fitted[(text, size, width)] = shown;
+        return _fitted[(text, size, width)] = AgendaDraw.Cut(text, size, width);
     }
 
     // ---- The line about the file ----

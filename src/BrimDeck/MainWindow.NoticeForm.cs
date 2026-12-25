@@ -55,7 +55,7 @@ public partial class MainWindow
         var habits = AgendaCenter.Habits;
         if (item is not null)
             ShowNoticeForm(notice, item.Id, null, AgendaEditor.Kind.Event, new NoticeEventText(item.Title, item.Detail, false), item.Start, item.End, item.AllDay, item.Repeat, item.Remind,
-                item.Title, item.FirstDay, typing, false);
+                item.Title, item.FirstDay, typing, false, item.Rule);
         else if (todo is not null)
         {
             var start = AgendaCalendar.NewEventStart(todo.Day ?? DateOnly.FromDateTime(DeckTime.Clock), DeckTime.Clock);
@@ -64,11 +64,11 @@ public partial class MainWindow
         }
     }
 
-    // text: the event's title and body to start from; repeat and remind: how it repeats (a series is shown by its first time, and a
+    // text: the event's title and body to start from; repeat, rule and remind: how it repeats (a series is shown by its first time, and a
     // change applies to every time of it) and its reminder, null for none. words and day: the to-do's. select: the title is for the
     // user to confirm, and takes the keyboard selected.
     private void ShowNoticeForm(Notice notice, string? eventId, string? todoId, AgendaEditor.Kind kind, NoticeEventText text, DateTime start, DateTime end, bool allDay,
-        AgendaRepeat repeat, int? remind, string words, DateOnly? day, bool typing, bool select)
+        AgendaRepeat repeat, int? remind, string words, DateOnly? day, bool typing, bool select, AgendaRule? rule = null)
     {
         CloseNoticeForm();
         bool existing = eventId is not null || todoId is not null;
@@ -76,7 +76,7 @@ public partial class MainWindow
         var editor = new AgendaEditor(Look, AgendaKeyboard, () => DateOnly.FromDateTime(DeckTime.Clock), kind, null,
             existing ? Loc.T("保存", "Save") : Loc.T("加入日程", "Add event"), existing ? Loc.T("保存", "Save") : Loc.T("加入待办", "Add to-do"),
             source: () => NoticeSourceLine(source));
-        editor.FillEvent(text.Title, text.Body, start, end, allDay, repeat, remind);
+        editor.FillEvent(text.Title, text.Body, start, end, allDay, repeat, remind, rule);
         editor.FillTodo(words, day);
         var state = new NoticeFormState(notice.Id, editor, eventId, todoId);
         editor.Submitted += () => SaveNoticeForm(state);
@@ -113,19 +113,19 @@ public partial class MainWindow
         if (state.EventId is { } eventId && book.FindEvent(eventId) is not null)
         {
             if (asTodo) { if (book.EventToTodo(eventId, todo!.Value.Day) is { } made) book.SetTodoText(made.Id, todo.Value.Text); }
-            else { var v = item!.Value; book.UpdateEvent(eventId, v.Title, v.Start, v.End, v.AllDay, v.Body, v.Repeat, v.Remind); }
+            else { var v = item!.Value; book.UpdateEvent(eventId, v.Title, v.Start, v.End, v.AllDay, v.Body, v.Repeat, v.Remind, v.Rule); }
         }
         else if (state.TodoId is { } todoId && book.FindTodo(todoId) is not null)
         {
             if (asTodo) { book.SetTodoText(todoId, todo!.Value.Text); book.SetTodoDay(todoId, todo.Value.Day); }
-            else { var v = item!.Value; book.TodoToEvent(todoId, v.Title, v.Start, v.End, v.AllDay, v.Body, v.Repeat, v.Remind); }
+            else { var v = item!.Value; book.TodoToEvent(todoId, v.Title, v.Start, v.End, v.AllDay, v.Body, v.Repeat, v.Remind, v.Rule); }
         }
         else if (notice is not null)
         {
             // New, or what it was to change is gone meanwhile (removed on the planner page): added afresh from the notice.
             var source = AgendaSource.From(notice);
             if (asTodo) book.AddTodo(todo!.Value.Text, todo.Value.Day, now, source);
-            else { var v = item!.Value; book.AddEvent(v.Title, v.Start, v.End, v.AllDay, now, v.Body, source, v.Repeat, v.Remind); }
+            else { var v = item!.Value; book.AddEvent(v.Title, v.Start, v.End, v.AllDay, now, v.Body, source, v.Repeat, v.Remind, v.Rule); }
         }
         RenderNotices();
     }

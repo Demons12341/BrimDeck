@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 
 namespace BrimDeck.Core.Agenda;
@@ -32,6 +33,7 @@ public static class CalendarSystems
         var calendar = Calendars[system];
         var time = day.ToDateTime(TimeOnly.MinValue);
         if (time < calendar.MinSupportedDateTime || time > calendar.MaxSupportedDateTime) return null;
+        if (system == CalendarSystem.Persian) return PersianOf(day);
         if (system == CalendarSystem.Chinese)
             foreach (var (first, number) in LunarMonthsMoved)
                 if (day.DayNumber - first.DayNumber is >= 0 and < 30 and var past) return new(day.Year, number, past + 1);
@@ -41,6 +43,49 @@ public static class CalendarSystems
         if (calendar is EastAsianLunisolarCalendar && calendar.GetLeapMonth(year) is > 0 and var at && month >= at) { leap = month == at; month--; }
         return new(year, month, calendar.GetDayOfMonth(time), leap);
     }
+
+    // .NET works out the sun's place again for every Persian date asked for, some ten microseconds each, and a series asks for thousands. Only
+    // the year's first day needs that, and it is kept: six months of 31 days, then 30, and the twelfth takes what is left.
+    private static readonly ConcurrentDictionary<int, int> PersianYears = new();
+    private static CalendarDate PersianOf(DateOnly day)
+    {
+        static int Begins(int year) => PersianYears.GetOrAdd(year, static each => DateOnly.FromDateTime(Calendars[CalendarSystem.Persian].ToDateTime(each, 1, 1, 0, 0, 0, 0)).DayNumber);
+        int year = day.Year - 621;
+        if (day.DayNumber < Begins(year)) year--;
+        int past = day.DayNumber - Begins(year);
+        return past < 186 ? new(year, past / 31 + 1, past % 31 + 1) : new(year, (past - 186) / 30 + 7, (past - 186) % 30 + 1);
+    }
+
+    // A day's date with its month numbered as repeat rules number it (AgendaRule.Calendar): the Hebrew calendar's Adar I is the leap month after
+    // the fifth, so that Adar, and Adar II in a leap year, is always the sixth and Nisan the seventh.
+    public static CalendarDate? Numbered(DateOnly day, CalendarSystem system)
+    {
+        if (Of(day, system) is not { } date) return null;
+        if (system != CalendarSystem.Hebrew || date.Month < 6 || !Calendars[system].IsLeapYear(date.Year)) return date;
+        return date with { Month = date.Month - 1, Leap = date.Month == 6 };
+    }
+
+    // Whether a year has a leap month after the month of a number (Numbered).
+    public static bool HasLeapMonth(int year, int month, CalendarSystem system) => Calendars.GetValueOrDefault(system) switch
+    {
+        EastAsianLunisolarCalendar calendar => calendar.GetLeapMonth(year) == month + 1,
+        HebrewCalendar calendar => month == 5 && calendar.IsLeapYear(year),
+        _ => false
+    };
+
+    // Whether day is the last of its month. The last day of a calendar's table has none after it to tell by, but the month's length.
+    public static bool IsMonthEnd(DateOnly day, CalendarSystem system)
+    {
+        if (Of(day, system) is not { } date) return false;
+        if (day < DateOnly.MaxValue && Of(day.AddDays(1), system) is { } next) return next.Day == 1;
+        if (!Calendars.TryGetValue(system, out var calendar)) return date.Day == DateTime.DaysInMonth(day.Year, day.Month);
+        var time = day.ToDateTime(TimeOnly.MinValue);
+        return calendar.GetDaysInMonth(calendar.GetYear(time), calendar.GetMonth(time)) == date.Day;
+    }
+
+    // The name of a month by its number in repeat rules (Numbered): the Hebrew calendar's sixth is Adar in every year.
+    public static string NumberedMonthName(int month, bool leap, CalendarSystem system) => system != CalendarSystem.Hebrew ? MonthName(new(0, month, 1, leap), system)
+        : leap ? Loc.T("亚达一月", "Adar I") : Loc.T(HebrewMonthsChinese[month - 1], HebrewMonths[month - 1]);
 
     // The first day of the month day is in. Only for the calendars a month can be laid out in; a day before the Persian calendar
     // begins falls back to the Gregorian month.

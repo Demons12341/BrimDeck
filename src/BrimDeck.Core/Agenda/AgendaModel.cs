@@ -60,7 +60,8 @@ public sealed record AgendaEvent
     public AgendaRepeat Repeat { get; init; }
     public DateOnly? Until { get; init; }
     public IReadOnlyList<DateOnly> Skipped { get; init; } = [];
-    // How the series repeats when the rule is not one of Repeat's (Repeat is None then); null for the others.
+    // How the series repeats when the rule is not one of Repeat's (Repeat is None then): by another calendar's months and days, or as another
+    // calendar application has it; null for the others.
     public AgendaRule? Rule { get; init; }
     // Times of the series changed alone in another calendar application, by the day each was due on (iCalendar RECURRENCE-ID).
     public IReadOnlyList<AgendaChange> Changes { get; init; } = [];

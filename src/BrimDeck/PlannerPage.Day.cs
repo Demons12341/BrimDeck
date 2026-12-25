@@ -541,7 +541,7 @@ internal sealed partial class PlannerPage
         var editor = Make();
         if (series is not null)
         {
-            editor.FillEvent(series.Title, series.Detail, series.Start, series.End, series.AllDay, series.Repeat, series.Remind);
+            editor.FillEvent(series.Title, series.Detail, series.Start, series.End, series.AllDay, series.Repeat, series.Remind, series.Rule);
             _editorTime = item!.FirstDay;
             editor.Series = series.Repeats;
             editor.SeriesHasEarlier = series.OccursBefore(_editorTime);
@@ -684,16 +684,16 @@ internal sealed partial class PlannerPage
             if (what.StartsWith("event:", StringComparison.Ordinal))
             {
                 string id = what[6..];
-                saved = (Book.UpdateEvent(id, value.Title, value.Start, value.End, value.AllDay, value.Body, value.Repeat, value.Remind)
-                    ?? Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind))?.Id;
+                saved = (Book.UpdateEvent(id, value.Title, value.Start, value.End, value.AllDay, value.Body, value.Repeat, value.Remind, value.Rule)
+                    ?? Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind, rule: value.Rule))?.Id;
             }
             else if (what.StartsWith("convert:", StringComparison.Ordinal))
             {
-                var made = Book.TodoToEvent(what[8..], value.Title, value.Start, value.End, value.AllDay, value.Body, value.Repeat, value.Remind)
-                    ?? Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind);
+                var made = Book.TodoToEvent(what[8..], value.Title, value.Start, value.End, value.AllDay, value.Body, value.Repeat, value.Remind, value.Rule)
+                    ?? Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind, rule: value.Rule);
                 if (made is not null) { ShowMade(made); saved = made.Id; }
             }
-            else saved = Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind)?.Id;
+            else saved = Book.AddEvent(value.Title, value.Start, value.End, value.AllDay, now, value.Body, repeat: value.Repeat, remind: value.Remind, rule: value.Rule)?.Id;
         }
         CloseEditor(saved);
     }

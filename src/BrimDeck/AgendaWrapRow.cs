@@ -3,7 +3,7 @@ using System.Windows.Controls;
 
 namespace BrimDeck;
 
-// Lays its children out left to right, Gap apart, starting a new line LineGap below where the next does not fit: the forms' "重复"
+// Lays its children out left to right, Gap apart, each no wider than the row, starting a new line LineGap below where the next does not fit: the forms' "重复"
 // and "提醒", which go one under the other on a narrow column.
 //
 // The lines are broken in Arrange as Measure broke them. With layout rounding the width the row is given back can be a fraction of a
@@ -22,7 +22,7 @@ internal sealed class AgendaWrapRow : Panel
         double x = 0, y = 0, line = 0, widest = 0;
         foreach (UIElement child in InternalChildren)
         {
-            child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            child.Measure(new Size(available.Width, double.PositiveInfinity));
             if (child.Visibility == Visibility.Collapsed) continue;
             var size = child.DesiredSize;
             if (x > 0 && x + Gap + size.Width > available.Width) { y += line + LineGap; x = 0; line = 0; }
