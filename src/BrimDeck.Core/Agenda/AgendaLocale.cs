@@ -34,14 +34,14 @@ public sealed class AgendaLocale
     {
         string country = CountryOf(DeckTime.Zone, windowsRegion);
         var codes = settings.AgendaHolidayRegions.Select(code => code.Length == 0 ? country : code).Where(code => code.Length > 0).Distinct().ToList();
-        string key = string.Join('|', country, settings.AgendaWeekStart, settings.AgendaMainCalendar, settings.AgendaSecondCalendar, settings.AgendaHolidays, settings.AgendaDaysOffOnly, string.Join(',', codes));
+        string key = string.Join('|', country, settings.AgendaWeekStart, settings.AgendaMainCalendar, settings.AgendaSecondCalendar, settings.AgendaHolidays, string.Join(',', codes));
         if (key == _key) return;
         _key = key;
         var main = MainOf(settings.AgendaMainCalendar, country);
         _current = new AgendaLocale
         {
             Country = country, WeekStart = WeekStartOf(settings.AgendaWeekStart, country), Main = main, Second = SecondOf(settings.AgendaSecondCalendar, country, main),
-            Holidays = settings.AgendaHolidays && codes.Count > 0 ? HolidayCalendar.Read(codes, settings.AgendaDaysOffOnly) : null, Generation = _current.Generation + 1
+            Holidays = settings.AgendaHolidays && codes.Count > 0 ? HolidayCalendar.Read(codes) : null, Generation = _current.Generation + 1
         };
     }
 
@@ -142,6 +142,8 @@ public sealed class AgendaLocale
         if (Holidays?.Break(day) is { } days) lines.Add(days.Note());
         if (Second is { } second && CalendarSystems.Full(day, second) is { } full)
             lines.Add(second == CalendarSystem.Chinese && SolarTerms.Name(day) is { } term ? full + Loc.T("，", ", ") + term : full);
+        foreach (var festival in Holidays?.On(day) ?? [])
+            if (festival.InParts) lines.Add(Loc.T($"{festival.Name}：仅部分地区", $"{festival.Name}: only in parts of the country"));
         if (Holidays?.On(day).Any(festival => festival.Estimated) == true) lines.Add(Loc.T("日期为推算，实际可能相差一天", "Estimated; the actual date may differ by a day"));
         return lines.Count == 0 ? null : string.Join('\n', lines);
     }

@@ -1056,12 +1056,11 @@ public sealed class DeckSettings
     // calendars another program keeps in the planner's folder (a sync tool) remind too; off, only BrimDeck's own events remind.
     public AgendaWeekStart AgendaWeekStart { get; set; } = AgendaWeekStart.Region;
     // The calendars of the month, and the festivals in it (AgendaLocale). AgendaHolidayRegions: the countries and regions whose
-    // festivals show, as two-letter codes; "" is the chosen time zone's. AgendaDaysOffOnly leaves out festivals without a day off.
+    // festivals show, as two-letter codes; "" is the chosen time zone's.
     public AgendaMainCalendar AgendaMainCalendar { get; set; }
     public AgendaSecondCalendar AgendaSecondCalendar { get; set; }
     public bool AgendaHolidays { get; set; } = true;
     public List<string> AgendaHolidayRegions { get; set; } = [""];
-    public bool AgendaDaysOffOnly { get; set; }
     public int AgendaEventMinutes { get; set; } = AgendaCalendar.DefaultEventLength;
     public int? AgendaRemindTimed { get; set; } = AgendaReminders.DefaultTimed;
     public int? AgendaRemindAllDay { get; set; } = AgendaReminders.DefaultAllDay;

@@ -864,7 +864,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
                 // view's (case 1), the page and its size Expanded view's (case 2). The events, to-dos and notes are data, not settings.
                 case AgendaSettingsPage:s.AgendaStripMode=defaults.AgendaStripMode;s.AgendaStripEvents=defaults.AgendaStripEvents;s.AgendaStripTodos=defaults.AgendaStripTodos;s.AgendaStripNote=defaults.AgendaStripNote;
                     s.AgendaStripEventForm=defaults.AgendaStripEventForm;s.AgendaStripTodoForm=defaults.AgendaStripTodoForm;s.AgendaWeekStart=defaults.AgendaWeekStart;s.AgendaMainCalendar=defaults.AgendaMainCalendar;s.AgendaSecondCalendar=defaults.AgendaSecondCalendar;
-                    s.AgendaHolidays=defaults.AgendaHolidays;s.AgendaHolidayRegions=defaults.AgendaHolidayRegions;s.AgendaDaysOffOnly=defaults.AgendaDaysOffOnly;s.AgendaEventMinutes=defaults.AgendaEventMinutes;
+                    s.AgendaHolidays=defaults.AgendaHolidays;s.AgendaHolidayRegions=defaults.AgendaHolidayRegions;s.AgendaEventMinutes=defaults.AgendaEventMinutes;
                     s.AgendaRemindTimed=defaults.AgendaRemindTimed;s.AgendaRemindAllDay=defaults.AgendaRemindAllDay;s.AgendaSnoozeMinutes=defaults.AgendaSnoozeMinutes;s.AgendaLeftTodos=defaults.AgendaLeftTodos;
                     s.AgendaDoneTodos=defaults.AgendaDoneTodos;s.AgendaFromNotices=defaults.AgendaFromNotices;s.AgendaRemindOthers=defaults.AgendaRemindOthers;break;
             }

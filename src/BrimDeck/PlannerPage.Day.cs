@@ -74,13 +74,14 @@ internal sealed partial class PlannerPage
     // ---- What the panel asks ----
 
     // The page holds the panel open while a month of it is open, and while the user types in it (the panel has the foreground).
-    public bool Holds(bool active) => _dayPopup?.IsOpen == true || _addChip?.Popup.IsOpen == true || _editor?.PopupOpen == true
+    public bool Holds(bool active) => _dayPopup?.IsOpen == true || _monthPopup?.IsOpen == true || _addChip?.Popup.IsOpen == true || _editor?.PopupOpen == true
         || active && (_editor is not null || _editingTodo is not null || IsKeyboardFocusWithin);
 
     // Esc leaves a month, the editor, a to-do's words and the typing, in that order, before it closes the panel.
     public bool Escape()
     {
         if (_dayPopup?.IsOpen == true) { _dayPopup.Close(); return true; }
+        if (_monthPopup?.IsOpen == true) { _monthPopup.Close(); return true; }
         if (_addChip?.Popup.IsOpen == true) { _addChip.Popup.Close(); return true; }
         if (_editor?.PopupOpen == true) { _editor.ClosePopups(); return true; }
         if (_editor is not null) { CloseEditor(null); return true; }
@@ -128,7 +129,7 @@ internal sealed partial class PlannerPage
     public void Closed()
     {
         Flush();
-        _dayPopup?.Close(); _addChip?.Popup.Close();
+        _dayPopup?.Close(); _monthPopup?.Close(); _addChip?.Popup.Close();
         bool hadTransient = _editor is not null || _marked is not null;
         // The editor goes without saving, as Esc takes it; the page is drawn again when the panel opens if transient state cleared.
         if (_editor is not null) { PlannerTrace.FormClosed("the panel closed"); DropEditor(); }
@@ -154,6 +155,7 @@ internal sealed partial class PlannerPage
         SaveNote();
         CommitTodo();
         _dayPopup?.Close(); _dayPopup = null;
+        _monthPopup?.Close(); _monthPopup = null;
         if (_editor is not null) DropEditor();
         Finish();
         string typed = _todoInput?.Text ?? "";

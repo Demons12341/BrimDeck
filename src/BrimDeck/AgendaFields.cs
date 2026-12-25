@@ -111,6 +111,25 @@ internal static class AgendaDraw
         return button;
     }
 
+    // A heading that opens something to choose from: its words, a small chevron, and a fill under the pointer that reaches inset past the
+    // words, which stay where a plain heading's are (left: how far in those start). open: what it opens is showing.
+    public static Button HeadButton(PanelLook look, string text, double size, string name, Action click, double left = 0, bool open = false)
+    {
+        const double inset = 5;
+        var words = Label(text, size, look.Primary, FontWeights.SemiBold);
+        var chevron = Icon(Chevron, 11, look.Tertiary, 2.2);
+        chevron.Margin = new Thickness(3, 1, 0, 0); chevron.VerticalAlignment = VerticalAlignment.Center;
+        if (open) { chevron.RenderTransformOrigin = new Point(.5, .5); chevron.RenderTransform = new RotateTransform(180); }
+        var line = new DockPanel();
+        DockPanel.SetDock(chevron, Dock.Right);
+        line.Children.Add(chevron); line.Children.Add(words);
+        var button = Face(look, line, text + Loc.T("，", ", ") + name, click, 22, 6, new Thickness(inset, 0, 4, 0));
+        button.ToolTip = name;
+        button.HorizontalAlignment = HorizontalAlignment.Left; button.VerticalAlignment = VerticalAlignment.Center;
+        button.Margin = new Thickness(left - inset, 0, 0, 0);
+        return button;
+    }
+
     // A small icon button (24 x 20, the icon at 13): the month's arrows, a to-do's actions.
     public static Button IconButton(PanelLook look, string data, string name, Action click, double width = 24, double height = 20, double icon = 13)
     {
@@ -545,7 +564,8 @@ internal sealed class AgendaDateField : ContentControl
 }
 
 // A month to pick a day on, in a pop-up under (or above) what opened it: the field of a form, a to-do's day button. clear: a line
-// under the month that picks no day ("长期"), marked while no day is chosen.
+// under the month that picks no day ("长期"), marked while no day is chosen. The heading turns the days into the years and months, side by side,
+// to go far in two clicks; ShowMonths shows only those.
 internal sealed class AgendaDatePopup
 {
     private readonly PanelLook _look;
@@ -555,6 +575,9 @@ internal sealed class AgendaDatePopup
     private DateOnly? _chosen;
     private Action<DateOnly?>? _picked;
     private string? _clear;
+    // _choosingMonth: the years and months show in place of the days. _monthOnly: there are no days, only a month to go to.
+    private bool _choosingMonth, _monthOnly;
+    private DockPanel _head = new();
     // Open and not leaving: what holds the panel open, and what Esc closes first.
     public bool IsOpen => _popup.Showing;
     public event Action? Closed;
@@ -575,12 +598,18 @@ internal sealed class AgendaDatePopup
     public void ShowTodoDay(FrameworkElement target, DateOnly? chosen, DateOnly today, Action<DateOnly?> picked)
         => Show(target, chosen, chosen is { } day && day >= today ? day : today, today, picked, Loc.T("长期", "Anytime"));
 
+    // A month to go to, by its first day; month: the one marked. A year chosen is gone to at once with the pop-up left open, a month closes it.
+    public void ShowMonths(FrameworkElement target, DateOnly month, DateOnly today, Action<DateOnly> picked)
+        => Show(target, null, month, today, day => { if (day is { } d) picked(d); }, null, monthOnly: true);
+
     // Shown from target, or closed when it is already open from there (a second click on the field).
-    private void Show(FrameworkElement target, DateOnly? chosen, DateOnly month, DateOnly today, Action<DateOnly?> picked, string? clear)
+    private void Show(FrameworkElement target, DateOnly? chosen, DateOnly month, DateOnly today, Action<DateOnly?> picked, string? clear, bool monthOnly = false)
     {
         if (_popup.Showing && ReferenceEquals(_popup.PlacementTarget, target)) { _popup.Close(); return; }
         _chosen = chosen; _today = today; _picked = picked; _clear = clear;
         _month = AgendaLocale.Current.MonthStart(month);
+        _monthOnly = monthOnly; _popup.Below = monthOnly;
+        _choosingMonth = false;
         PanelTheme.Text(_frame, target);
         // The whole month fades over the desktop. Choose its ink before the first
         // layout so the weekday row keeps the same coverage throughout the entrance.
@@ -593,19 +622,104 @@ internal sealed class AgendaDatePopup
 
     public void Close() => _popup.Close();
 
-    private void Build()
+    // The years in a column that scrolls and the twelve months beside them, as high together as the days (seven rows of 26 and 4 over them) with
+    // "Anytime" under them where that is offered (26 and 4), so the pop-up keeps its size from one to the other. A year is taken at once and
+    // the months stay; a month is the end of it.
+    private FrameworkElement YearsAndMonths()
     {
         var look = _look;
-        var stack = new StackPanel();
-        var head = new DockPanel { Height = 24, LastChildFill = true };
-        var next = AgendaDraw.IconButton(look, AgendaDraw.Right, Loc.T("下个月", "Next month"), () => { _month = AgendaLocale.Current.AddMonths(_month, 1); Build(); });
-        var previous = AgendaDraw.IconButton(look, AgendaDraw.Left, Loc.T("上个月", "Previous month"), () => { _month = AgendaLocale.Current.AddMonths(_month, -1); Build(); });
-        DockPanel.SetDock(next, Dock.Right); DockPanel.SetDock(previous, Dock.Right);
-        head.Children.Add(next); head.Children.Add(previous);
-        var title = AgendaDraw.Label(AgendaText.Month(_month), 12.5, look.Primary, FontWeights.SemiBold);
-        title.Margin = new Thickness(4, 0, 0, 0);
-        head.Children.Add(title);
-        stack.Children.Add(head);
+        var locale = AgendaLocale.Current;
+        const double row = 30;
+        double height = _clear is null ? 180 : 210;
+        int now = locale.Date(_today).Year, first = locale.Date(new DateOnly(CalendarSystems.FirstYear, 1, 1)).Year, last = locale.Date(new DateOnly(CalendarSystems.LastYear, 12, 31)).Year;
+        var months = new UniformGrid { Columns = 2, Rows = 6 };
+        var years = new StackPanel();
+
+        Button Cell(string text, bool chosen, bool isNow, string? fill, string ink, Action? pick)
+        {
+            var label = AgendaDraw.Label(text, 12, chosen ? ink : isNow ? look.Accent : look.Primary, chosen || isNow ? FontWeights.SemiBold : null);
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            var cell = AgendaDraw.Face(look, label, text, pick ?? (() => { }), 28, 6, new Thickness(0), chosen ? fill : null, chosen ? fill : null);
+            AgendaDraw.Fit(cell, label, 28);
+            cell.Margin = new Thickness(1); cell.IsEnabled = pick is not null;
+            return cell;
+        }
+        Button Year(int year) => Cell(year.ToString(CultureInfo.InvariantCulture), year == locale.Date(_month).Year, year == now, look.FillSelected, look.Primary, () => ToYear(year));
+        void FillMonths()
+        {
+            months.Children.Clear();
+            var shown = locale.Date(_month); var today = locale.Date(_today);
+            for (int month = 1; month <= 12; month++)
+            {
+                var start = CalendarSystems.MonthFirst(shown.Year, month, locale.Main);
+                months.Children.Add(Cell(CalendarSystems.MonthName(new(shown.Year, month, 1), locale.Main), month == shown.Month, shown.Year == today.Year && month == today.Month,
+                    look.Accent, look.Hex("onAccent"), start is not { } day ? null : () => ToMonth(day)));
+            }
+        }
+        void ToYear(int year)
+        {
+            var old = locale.Date(_month);
+            if (year == old.Year) return;
+            // The same month of that year; at either end of the years there are, the nearest one.
+            var month = Enumerable.Range(1, 12).OrderBy(number => Math.Abs(number - old.Month)).Select(number => CalendarSystems.MonthFirst(year, number, locale.Main)).FirstOrDefault(start => start is not null);
+            if (month is not { } day) return;
+            _month = day;
+            foreach (int each in new[] { old.Year, year })
+                if (each >= first && each <= last) { years.Children.RemoveAt(each - first); years.Children.Insert(each - first, Year(each)); }
+            FillMonths();
+            if (_monthOnly) _picked?.Invoke(day); else SetHead();
+        }
+
+        for (int year = first; year <= last; year++) years.Children.Add(Year(year));
+        FillMonths();
+        var scroll = new ScrollViewer
+        {
+            Content = years, Width = 60, Height = height, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false, PanningMode = PanningMode.VerticalOnly, Background = Brushes.Transparent
+        };
+        _ = new WheelGlide(scroll, 3 * row);
+        // The year shown in the middle; the rows fading at both ends say there are more.
+        var fade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        foreach (var (at, color) in new[] { (0d, Colors.Transparent), (.16, Colors.Black), (.84, Colors.Black), (1d, Colors.Transparent) }) fade.GradientStops.Add(new GradientStop(color, at));
+        fade.Freeze(); scroll.OpacityMask = fade;
+        scroll.ScrollToVerticalOffset((locale.Date(_month).Year - first + .5) * row - height / 2);
+        var line = new Border { Width = 1, Background = UI.Brush(look.Hex("hairline")), Margin = new Thickness(4, 2, 4, 2) };
+        var body = new DockPanel { Height = height, Margin = new Thickness(0, _monthOnly ? 0 : 6, 0, 0) };
+        DockPanel.SetDock(scroll, Dock.Left); DockPanel.SetDock(line, Dock.Left);
+        body.Children.Add(scroll); body.Children.Add(line); body.Children.Add(months);
+        return body;
+    }
+
+    private void ToMonth(DateOnly month)
+    {
+        if (_monthOnly) { Pick(month); return; }
+        _month = month; _choosingMonth = false; Build();
+    }
+
+    // The heading over the days, which a click turns to the years and months and back; its arrows step the days' month.
+    private void SetHead()
+    {
+        var look = _look;
+        _head.Children.Clear();
+        if (!_choosingMonth)
+        {
+            var next = AgendaDraw.IconButton(look, AgendaDraw.Right, Loc.T("下个月", "Next month"), () => { _month = AgendaLocale.Current.AddMonths(_month, 1); Build(); });
+            var previous = AgendaDraw.IconButton(look, AgendaDraw.Left, Loc.T("上个月", "Previous month"), () => { _month = AgendaLocale.Current.AddMonths(_month, -1); Build(); });
+            DockPanel.SetDock(next, Dock.Right); DockPanel.SetDock(previous, Dock.Right);
+            _head.Children.Add(next); _head.Children.Add(previous);
+        }
+        _head.Children.Add(AgendaDraw.HeadButton(look, AgendaText.Month(_month), 12.5, _choosingMonth ? Loc.T("返回日期", "Back to the days") : Loc.T("选择年月", "Choose a month"),
+            () => { _choosingMonth = !_choosingMonth; Build(); }, 4, open: _choosingMonth));
+    }
+
+    private void Build()
+    {
+        if (_monthOnly) { _frame.Child = YearsAndMonths(); return; }
+        var look = _look;
+        _head = new DockPanel { Height = 24, LastChildFill = true };
+        SetHead();
+        var stack = new StackPanel { Children = { _head } };
+        if (_choosingMonth) { stack.Children.Add(YearsAndMonths()); _frame.Child = stack; return; }
         var days = new UniformGrid { Columns = 7, Margin = new Thickness(0, 4, 0, 0) };
         // The calendar and the first day of a week are the planner's month's.
         var locale = AgendaLocale.Current;
@@ -736,11 +850,13 @@ internal sealed class OpenerPopup : Popup
         Closed += (_, _) => { _presses?.Dispose(); _presses = null; };
     }
 
-    // The places offered, in screen pixels from the opener's top-left corner: above it, then below it.
+    // The places offered, in screen pixels from the opener's top-left corner: above it, then below it; the other way round with Below.
+    public bool Below { get; set; }
     private CustomPopupPlacement[] Place(Size popup, Size target, Point offset)
     {
         double gap = Gap * (PlacementTarget is { } opener ? VisualTreeHelper.GetDpi(opener).DpiScaleY : 1);
-        return [new(new Point(0, -popup.Height - gap), PopupPrimaryAxis.Horizontal), new(new Point(0, target.Height + gap), PopupPrimaryAxis.Horizontal)];
+        CustomPopupPlacement above = new(new Point(0, -popup.Height - gap), PopupPrimaryAxis.Horizontal), below = new(new Point(0, target.Height + gap), PopupPrimaryAxis.Horizontal);
+        return Below ? [below, above] : [above, below];
     }
 
     // Opens it from opener; while it leaves, it turns back from where it is.

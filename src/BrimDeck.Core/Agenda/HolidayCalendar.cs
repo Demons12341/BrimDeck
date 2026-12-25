@@ -2,9 +2,9 @@ using System.Globalization;
 
 namespace BrimDeck.Core.Agenda;
 
-// A festival on a day. DayOff: a public holiday where it is kept. InLieu: the day off given for it, not the day itself. Estimated: the
-// date depends on sighting the moon and may turn out a day away.
-public sealed record Festival(string English, string Chinese, bool DayOff, bool InLieu = false, bool Estimated = false)
+// A festival on a day. InLieu: the day off given for it, not the day itself. Estimated: the
+// date depends on sighting the moon and may turn out a day away. InParts: not the whole country keeps it, but at least half of its states or provinces.
+public sealed record Festival(string English, string Chinese, bool InLieu = false, bool Estimated = false, bool InParts = false)
 {
     public string Name => InLieu ? Loc.T(Base + "补休", English + " (observed)") : Base;
     private string Base => Chinese.Length > 0 ? Loc.T(Chinese, English) : English;
@@ -30,14 +30,13 @@ public sealed class HolidayCalendar
 
     private readonly List<object> _sources = [];
     private readonly Dictionary<DateOnly, HolidayBreak> _breaks = [];
-    private readonly bool _daysOffOnly;
 
-    private HolidayCalendar(bool daysOffOnly) => _daysOffOnly = daysOffOnly;
+    private HolidayCalendar() { }
 
-    // codes: the regions in the order their festivals are named on a day. daysOffOnly leaves out what is not a public holiday.
-    public static HolidayCalendar Read(IReadOnlyList<string> codes, bool daysOffOnly)
+    // codes: the regions in the order their festivals are named on a day.
+    public static HolidayCalendar Read(IReadOnlyList<string> codes)
     {
-        var calendar = new HolidayCalendar(daysOffOnly);
+        var calendar = new HolidayCalendar();
         var names = new List<string>();
         var regions = new Dictionary<string, Dictionary<DateOnly, List<Festival>>>(StringComparer.Ordinal);
         var origin = DateOnly.MinValue;
@@ -64,7 +63,7 @@ public sealed class HolidayCalendar
         var found = new List<Festival>();
         foreach (var source in _sources)
             foreach (var festival in source is Dictionary<DateOnly, List<Festival>> days ? days.GetValueOrDefault(day) ?? [] : ChineseFestivals.On(day))
-                if ((festival.DayOff || !_daysOffOnly) && !found.Any(other => other.Name == festival.Name)) found.Add(festival);
+                if (!found.Any(other => other.Name == festival.Name)) found.Add(festival);
         return found;
     }
 
@@ -83,7 +82,7 @@ public sealed class HolidayCalendar
         return null;
     }
 
-    // "4h:107,457": the name's place in the list, h a public holiday, e estimated, o in lieu, then days since origin.
+    // "4e:107,457": the name's place in the list, e estimated, p in parts of the country, o in lieu, then days since origin.
     private static Dictionary<DateOnly, List<Festival>> Days(string entries, List<string> names, DateOnly origin)
     {
         var days = new Dictionary<DateOnly, List<Festival>>();
@@ -92,7 +91,7 @@ public sealed class HolidayCalendar
             int colon = entry.IndexOf(':'), digits = entry.AsSpan(0, colon).IndexOfAnyExceptInRange('0', '9');
             string flags = digits < 0 ? "" : entry[digits..colon];
             var name = names[int.Parse(entry.AsSpan(0, digits < 0 ? colon : digits), CultureInfo.InvariantCulture)].Split('|');
-            var festival = new Festival(name[0], name[1], flags.Contains('h'), flags.Contains('o'), flags.Contains('e'));
+            var festival = new Festival(name[0], name[1], flags.Contains('o'), flags.Contains('e'), flags.Contains('p'));
             foreach (var number in entry[(colon + 1)..].Split(','))
             {
                 var day = origin.AddDays(int.Parse(number, CultureInfo.InvariantCulture));
@@ -129,19 +128,19 @@ internal static class ChineseFestivals
 {
     private static readonly Dictionary<(int Month, int Day), Festival> Lunar = new()
     {
-        [(1, 1)] = new("Spring Festival", "春节", true), [(1, 15)] = new("Lantern Festival", "元宵节", false), [(5, 5)] = new("Dragon Boat Festival", "端午节", true),
-        [(7, 7)] = new("Qixi Festival", "七夕", false), [(8, 15)] = new("Mid-Autumn Festival", "中秋节", true), [(9, 9)] = new("Double Ninth Festival", "重阳节", false),
-        [(12, 8)] = new("Laba Festival", "腊八节", false), [(12, 23)] = new("Little New Year", "小年", false)
+        [(1, 1)] = new("Spring Festival", "春节"), [(1, 15)] = new("Lantern Festival", "元宵节"), [(5, 5)] = new("Dragon Boat Festival", "端午节"),
+        [(7, 7)] = new("Qixi Festival", "七夕"), [(8, 15)] = new("Mid-Autumn Festival", "中秋节"), [(9, 9)] = new("Double Ninth Festival", "重阳节"),
+        [(12, 8)] = new("Laba Festival", "腊八节"), [(12, 23)] = new("Little New Year", "小年")
     };
     private static readonly Dictionary<(int Month, int Day), Festival> Solar = new()
     {
-        [(1, 1)] = new("New Year's Day", "元旦", true), [(2, 14)] = new("Valentine's Day", "情人节", false), [(3, 8)] = new("Women's Day", "妇女节", false),
-        [(3, 12)] = new("Arbor Day", "植树节", false), [(5, 1)] = new("Labor Day", "劳动节", true), [(5, 4)] = new("Youth Day", "青年节", false),
-        [(6, 1)] = new("Children's Day", "儿童节", false), [(7, 1)] = new("CPC Founding Day", "建党节", false), [(8, 1)] = new("Army Day", "建军节", false),
-        [(9, 10)] = new("Teachers' Day", "教师节", false), [(10, 1)] = new("National Day", "国庆节", true), [(12, 25)] = new("Christmas Day", "圣诞节", false)
+        [(1, 1)] = new("New Year's Day", "元旦"), [(2, 14)] = new("Valentine's Day", "情人节"), [(3, 8)] = new("Women's Day", "妇女节"),
+        [(3, 12)] = new("Arbor Day", "植树节"), [(5, 1)] = new("Labor Day", "劳动节"), [(5, 4)] = new("Youth Day", "青年节"),
+        [(6, 1)] = new("Children's Day", "儿童节"), [(7, 1)] = new("CPC Founding Day", "建党节"), [(8, 1)] = new("Army Day", "建军节"),
+        [(9, 10)] = new("Teachers' Day", "教师节"), [(10, 1)] = new("National Day", "国庆节"), [(12, 25)] = new("Christmas Day", "圣诞节")
     };
-    private static readonly Festival Eve = new("Chinese New Year's Eve", "除夕", true), Qingming = new("Qingming Festival", "清明节", true),
-        Mothers = new("Mother's Day", "母亲节", false), Fathers = new("Father's Day", "父亲节", false);
+    private static readonly Festival Eve = new("Chinese New Year's Eve", "除夕"), Qingming = new("Qingming Festival", "清明节"),
+        Mothers = new("Mother's Day", "母亲节"), Fathers = new("Father's Day", "父亲节");
 
     // The English name of one the file of days off names in Chinese.
     public static string English(string chinese)

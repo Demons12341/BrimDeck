@@ -40,6 +40,21 @@ public static class CalendarSystems
     public static DateOnly MonthStart(DateOnly day, CalendarSystem system)
         => day.AddDays(1 - (Of(day, Main(system)) ?? new(0, 0, day.Day)).Day);
 
+    // The first day of a month by its year and number in the calendar (MonthStart's three); null outside the years a month can be chosen
+    // from, which are those of the Chinese lunar calendar's table and a little before.
+    public const int FirstYear = 1900, LastYear = 2100;
+    public static DateOnly? MonthFirst(int year, int month, CalendarSystem system)
+    {
+        if (Main(system) != CalendarSystem.Persian)
+        {
+            if (Main(system) == CalendarSystem.Buddhist) year -= BuddhistYears;
+            return year is < FirstYear or > LastYear ? null : new DateOnly(year, month, 1);
+        }
+        if (year is < 1200 or > 1500) return null;
+        var first = DateOnly.FromDateTime(Calendars[system].ToDateTime(year, month, 1, 0, 0, 0, 0));
+        return first.Year is < FirstYear or > LastYear ? null : first;
+    }
+
     // The first day of the month that is count months from the one first begins; it stays where a calendar or DateOnly ends.
     public static DateOnly AddMonths(DateOnly first, int count, CalendarSystem system)
     {

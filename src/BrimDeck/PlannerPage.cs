@@ -262,7 +262,7 @@ internal sealed partial class PlannerPage : ClipGrid
         switch (_layout)
         {
             case AgendaLayout.Wide:
-                Head(_monthHead, Title(AgendaText.Month(_month)), null, _month != Locale.MonthStart(today), Loc.T("上个月", "Previous month"), Loc.T("下个月", "Next month"), -1, false);
+                Head(_monthHead, MonthTitle(_month), null, _month != Locale.MonthStart(today), Loc.T("上个月", "Previous month"), Loc.T("下个月", "Next month"), -1, false);
                 Head(_dayHead, DayTitle(), Switches(), false, null, null, 0, false);
                 ShowCalendar();
                 break;
@@ -277,7 +277,7 @@ internal sealed partial class PlannerPage : ClipGrid
             case AgendaLayout.Narrow:
                 _week.Visibility = Visibility.Visible;
                 var first = Locale.WeekStart;
-                Head(_monthHead, Title(AgendaText.Month(_day)), null, AgendaCalendar.WeekStart(_day, first) != AgendaCalendar.WeekStart(today, first), Loc.T("上一周", "Previous week"), Loc.T("下一周", "Next week"), -7, true);
+                Head(_monthHead, MonthTitle(_day), null, AgendaCalendar.WeekStart(_day, first) != AgendaCalendar.WeekStart(today, first), Loc.T("上一周", "Previous week"), Loc.T("下一周", "Next week"), -7, true);
                 ShowCalendar();
                 break;
             default:
@@ -288,6 +288,22 @@ internal sealed partial class PlannerPage : ClipGrid
 
     // A head's title, centred in the head's height by its letters as drawn (InkCentredText), as the switches' words beside it are.
     private InkCentredText Title(string text) => AgendaDraw.Label(text, 15, Look.Primary, FontWeights.SemiBold);
+
+    // The month's title, which opens the year's months and the years to go to one.
+    private AgendaDatePopup? _monthPopup;
+    private Button MonthTitle(DateOnly month) => AgendaDraw.HeadButton(Look, AgendaText.Month(month), 15, Loc.T("选择年月", "Choose a month"), () =>
+    {
+        _monthPopup ??= new AgendaDatePopup(Look);
+        // From the head, which stays while its contents are drawn again.
+        _monthPopup.ShowMonths(_monthHead, month, Today, GoToMonth);
+    });
+
+    // The wide month turns to it as by the arrows, and the day stays; the narrow week goes to its first day, or to today in today's month.
+    private void GoToMonth(DateOnly first)
+    {
+        if (_layout == AgendaLayout.Wide) { _month = first; Show(); return; }
+        Choose(first == Locale.MonthStart(Today) ? Today : first);
+    }
 
     // The day's title, its festivals and how far it is from today: "11月22日 周日  今天", "2月17日 周二  春节  放假第 3 天，共 9 天", one line
     // that ends in an ellipsis where the head is short of room; the whole of it is in the tooltip.
@@ -411,13 +427,14 @@ internal sealed partial class PlannerPage : ClipGrid
 
     private void Step(int direction, bool weeks, bool days)
     {
+        _monthPopup?.Close();
         if (days) { Choose(_day.AddDays(direction)); return; }
         if (weeks) { Choose(_day.AddDays(7 * direction)); return; }
         _month = Locale.AddMonths(_month, direction);
         Show();
     }
 
-    private void GoToday() => Choose(Today);
+    private void GoToday() { _monthPopup?.Close(); Choose(Today); }
 
     // Chooses a day: the month turns to it; what was typed for the day left is kept first.
     private void Choose(DateOnly day)

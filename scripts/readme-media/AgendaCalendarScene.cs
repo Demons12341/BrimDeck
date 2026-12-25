@@ -84,9 +84,15 @@ internal sealed partial class Renderer
         DeckTime.Use("Israel Standard Time"); Use("IL"); await Shot("2026-11-11", "hebrew");
         DeckTime.Use("Korea Standard Time"); Use("KR"); await Shot("2027-02-07", "korean");
         DeckTime.Use("Iran Standard Time"); Use("IR"); await DatePickerShot(new DateOnly(2027, 3, 21));
+        await DatePickerShot(new DateOnly(2027, 3, 21), "Choosing"); await DatePickerShot(new DateOnly(2027, 3, 21), "Months");
         DeckTime.Use("China Standard Time"); _settings.AgendaHolidayRegions = ["", "US"]; Use("CN");
         _settings.PanelTheme = PanelThemes.Light; Type.GetType("BrimDeck.PanelTheme, BrimDeck")!.GetMethod("Use", [typeof(DeckSettings), typeof(bool), typeof(bool)])!.Invoke(null, [_settings, false, false]); Refresh();
         await Shot("2026-02-17", "light");
+        await DatePickerShot(new DateOnly(2027, 2, 1), "Months", "-light"); await DatePickerShot(new DateOnly(2027, 2, 1), "Choosing", "-light");
+        // Gone to by the month's title: the wide month turns and keeps its day, the narrow week goes to the month's first day.
+        Program.Call(Page(), "GoToMonth", [typeof(DateOnly)], new DateOnly(2044, 1, 1)); await Settle(); await Save("agenda-calendar-goto" + (Loc.IsEnglish ? "-en" : ""), scale);
+        await YearClickCheck(Page());
+        await Resize(460, 300); Program.Call(Page(), "GoToMonth", [typeof(DateOnly)], new DateOnly(2027, 2, 1)); await Settle(); await Save("agenda-calendar-goto-week" + (Loc.IsEnglish ? "-en" : ""), scale); await Resize(760, 330);
         await SettingsPage("agenda-calendar-settings" + (Loc.IsEnglish ? "-en" : ""), 23, height: 1100, theme: SettingsTheme.Light);
         await RegionMenuShot("menu", ""); await RegionMenuShot("menu-search", Loc.T("韩", "united"));
         DeckTime.Use("");
@@ -126,12 +132,34 @@ internal sealed partial class Renderer
         try { window.Close(); } catch (ArgumentOutOfRangeException) { }
     }
 
-    // The day picker's month, drawn without opening its pop-up.
-    private async Task DatePickerShot(DateOnly day)
+    // A click on a year in the month title's pop-up goes to that year's same month and leaves the pop-up's lists in place; one on a month ends it.
+    private static async Task YearClickCheck(object page)
+    {
+        var look = Type.GetType("BrimDeck.PanelTheme, BrimDeck")!.GetProperty("Main", Program.Any)!.GetValue(null);
+        var picker = Activator.CreateInstance(Type.GetType("BrimDeck.AgendaDatePopup, BrimDeck")!, Program.Any, null, [look], null)!;
+        Program.SetField(picker, "_month", new DateOnly(2044, 1, 1)); Program.SetField(picker, "_today", new DateOnly(2026, 11, 9)); Program.SetField(picker, "_monthOnly", true);
+        Program.SetField(picker, "_picked", (Action<DateOnly?>)(day => Program.Call(page, "GoToMonth", [typeof(DateOnly)], day!.Value)));
+        Program.Call(picker, "Build", []);
+        var frame = (Border)Program.Field(picker, "_frame")!;
+        var body = frame.Child;
+        void Click(string name) => PickerButtons(frame).Single(button => System.Windows.Automation.AutomationProperties.GetName(button) == name).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        DateOnly Shown() => (DateOnly)Program.Field(page, "_month")!;
+        Click("2030"); await Settle();
+        bool year = Shown() == new DateOnly(2030, 1, 1) && ReferenceEquals(frame.Child, body);
+        Click(CalendarSystems.MonthName(new(2030, 5, 1), CalendarSystem.Gregorian)); await Settle(); await Task.Delay(300);
+        Console.WriteLine($"year click: {(year && Shown() == new DateOnly(2030, 5, 1) ? "PASS" : "FAIL")} {Shown()}");
+    }
+
+    private static IEnumerable<Button> PickerButtons(DependencyObject at)
+        => LogicalTreeHelper.GetChildren(at).OfType<DependencyObject>().SelectMany(child => child is Button button ? [button] : PickerButtons(child));
+
+    // The day picker's month, or its months or years, drawn without opening its pop-up: the days, the years and months in their place (Choosing), or those alone (Months).
+    private async Task DatePickerShot(DateOnly day, string level = "Days", string suffix = "")
     {
         var look = Type.GetType("BrimDeck.PanelTheme, BrimDeck")!.GetProperty("Main", Program.Any)!.GetValue(null);
         var picker = Activator.CreateInstance(Type.GetType("BrimDeck.AgendaDatePopup, BrimDeck")!, Program.Any, null, [look], null)!;
         Program.SetField(picker, "_month", AgendaLocale.Current.MonthStart(day)); Program.SetField(picker, "_chosen", day); Program.SetField(picker, "_today", day.AddDays(3));
+        Program.SetField(picker, "_choosingMonth", level == "Choosing"); Program.SetField(picker, "_monthOnly", level == "Months");
         Program.Call(picker, "Build", []);
         var frame = (Border)Program.Field(picker, "_frame")!;
         ((Popup)Program.Field(picker, "_popup")!).Child = null;
@@ -140,6 +168,6 @@ internal sealed partial class Renderer
         var bitmap = new RenderTargetBitmap((int)(frame.ActualWidth * 2), (int)(frame.ActualHeight * 2), 192, 192, PixelFormats.Pbgra32);
         bitmap.Render(frame);
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(Path.Combine(output, "agenda-calendar-picker" + (Loc.IsEnglish ? "-en" : "") + ".png")); encoder.Save(file);
+        using var file = File.Create(Path.Combine(output, "agenda-calendar-picker" + (level == "Days" ? "" : "-" + level.ToLowerInvariant()) + suffix + (Loc.IsEnglish ? "-en" : "") + ".png")); encoder.Save(file);
     }
 }

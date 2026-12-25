@@ -21,6 +21,9 @@ public static class AgendaText
         return Loc.T($"{date.Year}年{date.Month}月", $"{CalendarSystems.MonthName(date, locale.Main)} {date.Year}");
     }
 
+    // A year of the planner's calendar as a heading: "2026年" / "2026".
+    public static string Year(int year) => Loc.T($"{year}年", $"{year}");
+
     // "11月23日" / "Nov 23", "3 Dey"; with the year when it is not the one seen is in ("2027年1月2日" / "Jan 2, 2027", "3 Dey 1405"). In the
     // planner's calendar.
     public static string Date(DateOnly day, DateOnly? seen = null) => Date(day, seen is { } other && AgendaLocale.Current.Date(other).Year != AgendaLocale.Current.Date(day).Year);

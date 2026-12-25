@@ -382,8 +382,8 @@ Buddha Purnima|佛诞节
 Buddha Jayanti|佛诞节
 Hong Kong S.A.R. Establishment Day|香港特区成立纪念日
 Macao S.A.R. Establishment Day|澳门特区成立纪念日
-The first weekday after Christmas Day|圣诞节后首个周日
-The second weekday after Christmas Day|圣诞节后第二个周日
+The first weekday after Christmas Day|圣诞节后首个平日
+The second weekday after Christmas Day|圣诞节后第二个平日
 Founding Day of the Republic of China|开国纪念日
 Peace Memorial Day|和平纪念日
 Confucius' Birthday|孔子诞辰纪念日
@@ -1052,3 +1052,128 @@ Lavity Stoutt's Birthday|拉维蒂·斯托特诞辰
 The Great March of 1949 and Restoration Day|大游行与复兴日
 Father Lini Day|利尼神父日
 Custom Chief's Day|酋长日
+Commemoration Day|纪念日
+Death of Sheikh Khalifa bin Zayed Al Nahyan|哈利法·本·扎耶德逝世哀悼日
+Day after the General Election|大选次日
+Mourning the Death of Her Majesty The Queen Elizabeth II|伊丽莎白二世女王哀悼日
+Christmas Holidays|圣诞假期
+Day of Remembrance of the Dead|亡者纪念日
+National Census Day 2022|2022年全国人口普查日
+FIFA World Cup 2022 Victory Day|2022年世界杯夺冠日
+National Day of Mourning for Queen Elizabeth II|伊丽莎白二世女王全国哀悼日
+Presidential elections|总统选举日
+50th Anniversary of CARICOM Holiday|加勒比共同体50周年纪念日
+Sheikh Mujibur Rahman's Birthday|谢赫·穆吉布·拉赫曼诞辰日
+Day of Bulgarian Enlightenment and Culture and Slavonic Alphabet|保加利亚教育文化与斯拉夫字母日
+Flora Duffy Day|弗洛拉·达菲日
+The Coronation of His Majesty King Charles III|查尔斯三世国王加冕日
+State Funeral of Queen Elizabeth II|伊丽莎白二世女王国葬日
+Pan American Day|泛美日
+2024 African Cup of Nations Victory|2024年非洲杯夺冠日
+Proclamation of the SADR|阿拉伯撒哈拉民主共和国成立日
+Creation of the Polisario Front|波利萨里奥阵线成立日
+Downfall of the Dergue Regime Day|德格政权垮台日
+Queen Elizabeth II's Funeral|伊丽莎白二世女王葬礼日
+King Charles III's Coronation|查尔斯三世国王加冕日
+Platinum Jubilee of Elizabeth II|伊丽莎白二世登基70周年
+Coronation of Charles III|查尔斯三世加冕日
+CARICOM's 50th Anniversary|加勒比共同体50周年纪念日
+Queen's Platinum Jubilee Bank Holiday|女王登基70周年假日
+Extra Public Holiday for the Coronation of King Charles III|查尔斯三世国王加冕额外假日
+The visit of His Majesty King Charles III and Queen Camilla|查尔斯三世国王与卡米拉王后到访日
+Founders' Day|建国者日
+Kwame Nkrumah Memorial Day|克瓦米·恩克鲁玛纪念日
+75th Anniversary of VE Day|欧洲胜利日75周年
+Queen's Platinum Jubilee|女王登基70周年
+Special King's Coronation Bank Holiday|国王加冕特别假日
+Second Republic Day|第二共和国日
+AFCON Victory Against Ivory Coast|非洲杯战胜科特迪瓦庆祝日
+Toothfish Day|犬牙鱼日
+The Queen's Platinum Jubilee|女王登基70周年
+Day of Remembrance and Recognition|缅怀与致敬日
+Lohri|洛里节
+Vinayak Chaturthi|象头神节
+February 8 Revolution|二月八日革命纪念日
+July 14 Revolution|七月十四日革命纪念日
+July 17 Revolution|七月十七日革命纪念日
+Corn Riots Anniversary|谷物暴动纪念日
+Funeral of Her Majesty Queen Elizabeth II|伊丽莎白二世女王葬礼日
+Coronation of His Majesty King Charles III|查尔斯三世国王加冕日
+President Moi Memorial Day|莫伊总统纪念日
+Moi Day|莫伊日
+Utamaduni Day|文化日
+State Funeral for Former President Mwai Kibaki|前总统姆瓦伊·齐贝吉国葬日
+Day of Mourning for Queen Elizabeth II|伊丽莎白二世女王哀悼日
+Inauguration Day|就职日
+National Tree Growing Day|全国植树日
+Khmer New Year's Replacement Holiday|高棉新年补假
+Federal Election Victory Day|联邦选举胜利日
+50th Anniversary of the Establishment of the Caribbean Community (CARICOM)|加勒比共同体成立50周年
+2022 Gulf Insurance Inter-Primary Schools Championship|2022年小学校际田径锦标赛
+The Passing of His Excellency Sir Tapley Seaton|塔普利·西顿爵士逝世哀悼日
+Children's Carnival Day|儿童狂欢节
+Junior Cultural Street Parade|少年文化街头游行日
+First President Day|首任总统日
+Public Sector Holiday|公共部门假日
+Local Government Election Day|地方政府选举日
+Day of the Latvian Ice Hockey Team's Bronze Medal Win at the 2023 IIHF World Championship|拉脱维亚冰球队2023年世锦赛铜牌庆祝日
+Nationwide Latvian Song and Dance Celebration Final Day|拉脱维亚全国歌舞节闭幕日
+Overlapping of the Day following National Day of the People's Republic of China and the Day following Mid-Autumn Festival|国庆节次日与中秋节次日重叠
+National Day of Prayer and Thanksgiving|全国祈祷感恩日
+National Day of Mourning|全国哀悼日
+Coronation of King Charles III|查尔斯三世国王加冕日
+General election additional holiday|大选额外假日
+Burial ceremony of Dr. Hage Gottfried Geingob|哈格·根哥布博士葬礼日
+Day of National Mourning|全国哀悼日
+People War's Day|人民战争日
+RONPHOS Handover|瑙鲁磷酸盐公司移交日
+Ibumin Earoeni Day|伊布明·埃亚罗埃尼日
+Queen Elizabeth II Memorial Day|伊丽莎白二世女王悼念日
+Official Mourning|官方哀悼日
+Internal Autonomy Day|内部自治日
+State Funeral of Sir Mekere Morauta|梅克雷·莫劳塔爵士国葬日
+National Day of Mourning for Sir Michael Somare|迈克尔·索马雷爵士全国哀悼日
+State Funeral of Sir Rabbie Namaliu|拉比·纳马柳爵士国葬日
+Puerto Rican Culture and Discovery of Puerto Rico Day|波多黎各文化与发现日
+Holiday for the National Team's Victory in the World Cup|国家队世界杯胜利假日
+Queen Elizabeth II's Platinum Jubilee|伊丽莎白二世女王登基70周年
+Queen Elizabeth II's State Funeral|伊丽莎白二世女王国葬日
+The Duke of Edinburgh's Visit|爱丁堡公爵到访日
+Solidarity Day|团结日
+Day of Liberation and Renewal|解放与复兴日
+Funeral of Idriss Déby Itno|伊德里斯·代比·伊特诺葬礼日
+HM King Bhumibol Adulyadej the Great Memorial Day|普密蓬国王纪念日
+Parliamentary Election Day|议会选举日
+25th Anniversary Celebrations of the Popular Consultation|全民公决25周年庆祝日
+Visit of His Holiness Pope Francis to Timor-Leste|教皇方济各访问东帝汶
+Revolution and Youth Day|革命与青年日
+Heir to the Throne's Birthday|王位继承人生日
+Taiwan Retrocession Day|台湾光复节
+Tanzania General Election Day|坦桑尼亚大选日
+John Pombe Magufuli's Funeral|约翰·蓬贝·马古富力葬礼日
+National Population and Housing Census Day|全国人口与住房普查日
+Day of Victory over Nazism in World War II (Victory Day)|二战战胜纳粹胜利日
+Defender of Ukraine Day|乌克兰保卫者日
+Public Health Holiday|公共卫生假日
+Festival Monday|节庆周一
+Festival Tuesday|节庆周二
+Festival Wednesday|节庆周三
+Saint Ursula's Day|圣乌尔苏拉日
+40th Independence Anniversary|独立40周年
+Referendum Day|公投日
+Public Holiday by Presidential Decree|总统令假日
+National and Provincial Government Elections|全国与省级选举日
+Memorial Service for Kenneth Kaunda|肯尼思·卡翁达追悼日
+State Funeral of Kenneth Kaunda|肯尼思·卡翁达国葬日
+Inauguration Ceremony of President-elect and Vice-President-elect|当选总统与副总统就职典礼
+State Funeral of Rupiah Banda|鲁皮亚·班达国葬日
+Orthodox Christmas Eve|东正教平安夜
+Orthodox Easter Monday|东正教复活节星期一
+Catholic Christmas Eve|天主教平安夜
+Monday following Constitution Day|宪法日后的星期一
+Monday following Christmas Day|圣诞节后的星期一
+Monday following Epiphany|主显节后的星期一
+Nuzul Al-Quran Day|古兰经降示日
+Novruz|诺鲁孜节
+National Spring Holiday|国家春季节日
+Sham El Nessim|闻风节

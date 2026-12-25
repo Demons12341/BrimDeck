@@ -18,7 +18,7 @@ public sealed partial class SettingsWindow
     {
         SectionTitle(Loc.T("节日", "Holidays"));
         var regions = HolidayCalendar.Regions();
-        // The rows under the switch turn off with it in place, so the switch keeps its animation.
+        // The row under the switch turns off with it in place, so the switch keeps its animation.
         var chips = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 460, Margin = new Thickness(0, 4, 0, 4) };
         void Fill()
         {
@@ -30,13 +30,10 @@ public sealed partial class SettingsWindow
         Fill();
         var where = Row(Loc.T("国家或地区", "Countries or regions"), chips, help: () => Loc.T("“跟随时区”随“常规 › 时区”变化，也可以添加其他国家或地区。同一天有多个节日时，按这里的顺序显示。",
             "\"Follow time zone\" changes with General › Time zone. Other countries or regions can be added. A day's holidays are listed in this order."));
-        var which = MusicChoice(Loc.T("显示范围", "Show"), S.AgendaDaysOffOnly,
-            [(false, Loc.T("全部节日", "All holidays")), (true, Loc.T("仅放假的节日", "Days off only"))],
-            value => Change(s => s.AgendaDaysOffOnly = value), width: 240);
-        where.IsEnabled = which.IsEnabled = S.AgendaHolidays;
-        Group(Toggle(Loc.T("显示节日", "Show holidays"), S.AgendaHolidays, value => { Change(s => s.AgendaHolidays = value); where.IsEnabled = which.IsEnabled = value; },
+        where.IsEnabled = S.AgendaHolidays;
+        Group(Toggle(Loc.T("显示节日", "Show holidays"), S.AgendaHolidays, value => { Change(s => s.AgendaHolidays = value); where.IsEnabled = value; },
             help: Loc.T("在月历的日期下方显示节日名称。中国的放假和补班日期另外标出“休”和“班”。数据随软件更新，不需要联网。",
-                "Names the holidays under the month's dates. China's days off and make-up workdays are also marked 休 and 班. The data comes with BrimDeck's updates; nothing is downloaded.")), where, which);
+                "Names the holidays under the month's dates. China's days off and make-up workdays are also marked 休 and 班. The data comes with BrimDeck's updates; nothing is downloaded.")), where);
     }
 
     // "跟随时区：中国"; without a country for the zone, "跟随时区".

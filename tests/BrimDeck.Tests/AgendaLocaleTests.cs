@@ -41,6 +41,12 @@ static class AgendaLocaleTests
             && CalendarSystems.AddMonths(D("2027-03-21"), -1, CalendarSystem.Persian) == D("2027-02-20")
             && CalendarSystems.AddMonths(new DateOnly(9999, 12, 1), 1, CalendarSystem.Gregorian) == new DateOnly(9999, 12, 1)
             && CalendarSystems.MonthStart(DateOnly.MinValue, CalendarSystem.Persian) == DateOnly.MinValue);
+        check("Planner calendars: a month by its year and number, and none past either end of the years to choose from",
+            CalendarSystems.MonthFirst(1900, 1, CalendarSystem.Gregorian) == new DateOnly(1900, 1, 1) && CalendarSystems.MonthFirst(2100, 12, CalendarSystem.Gregorian) == new DateOnly(2100, 12, 1)
+            && CalendarSystems.MonthFirst(1899, 12, CalendarSystem.Gregorian) is null && CalendarSystems.MonthFirst(2101, 1, CalendarSystem.Gregorian) is null
+            && CalendarSystems.MonthFirst(2570, 2, CalendarSystem.Buddhist) == D("2027-02-01") && CalendarSystems.MonthFirst(1406, 1, CalendarSystem.Persian) == D("2027-03-21")
+            && CalendarSystems.MonthFirst(1278, 1, CalendarSystem.Persian) is null && CalendarSystems.MonthFirst(1278, 12, CalendarSystem.Persian)?.Year == 1900
+            && CalendarSystems.MonthFirst(9999, 1, CalendarSystem.Persian) is null);
         check("Planner calendars: what stands under a date names the month on its first day, and the first day shown for Gregorian dates",
             CalendarSystems.Under(D("2025-07-25"), CalendarSystem.Chinese, false) == "闰六月" && CalendarSystems.Under(D("2025-08-13"), CalendarSystem.Chinese, false) == "二十"
             && CalendarSystems.Under(D("2025-08-14"), CalendarSystem.Chinese, false) == "廿一"
@@ -52,7 +58,7 @@ static class AgendaLocaleTests
 
     private static void Festivals(Action<string, bool> check)
     {
-        var china = HolidayCalendar.Read(["CN"], false);
+        var china = HolidayCalendar.Read(["CN"]);
         string Names(HolidayCalendar calendar, string day) => string.Join("、", calendar.On(D(day)).Select(festival => festival.Name));
         check("Festivals: China's eve, new year and Qingming, two on one day, and a day without any",
             Names(china, "2026-02-16") == "除夕" && Names(china, "2026-02-17") == "春节" && Names(china, "2026-04-05").StartsWith("清明", StringComparison.Ordinal)
@@ -60,11 +66,17 @@ static class AgendaLocaleTests
         check("Festivals: breaks count from the first day off, make-up workdays are not part of them, and a year without a notice has none",
             china.Break(D("2026-02-14")) is { Off: false, Festival: "春节" } && china.Break(D("2026-02-15")) is { Off: true, Index: 1, Count: 9 } && china.Break(D("2026-02-23")) is { Off: true, Index: 9, Count: 9 }
             && china.Break(D("2026-02-24")) is null && china.Break(D("2031-10-01")) is null);
-        var both = HolidayCalendar.Read(["CN", "US"], false);
-        var off = HolidayCalendar.Read(["US", "CN"], true);
-        check("Festivals: several regions in the order chosen, days off only, unknown codes, and no China breaks without China",
-            Names(both, "2026-11-26") == "感恩节" && Names(both, "2026-01-01") == "元旦" && Names(both, "2026-02-14") == "情人节" && Names(off, "2026-02-14").Length == 0 && Names(off, "2026-11-26") == "感恩节"
-            && HolidayCalendar.Read(["ZZ"], false).On(D("2026-01-01")).Count == 0 && HolidayCalendar.Read(["US"], false).Break(D("2026-02-17")) is null);
+        var far = HolidayCalendar.Read(["US"]);
+        check("Festivals: the first and last years of the file and none outside it, China's in any year",
+            Names(far, "2020-11-26") == "感恩节" && Names(far, "2050-12-25") == "圣诞节" && Names(far, "2019-12-25").Length == 0 && Names(far, "2051-12-25").Length == 0
+            && Names(china, "2060-10-01").Contains("国庆节") && china.Break(D("2020-01-24")) is { Off: true, Index: 1 });
+        var britain = HolidayCalendar.Read(["GB"]);
+        check("Festivals: one that only parts of a country keep is there and marked, one of the whole country is not marked",
+            britain.On(D("2026-04-06")) is [{ Chinese: "复活节星期一", InParts: true }] && britain.On(D("2026-04-03")) is [{ InParts: false }] && Names(HolidayCalendar.Read(["MY"]), "2026-11-08").Contains("排灯节"));
+        var both = HolidayCalendar.Read(["CN", "US"]);
+        check("Festivals: several regions, a festival of both named once, unknown codes, and no China breaks without China",
+            Names(both, "2026-11-26") == "感恩节" && Names(both, "2026-01-01") == "元旦" && Names(both, "2026-02-14") == "情人节"
+            && HolidayCalendar.Read(["ZZ"]).On(D("2026-01-01")).Count == 0 && HolidayCalendar.Read(["US"]).Break(D("2026-02-17")) is null);
     }
 
     private static void Countries(Action<string, bool> check)
@@ -87,15 +99,15 @@ static class AgendaLocaleTests
         var defaults = new DeckSettings();
         var older = SettingsMigrations.Read("""{"AppVersion":"1.4.0"}""");
         var sunday = SettingsMigrations.Read("""{"AppVersion":"1.4.0","AgendaWeekStart":1}""");
-        var saved = new DeckSettings { AgendaMainCalendar = AgendaMainCalendar.Persian, AgendaSecondCalendar = AgendaSecondCalendar.None, AgendaHolidays = false, AgendaHolidayRegions = [], AgendaDaysOffOnly = true };
+        var saved = new DeckSettings { AgendaMainCalendar = AgendaMainCalendar.Persian, AgendaSecondCalendar = AgendaSecondCalendar.None, AgendaHolidays = false, AgendaHolidayRegions = [] };
         var back = SettingsMigrations.Read(JsonSerializer.Serialize(saved));
         var odd = new DeckSettings { AgendaMainCalendar = (AgendaMainCalendar)9, AgendaSecondCalendar = (AgendaSecondCalendar)99, AgendaHolidayRegions = ["us", "US", "", "abc", null!] };
         odd.Normalize();
         var copy = odd.Copy(); copy.AgendaHolidayRegions.Clear();
         check("Planner calendar settings: new users follow the region, earlier users keep Gregorian weeks as they were, round trip with no region, normalize, and an independent copy",
-            defaults is { AgendaMainCalendar: AgendaMainCalendar.Region, AgendaSecondCalendar: AgendaSecondCalendar.Region, AgendaHolidays: true, AgendaHolidayRegions: [""], AgendaDaysOffOnly: false }
+            defaults is { AgendaMainCalendar: AgendaMainCalendar.Region, AgendaSecondCalendar: AgendaSecondCalendar.Region, AgendaHolidays: true, AgendaHolidayRegions: [""] }
             && older is { AgendaMainCalendar: AgendaMainCalendar.Gregorian, AgendaWeekStart: AgendaWeekStart.Monday, AgendaHolidays: true, AgendaHolidayRegions: [""] } && sunday.AgendaWeekStart == AgendaWeekStart.Sunday
-            && back is { AgendaMainCalendar: AgendaMainCalendar.Persian, AgendaSecondCalendar: AgendaSecondCalendar.None, AgendaHolidays: false, AgendaHolidayRegions: [], AgendaDaysOffOnly: true, AgendaWeekStart: AgendaWeekStart.Region }
+            && back is { AgendaMainCalendar: AgendaMainCalendar.Persian, AgendaSecondCalendar: AgendaSecondCalendar.None, AgendaHolidays: false, AgendaHolidayRegions: [], AgendaWeekStart: AgendaWeekStart.Region }
             && odd is { AgendaMainCalendar: AgendaMainCalendar.Region, AgendaSecondCalendar: AgendaSecondCalendar.Region, AgendaHolidayRegions: ["US", ""] }
             && !Profiles.IsProfileKey(nameof(DeckSettings.AgendaMainCalendar)) && !Profiles.IsProfileKey(nameof(DeckSettings.AgendaHolidayRegions)));
     }
