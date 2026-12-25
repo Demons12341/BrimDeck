@@ -174,6 +174,63 @@ internal static partial class AgentHookTests
         Stacks(check);
     }
 
+    // A Codex session whose prompt no hook told: read from its rollout, the first for the session's name and the last for its turn.
+    private static void CodexPrompts(Action<string, bool> check)
+    {
+        static string User(string content) => "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"UserMessage\",\"content\":[" + content + "]}}}";
+        static string Text(string words) => "{\"type\":\"text\",\"text\":\"" + words + "\"}";
+        const string context = "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"<environment_context>\"}]}}";
+        const string picture = "{\"type\":\"image\"}";
+        // The id's time is 2026-12-25 13:00 UTC.
+        const string id = "01a2ad4a-3241-71d3-b33c-cbb7191a0304";
+        var began = DateTimeOffset.FromUnixTimeMilliseconds(0x01a2ad4a3241).LocalDateTime;
+        var home = Path.Combine(Path.GetTempPath(), "BrimDeck-CodexPrompts-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(home, "sessions", began.ToString("yyyy"), began.ToString("MM"), began.ToString("dd"))).FullName;
+            var file = Path.Combine(folder, "rollout-x-" + id + ".jsonl");
+            (string?, string?) Read(int days, params string[] lines)
+            {
+                File.WriteAllText(file, string.Concat(lines.Select(line => line + "\n")));
+                return AgentTitles.CodexPromptsOf(id, began.AddDays(days), home);
+            }
+            check("Codex prompts: first and last from the rollout, without added context, past records longer than a chunk and after weeks",
+                Read(0, context, User(Text("One")), "not json", new string('x', TranscriptTail.Chunk * 2), User(picture + "," + Text("Two"))) == ("One", "Two")
+                && Read(30, context, User(Text("One"))) == ("One", "One"));
+            check("Codex prompts: a picture alone is no name; none without prompts or rollout",
+                Read(0, User(picture), User(Text("One")), User(picture)) == ("One", "") && Read(0, context) == (null, null)
+                && AgentTitles.CodexPromptsOf("01a2ad4a-0000-71d3-b33c-cbb7191a0304", began, home) == (null, null));
+            const string started = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}";
+            check("Codex prompts: a turn whose prompt is in a record too long does not get the turn's before",
+                Read(0, started, User(Text("One")), started, User(Text(new string('x', TranscriptTail.Chunk)))) == ("One", null));
+            // A sparse middle: longer than what is read of a rollout.
+            using (var stream = new FileStream(file, FileMode.Create))
+            {
+                stream.Write(System.Text.Encoding.UTF8.GetBytes(User(Text("One")) + "\n"));
+                stream.Seek(20L << 20, SeekOrigin.Begin);
+                stream.Write(System.Text.Encoding.UTF8.GetBytes("\n" + User(Text("Two")) + "\n"));
+            }
+            check("Codex prompts: the middle of a long rollout is passed over", AgentTitles.CodexPromptsOf(id, began, home) == ("One", "Two"));
+        }
+        finally { if (Directory.Exists(home)) Directory.Delete(home, true); }
+
+        var cleared = new AgentSessions();
+        var hook = Report("working"); hook.Context = "src";
+        cleared.Apply(hook, T0);
+        string key = cleared.All.Single().Key, turn = cleared.All.Single().Turns[^1].Id!;
+        bool folderFirst = cleared.All.Single().Shown == "src" && !cleared.PromptedByKey(key, null, null, turn) && cleared.All.Single().Shown == "src";
+        bool filled = cleared.PromptedByKey(key, "Two", "One", turn) && cleared.All.Single() is { Shown: "One", Prompt: "Two", Turns: [{ Prompt: "Two" }] };
+        var asked = new AgentSessions();
+        asked.Apply(Report("question", title: "Which one?"), T0);
+        bool question = asked.All.Single().Turns[^1].Prompt.Length == 0
+            || asked.PromptedByKey(key, "Two", "One", null) && asked.All.Single() is { Shown: "One", Turns: [{ Prompt: "Which one?" }] };
+        var next = new AgentSessions();
+        next.Apply(hook, T0);
+        bool late = next.PromptedByKey(key, "Two", "One", "another turn") && next.All.Single() is { Shown: "One", Turns: [{ Prompt: "" }] };
+        check("Codex prompts: name the session by the first and its turn by the last; the folder's name without them; none for a turn begun meanwhile",
+            folderFirst && filled && question && late);
+    }
+
     private static void Turns(Action<string, bool> check)
     {
         var sessions = new AgentSessions();
@@ -213,6 +270,7 @@ internal static partial class AgentHookTests
             && AgentTitles.ClaudeTitle(["{\"type\":\"custom-title\",\"customTitle\":\"A\",\"sessionId\":\"s\"}", "not json", "{\"type\":\"custom-title\",\"customTitle\":\"B\",\"sessionId\":\"s\"}"]) == "B"
             && AgentTitles.CodexTitle(["{\"id\":\"a1\",\"thread_name\":\"Old\"}", "{\"id\":\"a1\",\"thread_name\":\"New\"}"], "a1") == "New"
             && AgentTitles.CodexTitle(["{\"id\":\"a1x\",\"thread_name\":\"Near\"}"], "a1") is null);
+        CodexPrompts(check);
 
         var keptSessions = new AgentSessions();
         keptSessions.Apply(Report("working", title: "first"), T0);

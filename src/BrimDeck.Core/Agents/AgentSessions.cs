@@ -625,18 +625,29 @@ public sealed class AgentSessions
     // session, AgentTitles.LastPrompt): it fills the turn's prompt and the session's where they are empty. True when it changed.
     public bool Prompted(string harness, string id, string? prompt) => PromptedByKey(harness + AgentIdentity.Separator + id, prompt);
 
-    public bool PromptedByKey(string key, string? prompt)
+    // first: the session's first prompt, where the transcript tells it apart from the last. turn: the id of the turn the transcript
+    // was read for; a turn begun during the read does not get that turn's prompt.
+    public bool PromptedByKey(string key, string? prompt, string? first = null, string? turn = null)
     {
-        prompt = string.IsNullOrWhiteSpace(prompt) ? null : NoticeProtocol.Clean(prompt, singleLine: true).Trim();
-        if (prompt is null || !_sessions.TryGetValue(key, out var session) || session.Turns.Count == 0 || session.Turns[^1].Prompt.Length > 0) return false;
-        if (prompt.Length > 200) prompt = prompt[..199] + "…";
-        var turns = session.Turns.Take(session.Turns.Count - 1).Append(session.Turns[^1] with { Prompt = prompt }).ToList();
+        prompt = OneLine(prompt);
+        first = OneLine(first) ?? prompt;
+        if (first is null || !_sessions.TryGetValue(key, out var session) || session.Turns.Count == 0) return false;
+        bool fill = prompt is not null && session.Turns[^1].Prompt.Length == 0 && (turn is null || session.Turns[^1].Id == turn);
+        bool name = session.FirstPrompt.Length == 0;
+        if (!fill && !name) return false;
         _sessions[key] = session with
         {
-            Turns = turns, Prompt = session.Prompt.Length > 0 ? session.Prompt : prompt, FirstPrompt = session.FirstPrompt.Length > 0 ? session.FirstPrompt : prompt
+            Turns = fill ? [.. session.Turns.Take(session.Turns.Count - 1), session.Turns[^1] with { Prompt = prompt! }] : session.Turns,
+            Prompt = fill && session.Prompt.Length == 0 ? prompt! : session.Prompt, FirstPrompt = name ? first : session.FirstPrompt
         };
         Invalidate();
         return true;
+
+        static string? OneLine(string? text)
+        {
+            text = string.IsNullOrWhiteSpace(text) ? "" : NoticeProtocol.Clean(text, singleLine: true).Trim();
+            return text.Length == 0 ? null : text.Length > 200 ? text[..199] + "…" : text;
+        }
     }
 
     // When BrimDeck joins a running turn, its first hook can be minutes after the user input.

@@ -9,7 +9,10 @@ namespace BrimDeck.Core.Agents;
 // - Claude Code (and the Claude desktop app, which runs it): the transcript holds {"type":"custom-title","customTitle":"…",
 //   "sessionId":"…"}, written again as the session goes on; the last one is the current name (checked on this PC, 2026-11-29).
 // - Codex: %CODEX_HOME% (else ~/.codex) holds session_index.jsonl, a line {"id":"…","thread_name":"…","updated_at":"…"} for
-//   each name a thread was given; the id is the session's (its rollout file's session_meta names the same id).
+//   each name a thread was given; the id is the session's (its rollout file's session_meta names the same id). A session run by
+//   "codex exec" is not in it. Its prompts are in the rollout as {"type":"event_msg","payload":{"type":"item_completed","item":
+//   {"type":"UserMessage","content":[{"type":"text","text":"…"}]}}}, apart from the context Codex adds itself, which is only in
+//   the response_item records (checked on this PC, 2026-12-25).
 public static class AgentTitles
 {
     private const string ClaudeMark = "\"type\":\"custom-title\"";
@@ -75,6 +78,60 @@ public static class AgentTitles
         if (transcript is not { Length: > 0 } file || !file.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)) return null;
         long length = AgentTranscripts.Length(file);
         return length > 0 ? LastPrompt(AgentTranscripts.Lines(file, Math.Max(0, length - TailBytes), length)) : null;
+    }
+
+    private const string CodexPromptMark = "\"type\":\"UserMessage\"", CodexTurnMark = "\"type\":\"task_started\"";
+
+    // The prompt a line of Codex's rollout holds: null when it holds none, empty when the user sent no words (a picture alone).
+    public static string? CodexPrompt(string line)
+    {
+        if (!line.Contains(CodexPromptMark, StringComparison.Ordinal)) return null;
+        using var record = AgentTranscripts.Record(line);
+        if (record is null || Word(record.RootElement, "type") != "event_msg" || !record.RootElement.TryGetProperty("payload", out var payload)
+            || Word(payload, "type") != "item_completed" || !payload.TryGetProperty("item", out var item) || Word(item, "type") != "UserMessage") return null;
+        if (!item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array) return "";
+        return string.Join("\n", content.EnumerateArray().Where(part => Word(part, "type") == "text").Select(part => Word(part, "text"))).Trim();
+    }
+
+    // The first prompt with words of a Codex session and the last prompt of its last turn, from its rollout; null for what is not found. The day in
+    // the session's id (a UUIDv7, its first 48 bits the time in ms) finds a session begun longer ago than CodexRollouts looks back.
+    // Reads files: called off the interface's thread.
+    public static (string? First, string? Last) CodexPromptsOf(string session, DateTime today, string? home = null)
+    {
+        var file = CodexRollouts.Find(session, today, home);
+        if (file is null && Guid.TryParse(session, out var id) && id.Version == 7
+            && long.TryParse(session.Replace("-", "").AsSpan(0, 12), System.Globalization.NumberStyles.HexNumber, null, out long ms) && ms < 253402300800000)
+            file = CodexRollouts.Find(session, DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime, home);
+        return file is null ? (null, null) : CodexPrompts(file);
+    }
+
+    private static bool CodexTurn(string line)
+    {
+        using var record = AgentTranscripts.Record(line);
+        return record is not null && Word(record.RootElement, "type") == "event_msg" && record.RootElement.TryGetProperty("payload", out var payload) && Word(payload, "type") == "task_started";
+    }
+
+    // In parts, as a rollout can be long: from its start until the first prompt, then on to its end, passing over the middle of a
+    // long one.
+    private static (string? First, string? Last) CodexPrompts(string file)
+    {
+        long length = AgentTranscripts.Length(file);
+        string? first = null, last = null;
+        var tail = new TranscriptTail(file, 0);
+        bool Read()
+        {
+            long before = tail.Position;
+            foreach (var line in tail.Read())
+                if (CodexPrompt(line) is { } prompt) { first ??= prompt.Length > 0 ? prompt : null; last = prompt; }
+                // A turn whose own prompt is not read (one in a record too long, with a picture in it) does not get an earlier turn's.
+                else if (line.Contains(CodexTurnMark, StringComparison.Ordinal) && CodexTurn(line)) last = null;
+            return tail.Position > before;
+        }
+        while (first is null && tail.Position < WholeLimit && Read()) { }
+        string? begun = first;
+        if (length - tail.Position > WholeLimit) { tail = new TranscriptTail(file, length - WholeLimit); last = null; }
+        while (tail.Position < length && Read()) { }
+        return (begun, last);
     }
 
     private static string? ClaudeTitleOf(string file)
