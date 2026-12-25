@@ -149,7 +149,9 @@ public partial class MainWindow
         _clipOffset = 0;
         if (id == ShelfData.Favorites) EndPickerNote(null, EventArgs.Empty);
         column.Children.Remove(body);
-        AddClipBody(column, _shelfLayout, VisibleClips());
+        _clipRows = null;
+        AddClipBody(column, _shelfLayout, _clipsShown = ClipsToShow());
+        _shelfShows = ShelfShowsNow();
         _shelfStale = false;
     }
 

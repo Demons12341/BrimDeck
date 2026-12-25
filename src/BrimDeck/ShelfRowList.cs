@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -13,6 +14,10 @@ internal sealed class ShelfRowList : ItemsControl
     private readonly Func<object, int, FrameworkElement> _build;
     private readonly Action<object, FrameworkElement>? _release;
     public ScrollViewer Viewer { get; }
+    // What a row shows of its item. Update builds a row again when this differs from what it was built with.
+    public Func<object, IReadOnlyList<object?>>? State { get; init; }
+    private readonly Dictionary<object, IReadOnlyList<object?>> _built = new(ReferenceEqualityComparer.Instance);
+    private ObservableCollection<object>? _shown;
 
     public ShelfRowList(Func<object, FrameworkElement> build, Action<object, FrameworkElement>? release = null, bool across = false)
         : this((item, _) => build(item), release, across) { }
@@ -51,12 +56,51 @@ internal sealed class ShelfRowList : ItemsControl
         {
             int index = ItemContainerGenerator.IndexFromContainer(element);
             presenter.Content = _build(item, index);
+            if (State is not null) _built[item] = State(item);
         }
     }
+
+    // Shows these items: only the rows of items that came, went or moved, and those whose State changed, are touched, so the
+    // rest of the list stays as it is on screen, its scroll position included. An item may be an array of entries that stand
+    // side by side; one with the same entries as before keeps its row.
+    public void Update(IEnumerable<object> items)
+    {
+        var next = items.ToList();
+        if (_shown is not { } shown) { ItemsSource = _shown = new ObservableCollection<object>(next); return; }
+        if (next.Count > 0 && next[0] is object[])
+        {
+            for (int i = 0; i < next.Count; i++)
+                if (i >= shown.Count) shown.Add(next[i]);
+                else if (!((object[])shown[i]).SequenceEqual((object[])next[i], ReferenceEqualityComparer.Instance)) shown[i] = next[i];
+            while (shown.Count > next.Count) shown.RemoveAt(shown.Count - 1);
+        }
+        else
+        {
+            var kept = new HashSet<object>(next, ReferenceEqualityComparer.Instance);
+            for (int i = shown.Count - 1; i >= 0; i--) if (!kept.Contains(shown[i])) shown.RemoveAt(i);
+            for (int i = 0; i < next.Count; i++)
+            {
+                if (i < shown.Count && ReferenceEquals(shown[i], next[i])) continue;
+                // Taken out and put in again rather than moved: its row is then built anew for its new place.
+                int from = shown.IndexOf(next[i]);
+                if (from >= 0) shown.RemoveAt(from);
+                shown.Insert(i, next[i]);
+            }
+        }
+        if (State is null) return;
+        foreach (var (item, state) in _built.ToList())
+        {
+            if (state.SequenceEqual(State(item)) || ItemContainerGenerator.ContainerFromItem(item) is not ContentPresenter presenter) continue;
+            ClearContainerForItemOverride(presenter, item);
+            PrepareContainerForItemOverride(presenter, item);
+        }
+    }
+
     protected override void ClearContainerForItemOverride(DependencyObject element, object item)
     {
         if (element is not ContentPresenter presenter) return;
         if (presenter.Content is FrameworkElement row) _release?.Invoke(item, row);
         presenter.Content = null;
+        _built.Remove(item);
     }
 }

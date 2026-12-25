@@ -110,7 +110,7 @@ public partial class MainWindow
     private bool _shelfStale;
     private void ShelfChanged()
     {
-        if (IsShelfPage && _expanded && !_preview) RenderShelf(); else _shelfStale = true;
+        if (IsShelfPage && _expanded && !_preview) UpdateShelf(); else _shelfStale = true;
         int count = Settings.ShowsTransfer(EffectiveStyle) ? ShelfData.Files.Count : 0;
         if (count != _transferShown && !_expanded) RenderCompact();
     }
@@ -186,6 +186,9 @@ public partial class MainWindow
     // place (ShelfRowsCurrent).
     private sealed record ShelfBuild(double Width, double Height, object Settings, int Theme, string Language, string Zone, DateTime Day, long DetailMinute, double Dpi, double Scale);
     private ShelfBuild? _shelfBuilt;
+    private ShelfBuild ShelfBuildFor(double width, double height, bool detail) =>
+        new(width, height, Settings, Look.Generation, Loc.Language, DeckTime.Zone.Id, DeckTime.Today, detail ? DeckTime.Clock.Ticks / TimeSpan.TicksPerMinute : 0,
+            VisualTreeHelper.GetDpi(this).DpiScaleY, _scale);
 
     // lazy: asked for with the data or the settings (RenderUsage) rather than by a change of the page itself. The usage is read every
     // minute, and each read used to build this page again, twice, whether or not the panel was open. A lazy render keeps the rows
@@ -205,8 +208,7 @@ public partial class MainWindow
         // In the lowest panels the toolbar leaves 2 DIP under the page switch (PanelHeader); the page keeps 4 more below it.
         // Stacked keeps the exact same page margins as side by side (only the collapsed sidebar protrudes StripOutset into the side margin).
         ShelfContent.Margin = new Thickness(layout.Side, height < 150 ? 4 : 0, layout.Side, layout.Tier == ShelfTier.Compact ? 8 : 12);
-        var build = new ShelfBuild(width, height, Settings, Look.Generation, Loc.Language, DeckTime.Zone.Id, DeckTime.Today, showingDetail ? DeckTime.Clock.Ticks / TimeSpan.TicksPerMinute : 0,
-            VisualTreeHelper.GetDpi(this).DpiScaleY, _scale);
+        var build = ShelfBuildFor(width, height, showingDetail);
         bool keep = lazy && !_shelfStale && build == _shelfBuilt && ShelfContent.Children.Count > 0 && (showingDetail || ShelfRowsCurrent(files: _expanded || _preview));
         if (lazy && !keep && !_expanded && !_preview) { _shelfStale = true; return; }
         if (!keep)
@@ -228,8 +230,9 @@ public partial class MainWindow
         if (keep) return;
 
         // Side by side or stacked as cards (MainWindow.ShelfArrange.cs). Compute filtered lists once for the whole pass.
-        List<ClipEntry> visibleClips = Settings.ShelfShown == ShelfShown.Files ? [] : VisibleClips();
-        List<TransferFile> visibleFiles = Settings.ShelfShown == ShelfShown.Clipboard ? [] : VisibleFiles();
+        var visibleClips = _clipsShown = ClipsToShow();
+        var visibleFiles = _filesShown = FilesToShow();
+        _shelfShows = ShelfShowsNow();
         // The columns are the first child (StretchShelf), under the strip that says the saved list could not be read.
         var columns = ShelfColumns(layout, visibleClips, visibleFiles);
         columns.Margin = new Thickness(0, TroubleRoom(height), 0, 0);
@@ -243,6 +246,7 @@ public partial class MainWindow
     {
         _pendingTiles.Clear();
         _shelfRows.Clear(); _rowRules.Clear(); _shelfTimes.Clear(); _shelfFacts.Clear(); _shelfTabs.Clear();
+        _shelfShows = null; _clipRows = null; _fileRows = null; _shelfHeaders.Clear();
         _fileFrame = null; _fileTotal = null; _divider = null; _acrossViewer = null; _acrossGlide = null;
     }
     // During a resize, and while the divider between the columns is dragged, the page is built again only where its sizes step (row
@@ -303,7 +307,7 @@ public partial class MainWindow
         var column = new Grid();
         column.RowDefinitions.Add(new RowDefinition { Height = new GridLength(layout.Header + ListGap) });
         column.RowDefinitions.Add(new RowDefinition());
-        column.Children.Add(ColumnHeader(ShelfSide.Clipboard, layout.ClipColumn, layout, clips, null));
+        AddHeader(column, ShelfSide.Clipboard, layout, clips, null);
         AddClipBody(column, layout, clips);
         return column;
     }
@@ -333,7 +337,7 @@ public partial class MainWindow
         double corner = Look.Corner(8), left = layout.Stacked ? Math.Min(12, layout.StripGap - 4) : Math.Min(12, layout.Gap / 2 - 4);
         var frame = new SmoothRectangle { Radius = corner, StrokeThickness = 1, StrokeDashArray = [4, 3], Margin = new Thickness(-left, -ListGap, -(left - 4), -4), IsHitTestVisible = false };
         Grid.SetRow(frame, 1); column.Children.Add(frame); _fileFrame = frame; ShowDropFrame();
-        column.Children.Add(ColumnHeader(ShelfSide.Files, layout.FileColumn, layout, null, files));
+        AddHeader(column, ShelfSide.Files, layout, null, files);
         // In the way the settings choose for the file transfer (MainWindow.ShelfViews.cs).
         var body = files.Count == 0 ? FileEmpty(layout) : Banded(FileList(files, layout), ShelfSide.Files);
         Grid.SetRow(body, 1); column.Children.Add(body);
@@ -1322,10 +1326,10 @@ public partial class MainWindow
                 for (int i = Math.Min(from, to); i <= Math.Max(from, to); i++) _picked.Add(visible[i].Id);
             }
             else if (!_picked.Remove(file.Id)) { _picked.Add(file.Id); _pickAnchor = file.Id; }
-            RenderShelf();
+            UpdateShelf();
             return;
         }
-        if (_picked.Count > 0) { _picked.Clear(); RenderShelf(); }
+        if (_picked.Count > 0) { _picked.Clear(); UpdateShelf(); }
         _pickAnchor = file.Id;
         if (!ShelfFiles.Exists(file.Path)) return;
         WaitForSecondClick(file);

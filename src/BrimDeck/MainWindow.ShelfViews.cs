@@ -99,12 +99,14 @@ public partial class MainWindow
         }
         return true;
     }
+    // clips: the page's own list (_clipsShown), which UpdateShelf changes in place, so a row built later finds its neighbours.
     private FrameworkElement ClipList(List<ClipEntry> clips, ShelfLayout layout)
     {
         ShelfRowList list;
+        IReadOnlyList<object?> State(object item) => item is ClipEntry[] block ? [.. block.SelectMany(clip => ClipState(clip, clips, layout))] : ClipState((ClipEntry)item, clips, layout);
         if (layout.ClipView == ClipView.Blocks)
             list = new ShelfRowList(item => BlockRow((ClipEntry[])item, layout), (item, row) => { foreach (var clip in (ClipEntry[])item) ForgetRow(clip.Id, row); })
-            { ItemsSource = clips.Chunk(layout.ClipColumns).ToList(), Margin = new Thickness(-8, 0, 0, 0) };
+            { State = State, Margin = new Thickness(-8, 0, 0, 0) };
         else
         {
             // Only the rows in view are built (ShelfRowList); a row reaches from the list's left edge, its text 8 DIP in.
@@ -121,8 +123,10 @@ public partial class MainWindow
                     return row;
                 },
                 (item, row) => ForgetRow(((ClipEntry)item).Id, row))
-            { ItemsSource = clips, Margin = new Thickness(-8, 0, 0, 0) };
+            { State = State, Margin = new Thickness(-8, 0, 0, 0) };
         }
+        list.Update(ClipItems(clips, layout));
+        _clipRows = list;
         _ = new WheelGlide(list.Viewer, WheelStep(layout.ClipView switch { ClipView.Blocks => layout.BlockHeight + layout.BlockGap, ClipView.Three => layout.ThreeRow, _ => layout.Row }));
         Fade(PassWheel(list.Viewer), ShelfSide.Clipboard, _clipOffset);
         return list;
@@ -132,6 +136,7 @@ public partial class MainWindow
     private FrameworkElement FileList(List<TransferFile> files, ShelfLayout layout)
     {
         var view = layout.FileView;
+        IReadOnlyList<object?> State(object item) => item is TransferFile[] tiles ? [.. tiles.SelectMany(file => FileState(file, files, layout))] : FileState((TransferFile)item, files, layout);
         // Prefetch a small lookahead window; ShelfRowList demand-loads the rest as they scroll into view.
         int pixels = LargePixels(layout);
         foreach (var file in files.Take(28)) { if (view == FileView.Single) ShelfFiles.Icon(file.Path); else ShelfFiles.Large(file.Path, pixels); }
@@ -143,13 +148,15 @@ public partial class MainWindow
             var row = new ShelfRowList(
                 item => FileTile((TransferFile)item, layout, layout.TileAcross, across: true),
                 (item, tile) => ForgetRow(((TransferFile)item).Id, tile), across: true)
-            { ItemsSource = files };
+            { State = State };
+            row.Update(files);
+            _fileRows = row;
             return AcrossList(row.Viewer, row, layout.TileAcross);
         }
         ShelfRowList list;
         if (view == FileView.Grid)
             list = new ShelfRowList(item => TileRow((TransferFile[])item, layout), (item, row) => { foreach (var file in (TransferFile[])item) ForgetRow(file.Id, row); })
-            { ItemsSource = files.Chunk(layout.FileColumns).ToList(), Margin = new Thickness(-8, 0, 0, 0) };
+            { State = State, Margin = new Thickness(-8, 0, 0, 0) };
         else
             list = new ShelfRowList(
                 (item, at) =>
@@ -165,7 +172,9 @@ public partial class MainWindow
                     return row;
                 },
                 (item, row) => ForgetRow(((TransferFile)item).Id, row))
-            { ItemsSource = files, Margin = new Thickness(-8, 0, 0, 0) };
+            { State = State, Margin = new Thickness(-8, 0, 0, 0) };
+        list.Update(FileItems(files, layout));
+        _fileRows = list;
         _ = new WheelGlide(list.Viewer, WheelStep(view switch { FileView.Grid or FileView.Column => layout.TileHeight, FileView.Two => layout.TwoRow, _ => layout.Row }));
         Fade(PassWheel(list.Viewer), ShelfSide.Files, _fileOffset);
         return list;
@@ -368,7 +377,7 @@ public partial class MainWindow
     {
         var row = new UniformGrid { Rows = 1, Columns = layout.FileColumns, Margin = new Thickness(8, 0, 0, 0) };
         double width = layout.FileColumn / Math.Max(1, layout.FileColumns);
-        if (!_expanded || _preview || !Animates || Resizing)
+        if (!_expanded || _preview || !Animates || Resizing || _shelfUpdating)
         {
             foreach (var file in files) row.Children.Add(FileTile(file, layout, width, across: false));
             return row;
