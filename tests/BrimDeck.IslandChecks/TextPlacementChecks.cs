@@ -88,6 +88,7 @@ internal static class TextPlacementChecks
             Settle();
             Check("a replacement scale transform still changes the text grid", probe.Renders > renders);
 
+            CheckSwitchWords(Check);
             CheckHostSize(window, Check);
             CheckBackdrops(window, Check);
             CheckAdjacentLabels(window, Check);
@@ -98,6 +99,27 @@ internal static class TextPlacementChecks
         }
         finally { window.Close(); }
         return failures == 0 ? 0 : 1;
+    }
+
+    // The weather page's switch: the room above and below each word in the chosen fill is the same but for the pixel an odd
+    // difference leaves over. "小" and "时" reach less far down than "多", so on one baseline for all three they stood high.
+    private static void CheckSwitchWords(Action<string, bool> check)
+    {
+        string[] names = ["小时", "多日", "详情"];
+        foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2 })
+        {
+            var off = names.Select(name =>
+            {
+                var words = AgendaDraw.Label(name, 12, "#FFFFFF", whole: true);
+                var face = new Border { Height = 20, Child = words, Background = Brushes.Black, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left };
+                var root = new Grid { UseLayoutRounding = true, Children = { face } };
+                VisualTreeHelper.SetRootDpi(root, new DpiScale(scale, scale));
+                words.FitHeight(face, 20, names);
+                root.Measure(new Size(200, 60)); root.Arrange(new Rect(0, 0, 200, 60)); root.UpdateLayout();
+                return InkMiddle(face, 0, face.ActualWidth, scale) - face.ActualHeight * scale / 2;
+            }).ToArray();
+            check($"the weather switch's words are in the middle of its fill at {scale:0%} (off by {string.Join(", ", off.Select(o => o.ToString("0.00")))} pixels)", off.All(o => Math.Abs(o) <= .75));
+        }
     }
 
     private static void CheckHostSize(Window window, Action<string, bool> check)

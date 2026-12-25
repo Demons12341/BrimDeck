@@ -163,12 +163,12 @@ internal static class AgendaDraw
 
     // A button's words, centred top to bottom in the height they are given by their letters as drawn (InkCentredText), whatever
     // the font and display scale. Words centres its line box instead, and the panel font's Chinese sits about 1 DIP low in it.
-    // The text keeps the font's own line height: InkCentredText measures the letters in that line.
-    public static InkCentredText Label(string text, double size, string color, FontWeight? weight = null)
+    // The text keeps the font's own line height: InkCentredText measures the letters in that line. whole: InkCentredText.Whole.
+    public static InkCentredText Label(string text, double size, string color, FontWeight? weight = null, bool whole = false)
     {
         var block = new BrowserLabel { Text = text, FontFamily = UI.PanelFont, FontSize = size, Foreground = UI.Brush(color), FontWeight = weight ?? FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis };
         Typography.SetNumeralAlignment(block, FontNumeralAlignment.Tabular);
-        return new InkCentredText(block) { VerticalAlignment = VerticalAlignment.Stretch };
+        return new InkCentredText(block) { Whole = whole, VerticalAlignment = VerticalAlignment.Stretch };
     }
 
     // An icon beside a Label: centred top to bottom exactly, not moved to a whole device pixel, so that its middle meets the

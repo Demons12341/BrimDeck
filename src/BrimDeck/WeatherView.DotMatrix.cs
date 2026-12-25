@@ -225,7 +225,7 @@ internal sealed partial class WeatherView
         skyLayer.SizeChanged += (_, e) =>
         {
             double r = Math.Max(0, corner - borderThick);
-            if (r > 0) skyLayer.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), r, r);
+            if (r > 0) skyLayer.Clip = SmoothCorners.Outline(new Rect(e.NewSize), r);
         };
 
         _dotSkyCanvas ??= new WeatherDotSkyCanvas(palette);
@@ -293,7 +293,7 @@ internal sealed partial class WeatherView
             }
 
             bool warnOpen = _dotMode == DotRightMode.Warning;
-            var warnPill = new Border
+            var warnPill = new SmoothBorder
             {
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
@@ -354,7 +354,7 @@ internal sealed partial class WeatherView
         bottomOverlay.Children.Add(condText);
         skyLayer.Children.Add(bottomOverlay);
 
-        var skyCard = new ClipBorder
+        var skyCard = new SmoothClipBorder
         {
             Child = skyLayer,
             CornerRadius = new CornerRadius(corner),

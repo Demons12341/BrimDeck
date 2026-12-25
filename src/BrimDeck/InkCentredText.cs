@@ -22,7 +22,7 @@ namespace BrimDeck;
 // when its words change.
 internal sealed class InkCentredText : FrameworkElement
 {
-    private static readonly Dictionary<(string Text, string Font, double Size, int Weight, bool Italic, TextFormattingMode Mode, double Pixels, double Line), (double Top, double Bottom)> Spans = [];
+    private static readonly Dictionary<(string Text, string Font, double Size, int Weight, bool Italic, TextFormattingMode Mode, double Pixels, double Line, bool Whole), (double Top, double Bottom)> Spans = [];
     private readonly TextBlock _text;
     private FrameworkElement? _box;
     private double _boxHeight;
@@ -43,6 +43,10 @@ internal sealed class InkCentredText : FrameworkElement
     // band the letters are measured as BrowserLabel draws them (MarkedLine.LetterMiddle), not from a TextBlock drawn by WPF,
     // whose Chinese at 11.5 lay 1 DIP lower than BrowserLabel's: the words in a band all go by that one measure.
     public double Band { get; init; } = double.NaN;
+
+    // Centred by all that is seen of the letters, from the highest row any of them reaches to the lowest, not by the rows as they
+    // weigh: in a switch's chosen fill, which is little taller than the words, "小时" weighed had 6 pixels above it and 8 below.
+    public bool Whole { get; init; }
 
     // In a band: another text in a band whose letters these line up with, a heading beside them. Each text alone lands on
     // whole device pixels, and two texts of different sizes centred apart came out up to a pixel from each other; so after
@@ -123,7 +127,7 @@ internal sealed class InkCentredText : FrameworkElement
     {
         FitBox();
         double pixels = UI.PixelsPerDip(this), height = _text.DesiredSize.Height;
-        var (inkTop, inkBottom) = InkSpan(_text, pixels);
+        var (inkTop, inkBottom) = InkSpan(_text, _text.Text, pixels, whole: Whole);
         double top = double.IsFinite(Band) ? BandTop() : Math.Round((size.Height - inkTop - inkBottom) / 2 * pixels) / pixels;
         _text.Arrange(new Rect(0, top, size.Width, height));
         return size;
@@ -139,7 +143,7 @@ internal sealed class InkCentredText : FrameworkElement
         if (_box is null || Visibility != Visibility.Visible) return;
         double pixels = UI.PixelsPerDip(this);
         if (pixels <= 0) return;
-        var inks = _boxWords.Append(_text.Text).Select(word => InkSpan(_text, word, pixels)).Select(span => (span.Bottom - span.Top) * pixels).ToArray();
+        var inks = _boxWords.Append(_text.Text).Select(word => InkSpan(_text, word, pixels, whole: Whole)).Select(span => (span.Bottom - span.Top) * pixels).ToArray();
         int asked = (int)Math.Round(_boxHeight * pixels);
         double Off(int box) => inks.Max(ink => { double side = (box - ink) / 2; return Math.Abs(side - Math.Round(side)); });
         double height = (Off(asked + 1) < Off(asked) - .05 ? asked + 1 : asked) / pixels;
@@ -151,13 +155,13 @@ internal sealed class InkCentredText : FrameworkElement
     // Where word's letters start and end below the top of its line when drawn in text's font at pixels device pixels per DIP,
     // in DIP. Each row of the drawing weighs its ink against the usual row's (the median of the rows with ink), at most fully;
     // the rows at either end that weigh less than fully are counted as that much of a row. ownLine: in text's own line height
-    // (LineHeight with its stacking), for text set at a fixed line height; otherwise in the font's.
-    internal static (double Top, double Bottom) InkSpan(TextBlock text, string word, double pixels, bool ownLine = false)
+    // (LineHeight with its stacking), for text set at a fixed line height; otherwise in the font's. whole: as Whole says.
+    internal static (double Top, double Bottom) InkSpan(TextBlock text, string word, double pixels, bool ownLine = false, bool whole = false)
     {
         string probeText = word.Any(IsChinese) ? word : "H";
         var mode = TextOptions.GetTextFormattingMode(text);
         double line = ownLine && text.LineStackingStrategy == LineStackingStrategy.BlockLineHeight && double.IsFinite(text.LineHeight) ? text.LineHeight : double.NaN;
-        var key = (probeText, text.FontFamily.Source, text.FontSize, text.FontWeight.ToOpenTypeWeight(), text.FontStyle != FontStyles.Normal, mode, pixels, line);
+        var key = (probeText, text.FontFamily.Source, text.FontSize, text.FontWeight.ToOpenTypeWeight(), text.FontStyle != FontStyles.Normal, mode, pixels, line, whole);
         if (Spans.TryGetValue(key, out var span)) return span;
         var probe = new TextBlock { Text = probeText, FontFamily = text.FontFamily, FontSize = text.FontSize, FontWeight = text.FontWeight, FontStyle = text.FontStyle,
             Foreground = Brushes.White, UseLayoutRounding = true };
@@ -166,7 +170,7 @@ internal sealed class InkCentredText : FrameworkElement
         VisualTreeHelper.SetRootDpi(probe, new DpiScale(pixels, pixels));
         probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         probe.Arrange(new Rect(probe.DesiredSize));
-        span = Ink(probe, pixels);
+        span = Ink(probe, pixels, whole);
         if (Spans.Count > 64) Spans.Clear();
         Spans[key] = span;
         return span;
@@ -174,7 +178,7 @@ internal sealed class InkCentredText : FrameworkElement
 
     // Where the ink of an element laid out at pixels device pixels per DIP starts and ends below its top, in DIP, its rows weighed
     // as InkSpan says. Also for a text box's own line (LetterBox), which is laid out unlike a TextBlock's.
-    internal static (double Top, double Bottom) Ink(FrameworkElement probe, double pixels)
+    internal static (double Top, double Bottom) Ink(FrameworkElement probe, double pixels, bool whole = false)
     {
         int width = Math.Max(1, (int)Math.Ceiling(probe.ActualWidth * pixels)), height = Math.Max(1, (int)Math.Ceiling(probe.ActualHeight * pixels));
         var bitmap = new RenderTargetBitmap(width, height, 96 * pixels, 96 * pixels, PixelFormats.Pbgra32);
@@ -184,6 +188,17 @@ internal sealed class InkCentredText : FrameworkElement
         var rows = new double[height];
         for (int y = 0; y < height; y++)
             for (int x = 0; x < width; x++) rows[y] += bytes[(y * width + x) * 4 + 3];
+        if (whole)
+        {
+            // Each edge row counts for as much of a row as its brightest pixel is of the brightest there is.
+            var peaks = Enumerable.Range(0, height).Select(y => Enumerable.Range(0, width).Max(x => (double)bytes[(y * width + x) * 4 + 3])).ToArray();
+            double most = peaks.Max();
+            if (most > 0)
+            {
+                int high = Array.FindIndex(peaks, peak => peak > 0), low = Array.FindLastIndex(peaks, peak => peak > 0);
+                return ((high + 1 - peaks[high] / most) / pixels, (low + peaks[low] / most) / pixels);
+            }
+        }
         var inked = rows.Where(row => row > 0).Order().ToArray();
         if (inked.Length == 0) return (probe.ActualHeight / 2, probe.ActualHeight / 2);
         double usual = inked[inked.Length / 2];

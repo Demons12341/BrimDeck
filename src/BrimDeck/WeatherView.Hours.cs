@@ -301,9 +301,10 @@ internal sealed partial class WeatherView
         // As the switch's segments that are not chosen: the words in the second color, the first under the pointer, over the
         // switch's own see-through fill; the chosen segment's fill while pressed. At the default place it is faded and still.
         bool away = false;
-        var words = Text(Loc.T("现在", "Now"), 12, Look.Secondary);
+        var words = AgendaDraw.Label(Loc.T("现在", "Now"), 12, Look.Secondary, whole: true);
         words.HorizontalAlignment = HorizontalAlignment.Center;
-        var face = new Border { Height = 24, CornerRadius = new CornerRadius(Look.Corner(8)), Padding = new Thickness(10, 0, 10, 0), Background = UI.Brush(Look.Hex("switchFill")), Child = words };
+        var face = new SmoothBorder { Height = 24, CornerRadius = new CornerRadius(Look.Corner(8)), Padding = new Thickness(10, 0, 10, 0), Background = UI.Brush(Look.Hex("switchFill")), Child = words };
+        words.FitHeight(face, 24);
         var back = AgendaDraw.Bare(face, Loc.T("回到现在", "Back to now"), () => { if (away) _moveHours?.Invoke(home, false); }, (over, down) =>
         {
             if (!away) return;
@@ -975,7 +976,7 @@ internal sealed partial class WeatherView
         if (keep < rest.Count) rest.RemoveRange(keep, rest.Count - keep);
         // Readings that would not fit in the chart's width are left out from the end.
         // 24 high, the words centred in it by their ink.
-        var tip = new Border { Background = UI.Brush(Look.Glass("tooltip")), BorderBrush = UI.Brush(Look.Hex("tooltipBorder")), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Look.Corner(6)), Padding = new Thickness(8, 0, 8, 0), Height = 24, Child = new WeatherInkText(line) };
+        var tip = new SmoothBorder { Background = UI.Brush(Look.Glass("tooltip")), BorderBrush = UI.Brush(Look.Hex("tooltipBorder")), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Look.Corner(6)), Padding = new Thickness(8, 0, 8, 0), Height = 24, Child = new WeatherInkText(line) };
         Run? extra = null;
         while (true)
         {
