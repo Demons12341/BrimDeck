@@ -11,8 +11,12 @@ public enum AgendaStripMode { Auto, All }
 public enum AgendaStripEventForm { Title, Time }
 // The collapsed to-dos: how many are unfinished, or the first one's words with how many more.
 public enum AgendaStripTodoForm { Count, Text }
-// The first day of the planner's weeks.
-public enum AgendaWeekStart { Monday, Sunday }
+// The first day of the planner's weeks. Region: the one usual where the chosen time zone is (AgendaLocale). Saved as numbers.
+public enum AgendaWeekStart { Monday, Sunday, Saturday, Region }
+// The calendar the planner's months are laid out in, and the one whose dates stand small under them. Region: what is usual where the
+// chosen time zone is (AgendaLocale).
+public enum AgendaMainCalendar { Region, Gregorian, Persian, Buddhist }
+public enum AgendaSecondCalendar { Region, None, Gregorian, Chinese, Korean, Islamic, Hebrew, Persian }
 // Unfinished to-dos of earlier days. Stay: they stay on their day, each moved by hand ("改日期"). Move: they move to today by
 // themselves. Saved as numbers: Stay is what was Ask, the "移到今天" row it offered being gone.
 public enum AgendaLeftTodos { Stay, Move }

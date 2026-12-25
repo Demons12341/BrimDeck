@@ -1,0 +1,171 @@
+using System.Globalization;
+
+namespace BrimDeck.Core.Agenda;
+
+// The calendars a day's date can be written in. The planner's month is laid out in one of the first three (AgendaLocale.Main); any of
+// them can stand under its dates (AgendaLocale.Second).
+public enum CalendarSystem { Gregorian, Persian, Buddhist, Chinese, Korean, Islamic, Hebrew }
+
+// A day's date in a calendar. Leap: the month is the leap one that follows the month of the same number (Chinese, Korean).
+public readonly record struct CalendarDate(int Year, int Month, int Day, bool Leap = false);
+
+// Conversions between days and the calendars' dates, all worked out on this PC. .NET's lunisolar and Islamic calendars are tables of
+// a limited span, so a date outside it is null.
+public static class CalendarSystems
+{
+    private static readonly Dictionary<CalendarSystem, Calendar> Calendars = new()
+    {
+        [CalendarSystem.Persian] = new PersianCalendar(), [CalendarSystem.Chinese] = new ChineseLunisolarCalendar(), [CalendarSystem.Korean] = new KoreanLunisolarCalendar(),
+        [CalendarSystem.Islamic] = new UmAlQuraCalendar(), [CalendarSystem.Hebrew] = new HebrewCalendar()
+    };
+    // The Thai Buddhist year; its months and days are the Gregorian ones.
+    private const int BuddhistYears = 543;
+
+    public static CalendarDate? Of(DateOnly day, CalendarSystem system)
+    {
+        if (system == CalendarSystem.Gregorian) return new(day.Year, day.Month, day.Day);
+        if (system == CalendarSystem.Buddhist) return new(day.Year + BuddhistYears, day.Month, day.Day);
+        var calendar = Calendars[system];
+        var time = day.ToDateTime(TimeOnly.MinValue);
+        if (time < calendar.MinSupportedDateTime || time > calendar.MaxSupportedDateTime) return null;
+        int year = calendar.GetYear(time), month = calendar.GetMonth(time);
+        bool leap = false;
+        // .NET numbers a lunisolar year's months through its leap month: the leap fourth month is 5 and the fifth is 6.
+        if (calendar is EastAsianLunisolarCalendar && calendar.GetLeapMonth(year) is > 0 and var at && month >= at) { leap = month == at; month--; }
+        return new(year, month, calendar.GetDayOfMonth(time), leap);
+    }
+
+    // The first day of the month day is in. Only for the calendars a month can be laid out in; a day before the Persian calendar
+    // begins falls back to the Gregorian month.
+    public static DateOnly MonthStart(DateOnly day, CalendarSystem system)
+        => day.AddDays(1 - (Of(day, Main(system)) ?? new(0, 0, day.Day)).Day);
+
+    // The first day of the month that is count months from the one first begins; it stays where a calendar or DateOnly ends.
+    public static DateOnly AddMonths(DateOnly first, int count, CalendarSystem system)
+    {
+        try
+        {
+            return system == CalendarSystem.Persian
+                ? DateOnly.FromDateTime(Calendars[system].AddMonths(first.ToDateTime(TimeOnly.MinValue), count))
+                : first.AddMonths(count);
+        }
+        catch (ArgumentException) { return first; }
+    }
+
+    // The calendar a month is laid out in for a choice that may name any: the lunar and other calendars are only for under the dates.
+    public static CalendarSystem Main(CalendarSystem system) => system is CalendarSystem.Persian or CalendarSystem.Buddhist ? system : CalendarSystem.Gregorian;
+
+    private static readonly string[] EnglishMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    private static readonly string[] PersianMonths = ["Farvardin", "Ordibehesht", "Khordad", "Tir", "Mordad", "Shahrivar", "Mehr", "Aban", "Azar", "Dey", "Bahman", "Esfand"];
+    private static readonly string[] IslamicMonths = ["Muharram", "Safar", "Rabi I", "Rabi II", "Jumada I", "Jumada II", "Rajab", "Shaban", "Ramadan", "Shawwal", "Dhu al-Qadah", "Dhu al-Hijjah"];
+    private static readonly string[] HebrewMonths = ["Tishri", "Heshvan", "Kislev", "Tevet", "Shevat", "Adar", "Nisan", "Iyar", "Sivan", "Tamuz", "Av", "Elul"];
+    private static readonly string[] HebrewMonthsChinese = ["提斯利月", "玛西班月", "基斯流月", "提别月", "细罢特月", "亚达月", "尼散月", "以珥月", "西弯月", "搭模斯月", "埃波月", "以禄月"];
+    private static readonly string[] LunarMonths = ["正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "冬月", "腊月"];
+    private const string Digits = "一二三四五六七八九十";
+
+    // A month's name: "11月", "正月", "闰六月" / "November", "Farvardin", "Month 11".
+    public static string MonthName(CalendarDate date, CalendarSystem system)
+    {
+        switch (system)
+        {
+            case CalendarSystem.Chinese or CalendarSystem.Korean:
+                return Loc.T((date.Leap ? "闰" : "") + LunarMonths[date.Month - 1], $"{(date.Leap ? "Leap month" : "Month")} {date.Month}");
+            case CalendarSystem.Hebrew:
+            {
+                // A leap year has a second Adar, which is .NET's seventh month.
+                bool longer = Calendars[system].IsLeapYear(date.Year);
+                if (longer && date.Month is (6 or 7)) return Loc.T(date.Month == 6 ? "亚达一月" : "亚达二月", date.Month == 6 ? "Adar I" : "Adar II");
+                int index = date.Month - (longer && date.Month > 7 ? 2 : 1);
+                return Loc.T(HebrewMonthsChinese[index], HebrewMonths[index]);
+            }
+            default:
+                return Loc.T($"{date.Month}月", (system switch { CalendarSystem.Persian => PersianMonths, CalendarSystem.Islamic => IslamicMonths, _ => EnglishMonths })[date.Month - 1]);
+        }
+    }
+
+    // The calendar's name in the settings.
+    public static string Name(CalendarSystem system) => system switch
+    {
+        CalendarSystem.Persian => Loc.T("波斯历", "Persian"),
+        CalendarSystem.Buddhist => Loc.T("佛历", "Buddhist"),
+        CalendarSystem.Chinese => Loc.T("农历", "Chinese lunar"),
+        CalendarSystem.Korean => Loc.T("韩国阴历", "Korean lunar"),
+        CalendarSystem.Islamic => Loc.T("伊斯兰历", "Islamic"),
+        CalendarSystem.Hebrew => Loc.T("希伯来历", "Hebrew"),
+        _ => Loc.T("公历", "Gregorian")
+    };
+
+    // A day as it stands under a date of the month: the day's number, or the month where one begins ("十月", "Rajab"). first: the first day
+    // shown, which names a Gregorian month too ("20 Mar"), since it is the only one that tells where the numbers begin.
+    public static string? Under(DateOnly day, CalendarSystem system, bool first)
+    {
+        if (Of(day, system) is not { } date) return null;
+        switch (system)
+        {
+            case CalendarSystem.Chinese or CalendarSystem.Korean:
+                if (Loc.IsEnglish) return date.Day == 1 ? $"{date.Month}/1" : date.Day.ToString(CultureInfo.InvariantCulture);
+                return date.Day == 1 ? MonthName(date, system) : LunarDay(date.Day);
+            case CalendarSystem.Gregorian or CalendarSystem.Buddhist:
+                if (!first && date.Day != 1) break;
+                return Loc.T($"{date.Month}/{date.Day}", $"{date.Day} {EnglishMonths[date.Month - 1][..3]}");
+            default:
+                if (date.Day == 1) return MonthName(date, system);
+                break;
+        }
+        return date.Day.ToString(CultureInfo.InvariantCulture);
+    }
+
+    // The whole date with its calendar's name: "农历闰六月初三", "伊斯兰历1448年7月5日" / "Chinese lunar: Month 6, day 3", "5 Rajab 1448".
+    public static string? Full(DateOnly day, CalendarSystem system)
+    {
+        if (Of(day, system) is not { } date) return null;
+        string month = MonthName(date, system);
+        return system is CalendarSystem.Chinese or CalendarSystem.Korean
+            ? Loc.T(Name(system) + month + LunarDay(date.Day), $"{Name(system)}: {month}, day {date.Day}")
+            : Loc.T($"{Name(system)}{date.Year}年{month}{date.Day}日", $"{date.Day} {month} {date.Year}");
+    }
+
+    // "初一", "十五", "二十", "廿三", "三十".
+    internal static string LunarDay(int day) => day switch
+    {
+        <= 10 => "初" + Digits[day - 1],
+        < 20 => "十" + Digits[day - 11],
+        20 => "二十",
+        30 => "三十",
+        _ => "廿" + Digits[day - 21]
+    };
+}
+
+// The 24 solar terms: the days, in China's time, on which the sun reaches each 15 degrees of its yearly path.
+public static class SolarTerms
+{
+    private static readonly (string Chinese, string English)[] Names =
+    [
+        ("春分", "Spring Equinox"), ("清明", "Pure Brightness"), ("谷雨", "Grain Rain"), ("立夏", "Start of Summer"), ("小满", "Grain Buds"), ("芒种", "Grain in Ear"),
+        ("夏至", "Summer Solstice"), ("小暑", "Minor Heat"), ("大暑", "Major Heat"), ("立秋", "Start of Autumn"), ("处暑", "End of Heat"), ("白露", "White Dew"),
+        ("秋分", "Autumn Equinox"), ("寒露", "Cold Dew"), ("霜降", "Frost's Descent"), ("立冬", "Start of Winter"), ("小雪", "Minor Snow"), ("大雪", "Major Snow"),
+        ("冬至", "Winter Solstice"), ("小寒", "Minor Cold"), ("大寒", "Major Cold"), ("立春", "Start of Spring"), ("雨水", "Rain Water"), ("惊蛰", "Awakening of Insects")
+    ];
+    internal const int Qingming = 1;
+
+    // The term's place from the spring equinox on, or null on a day without one.
+    public static int? On(DateOnly day)
+    {
+        double midnight = day.DayNumber - 8 / 24.0;
+        int before = (int)(Longitude(midnight) / 15), after = (int)(Longitude(midnight + 1) / 15);
+        return before == after ? null : after;
+    }
+
+    public static string? Name(DateOnly day) => On(day) is { } term ? Loc.T(Names[term].Chinese, Names[term].English) : null;
+
+    // The sun's apparent longitude in degrees, 0 to 360, at a moment in days of UTC since 0001-01-01 (Meeus, Astronomical Algorithms,
+    // chapter 25, the lower accuracy: about 0.01 degrees, a quarter of an hour).
+    private static double Longitude(double days)
+    {
+        // 1721425.5 is that day's Julian date; 69 seconds are between UTC and the time the formula runs on.
+        double t = (days + 1721425.5 + 69 / 86400.0 - 2451545) / 36525, rad = Math.PI / 180, m = (357.52911 + 35999.05029 * t) * rad;
+        double longitude = 280.46646 + 36000.76983 * t + (1.914602 - .004817 * t) * Math.Sin(m) + .019993 * Math.Sin(2 * m) + .000289 * Math.Sin(3 * m)
+            - .00569 - .00478 * Math.Sin((125.04 - 1934.136 * t) * rad);
+        return (longitude % 360 + 360) % 360;
+    }
+}

@@ -7,11 +7,29 @@ The planner page is on by default. Turn it off or resize it under Settings › E
 ## Month calendar
 
 - The calendar always shows 6 weeks, filled with days of the months before and after. Today's date is bold in the accent color.
-- Days with events have a dot under them; an event that spans several days draws a line under the dates from its first day to its last.
+- Days with events have a dot under them; an event that spans several days draws a line under the dates from its first day to its last, broken around the other marks of a day. Such events that share days share one line.
 - With to-dos set to "Stay on their day", past days with unfinished to-dos show a hollow ring.
 - Click a day to view it. Once you leave today, "Today" appears beside the title; click it to come back.
 - When the panel is narrow, the calendar folds into one week under the date title, with arrows for the week before and after.
-- The week can start on Monday or Sunday (Settings › Planner › Events and to-dos › Month).
+- The week can start on Monday, Sunday or Saturday (Settings › Planner › Events and to-dos › Month). For new users it follows their country or region.
+
+### Holidays
+
+A holiday's name stands under its date, cut with "…" where it does not fit; the whole name is in the day's title on the right. When a day has several holidays, the first is under the date and all of them are in the title.
+
+- The holidays are those of the country or region of the chosen time zone. Under Settings › Planner › Events and to-dos › Holidays you can add other countries or regions, show days off only, or turn holidays off.
+- China's days off are marked 休 and its make-up workdays 班, and the day's tooltip says which day of the break it is. Next year's are added by an update after the government announces them.
+- The holidays come with BrimDeck and need no network. They cover 2025 to 2035, and only those of a whole country or region, not of a single state or province. Islamic holidays are estimated and may differ by a day.
+- When the panel is low there is no room under the dates, and holidays show in the title only.
+
+### Calendars
+
+Under Settings › Planner › Events and to-dos › Month:
+
+- **Calendar**: Gregorian, Persian or Buddhist. The month, the date pickers and the date beside the collapsed clock use it. Events already added are not changed, and repeating events still follow the Gregorian calendar.
+- **Under the dates**: another calendar's dates in small letters: Gregorian, Chinese lunar (with the solar terms), Korean lunar, Islamic, Hebrew or Persian, or none.
+
+Both can follow the country or region of the chosen time zone. After an update from an earlier version the calendar stays Gregorian and the week starts on the same day as before; change them in settings if needed.
 
 ## Events
 

@@ -538,7 +538,7 @@ internal sealed class AgendaDateField : ContentControl
     public DateOnly Date
     {
         get => _date;
-        set { bool changed = value != _date; _date = value; _label.Text.Text = AgendaText.Date(value, Today().Year); _label.InvalidateMeasure(); _label.InvalidateArrange(); if (changed) Changed?.Invoke(); }
+        set { bool changed = value != _date; _date = value; _label.Text.Text = AgendaText.Date(value, Today()); _label.InvalidateMeasure(); _label.InvalidateArrange(); if (changed) Changed?.Invoke(); }
     }
 
     public bool IsEnabledField { set { IsEnabled = value; Opacity = value ? 1 : .4; } }
@@ -580,7 +580,7 @@ internal sealed class AgendaDatePopup
     {
         if (_popup.Showing && ReferenceEquals(_popup.PlacementTarget, target)) { _popup.Close(); return; }
         _chosen = chosen; _today = today; _picked = picked; _clear = clear;
-        _month = new DateOnly(month.Year, month.Month, 1);
+        _month = AgendaLocale.Current.MonthStart(month);
         PanelTheme.Text(_frame, target);
         // The whole month fades over the desktop. Choose its ink before the first
         // layout so the weekday row keeps the same coverage throughout the entrance.
@@ -598,33 +598,35 @@ internal sealed class AgendaDatePopup
         var look = _look;
         var stack = new StackPanel();
         var head = new DockPanel { Height = 24, LastChildFill = true };
-        var next = AgendaDraw.IconButton(look, AgendaDraw.Right, Loc.T("下个月", "Next month"), () => { _month = _month.AddMonths(1); Build(); });
-        var previous = AgendaDraw.IconButton(look, AgendaDraw.Left, Loc.T("上个月", "Previous month"), () => { _month = _month.AddMonths(-1); Build(); });
+        var next = AgendaDraw.IconButton(look, AgendaDraw.Right, Loc.T("下个月", "Next month"), () => { _month = AgendaLocale.Current.AddMonths(_month, 1); Build(); });
+        var previous = AgendaDraw.IconButton(look, AgendaDraw.Left, Loc.T("上个月", "Previous month"), () => { _month = AgendaLocale.Current.AddMonths(_month, -1); Build(); });
         DockPanel.SetDock(next, Dock.Right); DockPanel.SetDock(previous, Dock.Right);
         head.Children.Add(next); head.Children.Add(previous);
-        var title = AgendaDraw.Label(AgendaText.Month(_month.Year, _month.Month), 12.5, look.Primary, FontWeights.SemiBold);
+        var title = AgendaDraw.Label(AgendaText.Month(_month), 12.5, look.Primary, FontWeights.SemiBold);
         title.Margin = new Thickness(4, 0, 0, 0);
         head.Children.Add(title);
         stack.Children.Add(head);
         var days = new UniformGrid { Columns = 7, Margin = new Thickness(0, 4, 0, 0) };
-        // Weeks begin on the day the settings say, as the planner's month does.
-        var weekStart = AgendaCenter.Habits.AgendaWeekStart;
+        // The calendar and the first day of a week are the planner's month's.
+        var locale = AgendaLocale.Current;
+        var weekStart = locale.WeekStart;
         foreach (var weekday in AgendaCalendar.Weekdays(weekStart))
         {
             var name = AgendaDraw.Words(AgendaText.Weekday(weekday), 10.5, 18, look.Tertiary);
             name.TextAlignment = TextAlignment.Center;
             days.Children.Add(name);
         }
-        var first = AgendaCalendar.FirstShown(_month.Year, _month.Month, weekStart);
+        var first = AgendaCalendar.FirstShown(_month, weekStart);
+        var end = locale.AddMonths(_month, 1);
         for (int i = 0; i < 42; i++)
         {
             var day = first.AddDays(i);
-            bool chosen = day == _chosen, inMonth = day.Month == _month.Month, isToday = day == _today;
-            var label = AgendaDraw.Label(day.Day.ToString(CultureInfo.InvariantCulture), 12,
+            bool chosen = day == _chosen, inMonth = day >= _month && day < end, isToday = day == _today;
+            var label = AgendaDraw.Label(locale.Date(day).Day.ToString(CultureInfo.InvariantCulture), 12,
                 chosen ? look.Hex("onAccent") : isToday ? look.Accent : inMonth ? look.Primary : look.Tertiary, chosen || isToday ? FontWeights.SemiBold : null);
             label.HorizontalAlignment = HorizontalAlignment.Center;
             var picked = day;
-            var cell = AgendaDraw.Face(look, label, AgendaText.Date(day, _today.Year), () => Pick(picked), 26, 6, new Thickness(0), chosen ? look.Accent : null, chosen ? look.Accent : null);
+            var cell = AgendaDraw.Face(look, label, AgendaText.Date(day, _today), () => Pick(picked), 26, 6, new Thickness(0), chosen ? look.Accent : null, chosen ? look.Accent : null);
             AgendaDraw.Fit(cell, label, 26);
             days.Children.Add(cell);
         }

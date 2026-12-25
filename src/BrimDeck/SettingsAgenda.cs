@@ -14,7 +14,7 @@ using BrimDeck.Core.Agenda;
 namespace BrimDeck;
 
 // "日程与待办" (AgendaSettingsPage): the planner page's settings. What the collapsed planner part shows (whether it shows at all is
-// each style's switch under 收起外观 › 显示内容), the month's first day, a new event's length and reminders, the snooze, where
+// each style's switch under 收起外观 › 显示内容), the festivals and the month's calendars (SettingsAgenda.Holidays), a new event's length and reminders, the snooze, where
 // unfinished and ticked to-dos go, events found in notices, and agenda.json: where it is, export and import. Whether the planner
 // page shows and its size are under 展开外观.
 public sealed partial class SettingsWindow
@@ -32,10 +32,8 @@ public sealed partial class SettingsWindow
 
         AgendaStripSection();
 
-        SectionTitle(Loc.T("月历", "Month"));
-        Group(MusicChoice(Loc.T("每周第一天", "Week starts on"), S.AgendaWeekStart,
-            [(AgendaWeekStart.Monday, Loc.T("周一", "Monday")), (AgendaWeekStart.Sunday, Loc.T("周日", "Sunday"))],
-            value => Change(s => s.AgendaWeekStart = value), width: 216));
+        AgendaHolidaySection();
+        AgendaMonthSection();
 
         SectionTitle(Loc.T("日程", "Events"));
         var lengths = AgendaCalendar.EventLengths;

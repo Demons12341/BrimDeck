@@ -500,7 +500,7 @@ public partial class App : Application
         bool languageChanged = Loc.Normalize(settings.Language) != Loc.Language;
         if (languageChanged) UseLanguage();
         // The statistics' days begin at another midnight in another time zone, so the data is read again for it too.
-        DeckTime.Use(settings.TimeZone);
+        UseZone(settings);
         bool zoneChanged = TimeZoneChanged();
         PanelTheme.Use(settings);
         ScheduleDaylight();

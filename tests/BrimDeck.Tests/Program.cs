@@ -195,6 +195,7 @@ try
     AgendaRuleTests.Run(Check);
     AgendaStripTests.Run(Check);
     SettingsStoreTests.Run(root, Check);
+    AgendaLocaleTests.Run(Check);
     await ClaudeQuotaTests.Run(root, Check);
     await QuotaParserTests.Run(Check);
     await PricingCatalogTests.Run(root, Check);

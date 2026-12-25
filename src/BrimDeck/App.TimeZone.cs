@@ -1,4 +1,5 @@
 using BrimDeck.Core;
+using BrimDeck.Core.Agenda;
 
 namespace BrimDeck;
 
@@ -10,10 +11,17 @@ public partial class App
     // At start, before anything reads the time.
     private void UseTimeZone()
     {
-        DeckTime.Use(Settings.TimeZone);
+        UseZone(Settings);
         _zone = DeckTime.Zone.Id;
         Microsoft.Win32.SystemEvents.TimeChanged += ClockMoved;
         Microsoft.Win32.SystemEvents.PowerModeChanged += ClockWoke;
+    }
+
+    // The zone of the settings, then what follows from the country it is in: the planner's calendar, week and festivals.
+    private static void UseZone(DeckSettings settings)
+    {
+        DeckTime.Use(settings.TimeZone);
+        AgendaLocale.Use(settings, Native.WindowsRegion.Code());
     }
 
     private void ReleaseTimeZone()
@@ -28,7 +36,7 @@ public partial class App
         if (Exiting) return;
         TimeZoneInfo.ClearCachedData();
         // The zone held is made anew from the data just read.
-        DeckTime.Use(Settings.TimeZone);
+        UseZone(Settings);
         if (!TimeZoneChanged()) return;
         foreach (var deck in Decks.ToList()) deck.ApplySettings();
         _ = Deck.RefreshAutomaticallyAsync(queueIfBusy: true);

@@ -320,6 +320,7 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("clock-settings")) await ClockSettingsScene();
             if (scenes.Contains("agenda")) await AgendaScene();
             if (scenes.Contains("agenda-pictures")) await AgendaPicturesScene();
+            if (scenes.Contains("agenda-calendar")) await AgendaCalendarScene();
             // The weather page in each of its states, sizes and themes, the collapsed part, the alerts and the settings; for checking.
             if (scenes.Contains("weather")) await WeatherScene();
             // The window that adds a city with real search results, nothing found and the search unavailable; for checking.

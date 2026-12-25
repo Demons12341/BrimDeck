@@ -249,7 +249,8 @@ public enum ClockDateFormat { MonthDaySlash, MonthDayDash, MonthDayWords, YearSl
 public enum ClockWeekday { After, Before, Hidden }
 public static class ClockDates
 {
-    // The date as the clock shows it. The dash formats keep two digits for the month and the day, as ISO dates do.
+    // The date as the clock shows it, in the planner's calendar (AgendaLocale.Main). The dash formats keep two digits for the month and
+    // the day, as ISO dates do; the Persian calendar's dates go from the largest part to the smallest, or day first in words.
     public static string Text(DateTime date, ClockDateFormat format, ClockWeekday weekday, bool english)
     {
         var invariant = System.Globalization.CultureInfo.InvariantCulture;
@@ -263,6 +264,24 @@ public static class ClockDates
             _ => date.ToString("M/d", invariant)
         };
         string name = english ? date.ToString("ddd", invariant) : "周" + "日一二三四五六"[(int)date.DayOfWeek];
+        var system = AgendaLocale.Current.Main;
+        if (system != CalendarSystem.Gregorian && CalendarSystems.Of(DateOnly.FromDateTime(date), system) is { } own)
+        {
+            string month = CalendarSystems.MonthName(own, system);
+            bool persian = system == CalendarSystem.Persian;
+            day = format switch
+            {
+                ClockDateFormat.MonthDayWords when english && persian => $"{own.Day} {month}",
+                ClockDateFormat.MonthDayWords when !english => $"{own.Month}月{own.Day}日",
+                ClockDateFormat.YearWords when english => persian ? $"{own.Day} {month} {own.Year}" : $"{month[..3]} {own.Day}, {own.Year}",
+                ClockDateFormat.YearWords => $"{own.Year}年{own.Month}月{own.Day}日",
+                ClockDateFormat.YearSlash => english && !persian ? $"{own.Month}/{own.Day}/{own.Year}" : $"{own.Year}/{own.Month}/{own.Day}",
+                ClockDateFormat.YearDash => $"{own.Year:0000}-{own.Month:00}-{own.Day:00}",
+                ClockDateFormat.MonthDayDash => $"{own.Month:00}-{own.Day:00}",
+                ClockDateFormat.MonthDayWords => day,
+                _ => $"{own.Month}/{own.Day}"
+            };
+        }
         return weekday switch { ClockWeekday.Before => name + " " + day, ClockWeekday.Hidden => day, _ => day + " " + name };
     }
 }
@@ -1035,7 +1054,14 @@ public sealed class DeckSettings
     // AgendaDoneTodos: where a day's ticked to-dos show. AgendaFromNotices: a notice that names a time offers to add it as an
     // event; off, the time is not looked for, and the notice can still be added by hand. AgendaRemindOthers: the events of
     // calendars another program keeps in the planner's folder (a sync tool) remind too; off, only BrimDeck's own events remind.
-    public AgendaWeekStart AgendaWeekStart { get; set; }
+    public AgendaWeekStart AgendaWeekStart { get; set; } = AgendaWeekStart.Region;
+    // The calendars of the month, and the festivals in it (AgendaLocale). AgendaHolidayRegions: the countries and regions whose
+    // festivals show, as two-letter codes; "" is the chosen time zone's. AgendaDaysOffOnly leaves out festivals without a day off.
+    public AgendaMainCalendar AgendaMainCalendar { get; set; }
+    public AgendaSecondCalendar AgendaSecondCalendar { get; set; }
+    public bool AgendaHolidays { get; set; } = true;
+    public List<string> AgendaHolidayRegions { get; set; } = [""];
+    public bool AgendaDaysOffOnly { get; set; }
     public int AgendaEventMinutes { get; set; } = AgendaCalendar.DefaultEventLength;
     public int? AgendaRemindTimed { get; set; } = AgendaReminders.DefaultTimed;
     public int? AgendaRemindAllDay { get; set; } = AgendaReminders.DefaultAllDay;
@@ -1395,6 +1421,7 @@ public sealed class DeckSettings
         copy.AgentQuestionsHeld = [.. AgentQuestionsHeld ?? []];
         copy.AgentHarnessesSeen = [.. AgentHarnessesSeen ?? []];
         copy.AgentStyles = [.. (AgentStyles ?? []).Select(style => style.Copy())];
+        copy.AgendaHolidayRegions = [.. AgendaHolidayRegions ?? [""]];
         copy.AgentStyleOf = new(AgentStyleOf ?? [], StringComparer.Ordinal);
         copy.AgentFiguresShown = [.. AgentFiguresShown ?? []];
         copy.MailAccounts = (MailAccounts ?? []).Select(account => account.Copy()).ToList();
@@ -1472,7 +1499,11 @@ public sealed class DeckSettings
         if (!Enum.IsDefined(AgendaStripMode)) AgendaStripMode = AgendaStripMode.Auto;
         if (!Enum.IsDefined(AgendaStripEventForm)) AgendaStripEventForm = AgendaStripEventForm.Title;
         if (!Enum.IsDefined(AgendaStripTodoForm)) AgendaStripTodoForm = AgendaStripTodoForm.Count;
-        if (!Enum.IsDefined(AgendaWeekStart)) AgendaWeekStart = AgendaWeekStart.Monday;
+        if (!Enum.IsDefined(AgendaWeekStart)) AgendaWeekStart = AgendaWeekStart.Region;
+        if (!Enum.IsDefined(AgendaMainCalendar)) AgendaMainCalendar = AgendaMainCalendar.Region;
+        if (!Enum.IsDefined(AgendaSecondCalendar)) AgendaSecondCalendar = AgendaSecondCalendar.Region;
+        AgendaHolidayRegions = [.. (AgendaHolidayRegions ?? [""]).Select(code => (code ?? "").Trim().ToUpperInvariant())
+            .Where(code => code.Length == 0 || code.Length == 2 && code.All(char.IsAsciiLetterUpper)).Distinct()];
         if (!AgendaCalendar.EventLengths.Contains(AgendaEventMinutes)) AgendaEventMinutes = AgendaCalendar.DefaultEventLength;
         // A reminder out of range for its kind of event is none, as an event's own is (AgendaReminders.Normalize).
         AgendaRemindTimed = AgendaReminders.Normalize(AgendaRemindTimed, false);

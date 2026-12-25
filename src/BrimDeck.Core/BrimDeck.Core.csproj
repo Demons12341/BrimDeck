@@ -16,6 +16,8 @@
     <EmbeddedResource Include="Themes\*.json" LogicalName="BrimDeck.Core.Themes.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Templates\theme-template.json" LogicalName="BrimDeck.Core.Templates.theme-template.json" />
     <!-- The emoji, kaomoji and symbols of the clipboard page (PickerCatalog); made by scripts/picker-data/generate.py. -->
+    <!-- The festivals of the planner's month (HolidayCalendar); made by scripts/holiday-data/generate.py. -->
+    <EmbeddedResource Include="Agenda\Holidays.txt" LogicalName="BrimDeck.Core.Agenda.Holidays.txt" />
     <EmbeddedResource Include="Picker\PickerData.json" LogicalName="BrimDeck.Core.Picker.PickerData.json" />
     <ProjectReference Include="..\BrimDeck.Protocol\BrimDeck.Protocol.csproj" />
     <!-- NoticeHistory.PlainProtector is for the tests only. -->
