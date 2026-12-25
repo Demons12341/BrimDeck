@@ -26,6 +26,7 @@ try
     await TraeUsageTests.Run(root, Check);
     await ProfileDirectoryTests.Run(root, Check);
     await DoubaoQuotaUsageTests.Run(root, Check);
+    await MuseUsageTests.Run(root, Check);
     await VolcengineArkUsageTests.Run(root, Check);
     await NoticeProtocolTests.Run(Check);
     NoticeMomentsTests.Run(Check);

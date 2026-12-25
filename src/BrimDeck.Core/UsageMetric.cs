@@ -23,6 +23,9 @@ public sealed record UsageMetric(MetricKind Kind, string Label)
     public bool AtLeast { get; init; }
     // The total is the row's target balance (AppEntry.BalanceTarget), not an amount the source reported.
     public bool TotalIsTarget { get; init; }
+    // What a source says is left in words of its own (Muse: "470M tokens left"): shown at the label row's right by a quota without a
+    // figure of its own there.
+    public string LeftText { get; init; } = "";
     // Text metrics only: the big value, the grey word after it, the label row's right side and the value row's right side.
     public string Value { get; init; } = "";
     public string Suffix { get; init; } = "";

@@ -178,6 +178,7 @@ public partial class App
             if (prepared.Apps.Any(a => a.Enabled && a.QuotaSource == edition.Id && !Usage.WorkBuddyConnected(edition.Id, a.LoginKey)))
                 signIns.Add(AppPresets.Name(edition.Id));
         if (prepared.Apps.Any(a => a.Enabled && a.QuotaSource == ProviderId.MiMo && !MiMo.SignedIn(a.LoginKey))) signIns.Add(AppPresets.Name(ProviderId.MiMo));
+        if (prepared.Apps.Any(a => a.Enabled && a.QuotaSource == ProviderId.Muse && !Muse.SignedIn(a.LoginKey))) signIns.Add(AppPresets.Name(ProviderId.Muse));
         var keys = ConfigBackup.KeysToEnter(package, prepared).Select(a => prepared.Entry(a.InstanceId)?.Name ?? a.Name).Distinct().ToList();
         var sync = new List<string>();
         if (prepared.WeTypeClipboardSync && !ClipboardSync.Connected(false)) sync.Add(Loc.T("微信输入法", "WeType"));

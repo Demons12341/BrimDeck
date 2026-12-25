@@ -35,6 +35,7 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 | TRAE、TRAE CN | 读取客户端保存的登录（TRAE 为 `%APPDATA%\Trae` 或 `TRAE SOLO` 下 `User\globalStorage\storage.json` 中的 `iCubeAuthInfo://icube.cloudide` 或其他以 `iCubeAuthInfo://` 开头的登录键，TRAE CN 为 `Trae CN` 或 `TRAE SOLO CN` 下的同名键），只向登录中记录的服务地址查询套餐与用量：TRAE 只发往 trae.ai 下的地址，TRAE CN 只发往 trae.cn 下的地址；不续期登录，不修改客户端文件 | 以只读方式在内存中解密读取本机对话数据库（`ModularData\ai-agent\database.db` 及同目录 `-wal`）中的模型与 Token 记录，不向磁盘写入解密后的文件 |
 | 千问、QwenCloud | 使用在设置中通过浏览器登录获得的凭据（加密保存在 BrimDeck 设置目录的 `secrets.dat`）查询 Token Plan、账户余额与本月扣费。千问的凭据只发往 t.qianwenai.com、cli.qianwenai.com 与 cs-data.qianwenai.com；QwenCloud 的凭据只发往 t.qwencloud.com 与 cli.qwencloud.com。凭据不续期 | 不提供 |
 | 豆包、Dola | 使用在设置中通过独立浏览器窗口登录获得的会话（分别加密保存在 BrimDeck 设置目录的 `doubao-quota-session*.dat` 与 `dola-quota-session*.dat`），向 www.doubao.com 或 www.dola.com 查询个人、团队与企业订阅额度及额度包；登录窗口使用独立临时目录，登录后删除 | 不提供 |
+| Muse | 使用在设置中通过独立浏览器窗口登录获得的会话（加密保存在 BrimDeck 设置目录的 `muse-session*.dat`），向 muse.ai 查询每周额度与额外购买的 Token；登录窗口使用独立临时目录，登录后删除；不读取 Muse 桌面版的登录 | 不提供 |
 | 火山方舟、BytePlus ModelArk | 使用在设置中填写的 AK/SK，或通过浏览器登录获得的临时凭据（均加密保存在 BrimDeck 设置目录的 `secrets.dat`；登录经 signin.volcengine.com / signin.byteplus.com 授权与自动续期），向 ark.cn-beijing.volcengineapi.com 与 open.volcengineapi.com（火山方舟）或 ark.ap-southeast-1.byteplusapi.com 与 billing.byteplusapi.com（BytePlus ModelArk）查询个人与团队/企业的 Coding Plan、Agent Plan 额度与账户余额。AK/SK 只用于对请求签名，Secret Access Key 不以明文传输 | 不提供 |
 | 智谱 GLM、Z.ai GLM、Xiaomi MiMo API、Xiaomi MiMo Token Plan、DeepSeek、Kimi Code API、Kimi 开放平台、OpenCode Go、Command Code API、OpenRouter、New API、Sub2API、自定义 | 使用在设置中填写的密钥与站点地址；Kimi Code API 的密钥只发往 api.kimi.com 与 api.kimi.ai，读取的额度不写入 `kimi-quota.json`；Kimi 开放平台的密钥只发往 api.moonshot.cn 与 api.moonshot.ai；OpenCode Go 的密钥只发往 opencode.ai；Command Code API 的密钥只发往 api.commandcode.ai；Xiaomi MiMo API 的密钥只发往 api.xiaomimimo.com；Xiaomi MiMo Token Plan 的密钥只发往 token-plan-cn、token-plan-sgp 与 token-plan-ams.xiaomimimo.com；OpenRouter 的密钥只发往 openrouter.ai。密钥只通过 HTTPS 或发往本机地址；New API、Sub2API、自定义来源打开“允许 HTTP”后，也会通过 HTTP 以明文发送 | 不提供 |
 
@@ -62,6 +63,7 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 | `secrets.dat` | 手动填写的 API 密钥、AK/SK 与 CodeBuddy、WorkBuddy、千问、QwenCloud、火山方舟、BytePlus ModelArk 的登录凭据，使用 Windows 的加密功能按当前用户加密。文件损坏无法读取时，下次保存或删除密钥会先将其原样复制为 `secrets.broken-<时间>.dat` 保留（仍为加密内容），再从空白开始，其中的密钥需要重新填写 |
 | `mimo-session*.dat` | Xiaomi MiMo 的小米账号登录信息，使用 Windows 的加密功能按当前用户加密 |
 | `doubao-quota-session*.dat`、`dola-quota-session*.dat` | 豆包与 Dola 的浏览器登录会话，使用 Windows 的加密功能按当前用户加密 |
+| `muse-session*.dat` | Muse 的浏览器登录会话，使用 Windows 的加密功能按当前用户加密 |
 | `model-prices.json`、`manual-model-prices.json` | 同步的模型单价、手动添加的单价 |
 | `official-prices.json` | 从 OpenRouter 同步的模型厂商官方渠道单价，只包含记录中用到的模型，以及 Kimi Code 计费所需的 Kimi K3、K3.1 Pro 与 K3.1 Pro Highspeed。没有这个文件时，读取旧版本保存的 `moonshot-prices.json` |
 | `claude-quota.json` | 最近一次联网读取的 Claude 额度（各项百分比、重置时间与订阅名称），重启后接口被限流时用来继续显示 Fable 等额度；不含登录令牌；账户与组织仅以其 ID 的单向哈希记录（不保存 ID 本身），每个组织一条，只在同一账户登录时使用；超过 7 天不再使用，登录失效或退出登录时删除 |

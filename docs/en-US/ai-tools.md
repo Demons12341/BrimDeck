@@ -32,6 +32,7 @@ The same tool can appear in several columns. It is read only once, and totals ar
 | QwenWork CN, QwenWork | ✓ | ✓ | Sign in to the QwenWork CN (千问办公) or QwenWork desktop app on this PC |
 | TRAE, TRAE CN | ✓ | ✓ | Sign in to TRAE (or TRAE SOLO) or TRAE CN (or TRAE SOLO CN) on this PC |
 | Doubao, Dola | ✓ | | Sign in to a Doubao (including DoubaoWork) or Dola account in the browser from settings |
+| Muse | ✓ | | Sign in to a muse.ai account in the browser from settings |
 | Qoder, Qoder CN | ✓ | ✓ | Sign in to Qoder CLI or the Qoder desktop app on this PC, or open a signed-in Qoder IDE (likewise for Qoder CN). Token usage of the CLI and desktop app has to be switched on in settings |
 | Zhipu GLM, Z.ai GLM | ✓ | | Enter an API key in settings |
 | Volcengine Ark, BytePlus ModelArk | ✓ | | Enter an AccessKey ID and Secret Access Key, or sign in to a Volcengine or BytePlus account in the browser, in settings |
@@ -222,6 +223,14 @@ Doubao and DoubaoWork share the same account, subscription and quota backend (ww
 
 - **Quota**: displays every active subscription on the account together, including personal subscription windows (5-hour, 7-day, monthly, etc.), team and enterprise subscription windows (with enterprise entitlement groups), creation quota packages and activity rewards—even when an account holds both personal and team/enterprise subscriptions.
 - **Sign-in**: expand the Doubao or Dola row in settings and click "Sign in in the browser". BrimDeck opens an isolated browser window with a temporary profile, without touching your regular browser. For Doubao it saves the session cookies once the server accepts them and closes the window; for Dola, close the window yourself after signing in and BrimDeck then reads the session (this lets Dola sign in with a Google account too). The temporary profile is then removed. The session is stored encrypted for the current Windows user.
+
+## Muse
+
+Muse (muse.ai) is Meta's personal agent. Its desktop app, phone apps and website share one account and one allowance. It is a quota-only source: Muse runs in the cloud and keeps no token records on this PC. Muse Code, Meta's coding tool for the terminal, is not included.
+
+- **Quota**: the share of the weekly allowance used, its reset time and the plan name. When Muse returns the number of tokens left, it is shown at the right of the weekly allowance; when the account has tokens bought on top, they get a line of their own, "Extra tokens". Anything Muse does not return is left out.
+- **Sign-in**: expand the Muse row in settings and click "Sign in in the browser". BrimDeck opens an isolated browser window with a temporary profile, without touching your regular browser or reading the sign-in of the Muse desktop app. Once you have signed in, the window closes by itself; BrimDeck then reads the allowance, which can take a few seconds, and removes the temporary profile. The session is stored encrypted for the current Windows user.
+- **Where it comes from**: Muse has no public interface for the allowance, so BrimDeck uses the one of the muse.ai website itself. After a change to the site it may be unreadable for a while; the last figures are shown until then.
 
 ## Volcengine Ark and BytePlus ModelArk
 

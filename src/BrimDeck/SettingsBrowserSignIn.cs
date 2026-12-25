@@ -13,6 +13,8 @@ public sealed partial class SettingsWindow
 {
     // A row can be rebuilt while a browser is open. Keep its pending request separate from all other rows.
     private static readonly Dictionary<Guid, CancellationTokenSource> _browserLogins = [];
+    // The rows of them whose browser window is done with and whose quota is being read (Muse).
+    private static readonly HashSet<Guid> _readingLogins = [];
     private static event Action<Guid, string?>? LoginChanged;
 
     private static void WatchLogin(FrameworkElement panel, Guid row, Action<string?> show)

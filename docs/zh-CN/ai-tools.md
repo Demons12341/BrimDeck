@@ -32,6 +32,7 @@ AI 用量页的每一列可以在"设置 › 配额与统计"中分别配置：
 | 千问办公、QwenWork | ✓ | ✓ | 在本机登录千问办公或 QwenWork 桌面版 |
 | TRAE、TRAE CN | ✓ | ✓ | 在本机登录 TRAE（含 TRAE SOLO）或 TRAE CN（含 TRAE SOLO CN） |
 | 豆包、Dola | ✓ | | 在设置中通过浏览器登录豆包（含豆包工作）或 Dola 账号 |
+| Muse | ✓ | | 在设置中通过浏览器登录 muse.ai 账号 |
 | Qoder、Qoder CN | ✓ | ✓ | 在本机登录 Qoder CLI 或 Qoder 桌面版，或打开已登录的 Qoder IDE（Qoder CN 同理）。CLI 与桌面版的 Token 统计需要在设置中开启 |
 | 智谱 GLM、Z.ai GLM | ✓ | | 在设置中填写 API 密钥 |
 | 火山方舟、BytePlus ModelArk | ✓ | | 在设置中填写 AccessKey ID 和 Secret Access Key，或通过浏览器登录火山引擎或 BytePlus 账号 |
@@ -222,6 +223,14 @@ TRAE（国际版，trae.ai）与 TRAE CN（国内版，trae.com.cn）账号与�
 
 - **配额**：同时展示该账号下所有生效中的订阅与额度，包括个人订阅窗口（5 小时、7 日、每月等）、团队版与企业版订阅额度（含企业多分组明细）、创作额度包与活动奖励；账号同时拥有个人订阅与团队/企业订阅时一并显示。
 - **登录**：在设置中展开豆包或 Dola 行，点击“在浏览器中登录”。BrimDeck 会以独立的临时配置目录打开浏览器窗口，不触碰日常浏览器。豆包登录完成后自动捕获会话并关闭窗口；Dola 需要在登录完成后自行关闭窗口，BrimDeck 随后读取会话（这样 Dola 也能使用 Google 账号登录）。读取后删除临时目录。登录凭据按当前 Windows 用户加密保存在本机。
+
+## Muse
+
+Muse（muse.ai）是 Meta 的个人助手，桌面版、手机版与网页版共用一个账号和一份额度。它只提供配额：Muse 在云端运行，本机没有 Token 记录。这个来源不包含 Meta 的终端编程工具 Muse Code。
+
+- **配额**：显示每周额度的已用比例、重置时间与套餐名称。Muse 返回剩余 Token 数时，显示在每周额度的右侧；账号中有额外购买的 Token 时，另显示一行“额外 Token”。没有返回的项目不显示。
+- **登录**：在设置中展开 Muse 行，点击“在浏览器中登录”。BrimDeck 会以独立的临时配置目录打开浏览器窗口，不触碰日常浏览器，也不读取 Muse 桌面版保存的登录。登录完成后窗口会自动关闭，BrimDeck 随后读取额度（可能需要数秒）并删除临时目录。登录凭据按当前 Windows 用户加密保存在本机。
+- **数据来源**：Muse 没有公开的额度接口，BrimDeck 使用 muse.ai 网页自身的接口。网站改版后可能暂时无法读取，此时显示上一次的数据。
 
 ## 火山方舟与 BytePlus ModelArk
 

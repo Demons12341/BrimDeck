@@ -42,6 +42,7 @@ public partial class App : Application
     internal IReadOnlyList<ProviderSnapshot> RestoredUsage { get; set; } = [];
     public ProviderSecrets Secrets { get; private set; } = null!;
     public MiMoAccount MiMo { get; private set; } = null!;
+    public MuseAccount Muse { get; private set; } = null!;
     public DoubaoQuotaAccount DoubaoQuota { get; private set; } = null!;
     public Pricing Prices { get; private set; } = null!;
     public AppUpdates Updates { get; internal set; } = null!;
@@ -195,13 +196,14 @@ public partial class App : Application
         Prices = new Pricing(folder);
         Updates = new AppUpdates(BrimDeck.Updates.GitHubUpdates.Create(DataHome.Folder(DataPart.Updates)), folder);
         MiMo = new MiMoAccount(folder);
+        Muse = new MuseAccount(folder);
         DoubaoQuota = new DoubaoQuotaAccount(folder);
         Lyrics = new LyricsService(appleLyricsFile: Path.Combine(folder, "apple-music-lyrics.json"), kugouLyricFolder: LyricsService.KugouLyricFolder);
         // The folders are listed again for changes made while BrimDeck was closed once start-up is over.
         LocalLyrics = new LocalLyricsLibrary(Path.Combine(folder, LocalLyricsLibrary.FileName));
         Lyrics.Local = LocalLyrics;
         LocalLyrics.Start(TimeSpan.FromSeconds(15));
-        Usage = new UsageService(new DesktopSources(MiMo, DoubaoQuota), secrets: Secrets, quotaCache: Path.Combine(folder, ClaudeQuotaCache.FileName),
+        Usage = new UsageService(new DesktopSources(MiMo, DoubaoQuota, Muse), secrets: Secrets, quotaCache: Path.Combine(folder, ClaudeQuotaCache.FileName),
             kimiQuotaCache: Path.Combine(folder, KimiQuotaCache.FileName), cursorPriceCache: Path.Combine(folder, CursorPrices.FileName));
         Notices = new NoticeCenter(this);
         Agents = new AgentCenter(Notices, Prices);
@@ -426,6 +428,9 @@ public partial class App : Application
                 break;
             case ProviderId.MiMo:
                 MiMo.SignOut(key);
+                break;
+            case ProviderId.Muse:
+                Muse.SignOut(key);
                 break;
             case ProviderId.Doubao or ProviderId.Dola:
                 DoubaoQuota.SignOut(id, key);

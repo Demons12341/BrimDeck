@@ -93,7 +93,7 @@ public sealed class DoubaoQuotaAccount(string folder)
     }
 
     // The browser and its crash reporter leave the folder locked for a while after they end.
-    private static async Task Delete(string profile)
+    internal static async Task Delete(string profile)
     {
         for (int attempt = 0; attempt < 60; attempt++)
         {
@@ -118,7 +118,7 @@ public sealed class DoubaoQuotaAccount(string folder)
 
     // Chromium can hand the window to another process and exit. Follow the endpoint in this sign-in's
     // random profile, including when a restart replaces the port file or leaves the previous address behind.
-    private static async Task<ClientWebSocket?> ConnectAsync(string profile, TimeSpan timeout, CancellationToken deadline)
+    internal static async Task<ClientWebSocket?> ConnectAsync(string profile, TimeSpan timeout, CancellationToken deadline)
     {
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(deadline);
         wait.CancelAfter(timeout);
@@ -263,7 +263,7 @@ public sealed class DoubaoQuotaAccount(string folder)
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return false; }
     }
 
-    private static async Task<JsonElement> CallAsync(ClientWebSocket client, int id, string method, CancellationToken cancellation)
+    internal static async Task<JsonElement> CallAsync(ClientWebSocket client, int id, string method, CancellationToken cancellation)
     {
         var command = JsonSerializer.SerializeToUtf8Bytes(new { id, method });
         await client.SendAsync(command, WebSocketMessageType.Text, true, cancellation);

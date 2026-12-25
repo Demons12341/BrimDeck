@@ -36,6 +36,10 @@ public interface IDesktopSources
     string? ReadMiMoSession(Guid login) => null;
     // Replaces it with a renewed one.
     void SaveMiMoSession(Guid login, string session) { }
+    // The muse.ai sign-in kept in BrimDeck (MuseUsage.Session, serialized); null when none is signed in.
+    string? ReadMuseSession(Guid login) => null;
+    // Replaces it with a renewed one.
+    void SaveMuseSession(Guid login, string session) { }
     // The sign-in the Qoder desktop app keeps in its data folder (auth.v1.dat, encrypted with the app's os_crypt key), decrypted;
     // null when there is none or it cannot be decrypted.
     string? ReadQoderDesktopSignIn(string folder) => null;
@@ -63,6 +67,8 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     private readonly HttpClient _http = http ?? new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(12) };
     // ZCode's own service (Start Plan and MCP allowances) can take tens of seconds; those requests finish in the background.
     private readonly HttpClient _zcodeHttp = http ?? new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(45) };
+    // Muse's client keeps no cookies, so the rows' accounts stay apart (MuseUsage.CreateClient).
+    private readonly HttpClient _museHttp = http ?? MuseUsage.CreateClient();
     private readonly LatestResponse _zcodeStart = new(), _zcodeMcp = new();
     private (string Account, ProviderResult Result, DateTimeOffset Time)? _zcodeCoding;
     private readonly DataLocations _locations = locations ?? DataLocations.Detect();
@@ -233,6 +239,8 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
                 if (ProviderCatalog.HasLogin(key.Item1) && !loginsInUse.Contains(key)) ForgetReading(key);
             foreach (var login in _mimoRenewFailed.Keys)
                 if (!loginsInUse.Contains((ProviderId.MiMo, login))) _mimoRenewFailed.TryRemove(login, out _);
+            foreach (var login in _museLookups.Keys)
+                if (!loginsInUse.Contains((ProviderId.Muse, login))) _museLookups.TryRemove(login, out _);
             _includeWsl = settings.IncludeWsl;
             // The Claude and Grok Bot account APIs are asked only for rows that read online; rows that do not share one local snapshot.
             bool claudeOnline = settings.EnabledApps.Any(app => app.QuotaSource == ProviderId.Claude && app.QuotaOnline);
@@ -266,7 +274,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             // Xiaomi MiMo's linked keys have no records of their own: their statistics are MiMo's.
             if (required.Contains(ProviderId.MiMoLinked)) sources = sources.Append(ProviderId.MiMoLinked);
             // Quota-only built-in sources with browser sign-ins have no local usage records; they are read only for their quota rows.
-            sources = sources.Concat(new[] { ProviderId.CodeBuddyCn, ProviderId.Qianwen, ProviderId.QwenCloud, ProviderId.Doubao, ProviderId.Dola }.Where(required.Contains));
+            sources = sources.Concat(new[] { ProviderId.CodeBuddyCn, ProviderId.Qianwen, ProviderId.QwenCloud, ProviderId.Doubao, ProviderId.Dola, ProviderId.Muse }.Where(required.Contains));
             using var publisher = progress is not null && !_published ? new SnapshotPublisher(progress, ProgressInterval) : null;
             var finished = new Dictionary<string, ProviderSnapshot>();
             void Finished(string key, ProviderSnapshot snapshot)
@@ -543,6 +551,9 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
                     break;
                 case ProviderId.Doubao or ProviderId.Dola:
                     await ReadDoubaoQuotaAsync(snapshot, DoubaoQuotaUsage.For(id), now, ct);
+                    break;
+                case ProviderId.Muse:
+                    await ReadMuseAsync(snapshot, now, ct);
                     break;
             }
         }
@@ -2088,6 +2099,77 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         KeepReading(snapshot, session.Account.Length > 0 ? session.Account : null, now);
     }
 
+    // The weekly allowance of Muse (MuseUsage), read with the muse.ai sign-in from settings. When the site no longer knows the id of
+    // its server function, the id is looked up in the site's scripts, which can take longer than a refresh: the lookup goes on by
+    // itself and the refresh that finds it finished uses the result. A lookup that failed is not tried again for an hour.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (Task<MuseUsage.Session> Task, DateTimeOffset Start, string Cookie)> _museLookups = new();
+    private async Task<MuseUsage.Session> FindMuseActionAsync(MuseUsage.Session session, Guid login, DateTimeOffset now, CancellationToken ct)
+    {
+        async Task<MuseUsage.Session> Find()
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            try { return await MuseUsage.FindActionAsync(_museHttp, session, limit.Token); }
+            catch (OperationCanceledException) { throw new InvalidDataException(); }
+        }
+        if (!_museLookups.TryGetValue(login, out var lookup) || lookup.Task.IsFaulted && (now < lookup.Start || now - lookup.Start >= TimeSpan.FromHours(1)))
+            _museLookups[login] = lookup = (Find(), now, session.Cookie);
+        var found = await lookup.Task.WaitAsync(ct);
+        _museLookups.TryRemove(login, out _);
+        // The row may have been signed in again since the lookup began; the cookies it returned are then those of the old sign-in.
+        return lookup.Cookie == session.Cookie ? found : session with { Action = found.Action };
+    }
+
+    private async Task ReadMuseAsync(ProviderSnapshot snapshot, DateTimeOffset now, CancellationToken ct)
+    {
+        var login = snapshot.LoginKey;
+        if (MuseUsage.Session.Parse(desktop.ReadMuseSession(login)) is not { } session)
+        {
+            ForgetReading(snapshot.ReadingKey);
+            snapshot.StatusLabel = Loc.T("未连接", "Not connected");
+            snapshot.Status = Loc.T("请在设置中登录 Muse", "Sign in to Muse in settings");
+            return;
+        }
+        var kept = session;
+        MuseUsage.Reading reading;
+        try
+        {
+            try { (reading, session) = await MuseUsage.ReadAsync(_museHttp, session, ct); }
+            catch (MuseUsage.StaleActionException)
+            {
+                session = await FindMuseActionAsync(session, login, now, ct);
+                desktop.SaveMuseSession(login, session.Serialize());
+                kept = session;
+                (reading, session) = await MuseUsage.ReadAsync(_museHttp, session, ct);
+            }
+        }
+        catch (MuseUsage.RejectedException)
+        {
+            // A lookup made with this sign-in is of no use to the next one.
+            _museLookups.TryRemove(login, out _);
+            snapshot.StatusLabel = Loc.T("登录已失效", "Sign-in expired");
+            snapshot.Status = Loc.T("Muse 登录已失效，请在设置中重新登录", "The Muse sign-in has expired. Sign in again in settings.");
+            ShowLastReading(snapshot, now, retrying: false);
+            return;
+        }
+        // The id just found is refused as well: the site has changed.
+        catch (MuseUsage.StaleActionException) { throw new InvalidDataException(); }
+        if (session != kept) desktop.SaveMuseSession(login, session.Serialize());
+        snapshot.Scope = "account";
+        snapshot.Plan = reading.Plan;
+        snapshot.PlanSource = Loc.T("Muse 账户", "Muse account");
+        if (reading.Metrics.Count == 0)
+        {
+            ForgetReading(snapshot.ReadingKey);
+            snapshot.StatusLabel = Loc.T("无额度", "No quota");
+            snapshot.Status = Loc.T("Muse 没有返回这个账户的额度", "Muse returned no allowance for this account.");
+            return;
+        }
+        snapshot.Metrics = reading.Metrics;
+        Connected(snapshot, snapshot.PlanSource, now);
+        KeepReading(snapshot, null, now);
+        if (reading.UsedUp) snapshot.Status = Loc.T("额度已用完", "The allowance is used up");
+    }
+
     // The Volcengine Ark and BytePlus ModelArk sign-in from settings; each row reads its quota with it in ConfiguredProviders.
     internal static VolcengineArkUsage.Edition VolcengineEdition(ProviderId id, Guid key)
         => key == Guid.Empty ? VolcengineArkUsage.For(id) : VolcengineArkUsage.For(id) with { SessionKey = key };
@@ -2757,7 +2839,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         _disposed.Dispose();
         _configured.Dispose();
         _antigravityHttp?.Dispose();
-        if (http is null) { _http.Dispose(); _zcodeHttp.Dispose(); }
+        if (http is null) { _http.Dispose(); _zcodeHttp.Dispose(); _museHttp.Dispose(); }
         _gate.Dispose();
     }
 }

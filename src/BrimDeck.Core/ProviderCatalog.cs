@@ -9,7 +9,7 @@ public static class ProviderCatalog
 {
     public static readonly ProviderId[] BuiltIns = [ProviderId.Claude, ProviderId.Codex, ProviderId.Antigravity, ProviderId.Cursor];
     // Sources read automatically from local applications; only the first four are added to new settings by default.
-    public static readonly ProviderId[] AutomaticSources = [.. BuiltIns, ProviderId.GrokBot, ProviderId.ZCode, ProviderId.Dsh, ProviderId.Copilot, ProviderId.Kimi, ProviderId.OpenCode, ProviderId.CodeAgent, ProviderId.CommandCode, ProviderId.WorkBuddy, ProviderId.WorkBuddyAi, ProviderId.CodeBuddy, ProviderId.CodeBuddyCn, ProviderId.MiMo, ProviderId.MiMoLinked, ProviderId.Qoder, ProviderId.QoderCn, ProviderId.QwenWorkCn, ProviderId.QwenWork, ProviderId.Trae, ProviderId.TraeCn, ProviderId.Qianwen, ProviderId.QwenCloud, ProviderId.Doubao, ProviderId.Dola];
+    public static readonly ProviderId[] AutomaticSources = [.. BuiltIns, ProviderId.GrokBot, ProviderId.ZCode, ProviderId.Dsh, ProviderId.Copilot, ProviderId.Kimi, ProviderId.OpenCode, ProviderId.CodeAgent, ProviderId.CommandCode, ProviderId.WorkBuddy, ProviderId.WorkBuddyAi, ProviderId.CodeBuddy, ProviderId.CodeBuddyCn, ProviderId.MiMo, ProviderId.MiMoLinked, ProviderId.Qoder, ProviderId.QoderCn, ProviderId.QwenWorkCn, ProviderId.QwenWork, ProviderId.Trae, ProviderId.TraeCn, ProviderId.Qianwen, ProviderId.QwenCloud, ProviderId.Doubao, ProviderId.Dola, ProviderId.Muse];
     // Sources that need a browser sign-in in settings are read automatically after it, so the menu lists them with the automatic sources.
     public static readonly ProviderId[] Sources = [.. AutomaticSources, ProviderId.GlmChina, ProviderId.GlmGlobal, ProviderId.MiMoApi, ProviderId.MiMoTokenPlan, ProviderId.DeepSeek, ProviderId.KimiApi, ProviderId.KimiPlatform, ProviderId.OpenCodeGo, ProviderId.CommandCodeApi, ProviderId.OpenRouter, ProviderId.NewApi, ProviderId.Sub2Api, ProviderId.VolcengineArk, ProviderId.BytePlusArk, ProviderId.Custom];
     // Grok Bot is quota-only; Pi and Hermes are usage-only and must never appear in the quota-source menu. Qoder's statistics are its IDE's.
@@ -75,6 +75,8 @@ public static class ProviderCatalog
         ProviderId.TraeCn => Loc.T("TRAE CN 账户的积分", "Credits of the TRAE CN account"),
         ProviderId.Doubao => Loc.T("豆包与豆包工作账户的订阅额度与额度包，需在设置中登录", "Subscription quotas and quota packs of the Doubao and DoubaoWork account; sign in from Settings"),
         ProviderId.Dola => Loc.T("Dola 账户的订阅额度与额度包，需在设置中登录", "Subscription quotas and quota packs of the Dola account; sign in from Settings"),
+        ProviderId.Muse => Loc.T("Meta 个人助手 Muse 账户的每周额度与额外 Token，需在设置中登录；不包含 Muse Code",
+            "Weekly allowance and extra tokens of the account of Muse, Meta's personal agent; sign in from Settings. Muse Code is not included"),
         ProviderId.VolcengineArk => Loc.T("火山方舟账户的 Coding Plan、Agent Plan 与余额，需在设置中填写 AK/SK 或登录",
             "Coding Plan, Agent Plan and balance of the Volcengine Ark account; enter an AK/SK or sign in from Settings"),
         ProviderId.BytePlusArk => Loc.T("BytePlus ModelArk 账户的 Coding Plan、Agent Plan 与余额，需在设置中填写 AK/SK 或登录",
@@ -117,7 +119,7 @@ public static class ProviderCatalog
     // Sources billed per API call whose account balance comes without a total; their rows can set a target balance
     // (AppEntry.BalanceTarget) that gives the balance a used share.
     public static bool HasAccountBalance(ProviderId id) => id is ProviderId.Dsh or ProviderId.DeepSeek or ProviderId.KimiPlatform or ProviderId.MiMoApi or ProviderId.MiMoLinked or ProviderId.Qianwen or ProviderId.VolcengineArk or ProviderId.BytePlusArk or ProviderId.OpenRouter or ProviderId.NewApi or ProviderId.Sub2Api;
-    public static bool HasLogin(ProviderId id) => id is ProviderId.Copilot or ProviderId.MiMo or ProviderId.Doubao or ProviderId.Dola
+    public static bool HasLogin(ProviderId id) => id is ProviderId.Copilot or ProviderId.MiMo or ProviderId.Doubao or ProviderId.Dola or ProviderId.Muse
         or ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy or ProviderId.CodeBuddyCn
         or ProviderId.Qianwen or ProviderId.QwenCloud || NeedsAkSk(id);
     public static bool NeedsAkSk(ProviderId id) => id is ProviderId.VolcengineArk or ProviderId.BytePlusArk;
