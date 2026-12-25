@@ -71,9 +71,22 @@ internal sealed class MarkedLine : Panel
         string text = block.Text.Length > 0 ? block.Text : "国";
         var line = new FormattedText(text, CultureInfo.CurrentUICulture, block.FlowDirection, face, block.FontSize, Brushes.Black, null,
             TextOptions.GetTextFormattingMode(block), pixels);
-        double baseline = Math.Floor(line.Baseline * pixels + .5) / pixels;
+        double own = double.IsFinite(block.LineHeight) ? FixedLineBaseline(block, text, pixels) : line.Baseline;
+        double baseline = Math.Floor(own * pixels + .5) / pixels;
         var kind = CompactText.Wide(text) ? InkKind.Wide : InkKind.Letters;
         return block.Padding.Top + baseline - CompactText.InkRise(face, block.FontSize, kind, pixels);
+    }
+
+    // The first line's baseline in block's fixed line height, which is not the font's own. Laid out as one line apart from block:
+    // TextBlock.BaselineOffset of a text of several lines is the last line's.
+    private static double FixedLineBaseline(TextBlock block, string text, double pixels)
+    {
+        var line = new TextBlock { Text = text.Split('\r', '\n')[0], FontFamily = block.FontFamily, FontSize = block.FontSize, FontWeight = block.FontWeight, FontStyle = block.FontStyle,
+            FontStretch = block.FontStretch, LineHeight = block.LineHeight, LineStackingStrategy = block.LineStackingStrategy, UseLayoutRounding = block.UseLayoutRounding };
+        TextOptions.SetTextFormattingMode(line, TextOptions.GetTextFormattingMode(block));
+        VisualTreeHelper.SetRootDpi(line, new DpiScale(pixels, pixels));
+        line.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return line.BaselineOffset;
     }
 
     // Moved to a screen at another scale, the letters fall on other pixels.

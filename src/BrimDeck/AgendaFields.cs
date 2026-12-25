@@ -424,41 +424,6 @@ internal static class AgendaFields
     }
 }
 
-// A child (a check box, a due day) set beside the first line of a text of fixed line height (Reference, a TextBlock with
-// LineHeight), its middle level with the middle of that line's letters as drawn at the display scale in use, on whole device
-// pixels. Laid out from the top of the text's first line. The reference need not be shown: only its font and line are read.
-internal sealed class InkLineAligned : Decorator
-{
-    public InkLineAligned(TextBlock reference, UIElement child) { Reference = reference; Child = child; VerticalAlignment = VerticalAlignment.Top; }
-
-    public TextBlock Reference { get; }
-
-    protected override Size MeasureOverride(Size constraint)
-    {
-        Child?.Measure(constraint);
-        double line = double.IsFinite(Reference.LineHeight) ? Reference.LineHeight : 0;
-        return Child is null ? new Size() : new Size(Child.DesiredSize.Width, Math.Max(line, Top() + Child.DesiredSize.Height));
-    }
-
-    protected override Size ArrangeOverride(Size size)
-    {
-        Child?.Arrange(new Rect(0, Top(), size.Width, Child.DesiredSize.Height));
-        return size;
-    }
-
-    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi) => InvalidateMeasure();
-
-    // The child's top: its middle at the letters' middle (Chinese letters for Chinese text, capitals otherwise), on a whole pixel.
-    private double Top()
-    {
-        if (Child is null) return 0;
-        double pixels = UI.PixelsPerDip(this);
-        if (pixels <= 0) return 0;
-        var (top, bottom) = InkCentredText.InkSpan(Reference, InkCentredText.HasChinese(Reference.Text) ? "中" : "H", pixels, ownLine: true);
-        return Math.Max(0, Math.Round(((top + bottom) / 2 - Child.DesiredSize.Height / 2) * pixels) / pixels);
-    }
-}
-
 // A time field: AgendaFields.Time. Value is the time of day, null while the text is not a time; with endOfDay, "24:00" is a day.
 internal sealed class AgendaTimeField : Grid
 {

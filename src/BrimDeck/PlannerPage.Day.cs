@@ -822,6 +822,9 @@ internal sealed partial class PlannerPage
         return scroll;
     }
 
+    // The height of a line of a to-do's words, and of the band its box, first line and actions are centred in.
+    private const double TodoLine = 18;
+
     // A to-do: its box, its words (wrapping; struck through when done) and the source under them, standing RowInset in from the
     // row's fill. Under the pointer the end shows its actions over the words: open it whole ("展开"), move it to another day ("改日期"),
     // make it an event ("转为日程"), delete it. A click on the words changes them in place.
@@ -838,24 +841,23 @@ internal sealed partial class PlannerPage
         check.Checked += (_, _) => Book.SetDone(id, true, Now, _day);
         check.Unchecked += (_, _) => Book.SetDone(id, false, Now);
         var text = new StackPanel();
-        TextBlock firstLine;
         if (_editingTodo == todo.Id && _todoEdit is { } edit)
         {
             Detach(edit);
             text.Children.Add(edit);
-            firstLine = AgendaDraw.Words(InkCentredText.HasChinese(todo.Text) ? "中" : "H", 12.5, 18, Look.Primary);
         }
         else
         {
-            var words = AgendaDraw.Words(todo.Text, 12.5, 18, todo.Done ? Look.Tertiary : Look.Primary, wrap: true);
+            var words = AgendaDraw.Words(todo.Text, 12.5, TodoLine, todo.Done ? Look.Tertiary : Look.Primary, wrap: true);
             if (todo.Done) words.TextDecorations = TextDecorations.Strikethrough;
             words.Cursor = Cursors.IBeam; words.Background = Brushes.Transparent;
             words.MouseLeftButtonUp += (_, e) => { e.Handled = true; BeginTodoEdit(todo); };
-            text.Children.Add(words);
-            firstLine = words;
+            text.Children.Add(new InkCentredText(words) { Band = TodoLine, HalfUp = true, VerticalAlignment = VerticalAlignment.Top });
         }
-        // The box level with the middle of the first line's letters (InkLineAligned), at any display scale.
-        grid.Children.Add(new InkLineAligned(firstLine, check));
+        // The box, the first line's letters and the actions all have their middle at the middle of the first line. Placed by their
+        // line box the letters sat 1.5 pixels low in it, and the box, set level with them, 2 pixels below the row's middle.
+        check.VerticalAlignment = VerticalAlignment.Center;
+        grid.Children.Add(new Grid { Height = TodoLine, VerticalAlignment = VerticalAlignment.Top, Children = { check } });
         if (Second(todo.Source, [], null, false, marked, 11, 15, Look.Tertiary) is { } second) { second.Margin = new Thickness(0, 1, 0, 0); text.Children.Add(second); }
         Grid.SetColumn(text, 2); grid.Children.Add(text);
         Border row = null!;
@@ -921,9 +923,11 @@ internal sealed partial class PlannerPage
     // An action at the end of a to-do's row: its words, a fill under the pointer.
     private Button Act(string words, string name, Action click)
     {
-        var label = AgendaDraw.Label(words, 11.5, Look.Secondary);
-        var button = AgendaDraw.Face(Look, label, name, click, 20, 6, new Thickness(6, 0, 6, 0));
-        AgendaDraw.Fit(button, label, 20);
+        // The fill is 20 high at every scale, not fitted to the letters (AgendaDraw.Fit): a pixel taller, it sat half a pixel low in
+        // the row. In a band, so that the words of all the actions stand on one line, not each centred by its own letters.
+        const double height = 20;
+        var label = new InkCentredText(AgendaDraw.Words(words, 11.5, height, Look.Secondary)) { Band = height, HalfUp = true, VerticalAlignment = VerticalAlignment.Top };
+        var button = AgendaDraw.Face(Look, label, name, click, height, 6, new Thickness(6, 0, 6, 0));
         button.VerticalAlignment = VerticalAlignment.Center;
         return button;
     }
@@ -946,8 +950,12 @@ internal sealed partial class PlannerPage
         if (_editor is not null) CloseEditor(null);
         var box = AgendaFields.Box(Look, _deck.AgendaKeyboard, 12.5, ring: false);
         box.TextWrapping = TextWrapping.Wrap; box.Text = todo.Text;
-        TextBlock.SetLineHeight(box, 18); TextBlock.SetLineStackingStrategy(box, LineStackingStrategy.BlockLineHeight);
+        TextBlock.SetLineHeight(box, TodoLine); TextBlock.SetLineStackingStrategy(box, LineStackingStrategy.BlockLineHeight);
+        Typography.SetNumeralAlignment(box, FontNumeralAlignment.Tabular);
         box.Margin = new Thickness(-2, 0, -2, 0);
+        // Its first line where the row's words are (TodoRow), however many lines it has.
+        ((LetterBox)box).FirstLine = TodoLine;
+        ((LetterBox)box).Sample = InkCentredText.HasChinese(todo.Text) ? "中" : "H";
         AutomationProperties.SetName(box, Loc.T("待办内容", "To-do"));
         box.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; CommitTodo(endTyping: true); } };
         box.LostKeyboardFocus += (_, _) => { if (!_rebuilding && ReferenceEquals(_todoEdit, box)) Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_todoEdit, box) && !box.IsKeyboardFocusWithin) CommitTodo(); }); };

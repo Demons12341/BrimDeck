@@ -43,6 +43,10 @@ internal sealed class LetterBox : TextBox
 
     public string? Sample { get => _sample; set { _sample = value; Recentre(null, EventArgs.Empty); } }
 
+    // When set, the first line's letters are centred in a line this tall at the box's top instead of in the box, and further lines
+    // follow it: a field that changes words in their place, as InkCentredText.Band lays those out.
+    public double FirstLine { get; set; } = double.NaN;
+
     // A box that only shows words (a hint, AgendaFields.Hint): not offered to screen readers, which read the hint as the real box's name.
     public bool Silent { get; init; }
 
@@ -66,10 +70,11 @@ internal sealed class LetterBox : TextBox
     private void Recentre(object? sender, EventArgs e)
     {
         if (_host is null || ActualHeight <= 0) return;
-        if (_sample is null || LineCount > 1) { _shift.Y = 0; OwnBand(false); return; }
+        bool first = double.IsFinite(FirstLine), many = LineCount > 1;
+        if (_sample is null || (many && !first)) { _shift.Y = 0; OwnBand(false); return; }
         double pixels = UI.PixelsPerDip(this);
         if (pixels <= 0 || (_line ??= Line(_host)) is not { } line || Template is null) return;
-        OwnBand(true);
+        OwnBand(!many);
         var (top, bottom) = Span(pixels);
         // Where the line's top is in the box without the shift, and the whole pixels that bring the letters' middle to the box's.
         // Where none does (an odd number of pixels left above and below them), they go half a pixel up rather than down: rounded to
@@ -77,7 +82,7 @@ internal sealed class LetterBox : TextBox
         double at = PixelClip.ToAncestor(line, this).Transform(new Point()).Y - _shift.Y;
         // Rounded first: on a tie the shift taken back out of at leaves a different last bit each time, and unrounded the line went
         // a pixel up and down again after every layout (a moving pointer, the caret's blink).
-        double shift = Math.Ceiling(Math.Round((ActualHeight / 2 - (at + (top + bottom) / 2)) * pixels, 3) - .5) / pixels;
+        double shift = Math.Ceiling(Math.Round(((first ? FirstLine : ActualHeight) / 2 - (at + (top + bottom) / 2)) * pixels, 3) - .5) / pixels;
         if (Math.Abs(shift - _shift.Y) > 1e-6) _shift.Y = shift;
         Band();
     }

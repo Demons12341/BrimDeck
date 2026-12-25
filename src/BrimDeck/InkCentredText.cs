@@ -22,7 +22,7 @@ namespace BrimDeck;
 // when its words change.
 internal sealed class InkCentredText : FrameworkElement
 {
-    private static readonly Dictionary<(string Text, string Font, double Size, int Weight, bool Italic, TextFormattingMode Mode, double Pixels, double Line, bool Whole), (double Top, double Bottom)> Spans = [];
+    private static readonly Dictionary<(string Text, string Font, double Size, int Weight, bool Italic, TextFormattingMode Mode, double Pixels, bool Whole), (double Top, double Bottom)> Spans = [];
     private readonly TextBlock _text;
     private FrameworkElement? _box;
     private double _boxHeight;
@@ -47,6 +47,10 @@ internal sealed class InkCentredText : FrameworkElement
     // Centred by all that is seen of the letters, from the highest row any of them reaches to the lowest, not by the rows as they
     // weigh: in a switch's chosen fill, which is little taller than the words, "小时" weighed had 6 pixels above it and 8 below.
     public bool Whole { get; init; }
+
+    // In a band: where the room above and below the letters is an odd number of pixels, the letters go half a pixel up rather than down (as
+    // LetterBox's do): for words in a row whose height is fixed, so that no word in it sits low.
+    public bool HalfUp { get; init; }
 
     // In a band: another text in a band whose letters these line up with, a heading beside them. Each text alone lands on
     // whole device pixels, and two texts of different sizes centred apart came out up to a pixel from each other; so after
@@ -111,13 +115,15 @@ internal sealed class InkCentredText : FrameworkElement
         // ArrangeOverride shifts the line box to center its ink; keep the full
         // natural line height so WPF does not clip descenders at the slot height.
         _text.Measure(new Size(available.Width, double.PositiveInfinity));
-        if (double.IsFinite(Band)) return new Size(_text.DesiredSize.Width, Math.Max(Band, BandTop() + _text.DesiredSize.Height));
+        // Moved up, the text keeps its full height: the last line then has as much room under it as the first has above it.
+        if (double.IsFinite(Band)) return new Size(_text.DesiredSize.Width, Math.Max(Band, Math.Max(0, BandTop()) + _text.DesiredSize.Height));
         return new Size(_text.DesiredSize.Width, Math.Min(available.Height, _text.DesiredSize.Height));
     }
 
     private double BandTop()
     {
         double pixels = UI.PixelsPerDip(this);
+        if (HalfUp) return Math.Ceiling(Math.Round((Band / 2 - LetterMiddle(pixels)) * pixels, 3) - .5) / pixels + _nudge;
         // Halves round down the page alike for every text in the band; rounding them to even put words whose middles lie a
         // whole pixel apart on different pixels.
         return Math.Floor((Band / 2 - LetterMiddle(pixels)) * pixels + .5) / pixels + _nudge;
@@ -154,18 +160,16 @@ internal sealed class InkCentredText : FrameworkElement
 
     // Where word's letters start and end below the top of its line when drawn in text's font at pixels device pixels per DIP,
     // in DIP. Each row of the drawing weighs its ink against the usual row's (the median of the rows with ink), at most fully;
-    // the rows at either end that weigh less than fully are counted as that much of a row. ownLine: in text's own line height
-    // (LineHeight with its stacking), for text set at a fixed line height; otherwise in the font's. whole: as Whole says.
-    internal static (double Top, double Bottom) InkSpan(TextBlock text, string word, double pixels, bool ownLine = false, bool whole = false)
+    // the rows at either end that weigh less than fully are counted as that much of a row. The line is the
+    // font's own, not a fixed LineHeight. whole: as Whole says.
+    internal static (double Top, double Bottom) InkSpan(TextBlock text, string word, double pixels, bool whole = false)
     {
         string probeText = word.Any(IsChinese) ? word : "H";
         var mode = TextOptions.GetTextFormattingMode(text);
-        double line = ownLine && text.LineStackingStrategy == LineStackingStrategy.BlockLineHeight && double.IsFinite(text.LineHeight) ? text.LineHeight : double.NaN;
-        var key = (probeText, text.FontFamily.Source, text.FontSize, text.FontWeight.ToOpenTypeWeight(), text.FontStyle != FontStyles.Normal, mode, pixels, line, whole);
+        var key = (probeText, text.FontFamily.Source, text.FontSize, text.FontWeight.ToOpenTypeWeight(), text.FontStyle != FontStyles.Normal, mode, pixels, whole);
         if (Spans.TryGetValue(key, out var span)) return span;
         var probe = new TextBlock { Text = probeText, FontFamily = text.FontFamily, FontSize = text.FontSize, FontWeight = text.FontWeight, FontStyle = text.FontStyle,
             Foreground = Brushes.White, UseLayoutRounding = true };
-        if (double.IsFinite(line)) { probe.LineHeight = line; probe.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; }
         TextOptions.SetTextFormattingMode(probe, mode);
         VisualTreeHelper.SetRootDpi(probe, new DpiScale(pixels, pixels));
         probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
