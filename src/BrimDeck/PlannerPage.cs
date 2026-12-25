@@ -612,10 +612,10 @@ internal sealed partial class PlannerPage : ClipGrid
         cell.Children.Add(stack);
         TextBlock? under = null;
         var below = Locale.Under(day, first);
-        double underSize = Loc.IsEnglish ? 9 : 10;
+        double underSize = Loc.IsEnglish ? 8 : 9;
         if (below is { } text)
         {
-            under = AgendaDraw.Words(text.Text, underSize, 12, !inMonth ? Look.Tertiary : text.Kind switch { AgendaUnderKind.Festival => Look.Primary, AgendaUnderKind.Term => Look.Secondary, _ => Look.Tertiary });
+            under = AgendaDraw.Words(text.Text, underSize, 11, inMonth && text.Kind != AgendaUnderKind.Date ? Look.Secondary : Look.Tertiary);
             under.TextAlignment = TextAlignment.Center; under.TextTrimming = TextTrimming.None; under.Margin = new Thickness(0, 1, 0, 0);
             stack.Children.Add(under);
         }
@@ -697,8 +697,8 @@ internal sealed partial class PlannerPage : ClipGrid
         return slot;
     }
     private static readonly Thickness DayInset = new(3, 1, 3, 1);
-    // UnderStack: the date (16), its marks (1 + 5) and the line under them (12), without the gaps a higher cell has. MinBadgeFill: two digits and "休" beside them.
-    private const double MaxDayFill = 64, UnderStack = 34, MinBadgeFill = 34;
+    // UnderStack: the date (16), its marks (1 + 5) and the line under them (11), without the gaps a higher cell has. MinBadgeFill: two digits and "休" beside them.
+    private const double MaxDayFill = 64, UnderStack = 33, MinBadgeFill = 34;
 
     // Blue for a day off, orange for one worked; darker on a light panel, and plain text in high contrast.
     private string BreakColor(bool off) => SystemParameters.HighContrast ? Look.Primary : LightPanel ? off ? "#2F6BD6" : "#B8571B" : off ? "#6FA0F2" : "#E8986A";
