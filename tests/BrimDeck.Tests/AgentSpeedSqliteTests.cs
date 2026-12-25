@@ -86,7 +86,7 @@ internal static class AgentSpeedSqliteTests
             check("AgentSpeedSqlite: OpenCode times created..streamed (excluding tools, subagents, errors, unfinished) and picks up completed steps incrementally",
                 feed is not null && first.Count == 1
                 && speed1 is { Input: 500, CacheWrite: 100, CacheRead: 4000, Output: 400, Millis: 4000, Responses: 1 }
-                && speed1 is { AverageFirstTokenMs: 2000, PerSecond: 200 }
+                && speed1 is { AverageFirstTokenMs: 2000, PerSecond: 200, Thinking: { Tokens: 280, Responses: 1, Ms: null } }
                 && second.Count == 2
                 && speed2 is { Input: 700, CacheWrite: 100, CacheRead: 8500, Output: 600, Millis: 6000, Responses: 2 }
                 && Math.Abs(speed2.PerSecond - 100) < 0.001 && badRejected);
@@ -157,7 +157,7 @@ internal static class AgentSpeedSqliteTests
         db.Exec($"""
             UPDATE model_usage
             SET status = 'completed', completed_at = {Ms(20)},
-                input_tokens = 26000, output_tokens = 500, cache_read_input_tokens = 25000, cache_creation_input_tokens = 0
+                input_tokens = 26000, output_tokens = 500, reasoning_tokens = 90, cache_read_input_tokens = 25000, cache_creation_input_tokens = 0
             WHERE id = 'u2';
             """);
         var second = feed?.Read(t0.AddSeconds(21)).ToList() ?? [];
@@ -172,7 +172,7 @@ internal static class AgentSpeedSqliteTests
             feed is not null && envFeed is not null && first.Count == 1
             && speed1 is { Input: 4000, CacheWrite: 1000, CacheRead: 20000, Output: 300, Millis: 3000, Responses: 1 }
             && second.Count == 2
-            && speed2 is { Input: 5000, CacheWrite: 1000, CacheRead: 45000, Output: 800, Millis: 8000, Responses: 2 }
+            && speed2 is { Input: 5000, CacheWrite: 1000, CacheRead: 45000, Output: 800, Millis: 8000, Responses: 2, Thinking: { Tokens: 90, Responses: 1 } }
             && Math.Abs(speed2.PerSecond - 100) < 0.001
             && AgentSpeedFeeds.Open(new SpeedTarget("zcode", "sess_bad'", null, t0), places, t0) is null);
         db.Exec("ALTER TABLE model_usage ADD COLUMN time_to_first_token_ms INTEGER; UPDATE model_usage SET time_to_first_token_ms=1000;");

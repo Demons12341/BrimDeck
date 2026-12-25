@@ -61,21 +61,25 @@
     <!-- Keyboard focus on the panel and its pop-ups: the music controls' blue, drawn on the control's own edge
          so the island's rounded clip never cuts it. WPF shows it only while moving focus with the keyboard. -->
     <Style x:Key="PanelKeyboardFocus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
+      <local:SmoothBorder BorderBrush="{DynamicResource PanelAccent}" BorderThickness="1" CornerRadius="{DynamicResource PanelR5}"/>
+    </ControlTemplate></Setter.Value></Setter></Style>
+    <!-- The same with quarter circles, for the notices page's "Unread" switch, which has kept them (MainWindow.NoticeHeadTools.cs). -->
+    <Style x:Key="PanelPlainKeyboardFocus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
       <Border BorderBrush="{DynamicResource PanelAccent}" BorderThickness="1" CornerRadius="{DynamicResource PanelR5}"/>
     </ControlTemplate></Setter.Value></Setter></Style>
     <Style x:Key="PanelWideKeyboardFocus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
-      <Border BorderBrush="{DynamicResource PanelAccent}" BorderThickness="1" CornerRadius="{DynamicResource PanelR8}"/>
+      <local:SmoothBorder BorderBrush="{DynamicResource PanelAccent}" BorderThickness="1" CornerRadius="{DynamicResource PanelR8}"/>
     </ControlTemplate></Setter.Value></Setter></Style>
     <!-- The notices page's capsule buttons (a 16 DIP corner) and its list rows (10): the ring follows the control's own corner. -->
     <Style x:Key="PanelPillKeyboardFocus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
-      <Border BorderBrush="{DynamicResource PanelAccent}" BorderThickness="1" CornerRadius="{DynamicResource PanelR16}"/>
+      <local:SmoothBorder BorderBrush="{DynamicResource PanelAccent}" BorderThickness="1" CornerRadius="{DynamicResource PanelR16}"/>
     </ControlTemplate></Setter.Value></Setter></Style>
     <Style x:Key="PanelRowKeyboardFocus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
-      <Border BorderBrush="{DynamicResource PanelAccent}" BorderThickness="1" CornerRadius="{DynamicResource PanelR10}"/>
+      <local:SmoothBorder BorderBrush="{DynamicResource PanelAccent}" BorderThickness="1" CornerRadius="{DynamicResource PanelR10}"/>
     </ControlTemplate></Setter.Value></Setter></Style>
     <!-- For a control whose own border already turns blue when selected: the outline stands 2 DIP outside it. -->
     <Style x:Key="PanelOutsetKeyboardFocus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
-      <Border BorderBrush="{DynamicResource PanelAccent}" BorderThickness="1" CornerRadius="{DynamicResource PanelR10}" Margin="-2"/>
+      <local:SmoothBorder BorderBrush="{DynamicResource PanelAccent}" BorderThickness="1" CornerRadius="{DynamicResource PanelR10}" Margin="-2"/>
     </ControlTemplate></Setter.Value></Setter></Style>
     <!-- One segment of a joined switch on the panel: the selected segment carries Tag="Selected". -->
     <Style x:Key="SegmentButton" TargetType="Button">
@@ -90,10 +94,10 @@
         <ControlTemplate TargetType="Button">
           <Grid>
             <!-- Lit by Feedback where a style turns it on (ToolbarActionButton). -->
-            <Border x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="{DynamicResource SegmentCorner}" Opacity="0"/>
-            <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource SegmentCorner}" Padding="{TemplateBinding Padding}" BorderThickness="1" BorderBrush="Transparent">
+            <local:SmoothBorder x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="{DynamicResource SegmentCorner}" Opacity="0"/>
+            <local:SmoothBorder x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource SegmentCorner}" Padding="{TemplateBinding Padding}" BorderThickness="1" BorderBrush="Transparent">
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
+            </local:SmoothBorder>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource PanelPrimary}"/></Trigger>
@@ -227,7 +231,17 @@
         </ControlTemplate>
       </Setter.Value></Setter>
     </Style>
-    <Style TargetType="ToolTip" BasedOn="{StaticResource BrimDeckToolTip}"/>
+    <!-- The panel's tooltips have the panel's own corners; the settings' (SettingsResources.xaml) keep the frame above. -->
+    <Style TargetType="ToolTip" BasedOn="{StaticResource BrimDeckToolTip}">
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="ToolTip">
+          <local:SmoothBorder Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource PanelR6}"
+                  Padding="{TemplateBinding Padding}" Margin="2" SnapsToDevicePixels="True">
+            <ContentPresenter TextBlock.LineHeight="16" TextBlock.LineStackingStrategy="BlockLineHeight"/>
+          </local:SmoothBorder>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
     <!-- Tray menu: compact, no icon column, follows the system's app theme like the shell's own tray menus.
          The dark palette is the default here; TrayIcon.CreateMenu swaps in the light palette when apps use the light theme. -->
     <SolidColorBrush x:Key="MenuSurface" Color="#2C2C2C"/>

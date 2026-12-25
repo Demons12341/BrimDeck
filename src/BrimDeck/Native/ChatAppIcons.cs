@@ -37,6 +37,11 @@ internal static class ChatAppIcons
         return s_found.TryGetValue(app.Id, out known) ? known.Ref : null;
     }
 
+    // The installed program to start, looked up anew: the icon kept above may be of an installation that was moved or removed
+    // since. Reads the registry, so off the UI thread.
+    public static string? Program(string appKey)
+        => ChatFlashApps.All.FirstOrDefault(app => "flash:" + app.Id == appKey) is { } app ? ChatFlashApps.InstalledPath(app, DisplayIcons(), File.Exists) : null;
+
     private static void ScanAll()
     {
         var now = DateTime.UtcNow;
@@ -44,7 +49,7 @@ internal static class ChatAppIcons
         foreach (var app in ChatFlashApps.All)
         {
             if (s_found.TryGetValue(app.Id, out var known) && known.Ref is not null) continue;
-            string? found = ChatFlashApps.InstalledPath(app, icons) is { } path && File.Exists(path) ? "exe:" + path : null;
+            string? found = ChatFlashApps.InstalledPath(app, icons, File.Exists) is { } path ? "exe:" + path : null;
             s_found[app.Id] = (found, now);
         }
     }

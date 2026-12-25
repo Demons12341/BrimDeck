@@ -111,6 +111,7 @@ public partial class MainWindow
         var sheet = new PickerSheet(new PickerSheet.Sizes(sizes.Cell, sizes.Emoji, sizes.Symbol, sizes.Head, layout.Body), palette,
             [.. groups.Select(group => new PickerSheet.Section(group.Id, group.Name, group.Items))],
             searching ? [] : PickerItems(page, ShelfData.PickerFavorites(page)), searching ? [] : PickerItems(page, ShelfData.Recent(page)), results, () => PickerPixels);
+        if (!searching) { _pickerSheet = sheet; _pickerLists = PickerLists(page); }
         var viewer = new ScrollViewer { Content = sheet, Focusable = false, UseLayoutRounding = true };
         var glide = new WheelGlide(viewer, WheelStep(sizes.Cell));
         // Built again as it was (a copy arrived), the list stays where it was; for another page or another search, at its top.
@@ -127,6 +128,19 @@ public partial class MainWindow
         // Apply this to both the strip and the cell tips, including search results.
         body.Resources[SystemParameters.ToolTipPopupAnimationKey] = PopupAnimation.None;
         return body;
+    }
+
+    // The sheet shown (none while a search is) and the favorites and recent ones it was given. Those chosen on this page it is
+    // told of at once; those chosen on another display's panel, when the page is next brought up to date (UpdateShelf).
+    private PickerSheet? _pickerSheet;
+    private string _pickerLists = "";
+    private string PickerLists(PickerPage page) => string.Join(' ', ShelfData.PickerFavorites(page)) + "\n" + string.Join(' ', ShelfData.Recent(page));
+    private void RefreshPicker()
+    {
+        if (_pickerSheet is not { } sheet || PickerShown is not { } page || PickerLists(page) is var lists && lists == _pickerLists) return;
+        _pickerLists = lists;
+        sheet.SetFavorites(PickerItems(page, ShelfData.PickerFavorites(page)));
+        sheet.SetRecent(PickerItems(page, ShelfData.Recent(page)));
     }
 
     // Keep the header and file column in place. Stacked cards also show a count on the
@@ -149,7 +163,9 @@ public partial class MainWindow
         _clipOffset = 0;
         if (id == ShelfData.Favorites) EndPickerNote(null, EventArgs.Empty);
         column.Children.Remove(body);
-        AddClipBody(column, _shelfLayout, VisibleClips());
+        _clipRows = null;
+        AddClipBody(column, _shelfLayout, _clipsShown = ClipsToShow());
+        _shelfShows = ShelfShowsNow();
         _shelfStale = false;
     }
 
@@ -177,7 +193,7 @@ public partial class MainWindow
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         var track = new Grid();
         track.Children.Add(buttons);
-        var segment = new Border { Child = track, Background = UI.Brush(Look.Fill), CornerRadius = new CornerRadius(Look.Corner(8)),
+        var segment = new SmoothBorder { Child = track, Background = UI.Brush(Look.Fill), CornerRadius = new CornerRadius(Look.Corner(8)),
             Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left };
         strip.Children.Add(segment);
         double font = layout.Body;
@@ -191,7 +207,7 @@ public partial class MainWindow
             // Keep the text box clear of neighbouring buttons. If the boxes touch,
             // TextSurface cannot establish a solid background for subpixel rendering.
             var words = new InkCentredText(label) { HorizontalAlignment = HorizontalAlignment.Center };
-            var button = new Border { Child = words, Cursor = Cursors.Hand, CornerRadius = new CornerRadius(Look.Corner(6)),
+            var button = new SmoothBorder { Child = words, Cursor = Cursors.Hand, CornerRadius = new CornerRadius(Look.Corner(6)),
                 Background = selected ? UI.Brush(Look.FillSelected) : Brushes.Transparent };
             AutomationProperties.SetName(button, name);
             if (selected)
@@ -235,7 +251,7 @@ public partial class MainWindow
             // label sees the real, theme-composited colour rather than an overlapping sibling.
             var slide = new TranslateTransform();
             var stretch = new ScaleTransform();
-            var plate = new Border { IsHitTestVisible = false, CornerRadius = destination.CornerRadius,
+            var plate = new SmoothBorder { IsHitTestVisible = false, CornerRadius = destination.CornerRadius,
                 Background = destination.Background, HorizontalAlignment = HorizontalAlignment.Left,
                 RenderTransform = new TransformGroup { Children = { stretch, slide } } };
             moving = plate;
@@ -291,7 +307,7 @@ public partial class MainWindow
         var pan = new TranslateTransform();
         var slide = new TranslateTransform();
         var band = new Grid { Height = sizes.Nav, UseLayoutRounding = false, RenderTransform = pan };
-        var selection = new Border { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = slide,
+        var selection = new SmoothBorder { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = slide,
             Background = UI.Brush(Look.FillSelected), CornerRadius = new CornerRadius(Look.Corner(6)) };
         var row = new UniformGrid { Rows = 1 };
         band.Children.Add(selection);
@@ -303,7 +319,7 @@ public partial class MainWindow
         int? browsed = null;
         (string Current, int Start, double Width, int Count)? shown = null;
         var strip = new DockPanel();
-        var heart = new Border { Width = sizes.MinNavWidth, Height = sizes.Nav, CornerRadius = selection.CornerRadius,
+        var heart = new SmoothBorder { Width = sizes.MinNavWidth, Height = sizes.Nav, CornerRadius = selection.CornerRadius,
             Cursor = Cursors.Hand, Background = Brushes.Transparent };
         strip.Children.Add(heart);
         strip.Children.Add(host);
@@ -367,7 +383,7 @@ public partial class MainWindow
                 row.Children.Clear();
                 foreach (var (id, name) in entries)
                 {
-                    var item = new Border { CornerRadius = selection.CornerRadius, Cursor = Cursors.Hand, Background = Brushes.Transparent };
+                    var item = new SmoothBorder { CornerRadius = selection.CornerRadius, Cursor = Cursors.Hand, Background = Brushes.Transparent };
                     HoverTip(item, name);
                     AutomationProperties.SetName(item, name);
                     item.MouseEnter += (_, _) => { if (shown?.Current != id) item.Background = UI.Brush(Look.Hex("hover")); };

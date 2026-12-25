@@ -377,7 +377,7 @@
       <Grid Background="Transparent">
         <Border Height="3" CornerRadius="1.5" Background="{DynamicResource SettingsTrackBrush}" Margin="8,0" VerticalAlignment="Center"/>
         <Border x:Name="CenterFill" Height="3" Width="0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{DynamicResource SettingsSliderAccent}" IsHitTestVisible="False"/>
-        <Border Width="1" Height="9" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource SettingsScrollThumb}" IsHitTestVisible="False"/>
+        <Border x:Name="CenterTick" Width="1" Height="9" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource SettingsScrollThumb}" IsHitTestVisible="False"/>
         <Track x:Name="PART_Track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value}" Orientation="Horizontal">
           <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource SettingsTrack}" Background="Transparent" Command="Slider.DecreaseLarge"/></Track.DecreaseRepeatButton>
           <Track.Thumb><Thumb Width="16" Height="24" Cursor="Hand" local:SettingsMotion.Knob="True">

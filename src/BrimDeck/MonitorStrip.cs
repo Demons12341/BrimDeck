@@ -6,7 +6,7 @@ namespace BrimDeck;
 
 // The system readings in the collapsed notch or capsule, after ftop's strip and corner sizes: the core columns small, CPU,
 // memory and GPU each as a dial with its letter inside, with its figure after it or alone (narrower), download and upload, and,
-// when chosen, the drives, in the order and the colors set in the settings' table (CompactReading); the rings alone sit closer
+// when chosen, the graphics adapter's engines (CompactEngines) and the drives, in the order and the colors set in the settings' table (CompactReading); the rings alone sit closer
 // together. CPU and GPU show their share in use, their temperature, or both one above the other in two smaller lines, or side by
 // side when so chosen (CompactFigures); the drives show a box for each chosen letter, the letters of one physical drive side by
 // side, then that drive's rates and the boxes' shares (CompactSources); the frame rate shows the program in front's frames a second after its icon or a screen glyph
@@ -49,6 +49,9 @@ internal sealed class MonitorStrip : RasterTextElement
     private sealed record DriveGroup(string[] Letters, bool Rates, int Spaces, bool Busy, bool Heat, double FiguresWidth, bool Highest = false);
     private readonly DriveGroup[] _driveGroups;
     private readonly DriveGauge _gauge;
+    // The engines showing, a box each, or, when so chosen, the busiest of them alone in the room of the widest.
+    private readonly string[] _engines;
+    private readonly bool _busiestEngine;
     // Whether the frame rate shows its program's icon in place of the glyph (CompactFrames).
     private readonly bool _framesIcon;
     // Memory and the drives show what is free in place of what is in use; their level still follows the share in use.
@@ -75,7 +78,7 @@ internal sealed class MonitorStrip : RasterTextElement
         _order = [.. readings.Select(reading => reading.Item)];
         _orderOnce = [.. _order.Distinct()];
         _steadyVisuals = new DrawingVisual[_orderOnce.Length];
-        _steadySig = new string?[_orderOnce.Length];
+        _steadySig = new (string, Color?, PixelGrid)?[_orderOnce.Length];
         AddVisualChild(_faces);
         for (int i = 0; i < _steadyVisuals.Length; i++) { _steadyVisuals[i] = new DrawingVisual(); _faces.Children.Add(_steadyVisuals[i]); }
         AddVisualChild(_moveCores); AddVisualChild(_moveCpu); AddVisualChild(_moveMem); AddVisualChild(_moveGpu);
@@ -118,6 +121,10 @@ internal sealed class MonitorStrip : RasterTextElement
             ? [Group([.. groups.SelectMany(group => group)], true)]
             : [.. groups.Select(letters => Group(letters, false))];
         if (_driveGroups.Length == 0) unavailable |= CompactMonitorItems.Storage;
+        var engines = readings.FirstOrDefault(reading => reading.Item == CompactMonitorItems.Engines) ?? new CompactReading { Item = CompactMonitorItems.Engines };
+        _engines = admission is null ? [.. CompactEngines.Of(engines)] : CompactEngines.Shown(engines, admission.Engines);
+        _busiestEngine = engines.OnlyHighest && _engines.Length > 1;
+        if (_engines.Length == 0) unavailable |= CompactMonitorItems.Engines;
         var frames = readings.FirstOrDefault(reading => reading.Item == CompactMonitorItems.Frames) ?? new CompactReading { Item = CompactMonitorItems.Frames };
         _framesIcon = CompactFrames.Shows(frames, CompactFrames.Icon);
         _shown = CompactMonitor.Shown(readings) & ~unavailable;
@@ -138,7 +145,7 @@ internal sealed class MonitorStrip : RasterTextElement
             Math.Round(9 * _scale) + Math.Round(3 * _scale) + FigureWidth("999W"), BatteryWidth + Math.Round(3 * _scale) + FigureWidth(WidestPercent),
             FramesSlot + Math.Round(3 * _scale) + FigureWidth(WidestFrames) + Math.Round(2 * _scale) + SmallWidth(FramesUnit),
             // The traffic over a period at its widest figure ("999M", "999G", "99.9M", "99.9G", "999B"): a month runs to hundreds of gigabytes.
-            Math.Round(9 * _scale) + Math.Round(3 * _scale) + Math.Ceiling(new[] { "999M", "999G", "99.9M", "99.9G", "999B" }.Max(text)));
+            Math.Round(9 * _scale) + Math.Round(3 * _scale) + Math.Ceiling(new[] { "999M", "999G", "99.9M", "99.9G", "999B" }.Max(text)), EnginesWidth());
         _width = widths;
     }
 
@@ -165,8 +172,7 @@ internal sealed class MonitorStrip : RasterTextElement
 
     // The drives: each group's boxes, then its figures (DriveFigures), the groups apart.
     private double BoxStroke => Math.Max(1.2, CompactMusicLayout.Half(2 * _scale));
-    private double BoxLetter => Math.Max(1, 7 * _scale);
-    private double BoxWidth(string letter) => MonitorDraw.DriveBoxWidth(CompactSources.Tag(letter), _dial, BoxStroke, BoxLetter, 1);
+    private double BoxWidth(string letter) => LabelBox(CompactSources.Tag(letter));
     private double BoxGap => Math.Round(3 * _scale);
     private double GroupGap => Math.Round(10 * _scale);
     private double FiguresGap => Math.Round(4 * _scale);
@@ -184,6 +190,23 @@ internal sealed class MonitorStrip : RasterTextElement
         double figures = group.FiguresWidth;
         return width + (figures > 0 ? FiguresGap + figures : 0);
     }
+
+    // The label in a dial or a box: the reading's letter, the drive's or the engine's name, all in one size, drawn as the row's
+    // text is. Filled as outlines, as they once were, they came out blurred at 100 %. A box is as wide as its label needs, square for one letter.
+    private double LabelFont => Math.Max(1, CompactMusicLayout.Half(8 * _scale));
+    private static Typeface LabelFace => Fonts.Face(UiFontRole.Panel, FontWeights.SemiBold);
+    private double LabelBox(string label) => Math.Max(_dial, Math.Ceiling(CompactText.Width(label, LabelFace, LabelFont, _dpi) + 2 * BoxStroke + _dial * 5 / 16));
+    private void Label(DrawingContext drawing, string label, double across, double center, string color)
+        => CompactText.DrawCentered(drawing, _activeVisual ?? this, label, LabelFace, LabelFont, UI.Brush(color), across, center, _dpi);
+    private void Box(DrawingContext drawing, double x, double center, double width, double? share, string color, string label, double ppd)
+    {
+        MonitorDraw.DriveBox(drawing, new Rect(x, center - _dial / 2, width, _dial), BoxStroke, 0, share, color, "", ppd, Look);
+        Label(drawing, label, x + width / 2, center, share is null ? Look.Tertiary : Look.Primary);
+    }
+
+    // The engines: their boxes side by side, as one drive's letters are.
+    private double EngineBox(string kind) => LabelBox(GpuEngines.Short(kind));
+    private double EnginesWidth() => _engines.Length == 0 ? 0 : _busiestEngine ? _engines.Max(EngineBox) : _engines.Sum(EngineBox) + (_engines.Length - 1) * BoxGap;
 
     // A group's figures, left to right: its drive's rates, read above write in the smaller type or side by side in the row's type,
     // each after its arrow; then its letters' space shares, its drive's busy share and its temperature. In two lines these stand two by two, one
@@ -276,7 +299,9 @@ internal sealed class MonitorStrip : RasterTextElement
         if (_faces.CacheMode is null)
             _faces.CacheMode = new BitmapCache { RenderAtScale = _dpi / MainWindow.SystemScale };
     }
-    private readonly string?[] _steadySig;
+    // What each steady face was drawn for: its content, and the ground and the device pixels its text was drawn on (CompactRaster), as a row
+    // drawn while it fades in has gray text until it is drawn again.
+    private readonly (string Content, Color? Ground, PixelGrid Grid)?[] _steadySig;
     private readonly DrawingVisual _moveCores = new(), _moveCpu = new(), _moveMem = new(), _moveGpu = new();
     // Whether the row was last drawn in its split visual layers, and whether any child visual currently holds content.
     private bool _layered, _anyChildDrawn;
@@ -497,6 +522,13 @@ internal sealed class MonitorStrip : RasterTextElement
                 var f = FrameOf(s);
                 return $"{color}|{FramesFigure(f?.PerSecond)}|{(_framesIcon ? f?.Path ?? "" : "")}";
             }
+            case CompactMonitorItems.Engines:
+            {
+                if (_busiestEngine) return EngineSignature(BusiestEngine(s), s);
+                var sb = new System.Text.StringBuilder(32);
+                foreach (var kind in _engines) sb.Append(EngineSignature(kind, s));
+                return sb.ToString();
+            }
             case CompactMonitorItems.Storage:
             {
                 var sb = new System.Text.StringBuilder(64);
@@ -507,7 +539,7 @@ internal sealed class MonitorStrip : RasterTextElement
                     for (int k = 0; k < letters.Length; k++)
                     {
                         var g = CompactSources.Gauge(letters[k], s, _gauge, _free);
-                        sb.Append(letters[k]).Append(':').Append(g is { } gv ? (int)Math.Round(gv.Share * 360) : -1).Append(':').Append(g is { } gl ? (int)gl.Level : -1).Append(';');
+                        sb.Append(letters[k]).Append(':').Append(MonitorDraw.BoxStep(g?.Share)).Append(':').Append(g is { } gl ? (int)gl.Level : -1).Append(';');
                     }
                     if (group.Rates)
                     {
@@ -541,13 +573,15 @@ internal sealed class MonitorStrip : RasterTextElement
     {
         double ppd = _dpi > 0 ? _dpi : MonitorDraw.PixelsPerDip(this), center = CompactLine.Middle(_row, _dpi);
         var s = _snapshot;
+        var ground = TextSurface.Behind(this);
+        var grid = PixelGrid.Of(this, ppd);
         foreach (var (item, at, width, _) in _arranged)
         {
             int slot = SteadySlot(item);
             if (slot < 0) continue;
             var level = item == CompactMonitorItems.Charge ? BatteryModel.Level(s?.Battery.OrDefault, BatteryModel.LowPercent) : ReadingLevels.Of(item, s);
             string color = _colors.At(item, level);
-            string sig = SteadySignature(item, s, color, level);
+            var sig = (SteadySignature(item, s, color, level), ground, grid);
             if (_steadySig[slot] == sig) continue;
             _steadySig[slot] = sig;
             _activeVisual = _steadyVisuals[slot];
@@ -675,6 +709,7 @@ internal sealed class MonitorStrip : RasterTextElement
             // The traffic has no level: it keeps the text color.
             case CompactMonitorItems.DownloadTotal: Rate(drawing, left, center, MonitorGlyph.DownTotal, TotalFigure(CompactTraffic.Of(item, s)), color, MemoryLevel.Normal, ppd); break;
             case CompactMonitorItems.UploadTotal: Rate(drawing, left, center, MonitorGlyph.UpTotal, TotalFigure(CompactTraffic.Of(item, s)), color, MemoryLevel.Normal, ppd); break;
+            case CompactMonitorItems.Engines: Engines(drawing, left, center, s, ppd); break;
             case CompactMonitorItems.Storage: Drives(drawing, left, center, s, ppd); break;
             case CompactMonitorItems.Power: Power(drawing, left, center, s?.Power.OrDefault, ppd); break;
             case CompactMonitorItems.Charge: Charge(drawing, left, center, s?.Battery.OrDefault, level, ppd); break;
@@ -798,7 +833,8 @@ internal sealed class MonitorStrip : RasterTextElement
     {
         // As thick as a quota ring and on the same track, so its whole outline shows even at a low share. Its circle is centred on the
         // row's midline, as the quota rings and the devices' rings are: its letter then stands level with the figure after it.
-        MonitorDraw.Dial(drawing, new Point(x + _dial / 2, center), _dial, Math.Max(1.2, CompactMusicLayout.Half(2 * _scale)), Math.Max(1, 7 * _scale), dial, color, letter, ppd, parts, look: Look, onCentre: true);
+        MonitorDraw.Dial(drawing, new Point(x + _dial / 2, center), _dial, Math.Max(1.2, CompactMusicLayout.Half(2 * _scale)), 0, dial, color, "", ppd, parts, look: Look, onCentre: true);
+        if ((parts & DialParts.Face) != 0) Label(drawing, letter, x + _dial / 2, center, Look.Primary);
         if ((_values & item) == 0 || (parts & DialParts.Face) == 0) return;
         var heat = (_heat & item) != 0 ? CompactFigures.Heat(item, s) : null;
         bool vram = (_vram & item) != 0;
@@ -864,7 +900,7 @@ internal sealed class MonitorStrip : RasterTextElement
     // figures (DriveFigures). A box without its reading shows its track alone; a figure missing for the moment shows a dash.
     private void Drives(DrawingContext drawing, double x, double center, MonitorSnapshot? s, double ppd)
     {
-        double at = x, top = center - _dial / 2;
+        double at = x;
         for (int i = 0; i < _driveGroups.Length; i++)
         {
             var group = _driveGroups[i];
@@ -878,7 +914,7 @@ internal sealed class MonitorStrip : RasterTextElement
                 double width = BoxWidth(letter);
                 var gauge = CompactSources.Gauge(letter, s, _gauge, _free);
                 string color = gauge is { } traced ? _colors.At(CompactMonitorItems.Storage, traced.Level) : Look.Tertiary;
-                MonitorDraw.DriveBox(drawing, new Rect(at, top, width, _dial), BoxStroke, BoxLetter, gauge?.Share, color, CompactSources.Tag(letter), ppd, Look);
+                Box(drawing, at, center, width, gauge?.Share, color, CompactSources.Tag(letter), ppd);
                 at += width;
             }
             if (group.Highest) at = end;
@@ -888,6 +924,33 @@ internal sealed class MonitorStrip : RasterTextElement
             DriveFigures(drawing, at, center, group, letters, s, ppd);
             at += figures;
         }
+    }
+
+    // The engines' boxes, drawn as a drive letter's, each outline in the color of its own level. An adapter asleep leaves them empty.
+    private void Engines(DrawingContext drawing, double x, double center, MonitorSnapshot? s, double ppd)
+    {
+        if (_busiestEngine) { Engine(BusiestEngine(s)); return; }
+        foreach (var kind in _engines) Engine(kind);
+        void Engine(string kind)
+        {
+            double width = EngineBox(kind);
+            var share = CompactEngines.Share(kind, s);
+            string color = share is { } value ? _colors.At(CompactMonitorItems.Engines, ReadingLevels.OfShare(value)) : Look.Tertiary;
+            Box(drawing, x, center, width, share, color, GpuEngines.Short(kind), ppd);
+            x += width + BoxGap;
+        }
+    }
+    // What a box draws of an engine: its name, its outline's step (MonitorDraw.DriveBox) and its level.
+    private static string EngineSignature(string kind, MonitorSnapshot? s) =>
+        CompactEngines.Share(kind, s) is { } share ? $"{kind}:{MonitorDraw.BoxStep(share)}:{(int)ReadingLevels.OfShare(share)};" : kind + ":-;";
+    // The busiest engine of those showing; on a tie (all idle) the one shown before stays, else the first.
+    private string? _busiest;
+    private string BusiestEngine(MonitorSnapshot? s)
+    {
+        string best = _busiest ?? _engines[0];
+        double most = CompactEngines.Share(best, s) ?? -1;
+        foreach (var kind in _engines) if (CompactEngines.Share(kind, s) is { } share && share > most) (best, most) = (kind, share);
+        return _busiest = best;
     }
 
     // The letter a group showing one letter alone shows: the one whose box traces the most, the space in use (whether the figures
@@ -982,9 +1045,10 @@ internal sealed class MonitorStrip : RasterTextElement
     // while there is no reading. The room is kept for the widest figure ("999W"; the font's 1 is narrower than its other digits).
     private void Power(DrawingContext drawing, double x, double center, PowerSample? power, double ppd)
     {
-        // The bolt is drawn in a square (PowerIcons draws in the shorter side) over the room kept for it; it is narrower than tall.
+        // The bolt is drawn in a square (PowerIcons draws in the shorter side) over the room kept for it; it is narrower than tall,
+        // in pixel art too, so it stays clear of the figure (CompactLineChecks.PixelBolt).
         double size = Math.Round(14 * _scale), slot = Math.Round(9 * _scale);
-        PowerIcons.Draw(drawing, PowerIcon.Bolt, new Rect(x + Math.Round((slot - size) / 2), center - size / 2, size, size), power is null ? Look.Tertiary : _powerStyle.Draw, _powerStyle, ppd);
+        PowerIcons.Draw(drawing, PowerIcon.Bolt, new Rect(x + Math.Round((slot - size) / 2), center - size / 2, size, size), power is null ? Look.Tertiary : _powerStyle.Draw, _powerStyle, ppd, least: x);
         string figure = power is { } p ? PowerFormat.Compact(p.Watts) + "W" : "—";
         Words(drawing, figure, _font, Look.Primary, x + slot + Math.Round(3 * _scale), center);
     }
@@ -1050,6 +1114,8 @@ internal sealed class MonitorStrip : RasterTextElement
                 case CompactMonitorItems.Power when s?.Power.OrDefault is { } power:
                     parts.Add(Loc.T("整机功耗 ", "System power ") + PowerText.Watts(power.Watts) + Loc.T("，", ", ") + (power.Estimated ? Loc.T("估算", "estimated") : Loc.T("实测", "measured"))); break;
                 case CompactMonitorItems.Frames when FrameOf(s) is { } frames: parts.Add(Loc.T("帧率 ", "Frame rate ") + FramesFigure(frames.PerSecond) + " FPS" + Loc.T("，", ", ") + frames.Program); break;
+                case CompactMonitorItems.Engines:
+                    parts.Add(MonitorSpeech.StripEngines((_busiestEngine ? [BusiestEngine(s)] : _engines).Select(kind => (kind, CompactEngines.Share(kind, s))))); break;
                 case CompactMonitorItems.Storage:
                     foreach (var group in _driveGroups) parts.Add(SpokenDrive(group, s));
                     break;

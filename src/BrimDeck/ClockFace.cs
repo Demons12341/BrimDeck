@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using BrimDeck.Core;
+using BrimDeck.Core.Agenda;
 
 namespace BrimDeck;
 
@@ -122,14 +123,14 @@ internal sealed class ClockFace : FrameworkElement
                 _reservedFont = Fonts.Version; _reservedDevice = Device;
                 // Every face with the same look takes the same width: measuring it lays out every sample day (in English, every
                 // month too), so it is done once for all of them (the style cards, the notch and the capsule).
-                var key = (_style, _h24, _seconds, _date, Loc.IsEnglish, Fonts.Version, Device);
+                var key = (_style, _h24, _seconds, _date, Loc.IsEnglish, Fonts.Version, Device, AgendaLocale.Current.Main);
                 if (!Reserved.TryGetValue(key, out var width)) { if (Reserved.Count > 256) Reserved.Clear(); Reserved[key] = width = MeasureReserved(); }
                 _reserved = width;
             }
             return _reserved.Value;
         }
     }
-    private static readonly Dictionary<(ClockStyle, bool, bool, ClockDate?, bool, int, double), double> Reserved = [];
+    private static readonly Dictionary<(ClockStyle, bool, bool, ClockDate?, bool, int, double, CalendarSystem), double> Reserved = [];
     // The face is the time and the date side by side or one over the other, so it is widest with the widest time and the widest
     // date: each is found on its own (a width grows with the size it is set at), and the face is laid out once with both.
     private double Mid => CompactLine.Middle(FaceHeight * _scale, PixelsPerDip) / _scale;
@@ -141,7 +142,11 @@ internal sealed class ClockFace : FrameworkElement
         if (_date is not { } date) return Layout(null, widest, 0, Brushes.White);
         bool months = Loc.IsEnglish && date.Format is ClockDateFormat.MonthDayWords or ClockDateFormat.YearWords;
         int[] shown = months ? [.. Enumerable.Range(1, 12)] : [12];
-        var text = shown.SelectMany(month => Enumerable.Range(22, 7).Select(day => DateText(new DateTime(2025, month, day), date)))
+        // The days from the 22nd of each month of a year, in the calendar the date is written in.
+        var locale = AgendaLocale.Current;
+        var year = locale.MonthStart(new DateOnly(2025, 6, 15));
+        year = locale.AddMonths(year, 1 - locale.Date(year).Month);
+        var text = shown.SelectMany(month => Enumerable.Range(21, 7).Select(day => DateText(locale.AddMonths(year, month - 1).AddDays(day).ToDateTime(TimeOnly.MinValue), date)))
             .Distinct().MaxBy(text => DateLine(null, text, 0, Brushes.White, 10, middle))!;
         return Layout(null, widest, 0, Brushes.White, text);
     }

@@ -98,6 +98,8 @@ public sealed class OpenCodeSpeed : ISpeedFeed
                 Keep(seq, new TimedResponse(start, end, Tokens(row[6]), Tokens(row[7]), Tokens(row[8]), output)
                 {
                     Model = row.ElementAtOrDefault(11),
+                    ThinkingTokens = row[10] is null ? null : Tokens(row[10]),
+                    NoCacheWrite = row[7] is null, NoCacheRead = row[8] is null,
                     Timing = TryMillis(row.ElementAtOrDefault(13), out long first) && first >= createdMs
                         ? AgentTiming.From(first - createdMs, elapsed) : null,
                     ReportedCostUsd = decimal.TryParse(row.ElementAtOrDefault(12), NumberStyles.Float, CultureInfo.InvariantCulture, out var cost) && cost >= 0 ? cost : null

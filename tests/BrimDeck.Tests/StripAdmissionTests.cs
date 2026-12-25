@@ -4,8 +4,8 @@ using BrimDeck.Core;
 static class StripAdmissionTests
 {
     private const CompactMonitorItems Cpu = CompactMonitorItems.Cpu, Gpu = CompactMonitorItems.Gpu, Storage_ = CompactMonitorItems.Storage,
-        Later = StripAdmission.Later & ~CompactMonitorItems.Power & ~CompactMonitorItems.Charge & ~CompactMonitorItems.Battery & ~CompactMonitorItems.Frames;
-    private const CompactMonitorItems EveryReading = CompactMonitor.Every & ~CompactMonitorItems.Power & ~CompactMonitorItems.Charge & ~CompactMonitorItems.Frames & ~CompactMonitor.Traffic;
+        Later = StripAdmission.Later & ~CompactMonitorItems.Power & ~CompactMonitorItems.Charge & ~CompactMonitorItems.Battery & ~CompactMonitorItems.Frames & ~CompactMonitorItems.Engines;
+    private const CompactMonitorItems EveryReading = CompactMonitor.Every & ~CompactMonitorItems.Power & ~CompactMonitorItems.Charge & ~CompactMonitorItems.Frames & ~CompactMonitor.Apart;
     private const SensorState Unknown = SensorState.Unknown, Found = SensorState.Found, None = SensorState.None;
     private const string Heat = StripAdmission.Heat;
 
@@ -17,6 +17,7 @@ static class StripAdmissionTests
         Letters(check);
         Activity(check);
         Presence(check);
+        EngineBoxes(check);
     }
 
     private static List<CompactReading> Readings(CompactMonitorItems shown, bool heat = false)
@@ -53,6 +54,45 @@ static class StripAdmissionTests
             rebuilds++; arrivals.Add(arriving); (built, layout) = (hidden, admission.Layout);
         }
         return (rebuilds, arrivals, built);
+    }
+
+    // The engines' boxes join with the adapter's first reading, stay while it sleeps, and follow another adapter's engines.
+    private static void EngineBoxes(Action<string, bool> check)
+    {
+        const CompactMonitorItems Engines = CompactMonitorItems.Engines;
+        var readings = Readings(Engines);
+        MonitorSnapshot Adapter(string key, params string[] kinds) => MonitorSnapshot.Empty(4, "test") with
+        {
+            Gpu = new GpuSample(0, 0UL) { Key = key, NoReadings = kinds.Length == 0, Engines = [.. kinds.Select(kind => new GpuEngine(kind, 0))] }
+        };
+        var missing = SensorStates.Unknown with { Engines = None };
+        var admission = new StripAdmission();
+        (CompactMonitorItems Hidden, CompactMonitorItems Arriving) Read(MonitorSnapshot? snapshot) => admission.Update(snapshot, readings, SensorStates.Unknown);
+        bool Waits(MonitorSnapshot? snapshot) => admission.Awaits(readings, snapshot, SensorStates.Unknown);
+        bool waits = Waits(null) && !admission.Awaits(readings, null, missing);
+        waits &= (Read(Adapter("first")).Hidden & Engines) != 0 && Waits(Adapter("first"));
+        var first = Read(Adapter("first", "3D", "Copy", "VideoDecode"));
+        string layout = admission.Layout;
+        Read(Adapter("first"));
+        bool kept = admission.Layout == layout && layout.Contains("3D,VideoDecode");
+        // Another adapter that never listed an engine takes nothing from the first; back at the first, asleep, its own return.
+        var second = Adapter("second");
+        bool own = (Read(second).Hidden & Engines) != 0 && Waits(second);
+        Read(Adapter("second", "3D"));
+        bool follows = admission.Layout != layout && admission.Engines.SequenceEqual(["3D"]);
+        Read(Adapter("first"));
+        own &= admission.Layout == layout;
+        // None of the chosen kinds: nothing shows, and nothing is waited for.
+        var other = Adapter("third", "Copy");
+        bool lacking = (Read(other).Hidden & Engines) != 0 && !Waits(other);
+        // One it has chosen instead, or the reading stopped (another adapter may be shown since): the row is read again.
+        bool again = Waits(null) && admission.Awaits([new CompactReading { Item = Engines, Visible = true, Sources = ["Copy"] }], other, SensorStates.Unknown);
+        var gone = admission.Update(null, readings, missing);
+        check("Engine boxes: wait for the first engines, keep each adapter's own while it sleeps, follow another adapter, are read again for another choice, and leave without counters",
+            waits && first.Arriving == Engines && (first.Hidden & Engines) == 0 && kept && own && follows && lacking && again && (gone.Hidden & Engines) != 0);
+        var unchosen = new StripAdmission();
+        unchosen.Update(Adapter("first", "3D"), Readings(Cpu), SensorStates.Unknown);
+        check("Engine boxes: a row without them is not built again for them", unchosen.Layout == "" && (unchosen.Hidden & Engines) != 0);
     }
 
     private static void FirstLoadAndMissing(Action<string, bool> check)

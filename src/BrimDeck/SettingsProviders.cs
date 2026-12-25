@@ -329,15 +329,16 @@ public sealed partial class SettingsWindow
         return grid;
     }
 
-    // Doubao (including DoubaoWork) and Dola read subscription quotas with a browser sign-in captured in an isolated profile (DoubaoQuotaAccount).
+    // Doubao (including DoubaoWork), Dola and Muse read their quotas with a browser sign-in captured in an isolated profile
+    // (DoubaoQuotaAccount, MuseAccount).
     private FrameworkElement DoubaoQuotaDetails(AppEntry entry)
     {
         var id = entry.QuotaSource;
-        var edition = DoubaoQuotaUsage.For(id);
+        bool muse = id == ProviderId.Muse, china = id == ProviderId.Doubao;
         string name = ProviderCatalog.Name(id);
         string title = Loc.T(name + " 账号", name + " account");
         // Only Doubao has something to add: the account is DoubaoWork's too. Dola's label has no help.
-        string? help = edition.China ? Loc.T("豆包与豆包工作共用这个账号。", "Doubao and DoubaoWork share this account.") : null;
+        string? help = china ? Loc.T("豆包与豆包工作共用这个账号。", "Doubao and DoubaoWork share this account.") : null;
         var grid = AppColumns(); grid.Margin = new Thickness(0, 0, 0, 12);
         var line = new Grid();
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "SourceLabel" });
@@ -355,7 +356,7 @@ public sealed partial class SettingsWindow
             AutomationProperties.SetAutomationId(button, aid);
             return button;
         }
-        string prefix = edition.China ? "doubao" : "dola";
+        string prefix = muse ? "muse" : china ? "doubao" : "dola";
         var signIn = Outline(prefix + "-sign-in-" + entry.InstanceId.ToString("N"));
         var signOut = Outline(prefix + "-sign-out-" + entry.InstanceId.ToString("N"));
         signOut.Content = Loc.T("退出登录", "Sign out");
@@ -364,12 +365,20 @@ public sealed partial class SettingsWindow
         void Failed(string message) { failure.Text = message; failure.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed; }
         void Show()
         {
-            bool waiting = _browserLogins.ContainsKey(entry.InstanceId), signedIn = _app.DoubaoQuota.SignedIn(id, CurrentLogin(entry).LoginKey);
+            bool waiting = _browserLogins.ContainsKey(entry.InstanceId), signedIn = muse ? _app.Muse.SignedIn(CurrentLogin(entry).LoginKey) : _app.DoubaoQuota.SignedIn(id, CurrentLogin(entry).LoginKey);
             // The Dola session is read once its window is closed (DoubaoQuotaAccount.ReadClosedAsync).
-            string waitingText = edition.China ? Loc.T("请在浏览器窗口中登录", "Sign in in the browser window") : Loc.T("登录后关闭浏览器窗口", "Sign in, then close the browser window");
+            string waitingText = _readingLogins.Contains(entry.InstanceId) ? Loc.T("正在读取额度…", "Reading the quota…")
+                : muse ? Loc.T("请在浏览器中登录，完成后窗口会自动关闭", "Sign in in the browser; the window closes by itself") : china ? Loc.T("在浏览器中登录后可关闭窗口", "You can close the window after signing in") : Loc.T("登录后关闭浏览器窗口", "Sign in, then close the browser window");
             state.Text = waiting ? waitingText : signedIn ? Loc.T("已登录", "Signed in") : Loc.T("未登录", "Not signed in");
             signIn.Content = waiting ? Loc.T("取消", "Cancel") : signedIn ? Loc.T("重新登录", "Sign in again") : Loc.T("在浏览器中登录", "Sign in in the browser");
             signOut.Visibility = signedIn && !waiting ? Visibility.Visible : Visibility.Collapsed;
+        }
+        // The window is done with: every view of this row says so. A sign-in that ended meanwhile is left alone.
+        void Reading(CancellationTokenSource login)
+        {
+            if (_browserLogins.GetValueOrDefault(entry.InstanceId) != login) return;
+            _readingLogins.Add(entry.InstanceId);
+            LoginChanged?.Invoke(entry.InstanceId, null);
         }
         signIn.Click += async (_, _) =>
         {
@@ -382,16 +391,16 @@ public sealed partial class SettingsWindow
             {
                 if (!await SignInRowAsync(entry, async (key, ct) =>
                 {
-                    await Task.Run(() => _app.DoubaoQuota.SignInAsync(id, key, ct));
+                    await Task.Run(() => muse ? _app.Muse.SignInAsync(key, () => Dispatcher.BeginInvoke(() => Reading(cancellation)), ct) : _app.DoubaoQuota.SignInAsync(id, key, ct));
                     return true;
                 }, cancellation.Token)) return;
                 SaveStatus(Loc.T($"已登录 {name} 账号", $"Signed in to {name}"));
             }
             catch (OperationCanceledException) { }
-            catch (Native.DoubaoQuotaAccount.SignInException ex) { Failed(ex.Message); }
+            catch (Exception ex) when (ex is Native.DoubaoQuotaAccount.SignInException or Native.MuseAccount.SignInException) { Failed(ex.Message); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Net.WebSockets.WebSocketException or System.Net.Http.HttpRequestException or System.Text.Json.JsonException)
             { Failed(Loc.T("登录失败，请重试", "Signing in failed. Try again.")); }
-            finally { _browserLogins.Remove(entry.InstanceId); cancellation.Dispose(); Show(); LoginChanged?.Invoke(entry.InstanceId, null); }
+            finally { _browserLogins.Remove(entry.InstanceId); _readingLogins.Remove(entry.InstanceId); cancellation.Dispose(); Show(); LoginChanged?.Invoke(entry.InstanceId, null); }
         };
         signOut.Click += (_, _) => { SelectLogin(entry); Failed(""); Show(); };
         WatchLogin(controls, entry.InstanceId, _ => Show());
@@ -421,7 +430,7 @@ public sealed partial class SettingsWindow
         if (entry.QuotaSource == ProviderId.MiMo) return MiMoAccountDetails(entry);
         if (entry.QuotaSource is ProviderId.WorkBuddy or ProviderId.WorkBuddyAi or ProviderId.CodeBuddy or ProviderId.CodeBuddyCn) return WorkBuddyDetails(entry);
         if (entry.QuotaSource is ProviderId.Qianwen or ProviderId.QwenCloud) return QianwenDetails(entry);
-        if (entry.QuotaSource is ProviderId.Doubao or ProviderId.Dola) return DoubaoQuotaDetails(entry);
+        if (entry.QuotaSource is ProviderId.Doubao or ProviderId.Dola or ProviderId.Muse) return DoubaoQuotaDetails(entry);
         if (ProviderCatalog.IsBuiltIn(entry.QuotaSource)) return null;
         var grid = AppColumns();
         var result = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(6, 4, 6, 4) };
@@ -1203,7 +1212,7 @@ public sealed partial class SettingsWindow
             return grid;
         }
 
-        string Summary(OffPeakWeek painted) => Loc.T("低峰：", "Off-peak: ") + painted.Describe() + Loc.T("。其余时间为高峰。", ". Other times are peak.");
+        string Summary(OffPeakWeek painted) => Loc.T("低峰：", "Off-peak: ") + painted.Describe() + Loc.T("。其余时间为高峰。", ". Other times are peak.") + WindowsZoneNote;
         var painting = new OffPeakGrid(week)
         {
             Off = UI.Brush(entry.OffPeakColor.Length > 0 ? PanelTheme.Readable(entry.OffPeakColor) : PanelTheme.AppTheme(entry)), Peak = UI.Brush(_palette.Divider),

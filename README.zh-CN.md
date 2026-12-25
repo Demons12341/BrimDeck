@@ -24,7 +24,7 @@ Windows 原生应用，使用 C# 与 WPF 开发，注重性能与流畅度。
 
 ## 为什么选择 BrimDeck
 
-- **额度集中显示**：在一个面板里查看 Claude、Codex、Cursor、Antigravity 等工具的剩余额度、重置时间和用量，不用再分别打开网页、命令行或客户端。
+- **额度集中显示**：在一个面板里查看 Claude、Codex、Grok Build、Antigravity 等工具的剩余额度、重置时间和用量，不用再分别打开网页、命令行或客户端。
 - **Agent 状态与审批**：Claude Code、Codex 等工具的会话是否在运行、是否等待审批，在屏幕顶部就能看到；需要审批或回答提问时，可以直接在岛上处理。
 - **通知集中显示**：Windows 系统通知、聊天应用（QQ、微信等）的消息和邮件，直接在岛上显示。一键添加邮件日程、一键复制验证码。
 - **媒体控制**：收起时可显示专辑封面、音频律动条与同步歌词；展开即可切歌、暂停或拖动进度条，不必切出当前窗口。
@@ -93,7 +93,7 @@ BrimDeck 平时位于屏幕顶部中央，提供刘海（默认）、胶囊和�
 
 ### AI 用量
 
-<img src="docs/zh-CN/images/usage.png" width="100%" alt="AI 用量页：Claude、Codex、Cursor、Antigravity 四列配额">
+<img src="docs/zh-CN/images/usage.png" width="100%" alt="AI 用量页：Claude、Codex、Grok Build、Antigravity 四列配额">
 
 <img src="docs/zh-CN/images/details.png" width="100%" alt="模型明细页：按应用和模型列出 Token 用量与费用">
 
@@ -200,6 +200,7 @@ BrimDeck 平时位于屏幕顶部中央，提供刘海（默认）、胶囊和�
 - **快捷键**：展开或隐藏面板、打开指定页面、切换收起样式、移动位置与调整大小等，都可以设置全局快捷键（设置 › 快捷键）。用快捷键打开的面板会获得键盘：Tab 和方向键在控件间移动，回车和空格按下控件，Esc 或再按一次快捷键关闭面板，并把键盘还给原来所在的窗口。
 - **展开方式**：可选悬停展开或点击展开（设置 › 常规 › 悬停与动画）。
 - **鼠标穿透模式**：开启后悬停不再展开面板，鼠标点击会穿过面板，只能用快捷键展开，适合玩游戏时使用（设置 › 常规 › 兼容性）。也可以在窗口最大化、全屏或与 BrimDeck 重叠时自动开启（设置 › 常规 › 窗口行为），在指定应用运行或位于前台时开启（设置 › 显示器与配置），或按住“临时鼠标穿透”快捷键时开启。
+- **像素位移**：收起的面板每 2 分钟移动 1 个像素，降低 OLED 烧屏风险（设置 › 常规 › 窗口行为，默认关闭）。
 - **缩放**：面板可按 100% 或 150% 显示，适配高分辨率屏幕。
 - **资源占用**：提供省资源、平衡、流畅三档（设置 › 常规 › 启动与资源占用）。
 
@@ -288,4 +289,4 @@ BrimDeck 采用 [Apache License 2.0](LICENSE)。第三方组件的许可证见 [
 - 系统监控页参考并改编自 Nongfsq 的 [ftop](https://github.com/Nongfsq/ftop)，ftop 采用 MIT 许可证，感谢原作者。
 - 天气页点阵天空样式与 7×7 点阵图标移植自 jiuyang5354 的 [bilibili-margin](https://github.com/jiuyang5354/bilibili-margin)（MIT 许可证），其本身改编自 vijayksingh 在 21st.dev 发布的 [Weather Widget](https://21st.dev/@vijayksingh/components/weather)（MIT 许可证），感谢各位作者。
 - 设备电量的部分协议移植自多个开源项目，名单见[设备电量支持](docs/zh-CN/devices.md#致谢)，感谢各位作者。
-- BrimDeck 内置的第三方应用、邮箱服务与 AI 编程工具图标（如微信、QQ、Gmail、Outlook、Claude、Cursor）是各自所有者的商标，只用于标明所属的应用或服务，不在 Apache License 2.0 的许可范围内。
+- BrimDeck 内置的第三方应用、邮箱服务与 AI 编程工具图标（如微信、QQ、Gmail、Outlook、Claude、Grok Build）是各自所有者的商标，只用于标明所属的应用或服务，不在 Apache License 2.0 的许可范围内。

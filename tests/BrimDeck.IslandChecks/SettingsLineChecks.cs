@@ -84,7 +84,15 @@ internal static class SettingsLineChecks
                 doubao.SignOut(id, Guid.Empty);
                 if (doubao.SignedIn(id, Guid.Empty) || doubao.Read(id, row) != "another") return 1;
             }
-            Console.WriteLine("Independent MiMo, Doubao and Dola protected login files passed.");
+            var muse = new BrimDeck.Native.MuseAccount(folder.FullName);
+            BrimDeck.Native.ProtectedFile.WriteText(System.IO.Path.Combine(folder.FullName, "muse-session.dat"), "original");
+            BrimDeck.Native.ProtectedFile.WriteText(System.IO.Path.Combine(folder.FullName, $"muse-session-{row:N}.dat"), "another");
+            muse.Renew(row, "renewed");
+            if (muse.Read(row) != "renewed" || muse.Read(Guid.Empty) != "original") return 1;
+            muse.SignOut(row);
+            muse.Renew(row, "late");
+            if (muse.SignedIn(row) || muse.Read(Guid.Empty) != "original") return 1;
+            Console.WriteLine("Independent MiMo, Doubao, Dola and Muse protected login files passed.");
             return 0;
         }
         finally { folder.Delete(true); }

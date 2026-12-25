@@ -201,7 +201,7 @@ internal static class UI
         if (!cost.HasValue && cost.Unpriced > 0) return pricing.LastError ?? Loc.T("未匹配到完整价格", "Prices could not be matched for every record");
         var lines = new List<string>();
         if (cost.IsEstimate && pricing.UpdatedAt is { } time)
-            lines.Add(Loc.T($"价格更新 {time.LocalDateTime:MM-dd HH:mm}", $"Prices updated {time.LocalDateTime:MM-dd HH:mm}") +
+            lines.Add(Loc.T($"价格更新 {time.Wall():MM-dd HH:mm}", $"Prices updated {time.Wall():MM-dd HH:mm}") +
                 (pricing.IsStale || pricing.LastError is not null ? Loc.T(" · 缓存", " · cached") : ""));
         if (cost.Fitted > 0) lines.Add(Loc.T($"{cost.Fitted} 条记录的费用按每周已用金额分摊", Loc.Count(cost.Fitted, "record shares", "records share") + " the weekly amount used"));
         if (cost.Unpriced > 0) lines.Add(Loc.T($"{cost.Unpriced} 条记录未计价", Loc.Count(cost.Unpriced, "record has", "records have") + " no price"));

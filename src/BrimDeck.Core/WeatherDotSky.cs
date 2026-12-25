@@ -70,8 +70,8 @@ public static class WeatherDotSky
     private const double SynodicDays = 29.530589;
 
     // Avoid duplicating the island's own clock: show city local time only when the city is in another time zone.
-    public static bool ShouldShowCityClock(DateTimeOffset cityNow, TimeSpan systemOffset)
-        => cityNow.Offset != systemOffset;
+    public static bool ShouldShowCityClock(DateTimeOffset cityNow, TimeSpan clockOffset)
+        => cityNow.Offset != clockOffset;
 
     // Moon age in [0, 1): 0 = new moon, 0.5 = full moon.
     public static double MoonAge(DateTimeOffset utcNow)

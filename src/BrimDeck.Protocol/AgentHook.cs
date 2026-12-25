@@ -43,7 +43,7 @@ public static class AgentHookFormats
     // The name a format's sessions show by when --name gives none.
     public static string DefaultName(string format) => format switch
     {
-        Codex => "Codex", Cursor => "Cursor", Antigravity => "Antigravity", OpenCode => "OpenCode",
+        Codex => "Codex", Cursor => "Grok Build", Antigravity => "Antigravity", OpenCode => "OpenCode",
         CodeBuddy => "WorkBuddy", Kimi => "Kimi Code", Trae => "TRAE",
         Copilot => "GitHub Copilot", Windsurf => "Windsurf", GeminiCli => "Gemini CLI",
         Augment => "Augment Code", Kiro => "Kiro", Acp => "ACP Agent", _ => "Claude Code"
@@ -122,7 +122,7 @@ public static partial class AgentHook
     // One session's reports and notices, in the words of the hook's language.
     // Ide: the Qoder IDE, which reads the Qoder app's settings but holds its approval and question back until the hook returned,
     // reads another approval reply, and ends its session after each turn.
-    private sealed record Scope(string Format, string Id, string Name, string Session, string Project, string? Workspace, string? Transcript, Func<string, string, string> T, bool Ide = false, string? ParentSession = null)
+    private sealed record Scope(string Format, string Id, string Name, string Session, string Project, string? Workspace, string? Transcript, Func<string, string, string> T, bool Ide = false, string? ParentSession = null, bool AtLaunch = false)
     {
         public string? Context => Project.Length > 0 ? Project : null;
         public string Key => AgentKeysWire.For(Id, Session);
@@ -133,7 +133,7 @@ public static partial class AgentHook
             string? requestId = null, string? errorDetail = null) => new()
         {
             Type = NoticeTypes.Agent, AppId = Id, AppName = Name, Session = Session, State = state, Context = Context,
-            Workspace = Workspace, Title = title, Body = body is null ? null : Cut(body, MessageLimit), Call = call,
+            Workspace = Workspace, AtLaunch = AtLaunch ? true : null, Title = title, Body = body is null ? null : Cut(body, MessageLimit), Call = call,
             Transcript = Transcript, ParentSession = ParentSession, SubagentId = subagentId, SubagentType = subagentType,
             ActiveTool = activeTool, ToolSummary = toolSummary, RequestId = requestId, ErrorDetail = errorDetail,
             SourceKind = AgentSourceKinds.Hook
@@ -171,9 +171,11 @@ public static partial class AgentHook
     // A tool whose hooks know how fast its model wrote may give it in any event's input, as "turn_speed" (TurnSpeedOf): it goes
     // with the event's report, to the session's last turn. A tool that gives none shows no speed, unless BrimDeck reads its records
     // itself (AgentSpeedFeeds, for the tools it knows).
-    public static AgentHookPlan Plan(string format, string id, string name, JsonElement input, bool chinese, string? eventOverride = null)
+    //
+    // launch: the folder the session started in, where the tool names it in its hooks' environment (LaunchFolder).
+    public static AgentHookPlan Plan(string format, string id, string name, JsonElement input, bool chinese, string? eventOverride = null, string? launch = null)
     {
-        var plan = PlanEvent(format, id, name, input, chinese, eventOverride);
+        var plan = PlanEvent(format, id, name, input, chinese, eventOverride, launch);
         if (plan.Report is { } report && TurnSpeedOf(input) is { } speed) report.TurnSpeed = speed;
         return plan;
     }
@@ -214,7 +216,7 @@ public static partial class AgentHook
         return NoticeProtocol.TurnSpeedValid(speed) ? speed : null;
     }
 
-    private static AgentHookPlan PlanEvent(string format, string id, string name, JsonElement input, bool chinese, string? eventOverride)
+    private static AgentHookPlan PlanEvent(string format, string id, string name, JsonElement input, bool chinese, string? eventOverride, string? launch)
     {
         string T(string zh, string en) => chinese ? zh : en;
         if (input.ValueKind != JsonValueKind.Object) return new();
@@ -223,6 +225,19 @@ public static partial class AgentHook
         string? session = Text(input, "session_id") ?? Text(input, "conversation_id") ?? Text(input, "conversationId") ?? Text(input, "sessionId")
             ?? Text(input, "thread_id") ?? Text(input, "trajectory_id") ?? Text(input, "execution_id");
         if (session is null || evt.Length == 0) return new() { Quiet = Quiet(format, evt) };
+        // Grok Build CLI 2.x sends both spellings to native and imported Claude hooks. Only the
+        // native hook reports the turn. Its extra Stop on shutdown is not a second completion.
+        if (input.TryGetProperty("hookEventName", out _) && input.TryGetProperty("workspaceRoot", out _)
+            && Text(input, "sessionId") == session)
+        {
+            if (format == AgentHookFormats.Claude && id == "claude") return new();
+            if (format == AgentHookFormats.Cursor)
+            {
+                if (evt == "stop" && Text(input, "reason") is "channel_closed" or "shutdown") return new();
+                if (evt == "stopcancelled") evt = "interrupt";
+                launch = Text(input, "workspaceRoot") ?? launch;
+            }
+        }
         bool ide = format == AgentHookFormats.Claude && id is "qoder" or "qoder-cn" && input.TryGetProperty("extra", out var extra) && extra.ValueKind == JsonValueKind.Object;
         string? transcript = format == AgentHookFormats.Claude ? Text(input, "transcript_path") : null;
         if (ide && QoderTranscripts.Parent(transcript) is { } parent)
@@ -239,8 +254,11 @@ public static partial class AgentHook
         }
         string? parentSession = Text(input, "rootConversationId") ?? Text(input, "parent_session_id") ?? Text(input, "parentSessionId");
         if (string.Equals(parentSession, session, StringComparison.Ordinal)) parentSession = null;
-        string? workspace = WorkspaceRoot(input);
-        var scope = new Scope(format, id, name, session, ProjectFromWorkspace(workspace), workspace, transcript, T, ide, parentSession);
+        // The project is the folder the session started in, or was last resumed in; cwd may follow the agent as it changes folders.
+        string? started = Folder(launch) ?? ListedRoot(input);
+        string? workspace = started ?? WorkspaceRoot(input);
+        var scope = new Scope(format, id, name, session, ProjectFromWorkspace(workspace), workspace, transcript, T, ide, parentSession,
+            workspace is not null && (started is not null || evt == "sessionstart" && Text(input, "source") == "resume"));
         if (format == AgentHookFormats.Claude && id == "qwenworkcn")
         {
             if (evt == "userpromptsubmit") return new() { Report = scope.State(AgentSessionStates.Working, QwenPrompt(Text(input, "prompt") ?? "")) };
@@ -328,6 +346,9 @@ public static partial class AgentHook
                 return stopped ? new() { Report = scope.State(AgentSessionStates.Idle) } : scope.Finished(status is "error", last);
             }
             // Claude Code: the turn ended with an error of the API (no sign-in, a rate limit), in place of Stop.
+            // One with an agent_id is the failure of a request beside the turn, a subagent's or a compaction's, which Claude Code also
+            // makes by itself while the session is idle: the session's own turn goes on, or finished before (2.1.358, 2026-12-25).
+            case "stopfailure" when Text(input, "agent_id") is { Length: > 0 }: return new();
             case "stopfailure": return scope.Finished(true, Text(input, "last_assistant_message") ?? Text(input, "error_details") ?? Text(input, "error"));
             case "notification":
                 return Text(input, "notification_type") switch
@@ -868,11 +889,29 @@ public static partial class AgentHook
     // The full workspace folder path from cwd, workspace_roots or workspacePaths.
     private static string? WorkspaceRoot(JsonElement input)
     {
-        string? folder = Text(input, "cwd") ?? Text(input, "workspace");
-        if (folder is null && (input.TryGetProperty("workspace_roots", out var roots) || input.TryGetProperty("workspacePaths", out roots)) && roots.ValueKind == JsonValueKind.Array && roots.GetArrayLength() > 0)
-            folder = roots[0].ValueKind == JsonValueKind.String ? roots[0].GetString() : null;
-        return string.IsNullOrWhiteSpace(folder) ? null : folder.Trim();
+        return Folder(Text(input, "cwd") ?? Text(input, "workspace")) ?? ListedRoot(input);
     }
+
+    // The first folder open in the tool (Cursor, TRAE and Augment Code: workspace_roots; Antigravity: workspacePaths).
+    private static string? ListedRoot(JsonElement input)
+    {
+        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("workspace_roots", out var roots) && !input.TryGetProperty("workspacePaths", out roots)) return null;
+        if (roots.ValueKind != JsonValueKind.Array || roots.GetArrayLength() == 0 || roots[0].ValueKind != JsonValueKind.String) return null;
+        string? folder = Folder(roots[0].GetString());
+        // Cursor writes a Windows folder as "/d:/work/site".
+        return folder is ['/', var drive, ':', ..] && char.IsAsciiLetter(drive) ? folder[1..] : folder;
+    }
+
+    private static string? Folder(string? path) => string.IsNullOrWhiteSpace(path) ? null : path.Trim();
+
+    // The folder the session started in, from the environment of the tool's hooks: Claude Code and Qoder keep it there while cwd
+    // follows the agent. Each tool's own variable only: a tool started from another inherits the other's.
+    public static string? LaunchFolder(string id, Func<string, string?> environment) => id switch
+    {
+        "claude" => Folder(environment("CLAUDE_PROJECT_DIR")),
+        "qoder" or "qoder-cn" => Folder(environment("QODER_PROJECT_DIR")),
+        _ => null
+    };
 
     private static string ProjectFromWorkspace(string? folder)
     {

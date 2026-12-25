@@ -143,6 +143,10 @@ internal static class ConfiguredProviderTests
         var wallet = (await providers.TestAsync(entry)).Snapshot;
         handler.Respond = _ => Reply("""{"mode":"unrestricted","isValid":true,"planName":"套餐A","subscription":{"daily_limit_usd":10,"daily_usage_usd":3,"weekly_limit_usd":100,"weekly_usage_usd":25,"weekly_window_start":"2026-09-19T00:00:00Z","monthly_limit_usd":null,"expires_at":"2026-10-20T00:00:00Z"}}""");
         var plan = (await providers.TestAsync(entry)).Snapshot;
+        // The site answers 200 without subscription or balance when the key's group needs a subscription and none is active.
+        handler.Respond = _ => Reply("""{"mode":"unrestricted","isValid":true,"planName":"套餐A","unit":"USD"}""");
+        var lapsed = (await providers.TestAsync(entry)).Snapshot;
+        check("Sub2API says when the key has no active subscription", !lapsed.LiveQuota && lapsed.Status.StartsWith("这个密钥没有有效订阅"));
         check("Sub2API parses quota-limited windows, empty account wallet, and subscription windows without conflating expiry",
             sub.Metrics.Count == 3 && sub.Metrics[0] is { Percent: 20, Window: 300 } && sub.Metrics[2] is { Amount: 12.4m, Total: 20, ResetAt: null, ExpiresAt: not null }
             && wallet.Scope == "account" && wallet.Metrics[0] is { Amount: 0, Total: null, UsedPercent: 100 }

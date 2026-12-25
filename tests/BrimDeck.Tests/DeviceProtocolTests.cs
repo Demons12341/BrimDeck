@@ -243,6 +243,14 @@ static class DeviceProtocolTests
             && Razer.Find(0x0094) is { Transaction: 0x1F } && Razer.Find(0x00E0) is { Transaction: 0x1F } && Razer.Find(0x0095) is null
             && Razer.Catalog.Select(m => m.Product).Distinct().Count() == Razer.Catalog.Count);
 
+        // Mice on a replaceable cell show tens, on the receiver and on Bluetooth alike; below ten the figure stays, so 0 is only 0.
+        static BatteryRead Tens(int percent) => new(percent, Accuracy: BatteryAccuracy.Steps);
+        check("Razer replaceable-cell mice: level in tens, below ten as it is, other devices untouched (#644)",
+            Razer.Level("1532:0094", 89) == Tens(80) && Razer.Level("1532:0094", 80) == Tens(80) && Razer.Level("1532:0095", 79) == Tens(70)
+            && Razer.Level("1532:0094", 100) == Tens(100) && Razer.Level("1532:0094", 10) == Tens(10)
+            && Razer.Level("1532:0094", 9) == Tens(9) && Razer.Level("1532:0094", 0) == Tens(0)
+            && Razer.Level("1532:00C1", 83) == new BatteryRead(83) && Razer.Level("045E:0094", 83) == new BatteryRead(83) && Razer.Level(null, 83) == new BatteryRead(83));
+
         var unnumbered = new HashSet<byte> { 0 };
         byte[] ViperReply(byte raw) { var d = Razer.Request(0x1F, Razer.Battery); d[0] = Razer.Success; d[9] = raw; d[88] = Razer.Checksum(d); return [0x00, .. d]; }
         var v4 = ViperReply(184);
@@ -317,6 +325,36 @@ static class DeviceProtocolTests
             && Dongles.CompxSplitOnline(CompxSum(0x09, 0x03, 0x00, 0x00, 0x00, 0x01, 0x01)) == true
             && Dongles.CompxSplitOnline(CompxSum(0x09, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00)) == false
             && irocks.Online && !dareu.Online);
+
+        // #651: the AJAZZ AJ199 on Areson's shared ids, with K-X-L-U/aj199-control's captures.
+        var areson = Dongles.CompxSplitFind(0x25A7, 0xFA7C)!;
+        check("Compx split: 25A7:FA7C / FA7B take the feature collection only and read the captured level and charging",
+            new[] { 0xFA7C, 0xFA7B }.All(p => Dongles.Find(0x25A7, p, 0xFF02, "2.4G Wireless Receiver", 17, 1, 2, 0, 0) == Dongles.Protocol.CompxSplit
+                && Dongles.Find(0x25A7, p, 0xFF04, "", 8, 1, 2, 0, 0) is null && Dongles.CompxSplitFind(0x25A7, p) is { Shared: true, Online: false })
+            && Dongles.CompxSplitBattery(areson, Bytes("09 04 00 00 00 02 55 00 00 00 00 00 00 00 00 00 F1")) == new BatteryRead(85)
+            && Dongles.CompxSplitBattery(areson, CompxSum(0x09, 0x04, 0x00, 0x00, 0x00, 0x02, 0x5F, 0x01)) == new BatteryRead(95, true)
+            && Dongles.CompxSplitBattery(areson, CompxSum(0x09, 0x04, 0x00, 0x00, 0x00, 0x02, 101)) is null);
+        var ask = Dongles.CompxIdentityRequest();
+        check("Compx identity: the captured AJ199 answer names it, another mouse stays unnamed, other reports are passed over",
+            ask.Length == 17 && ask.AsSpan(0, 6).SequenceEqual(Bytes("08 01 00 00 00 08")) && ask.Sum(b => b) % 256 == 0x55
+            && Dongles.CompxIdentity(Bytes("09 01 00 00 00 08 83 36 A8 C0 40 01 00 00 00 00 E1")) == "AJAZZ AJ199"
+            && Dongles.CompxIdentity(CompxSum(0x09, 0x01, 0, 0, 0, 0x08, 0x84, 0x70, 0xDE, 0x12, 0x2A, 0x02)) == "Fallen Pantera Pro"
+            && Dongles.CompxIdentity(CompxSum(0x09, 0x01, 0, 0, 0, 0x08, 1, 2, 3, 4, 0x40, 0x02)) == ""
+            && Dongles.CompxIdentity(CompxSum(0x09, 0x01, 1, 0, 0, 0x08, 1, 2, 3, 4, 0x40, 0x01)) is null
+            && Dongles.CompxIdentity(ask) is null && Dongles.CompxIdentity(CompxSum(0x09, 0x04, 0, 0, 0, 0x02, 0x55)) is null);
+        check("Compx split: a shared id must declare reports 08 and 09, the other models are asked as before",
+            Dongles.CompxSplitDeclared(areson, new HashSet<byte> { 8 }, new HashSet<byte> { 9 })
+            && !Dongles.CompxSplitDeclared(areson, new HashSet<byte> { 6 }, new HashSet<byte> { 9 })
+            && !Dongles.CompxSplitDeclared(areson, new HashSet<byte> { 8 }, new HashSet<byte>())
+            && Dongles.CompxSplitDeclared(irocks, new HashSet<byte>(), new HashSet<byte>()));
+        var onReceiver = new DeviceBattery("compx:25A7:FA7C", "AJAZZ AJ199", DeviceKind.Mouse, DeviceSource.Hid, 95) { Hardware = "25A7:FA7C" };
+        var onCable = onReceiver with { Key = "compx:25A7:FA7B", Hardware = "25A7:FA7B", Charging = true };
+        bool Hidden(DeviceBattery receiver, DeviceBattery cable) => Dongles.Shadowed(receiver, [receiver, cable]) && !Dongles.Shadowed(cable, [receiver, cable]);
+        check("The AJ199 on its cable is listed once, by the cable, and never in place of another model's receiver",
+            Hidden(onReceiver, onCable) && !Dongles.Shadowed(onReceiver, [onReceiver])
+            && !Hidden(onReceiver, onCable with { Percent = null }) && !Hidden(onReceiver with { Name = "Fallen Pantera Pro" }, onCable)
+            && !Hidden(onReceiver with { Name = "2.4G Wireless Receiver" }, onCable)
+            && Hidden(onReceiver with { Name = "2.4G Wireless Receiver" }, onCable with { Name = "2.4G Dual Mode Mouse" }));
 
         // 0x83 (WLmouse, G-Wolves, MCHOSE A5, LAMZU brand-wide) + WLmouse heartbeat + Twins/CableWins shadowing.
         var beast = Dongles.F83Find(0x36A7, 0xA880)!;

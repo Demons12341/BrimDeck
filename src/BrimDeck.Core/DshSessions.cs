@@ -85,8 +85,8 @@ public sealed class DshSessions
         }
         snapshot.Entries = _merged.Value.Entries;
         snapshot.UsageComplete = errors == 0;
-        snapshot.UsageNote = Loc.T($"本机 DeepSeek Harness {start.LocalDateTime:yyyy-MM-dd} 起 · {count} 个会话 · {snapshot.Entries.Count} 次模型请求",
-            $"Local DeepSeek Harness since {start.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(count, "session", "sessions") + " · " + Loc.Count(snapshot.Entries.Count, "model request", "model requests"));
+        snapshot.UsageNote = Loc.T($"本机 DeepSeek Harness {start.Wall():yyyy-MM-dd} 起 · {count} 个会话 · {snapshot.Entries.Count} 次模型请求",
+            $"Local DeepSeek Harness since {start.Wall():yyyy-MM-dd} · " + Loc.Count(count, "session", "sessions") + " · " + Loc.Count(snapshot.Entries.Count, "model request", "model requests"));
         if (errors > 0) snapshot.UsageNote += Loc.T($" · {errors} 处记录未能读取", " · " + Loc.Count(errors, "record", "records") + " could not be read");
     }
 
@@ -243,7 +243,7 @@ public sealed class DshSessions
             if (root.Get("type").Text() != "assistant/message" || usage.ValueKind != JsonValueKind.Object || root.Get("time").Date() is not { } time) return;
             var message = data.Get("message");
             var id = message.Get("id").Text() is { Length: > 0 } messageId ? messageId : file + ":" + root.Get("seq").GetRawText();
-            item.Entries.Add(new TokenEntry("dsh:" + id, time.ToLocalTime(), message.Get("source").Get("model").Text(),
+            item.Entries.Add(new TokenEntry("dsh:" + id, time.Here(), message.Get("source").Get("model").Text(),
                 usage.Get("inputTokens").Count(), usage.Get("cacheReadTokens").Count(), usage.Get("cacheWriteTokens").Count(), 0, usage.Get("outputTokens").Count()));
         }
         catch (JsonException) { item.Errors++; }

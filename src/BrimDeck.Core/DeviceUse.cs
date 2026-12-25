@@ -150,6 +150,11 @@ public static class DeviceUses
         return receiver.Select(Of).Where(from => from is not null).Distinct().Count() > 1 ? own : InputFrom.Any;
     }
 
+    // Whether the devices read through one receiver are asked on the timer only once used: every one of them is of a kind with a
+    // use, and one at least is known to answer (it gave a level, or its receiver said it is asleep).
+    public static bool Waits(IReadOnlyCollection<(DeviceKind Kind, bool Answers)> devices)
+        => devices.Any(device => device.Answers) && devices.All(device => Of(device.Kind) is not null);
+
     // A game controller's state as heard: its buttons down and its axes. Used when its buttons change, or an axis moves by more
     // than an eighth of its range (a stick at rest drifts, and a controller sends its state even untouched).
     public static bool Moved(IReadOnlyCollection<int> buttonsBefore, IReadOnlyCollection<int> buttons, IReadOnlyDictionary<int, (long Value, int Bits)> before, IReadOnlyDictionary<int, (long Value, int Bits)> now)

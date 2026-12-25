@@ -38,7 +38,7 @@ public partial class MainWindow
         bool equalizer = CompactEqualizerShown;
         string text = media && !hideText ? CompactMusicLine(_mediaTrack!) : "";
         var apps = Settings.ShowsSummary(EffectiveStyle) ? Settings.EnabledApps : [];
-        var clock = Settings.ShowsClock(EffectiveStyle) ? new ClockFace(Settings.ClockStyle, Settings.Clock24Hour, Settings.ClockSeconds, ClockFace.Palette(Settings, CoverColor, Look), DateTime.Now, scale, Look, ClockDate.Of(Settings)) { Dpi = dpi } : null;
+        var clock = Settings.ShowsClock(EffectiveStyle) ? new ClockFace(Settings.ClockStyle, Settings.Clock24Hour, Settings.ClockSeconds, ClockFace.Palette(Settings, CoverColor, Look), DeckTime.Clock, scale, Look, ClockDate.Of(Settings)) { Dpi = dpi } : null;
         var transfer = TransferBadge(scale);
         var devices = CompactDevices(scale);
         // The weather stands its pieces one below the other (CompactWeatherBadge.Column).
@@ -112,7 +112,7 @@ public partial class MainWindow
         }
         if (cover)
         {
-            var image = MusicVisuals.Cover(_mediaCover, layout.CoverSize, layout.CoverRadius, look: Look);
+            var image = MusicVisuals.Cover(_mediaCover, layout.CoverSize, layout.CoverRadius, look: Look, compact: true);
             System.Windows.Automation.AutomationProperties.SetName(image, TrackCaption(_mediaTrack!));
             Add(image, layout.CoverSize, "cover");
         }
@@ -203,9 +203,14 @@ public partial class MainWindow
         { _compactWanted = wanted; _compactRequired = required; _compactColumn = wantedColumn; QueueCompactFit(); }
 
         var panel = new StackPanel { Width = column };
+        // The column itself, then its lines (RowKeptPlaces).
+        _columnPlaces = [("column", column, room)];
+        double at = 0;
         for (int i = 0; i < lines.Count; i++)
         {
-            if (i > 0) lines[i].Element.Margin = new Thickness(0, gap, 0, 0);
+            if (i > 0) { lines[i].Element.Margin = new Thickness(0, gap, 0, 0); at += gap; }
+            _columnPlaces.Add((lines[i].Element.GetValue(CompactPartOfProperty), at, lines[i].Height));
+            at += lines[i].Height;
             panel.Children.Add(lines[i].Element);
         }
         var (_, travel) = CompactColumn.Place(stack.Length, room);

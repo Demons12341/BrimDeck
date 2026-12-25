@@ -16,7 +16,7 @@ public partial class MainWindow
     private Rect CompactHoverScreenRect()
     {
         if (PresentationSource.FromVisual(Stage) is null) return Rect.Empty;
-        var zone = HoverZoneOnStage();
+        var zone = HoverZoneOnStage(shifted: true);
         return new Rect(Stage.PointToScreen(new Point(zone.Left, zone.Top)), Stage.PointToScreen(new Point(zone.Right, zone.Bottom)));
     }
 
@@ -27,7 +27,10 @@ public partial class MainWindow
     {
         if (expanded) return (0, 0, double.NaN, double.NaN);
         var zone = HoverZoneOnStage();
-        return (zone.Top, zone.Height, zone.Left, zone.Width);
+        // The indicator's strip starts beyond the edge by as much as its pixel shift can take it from there, so that it still
+        // reaches the edge then (MainWindow.PixelShift.cs). What lies beyond the edge is outside the window and takes nothing.
+        double beyond = Collapsed.Style == CompactStyle.Line ? Collapsed.Surface.Height + PixelShift.Reach : 0;
+        return (zone.Top - beyond, zone.Height + beyond, zone.Left, zone.Width);
     }
 
     // Lays the HoverExtension strip across and decides whether it takes clicks, for LayoutExpansion (which then sets its height
@@ -56,9 +59,12 @@ public partial class MainWindow
 
     // The collapsed shape is relative to the monitor's top-left corner. Stage starts at the window's corner, which Place puts
     // at the top of the monitor and _windowOffset DIPs to the right of its left edge; the island is drawn with the same offset.
-    private Rect HoverZoneOnStage()
+    // shifted: the area for the pixel shift the surface stands at now (PixelShift.HoverZone).
+    private Rect HoverZoneOnStage(bool shifted = false)
     {
         var zone = CompactHoverZone;
+        if (shifted && _shift != (0, 0) && _pixelsPerDip > 0)
+            zone = PixelShift.HoverZone(zone, Collapsed.Surface, MonitorBoundsDip.Width, _shift.X / _pixelsPerDip, _shift.Y / _pixelsPerDip);
         // The indicator's unread dot is part of it for the pointer (MainWindow.LineDot.cs).
         double dot = Math.Max(0, LineDotReach - CollapsedHover.LinePadX);
         return new Rect(zone.X - _windowOffset, zone.Y, Math.Max(0, zone.Width + dot), Math.Max(0, zone.Height));
@@ -106,7 +112,7 @@ public partial class MainWindow
         double reach = Math.Max(MinApproach, IslandShadow.ShadowReach);
         var area = SurfaceOnStage();
         area.Inflate(reach, reach);
-        area.Union(HoverZoneOnStage());
+        area.Union(HoverZoneOnStage(shifted: true));
         return area;
     }
 

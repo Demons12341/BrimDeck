@@ -103,7 +103,7 @@ public sealed partial class SettingsWindow
             value => { Change(s => s.ClockDatePosition = value); RefreshClockTiles(); }, group: "ClockDatePosition" + compact, onCard: true));
         // Each format is shown as today's date in it, centred in a box as wide as the longest of them needs.
         var formats = Enum.GetValues<ClockDateFormat>();
-        var texts = formats.Select(f => ClockDates.Text(DateTime.Today, f, ClockWeekday.Hidden, Loc.IsEnglish)).ToList();
+        var texts = formats.Select(f => ClockDates.Text(DeckTime.Today, f, ClockWeekday.Hidden, Loc.IsEnglish)).ToList();
         var format = new ComboBox { Style = (Style)FindResource("SettingsCombo"), HorizontalContentAlignment = HorizontalAlignment.Center,
             ItemsSource = texts, SelectedIndex = Array.IndexOf(formats, S.ClockDateFormat) };
         // The date is centred in the room left of the arrow (the box's own margins for left-aligned text), at the height its line takes
@@ -129,7 +129,7 @@ public sealed partial class SettingsWindow
     private FrameworkElement ClockPreview(ClockStyle style)
         => new Viewbox { StretchDirection = StretchDirection.DownOnly, Margin = new Thickness(26, 0, 26, 0),
             // Drawn at that size, not scaled up afterwards, so it lies on whole pixels as the collapsed row's does.
-            Child = new ClockFace(style, S.Clock24Hour, S.ClockSeconds, ClockFace.Palette(S, _app.PreviewDeck.CoverColor), DateTime.Today.AddHours(14).AddMinutes(32).AddSeconds(8),
+            Child = new ClockFace(style, S.Clock24Hour, S.ClockSeconds, ClockFace.Palette(S, _app.PreviewDeck.CoverColor), DeckTime.Today.AddHours(14).AddMinutes(32).AddSeconds(8),
                 2, date: ClockDate.Of(S)) };
     // The cards are made again one at a time, each after what is waiting to be drawn, so the slide of the choice that changed them
     // is not held up; a later change supersedes the cards still waiting.

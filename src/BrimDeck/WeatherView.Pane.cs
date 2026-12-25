@@ -182,9 +182,9 @@ internal sealed partial class WeatherView
     private FrameworkElement Switches(Func<WeatherPane, bool> ready, Action<WeatherPane, bool> show)
     {
         var panes = new[] { (WeatherPane.Hours, Loc.T("小时", "Hourly")), (WeatherPane.Days, Loc.T("多日", "Daily")), (WeatherPane.Details, Loc.T("详情", "Details")) };
-        string ink = string.Concat(panes.Select(pane => pane.Item2));
+        var names = panes.Select(pane => pane.Item2).ToArray();
         var segments = new List<Button>();
-        var labels = new List<WeatherInkText>();
+        var labels = new List<InkCentredText>();
         int at = Array.FindIndex(panes, pane => pane.Item1 == Prefs.Pane);
         int version = _showVersion, motion = 0;
         AgendaDraw.SegmentSlide slide = null!;
@@ -192,12 +192,13 @@ internal sealed partial class WeatherView
         {
             int index = segments.Count;
             bool Selected() => index == at;
-            // The three words on one baseline: each placed by the outline of all three together, centred in its button.
-            var words = Text(name, 12, Selected() ? Look.Primary : Look.Secondary);
-            words.InkOf = ink;
+            // Each word centred by its own letters as drawn: only one of them has the fill around it, and on one baseline for all
+            // three "小时" stood a pixel high in it.
+            var words = AgendaDraw.Label(name, 12, Selected() ? Look.Primary : Look.Secondary, whole: true);
             labels.Add(words);
             var button = AgendaDraw.Segment(Look, words, name, Selected, () => Choose(index, pane), bright => words.Text.Foreground = UI.Brush(bright ? Look.Primary : Look.Secondary),
                 SwitchHeight, new Thickness(10, 0, 10, 0));
+            AgendaDraw.Fit(button, words, SwitchHeight, names);
             if (Selected()) AgendaDraw.MarkSegment(button, true);
             segments.Add(button);
         }
@@ -368,7 +369,7 @@ internal sealed partial class WeatherView
         string status = WeatherText.WarningStatusText(warning, now);
         if (status.Length > 0)
         {
-            var pill = new Border
+            var pill = new SmoothBorder
             {
                 CornerRadius = new CornerRadius(Look.Corner(5)),
                 Background = UI.Brush(AgendaDraw.Tint(toneHex, tone == WarningTone.Yellow ? .15 : .17)),

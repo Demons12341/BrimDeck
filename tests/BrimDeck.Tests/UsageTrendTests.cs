@@ -27,6 +27,11 @@ internal static class UsageTrendTests
             && UsageTrend.Days([Entry(today, 10)], single).Single() is { Tokens: 10 }
             && UsageTrend.Days([Entry(today.AddDays(-1), 10)], single).Single() is { Tokens: 0 });
 
+        // Nothing to divide by, nothing, everything, the two ends that would round to them, their borders, and an ordinary share.
+        check("ModelUsage.Share never rounds a real part to 0% or an incomplete one to 100%",
+            new (long Part, long Total, string Text)[] { (0, 0, "—"), (0, 10, "0%"), (10, 10, "100%"), (1, 100_000, "<0.1%"), (1, 1000, "0.1%"),
+                (999, 1000, "99.9%"), (99_999, 100_000, ">99.9%"), (2, 3, "66.7%") }.All(item => ModelUsage.Share(item.Part, item.Total) == item.Text));
+
         var priced = new CostSummary(1.25m, 1, 0, 0);
         var unpriced = new CostSummary(0, 0, 0, 2);
         var mixed = new CostSummary(0.80m, 1, 0, 1);

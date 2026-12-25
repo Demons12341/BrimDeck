@@ -18,10 +18,13 @@ public static class PixelStairs
     // out at the top, the corners round off the bottom), so a column is a top and a bottom. curve is the largest corner or
     // shoulder radius: a corner takes about four blocks whatever its size, each a whole number of steps, so it reads as blocks
     // rather than a fine staircase. Columns are counted inward from both sides and rows from the top and from the bottom, so the
-    // left and right corners, and the top and bottom ones, mirror each other whatever the size. Returns the corners of the
-    // stepped outline, clockwise from the top left; every edge is horizontal or vertical.
+    // left and right corners, and the top and bottom ones, mirror each other whatever the size. shoulder: how far a notch's
+    // shoulders reach in from either side. They flare thinner than a block, so the columns in them are left out and the notch
+    // meets the screen's edge square. alike: the outline's right half mirrors its left, and so do the steps, which are then taken
+    // from the left half alone: a curve flattened from its other end differs a little, enough for another step. Returns the corners of the stepped outline, clockwise from the top left; every edge is
+    // horizontal or vertical.
     public static IReadOnlyList<(double X, double Y)> Build(IReadOnlyList<((double X, double Y) A, (double X, double Y) B)> edges,
-        double left, double top, double right, double bottom, double curve, double step)
+        double left, double top, double right, double bottom, double curve, double step, double shoulder = 0, bool alike = false)
     {
         if (edges.Count == 0 || !(step > 0) || !(right > left) || !(bottom > top)) return [];
         step *= Math.Max(1, Math.Round(curve / (4 * step), MidpointRounding.AwayFromZero));
@@ -34,7 +37,10 @@ public static class PixelStairs
         var tops = new double[columns.Count - 1]; var bottoms = new double[columns.Count - 1];
         for (int i = 0; i + 1 < columns.Count; i++)
         {
+            if (alike && 2 * i >= tops.Length) { tops[i] = tops[^(i + 1)]; bottoms[i] = bottoms[^(i + 1)]; continue; }
             double xc = (columns[i] + columns[i + 1]) / 2, lo = double.PositiveInfinity, hi = double.NegativeInfinity;
+            // A middle that lies right on a side is looked at just inside it, on the left and on the right alike.
+            xc += 1e-5 * Math.Sign(middle - xc);
             foreach (var (a, b) in edges)
             {
                 if (a.X <= xc == b.X <= xc) continue;
@@ -45,11 +51,15 @@ public static class PixelStairs
             tops[i] = lo <= top + 1e-6 ? top : Math.Min(bottom, top + step * Math.Ceiling((lo - top) / step - .5));
             bottoms[i] = hi >= bottom - 1e-6 ? bottom : Math.Max(top, bottom - step * Math.Ceiling((bottom - hi) / step - .5));
         }
-        // A notch's shoulders flare thinner than a block at the screen edge: columns left empty at either end are dropped, so the
-        // pixel notch meets the edge square.
+        // Columns whose middle lies in a shoulder are dropped, and so are ones left empty at either end.
+        bool Out(int column)
+        {
+            double at = (columns[column] + columns[column + 1]) / 2;
+            return Math.Min(at - left, right - at) < shoulder - 1e-6 || bottoms[column] - tops[column] < 1e-6;
+        }
         int first = 0, last = tops.Length - 1;
-        while (first < last && bottoms[first] - tops[first] < 1e-6) first++;
-        while (last > first && bottoms[last] - tops[last] < 1e-6) last--;
+        while (first < last && Out(first)) first++;
+        while (last > first && Out(last)) last--;
         var outline = new List<(double X, double Y)>();
         void Add(double x, double y)
         {

@@ -124,6 +124,8 @@ public sealed class NoticeMessage
     public int? HostPid { get; set; }
     public long? HostHwnd { get; set; }
     public string? Workspace { get; set; }
+    // The sender knows that Context and Workspace are where the session started or was resumed, not a folder the agent changed to since.
+    public bool? AtLaunch { get; set; }
     public string? RemoteHost { get; set; }
     public string? ParentSession { get; set; }
     public string? SubagentId { get; set; }
@@ -156,7 +158,10 @@ public sealed class NoticeTurnSpeed
     // cache writes and off-peak requests. Older senders omit these details.
     public RequestPricing? Request { get; set; }
     public AgentTiming? Timing { get; set; }
+    public AgentThinking? Thinking { get; set; }
     public string? Model { get; set; }
+    // How hard the model was asked to think, in the tool's own word.
+    public string? Effort { get; set; }
     public decimal? CostUsd { get; set; }
     public long Output { get; set; }
     public long Ms { get; set; }
@@ -457,8 +462,8 @@ public static class NoticeProtocol
     }
 
     // Checks a message received from outside BrimDeck and trims its texts to the limits. Returns null when it can be used,
-    // or the reason it is refused.
-    public static string? Validate(NoticeMessage message)
+    // or the reason it is refused. zone: the one its wall-clock times are in; this system's own when not given.
+    public static string? Validate(NoticeMessage message, TimeZoneInfo? zone = null)
     {
         if (message.Version < 1 || message.Version > Version) return "unsupported-version";
         if (message.Type is not (NoticeTypes.Notify or NoticeTypes.Close or NoticeTypes.Status or NoticeTypes.Action or NoticeTypes.Dismissed or NoticeTypes.Reply or NoticeTypes.Result
@@ -477,7 +482,7 @@ public static class NoticeProtocol
             return "empty";
         if ((message.Kind?.Length ?? 0) > NoticeTimes.MaxText || (message.At?.Length ?? 0) > NoticeTimes.MaxText || (message.Until?.Length ?? 0) > NoticeTimes.MaxText)
             return "bad-time";
-        if (NoticeTimes.Check(message, DateTimeOffset.UtcNow, TimeZoneInfo.Local) is { } timeProblem) return timeProblem;
+        if (NoticeTimes.Check(message, DateTimeOffset.UtcNow, zone ?? TimeZoneInfo.Local) is { } timeProblem) return timeProblem;
         if (message.Progress is { } progress && !(double.IsFinite(progress) && progress >= 0 && progress <= 1)) return "bad-progress";
         if (message.CostUsd is { } cost && !(double.IsFinite(cost) && cost >= 0 && cost <= 1_000_000)) return "bad-cost";
         if (message.ContextPercent is { } ctx && !(double.IsFinite(ctx) && ctx >= 0 && ctx <= 100)) return "bad-context";
@@ -489,6 +494,8 @@ public static class NoticeProtocol
         return null;
     }
 
+    public const int MaxEffort = 32;
+
     // Counts at most a trillion tokens and a million responses; a time above 0 and at most MaxDurationMs.
     public static bool TurnSpeedValid(NoticeTurnSpeed speed)
     {
@@ -496,10 +503,11 @@ public static class NoticeProtocol
         static bool Tokens(long? n) => n is null or (>= 0 and <= MaxTokens);
         return speed.Output is >= 0 and <= MaxTokens && speed.Ms is > 0 and <= MaxDurationMs && speed.Responses is null or (>= 1 and <= 1_000_000)
             && (speed.Timing is null || speed.Timing.ValidFor(speed.Responses, speed.Ms))
+            && (speed.Thinking is null || speed.Thinking.ValidFor(speed.Output, speed.Responses))
             && (speed.Request is not { } request || speed.Responses == 1 && request.CacheWriteHour >= 0
                 && request.CacheWriteHour <= (speed.CacheWrite ?? 0) && request.End.UtcDateTime.Year is >= 1970 and < 9999)
             && Tokens(speed.Input) && Tokens(speed.CacheWrite) && Tokens(speed.CacheRead)
-            && speed.CostUsd is not < 0 && speed.Model is not { Length: > 256 };
+            && speed.CostUsd is not < 0 && speed.Model is not { Length: > 256 } && speed.Effort is not { Length: > MaxEffort };
     }
 
     // Cuts a message's texts to the limits, as BrimDeck does with each message it receives. brim-notify cuts them before it

@@ -221,7 +221,7 @@ public static class BrimCommandLine
                 case "--tool": message.AppName = value.Trim(); message.AppId = ToolId(value); break;
                 case "--session": message.Session = value.Trim(); break;
                 case "--state": message.State = value.Trim().ToLowerInvariant(); break;
-                case "--project": message.Context = value; break;
+                case "--project": message.Context = value; message.AtLaunch = true; break;
                 case "--title": message.Title = value; break;
                 case "--workspace": message.Workspace = value.Trim(); break;
                 case "--host-app": message.HostApp = value.Trim(); break;

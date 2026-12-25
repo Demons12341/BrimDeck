@@ -41,7 +41,7 @@ public partial class MainWindow
     // "加入日程" on a notice without a time: a new event at the next half hour, to set its time; a to-do of today once switched.
     private void OpenNoticeForm(Notice notice, bool typing = true)
     {
-        var now = DateTime.Now;
+        var now = DeckTime.Clock;
         var habits = AgendaCenter.Habits;
         var start = AgendaCalendar.NewEventStart(DateOnly.FromDateTime(now), now);
         var text = NoticeAgenda.EventText(notice, null);
@@ -55,28 +55,28 @@ public partial class MainWindow
         var habits = AgendaCenter.Habits;
         if (item is not null)
             ShowNoticeForm(notice, item.Id, null, AgendaEditor.Kind.Event, new NoticeEventText(item.Title, item.Detail, false), item.Start, item.End, item.AllDay, item.Repeat, item.Remind,
-                item.Title, item.FirstDay, typing, false);
+                item.Title, item.FirstDay, typing, false, item.Rule);
         else if (todo is not null)
         {
-            var start = AgendaCalendar.NewEventStart(todo.Day ?? DateOnly.FromDateTime(DateTime.Now), DateTime.Now);
+            var start = AgendaCalendar.NewEventStart(todo.Day ?? DateOnly.FromDateTime(DeckTime.Clock), DeckTime.Clock);
             ShowNoticeForm(notice, null, todo.Id, AgendaEditor.Kind.Todo, NoticeAgenda.Untitled(todo.Text), start, AgendaCalendar.NewEventEnd(start, habits.AgendaEventMinutes), false,
                 AgendaRepeat.None, habits.AgendaRemind(false), todo.Text, todo.Day, typing, false);
         }
     }
 
-    // text: the event's title and body to start from; repeat and remind: how it repeats (a series is shown by its first time, and a
+    // text: the event's title and body to start from; repeat, rule and remind: how it repeats (a series is shown by its first time, and a
     // change applies to every time of it) and its reminder, null for none. words and day: the to-do's. select: the title is for the
     // user to confirm, and takes the keyboard selected.
     private void ShowNoticeForm(Notice notice, string? eventId, string? todoId, AgendaEditor.Kind kind, NoticeEventText text, DateTime start, DateTime end, bool allDay,
-        AgendaRepeat repeat, int? remind, string words, DateOnly? day, bool typing, bool select)
+        AgendaRepeat repeat, int? remind, string words, DateOnly? day, bool typing, bool select, AgendaRule? rule = null)
     {
         CloseNoticeForm();
         bool existing = eventId is not null || todoId is not null;
         var source = AgendaSource.From(notice);
-        var editor = new AgendaEditor(Look, AgendaKeyboard, () => DateOnly.FromDateTime(DateTime.Now), kind, null,
+        var editor = new AgendaEditor(Look, AgendaKeyboard, () => DateOnly.FromDateTime(DeckTime.Clock), kind, null,
             existing ? Loc.T("保存", "Save") : Loc.T("加入日程", "Add event"), existing ? Loc.T("保存", "Save") : Loc.T("加入待办", "Add to-do"),
             source: () => NoticeSourceLine(source));
-        editor.FillEvent(text.Title, text.Body, start, end, allDay, repeat, remind);
+        editor.FillEvent(text.Title, text.Body, start, end, allDay, repeat, remind, rule);
         editor.FillTodo(words, day);
         var state = new NoticeFormState(notice.Id, editor, eventId, todoId);
         editor.Submitted += () => SaveNoticeForm(state);
@@ -109,23 +109,23 @@ public partial class MainWindow
         var notice = _app.Notices.Hub.Notices.FirstOrDefault(n => n.Id == state.NoticeId);
         CloseNoticeForm();
         var book = _app.Agenda.Book;
-        var now = DateTime.Now;
+        var now = DeckTime.Clock;
         if (state.EventId is { } eventId && book.FindEvent(eventId) is not null)
         {
             if (asTodo) { if (book.EventToTodo(eventId, todo!.Value.Day) is { } made) book.SetTodoText(made.Id, todo.Value.Text); }
-            else { var v = item!.Value; book.UpdateEvent(eventId, v.Title, v.Start, v.End, v.AllDay, v.Body, v.Repeat, v.Remind); }
+            else { var v = item!.Value; book.UpdateEvent(eventId, v.Title, v.Start, v.End, v.AllDay, v.Body, v.Repeat, v.Remind, v.Rule, state.Editor.RepeatChosen); }
         }
         else if (state.TodoId is { } todoId && book.FindTodo(todoId) is not null)
         {
             if (asTodo) { book.SetTodoText(todoId, todo!.Value.Text); book.SetTodoDay(todoId, todo.Value.Day); }
-            else { var v = item!.Value; book.TodoToEvent(todoId, v.Title, v.Start, v.End, v.AllDay, v.Body, v.Repeat, v.Remind); }
+            else { var v = item!.Value; book.TodoToEvent(todoId, v.Title, v.Start, v.End, v.AllDay, v.Body, v.Repeat, v.Remind, v.Rule); }
         }
         else if (notice is not null)
         {
             // New, or what it was to change is gone meanwhile (removed on the planner page): added afresh from the notice.
             var source = AgendaSource.From(notice);
             if (asTodo) book.AddTodo(todo!.Value.Text, todo.Value.Day, now, source);
-            else { var v = item!.Value; book.AddEvent(v.Title, v.Start, v.End, v.AllDay, now, v.Body, source, v.Repeat, v.Remind); }
+            else { var v = item!.Value; book.AddEvent(v.Title, v.Start, v.End, v.AllDay, now, v.Body, source, v.Repeat, v.Remind, v.Rule); }
         }
         RenderNotices();
     }
@@ -161,7 +161,7 @@ public partial class MainWindow
         if (_noticeForm is not { } state || state.NoticeId != notice.Id) return null;
         Detach(state.Editor);
         wide = FocusColumnWidth() >= EditorColumn;
-        return new Grid { Margin = new Thickness(0, 4, wide ? 20 : 0, 0), Children = { state.Editor } };
+        return new Grid { Margin = wide ? FocusInset : new Thickness(0, 4, 0, 0), Children = { state.Editor } };
     }
 
     // The focus column's width as RenderNotices shares the page: by proportion, the list never under ListMinimum.
@@ -170,7 +170,7 @@ public partial class MainWindow
         double total = ContentCanvas.Width - PageMargin.Left - PageMargin.Right;
         if (!double.IsFinite(total) || total <= 0) return EditorColumn;
         double list = NoticeListWidth(total);
-        return Math.Max(FocusMinimum, total - list) - 20;
+        return Math.Max(FocusMinimum, total - list) - FocusInset.Left - FocusInset.Right;
     }
 
     private static void Detach(FrameworkElement form)

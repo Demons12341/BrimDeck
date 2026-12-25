@@ -152,7 +152,7 @@ static class AgendaStripTests
         var defaults = new DeckSettings();
         check("Planner settings: defaults and ShowsAgenda gating (page, style, kind switches)",
             !defaults.NotchAgenda && !defaults.CapsuleAgenda && defaults.AgendaStripMode == AgendaStripMode.Auto
-            && defaults.AgendaWeekStart == AgendaWeekStart.Monday && defaults.AgendaEventMinutes == 60
+            && defaults.AgendaWeekStart == AgendaWeekStart.Region && defaults.AgendaEventMinutes == 60
             && defaults.AgendaRemind(false) == 15 && defaults.AgendaRemind(true) == -9 * 60 && defaults.AgendaSnoozeMinutes == 5
             && defaults.AgendaLeftTodos == AgendaLeftTodos.Stay && defaults.AgendaDoneTodos == AgendaDoneTodos.Stay && defaults.AgendaFromNotices
             && new DeckSettings { NotchAgenda = true }.ShowsAgenda(CompactStyle.Notch) && !new DeckSettings { NotchAgenda = true }.ShowsAgenda(CompactStyle.Line)
@@ -174,7 +174,7 @@ static class AgendaStripTests
         var back = SettingsMigrations.Read(JsonSerializer.Serialize(saved));
         var older = SettingsMigrations.Read("""{"AppVersion":"1.3.0","NotchOrder":[4,0,3,1,2]}""");
         check("Planner settings: normalize bounds, round-trip/copy (including null reminder), legacy NotchOrder migration, and profile key partitioning",
-            odd is { AgendaStripMode: AgendaStripMode.Auto, AgendaWeekStart: AgendaWeekStart.Monday, AgendaEventMinutes: 60, AgendaRemindTimed: null, AgendaRemindAllDay: null, AgendaSnoozeMinutes: 5 }
+            odd is { AgendaStripMode: AgendaStripMode.Auto, AgendaWeekStart: AgendaWeekStart.Region, AgendaEventMinutes: 60, AgendaRemindTimed: null, AgendaRemindAllDay: null, AgendaSnoozeMinutes: 5 }
             && back is { CapsuleAgenda: true, AgendaStripMode: AgendaStripMode.All, AgendaWeekStart: AgendaWeekStart.Sunday, AgendaEventMinutes: 30, AgendaRemindTimed: null, AgendaRemindAllDay: 900, AgendaSnoozeMinutes: 15, AgendaLeftTodos: AgendaLeftTodos.Move, AgendaDoneTodos: AgendaDoneTodos.Hidden, AgendaFromNotices: false }
             && back.Copy().AgendaDoneTodos == AgendaDoneTodos.Hidden
             && !older.NotchAgenda && older.AgendaRemindTimed == 15 && older.NotchOrder[^2] == CompactPart.Agenda && older.NotchOrder[^1] == CompactPart.Weather
@@ -186,9 +186,9 @@ static class AgendaStripTests
     private static void CalendarAndImport(Action<string, bool> check)
     {
         check("Planner calendar: Sunday week start, NewEventEnd (including cross-midnight and fallback), and default snooze",
-            AgendaCalendar.WeekStart(Today, AgendaWeekStart.Sunday) == Today && AgendaCalendar.WeekStart(D("2026-11-21"), AgendaWeekStart.Sunday) == D("2026-11-15")
-            && AgendaCalendar.FirstShown(2026, 11, AgendaWeekStart.Sunday) == D("2026-11-01")
-            && AgendaCalendar.Weekdays(AgendaWeekStart.Sunday)[0] == DayOfWeek.Sunday
+            AgendaCalendar.WeekStart(Today, DayOfWeek.Sunday) == Today && AgendaCalendar.WeekStart(D("2026-11-21"), DayOfWeek.Sunday) == D("2026-11-15")
+            && AgendaCalendar.FirstShown(D("2026-11-01"), DayOfWeek.Sunday) == D("2026-11-01")
+            && AgendaCalendar.Weekdays(DayOfWeek.Sunday)[0] == DayOfWeek.Sunday
             && AgendaCalendar.NewEventEnd(T("2026-11-22 14:30"), 30) == T("2026-11-22 15:00") && AgendaCalendar.NewEventEnd(T("2026-11-22 14:30"), 7) == T("2026-11-22 15:30")
             && AgendaCalendar.NewEventEnd(T("2026-11-22 23:00"), 90) == T("2026-11-23 00:30")
             && AgendaReminders.SnoozeChoices.Contains(AgendaReminders.DefaultSnooze));

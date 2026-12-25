@@ -50,7 +50,10 @@ public partial class MainWindow
         }
 
         if (menu.Items.Count > 0) menu.Items.Add(Separator());
-        menu.Items.Add(Item(RowDeleteName(notice), () => DeleteRow(members), MenuIcons.Delete, danger: true));
+        // While the menu is open a notice may be replaced by its source's next one, which takes its record over (NoticeHub.Receive):
+        // that one arrived later (ReceivedAt) and is not what the menu was opened for, so it stays.
+        var arrived = members.ToDictionary(member => member.Id, member => member.ReceivedAt, StringComparer.Ordinal);
+        menu.Items.Add(Item(RowDeleteName(notice), () => DeleteRow(members.Where(member => member.ReceivedAt == arrived[member.Id]).ToList()), MenuIcons.Delete, danger: true));
         return menu;
     }
 
@@ -75,7 +78,7 @@ public partial class MainWindow
     {
         if (IsSession(notice)) return Loc.T("从列表中删除这个会话", "Delete this session from the list");
         int count = RowMembers(notice).Count;
-        return count > 1 ? Loc.T($"删除这个会话的 {count} 条记录", $"Delete this conversation's {count} notices") : Loc.T("删除这条记录", "Delete this notice");
+        return count > 1 ? Loc.T($"删除这个会话的 {count} 条通知", $"Delete this conversation's {count} notices") : Loc.T("删除这条通知", "Delete this notice");
     }
 
     // The row's bin: what the delete of its menu does, for a session's row or a notice's.
@@ -85,12 +88,13 @@ public partial class MainWindow
         DeleteRow(RowMembers(notice));
     }
 
-    // Deletes the conversation the row stands for, as the delete button of its focus does: from BrimDeck's records only.
+    // Deletes the conversation the row stands for, as the delete button of its focus does: from BrimDeck's records and,
+    // for notices read there, from Windows' notification center (NoticeCenter.DeleteEverywhere).
     private void DeleteRow(List<Notice> members)
     {
         var center = _app.Notices;
         bool focused = _noticeFocus is { } id && members.Any(member => member.Id == id);
-        center.Delete(members);
+        center.DeleteEverywhere(members);
         if (focused) _noticeFocus = null;
         if (!UpdateNoticeRows()) RenderNotices();
     }

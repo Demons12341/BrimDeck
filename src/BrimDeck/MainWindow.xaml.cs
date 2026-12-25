@@ -193,7 +193,7 @@ public partial class MainWindow : Window
         Island.Background = _surface;
         _refresh.Tick += async (_, _) => await RefreshAutomaticallyAsync();
         _clock.Tick += (_, _) => { UpdateClock(); ScheduleClock(); if (_expanded) RenderUsage(); else if (OffPeakChanged() || CompactResetsChanged()) RenderCompact(); if (_lead is null) _app.CheckUpdatesIfDue(); };
-        _seconds.Tick += (_, _) => { if (_compactClock is not null) _compactClock.Time = DateTime.Now; _seconds.Interval = SecondDelay(DateTime.Now); };
+        _seconds.Tick += (_, _) => { if (_compactClock is not null) _compactClock.Time = DeckTime.Clock; _seconds.Interval = SecondDelay(DeckTime.Clock); };
         // An open panel closes as a closing, after the new context is laid out, so the notices' coordinator and the hotkey hear
         // of it (DeckExpanded, HotkeyPanelCollapsed) and what follows a closing is done (PanelClosed); clearing _expanded first
         // made it a relayout in place.
@@ -404,7 +404,7 @@ public partial class MainWindow : Window
 
     // Closes a panel whose monitor no longer shows one.
     internal void Retire() { _retiring = true; SetExpanded(false, true); Close(); }
-    private void ScheduleClock() => _clock.Interval = ClockDelay(DateTime.Now);
+    private void ScheduleClock() => _clock.Interval = ClockDelay(DeckTime.Clock);
     // The rings take the off-peak color, so the collapsed island is drawn again when an application enters or leaves an off-peak period.
     private string _offPeakState = "";
     private bool OffPeakChanged()
@@ -422,7 +422,7 @@ public partial class MainWindow : Window
         bool run = !_expanded && Settings.ClockSeconds && Settings.ShowsClock(EffectiveStyle) && SurfaceOnScreen;
         if (run && !_seconds.IsEnabled)
         {
-            var now = DateTime.Now;
+            var now = DeckTime.Clock;
             if (_compactClock is not null) _compactClock.Time = now;
             _seconds.Interval = SecondDelay(now); _seconds.Start();
         }
@@ -452,7 +452,7 @@ public partial class MainWindow : Window
     }
     private void UpdateClock()
     {
-        var now = DateTime.Now;
+        var now = DeckTime.Clock;
         ClockLabel.Text = now.ToString("HH:mm");
         if (_compactClock is not null) _compactClock.Time = now;
     }
@@ -469,6 +469,12 @@ public partial class MainWindow : Window
         else if (refresh == DeckRefresh.InstrumentalTitle)
         {
             if (CompactLyrics && _lyrics.Instrumental) RenderCompact();
+        }
+        else if (refresh == DeckRefresh.LyricLead)
+        {
+            if (RefreshLyricLead()) UpdateMusicPosition();
+            // A player added or removed there is one the empty music page opens; a page that has not asked yet asks when shown.
+            if (_musicLaunchers is not null) _ = RefreshMusicLaunchersAsync();
         }
         else if (refresh == DeckRefresh.Notices)
         {
@@ -518,7 +524,7 @@ public partial class MainWindow : Window
         if (ClearBeforeMoving(animatePage)) return;
         bool wasVisible = IsVisible;
         var shapeBefore = Collapsed; double dipBefore = _pixelsPerDip;
-        if (!pageOnly) ApplyLanguage();
+        if (!pageOnly) { ApplyLanguage(); RefreshLyricLead(); }
         ApplyTheme();
         _fx?.Check();
         ApplySurface();
@@ -673,11 +679,14 @@ public partial class MainWindow : Window
         double full = _fullFrameWidth > 0 ? _fullFrameWidth : FrameWidth;
         _windowOffset = Math.Clamp(centre - full / 2, 0, Math.Max(0, MonitorBoundsDip.Width - full));
         var place = _frame.ToScreen(new DipRect(_windowOffset, 0, FrameWidth, FrameHeight));
+        // The style, the edge or the place may be new: the shift for OLED screens is taken again for them (MainWindow.PixelShift.cs).
+        _shift = WantedShift(out _);
         if (PresentationSource.FromVisual(this) is not null && VisualTreeHelper.GetDpi(this).DpiScaleX is var old && old != scale)
-            WindowsHost.MoveTo(this, (int)Math.Round(bounds.Left + place.X * scale), (int)Math.Round(bounds.Top + place.Y * scale));
+            WindowsHost.MoveTo(this, (int)Math.Round(bounds.Left + place.X * scale + WindowShift.X), (int)Math.Round(bounds.Top + place.Y * scale + WindowShift.Y));
         double current = PresentationSource.FromVisual(this) is null ? scale : VisualTreeHelper.GetDpi(this).DpiScaleX;
-        Left = bounds.Left / current + place.X;
-        Top = bounds.Top / current + place.Y;
+        var unshifted = (bounds.Left / current + place.X, bounds.Top / current + place.Y, current);
+        _unshifted = unshifted;
+        MoveToShift(unshifted);
     }
     // Reads this window's monitor and resolves the collapsed shape for it. Runs with every ApplySettings, which DPI, display
     // and work-area changes call (see the window hook in the constructor and App.DisplaysChanged).
@@ -1054,7 +1063,8 @@ public partial class MainWindow : Window
                 ApplyCollapsedLayout();
                 return;
             }
-            _compactSlots.Clear();
+            var places = RowPlaces();
+            _compactSlots.Clear(); _columnPlaces = [];
             // For deferred work the old grid itself can dissolve. Capturing it here would synchronously
             // flush the layout that we just waited to get out of the way of.
             var outgoing = _compactDeferred && fade is null && Animates && SurfaceOnScreen && !_expanded && !_islandCovered
@@ -1072,7 +1082,7 @@ public partial class MainWindow : Window
             // A notch on a side edge stands its content in a column (MainWindow.CompactColumn.cs).
             if (CompactColumnMode) RenderCompactColumn(); else RenderCompactMusic();
             ApplyCollapsedLayout();
-            RowFadeRun(fade ?? outgoing);
+            RowFadeRun(fade ?? (RowKeptPlaces(places) ? null : outgoing));
         }
         finally
         {
@@ -1258,6 +1268,7 @@ public partial class MainWindow : Window
         // host's own state, as a new screen context closes the panel without passing here.
         if (expanded != _host.Open) _host.Front(expanded);
         _expanded = expanded;
+        if (expanded) FollowPixelShift(); else if (wasExpanded) _app.PixelShiftSoon();
         SyncMusicWash();
         UpdateMotion();
         // The coordinator hears of it after this call: it may start a waiting alert, which lays the island out again. A notice
@@ -1295,6 +1306,8 @@ public partial class MainWindow : Window
     private bool LayoutExpansion(bool expanded, bool wasExpanded, bool instant, bool keyboard)
     {
         Collapsed = CollapsedNow();
+        // A surface that has grown to the end of its edge has less room for the pixel shift.
+        if (!expanded) KeepShiftInRange();
         var shape = Collapsed;
         var style = shape.Style;
         bool line = style == CompactStyle.Line, indicator = !expanded && line;
@@ -1597,7 +1610,7 @@ public partial class MainWindow : Window
     {
         // The line that opens into the capsule does that first; a click on the capsule opens the panel (MainWindow.Peek.cs).
         if (!_expanded && LineOpensIsland && !_peek.Active) { BeginPeek(); return; }
-        if (Settings.ExpandAtPointer && PresentationSource.FromVisual(Stage) is not null) _openCentre = Stage.PointFromScreen(WindowsHost.Cursor()).X + _windowOffset;
+        if (Settings.ExpandAtPointer && PresentationSource.FromVisual(Stage) is not null) _openCentre = Stage.PointFromScreen(WindowsHost.Cursor()).X + _windowOffset + _shift.X / _pixelsPerDip; // The panel opens without the pixel shift.
         HideHoverFrame();
         // Files on their way onto the island open the file transfer (MainWindow.Shelf.cs).
         if (!_expanded && DragArriving) { OpenForDrag(); return; }

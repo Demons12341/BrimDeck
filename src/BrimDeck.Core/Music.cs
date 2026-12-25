@@ -8,6 +8,8 @@ public sealed record MediaTrack
 {
     public string Id { get; init; } = "";
     public string Source { get; init; } = "";
+    // The id of the application that plays it, as the settings store it for a player (MediaSessions.AppIdOf).
+    public string AppId { get; init; } = "";
     public string Title { get; init; } = "";
     public string Artist { get; init; } = "";
     public string Album { get; init; } = "";
@@ -47,6 +49,8 @@ public sealed record MediaTrack
     public TimeSpan ReportedPosition { get; init; }
     public DateTimeOffset PositionAt { get; init; } = DateTimeOffset.UtcNow;
     public double Rate { get; init; } = 1;
+    // Whether the position moves on by itself. A browser that waits for data still reports that it plays, at a rate of 0.
+    public bool Advancing => State == MediaState.Playing && Rate != 0;
     public TimeSpan Duration => End > Start ? End - Start : TimeSpan.Zero;
     public string SongKey => $"{Title}\n{Artist}\n{Album}\n{Math.Round(Duration.TotalSeconds)}";
     // Recordings can share all displayed metadata but need different lyrics and button callbacks.

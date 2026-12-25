@@ -74,7 +74,7 @@ public partial class MainWindow
         var order = AgentStacks.Order(sessions);
         // Each session's icon in its own state's ring; the applications' icons plain.
         var items = new List<Func<(FrameworkElement, double)>>();
-        void Session(AgentSession session) => items.Add(() => (CompactStacks.State(AgentIcon(session, s), session.State, s, Look, Animates), CompactStacks.RingPad(s)));
+        void Session(AgentSession session) => items.Add(() => (CompactStacks.State(AgentIcon(session, s), session.State, s, Look, Animates, RowCycles), CompactStacks.RingPad(s)));
         foreach (var session in order.Where(AgentStacks.Waits)) Session(session);
         if (count > 0)
         {

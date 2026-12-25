@@ -24,7 +24,7 @@ A native Windows app built with C# and WPF, designed for performance and smoothn
 
 ## Why BrimDeck
 
-- **All quotas in one place**: See the remaining quota, reset times and usage of Claude, Codex, Cursor, Antigravity and more in one panel, instead of opening each website, command line or app.
+- **All quotas in one place**: See the remaining quota, reset times and usage of Claude, Codex, Grok Build, Antigravity and more in one panel, instead of opening each website, command line or app.
 - **Agent status and approvals**: See at the top of the screen whether your Claude Code or Codex sessions are running or waiting for approval; approve or answer a question right on the island.
 - **Notifications in one place**: Windows notifications, chat messages and mail show right on the island. Add an event from a mail or copy a verification code in one click.
 - **Media control**: While collapsed, show the album cover, an equalizer and synced lyrics; expand to change tracks, pause or seek without leaving the window you are in.
@@ -93,7 +93,7 @@ BrimDeck sits at the top center of the screen and comes in three styles: Notch (
 
 ### AI usage
 
-<img src="docs/en-US/images/usage.png" width="100%" alt="AI usage page: quotas of Claude, Codex, Cursor and Antigravity in four columns">
+<img src="docs/en-US/images/usage.png" width="100%" alt="AI usage page: quotas of Claude, Codex, Grok Build and Antigravity in four columns">
 
 <img src="docs/en-US/images/details.png" width="100%" alt="Model details page: tokens and cost by app and model">
 
@@ -200,6 +200,7 @@ You can enter your own QWeather API key for more detailed weather data. See [Wea
 - **Shortcuts**: Global shortcuts can expand or hide the panel, open a given page, switch the collapsed style, and move or resize the panel (Settings › Shortcuts). A panel a shortcut opens takes the keyboard: Tab and the arrow keys move between its controls, Enter and Space press them, and Esc or the shortcut again closes it and hands the keyboard back to the window you were in.
 - **Expand on**: Hover or click (Settings › General › Hover and animation).
 - **Mouse pass-through**: Hovering no longer opens the panel and clicks go through it to the window beneath; only shortcuts open it. This suits gaming (Settings › General › Compatibility). It can also turn on by itself when a window is maximized, in full screen or overlapping BrimDeck (Settings › General › Window behavior), while a given app runs or is in front (Settings › Displays and profiles), or while you hold the "Temporary mouse pass-through" shortcut.
+- **Pixel shift**: Moves the collapsed panel by 1 pixel every 2 minutes to lower the risk of OLED burn-in (Settings › General › Window behavior; off by default).
 - **Scale**: The panel can be drawn at 100% or 150% for high-resolution displays.
 - **Resource use**: Saver, Balanced and Smooth (Settings › General › Startup and resources).
 
@@ -284,4 +285,4 @@ BrimDeck is licensed under the [Apache License 2.0](LICENSE). Third-party licens
 - The system monitor page is adapted from [ftop](https://github.com/Nongfsq/ftop) by Nongfsq, licensed under the MIT License; thanks to its author.
 - The weather page's dot-matrix sky style and 7×7 weather glyphs are ported from [bilibili-margin](https://github.com/jiuyang5354/bilibili-margin) by jiuyang5354 (MIT License), which adapts [Weather Widget](https://21st.dev/@vijayksingh/components/weather) by vijayksingh on 21st.dev (MIT License); thanks to their authors.
 - Parts of the device battery protocols are ported from several open-source projects, listed in [Supported devices](docs/en-US/devices.md#acknowledgements); thanks to their authors.
-- The icons of third-party apps, mail services and AI coding tools built into BrimDeck (such as WeChat, QQ, Gmail, Outlook, Claude and Cursor) are trademarks of their respective owners. They are used only to show which app or service something belongs to, and are not covered by the Apache License 2.0.
+- The icons of third-party apps, mail services and AI coding tools built into BrimDeck (such as WeChat, QQ, Gmail, Outlook, Claude and Grok Build) are trademarks of their respective owners. They are used only to show which app or service something belongs to, and are not covered by the Apache License 2.0.

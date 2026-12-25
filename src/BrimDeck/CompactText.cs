@@ -25,9 +25,10 @@ internal static class CompactText
     public const double Tolerance = .52;
 
     // What was drawn, for the check of the row's line (tests/BrimDeck.IslandChecks, "line"): the visual that drew it, the piece,
-    // the line it was centred on and its ink's height (of its kind's sample), in the visual's own coordinates. Face is null for
+    // the line it was centred on and its ink's height (of its kind's sample), in the visual's own coordinates. Level: a label
+    // (DrawCentered). Face is null for
     // glyphs a part draws itself (the clock's dot, pixel and segment digits). Set only while the check runs.
-    internal readonly record struct Piece(Visual Owner, string Text, Typeface? Face, double Size, InkKind Kind, double Middle, double Left, double Width, bool Outline, double Ink);
+    internal readonly record struct Piece(Visual Owner, string Text, Typeface? Face, double Size, InkKind Kind, double Middle, double Left, double Width, bool Outline, double Ink, bool Level = false);
     internal static Action<Piece>? Drawn;
     // A part that draws its text itself (the clock) says what it drew, as Draw does.
     internal static void Record(Piece piece) => Drawn?.Invoke(piece);
@@ -268,6 +269,21 @@ internal static class CompactText
             offset += piece.Length;
         }
         return x - start;
+    }
+
+    // Draws a label of one piece (a dial's letter, a drive's, an engine's name) with its ink's middle at center across: a glyph's own
+    // sides are not equally wide. Labels stand side by side, each starting on another part of a pixel, and the row their baseline takes
+    // can depend on that (CompactRaster.Rise), so all of them take the one of a text that starts on a whole pixel, and of capitals: "3D" stands beside "DEC".
+    public static void DrawCentered(DrawingContext drawing, Visual owner, string text, Typeface face, double size, Brush brush, double center, double middle, double dpi)
+    {
+        KeepFresh();
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var request = CompactRaster.Request(text, face, size);
+        var layout = DirectTextRenderer.Current.Layout(request);
+        double x = center - (layout.Metrics.LayoutWidth + layout.Overhang.Right - layout.Overhang.Left) / 2;
+        const InkKind kind = InkKind.Letters;
+        double width = CompactRaster.Draw(drawing, owner, request, kind, brush, x, middle, CompactRaster.Grid(owner, Scale(dpi)), null, level: true);
+        if (Drawn is { } record) record(new Piece(owner, text, face, size, kind, middle, x, width, false, InkHeight(face, size, kind), Level: true));
     }
 
     // The brushes of a piece's characters, from offset in the words, as ranges of one brush each.

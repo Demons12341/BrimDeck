@@ -68,6 +68,18 @@ static class CursorUsageTests
             && resumedRange
             && unordered.UsageComplete && unordered.Entries.Count == 5 && handler.BillingCalls.Any(call => call.Day == today.AddDays(-10)));
 
+        // Prices may need days before the visible month. Exercise both sides of the API's range boundary.
+        handler.BillingUnordered = false;
+        handler.BillingCalls.Clear();
+        handler.Billing.Clear();
+        handler.Billing.AddRange([BillingItem("new", today.AddHours(8)), BillingItem("edge", today.AddDays(-30)),
+            BillingItem("older", today.AddDays(-31).AddHours(23)), BillingItem("first", today.AddDays(-34))]);
+        desktop.Token = Token("auth0|E");
+        var extended = (await service.RefreshAsync(settings, usageStart: today.AddDays(-34))).Single(s => s.Id == ProviderId.Cursor);
+        check("Grok Build splits long billing ranges at local midnight without missing or counting boundary records twice",
+            extended.UsageComplete && extended.UsageAvailable && handler.BillingCalls.Count(c => c.Cursor == "") == 2
+            && extended.Entries.Select(e => e.Key).SequenceEqual(["cursor:first", "cursor:older", "cursor:edge", "cursor:new"]));
+
         await FittedPrices(root, check);
     }
 
@@ -198,6 +210,7 @@ static class CursorUsageTests
                 if (BillingFailAfter is { } billingLimit && BillingCalls.Count >= billingLimit) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
                 var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query);
                 DateTimeOffset from = DateTimeOffset.Parse(query["startTime"]!), to = DateTimeOffset.Parse(query["endTime"]!);
+                if (to - from > TimeSpan.FromDays(31)) return new HttpResponseMessage(HttpStatusCode.BadRequest);
                 int skip = int.Parse(query["cursor"] ?? "0");
                 BillingCalls.Add((from.LocalDateTime.Date, query["cursor"] ?? ""));
                 var inRange = Billing.Where(item => item.Time >= from && item.Time < to);

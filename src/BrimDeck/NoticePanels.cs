@@ -529,7 +529,7 @@ internal static class NoticeFade
 // The list column's content while the column folds into the strip of icons or unfolds from it (MainWindow.NoticeColumns.cs): laid
 // out at the width of the whole list (ContentWidth) and cut at the column's edge, so that the rows keep their places and are not
 // laid out again at every width of the move. NaN (at rest): laid out at the column's own width, uncut. The cut reaches out of the
-// left edge as far as the rows' fill and the column's padding do.
+// left edge as far as the rows' fill and the column's padding do, and out of the right edge by Beyond.
 internal sealed class NoticeListReveal : Decorator
 {
     protected override Geometry? GetLayoutClip(Size layoutSlotSize) => PixelClip.Take(this, base.GetLayoutClip(layoutSlotSize));
@@ -541,6 +541,9 @@ internal sealed class NoticeListReveal : Decorator
     // The number the head's count starts with, which moves into the strip as the list folds, and the words before it ("共 ").
     public int Unread { get; set; }
     public string CountLead { get; set; } = "";
+
+    // How far right of the column's content the cut lies: the strip at the page's left is as wide as its icons, whose fill goes past them.
+    public double Beyond { get; init; }
 
     private double _contentWidth = double.NaN;
     public double ContentWidth
@@ -569,7 +572,7 @@ internal sealed class NoticeListReveal : Decorator
         if (double.IsNaN(_contentWidth)) { child.Arrange(new Rect(final)); return final; }
         child.Arrange(new Rect(0, 0, _contentWidth, final.Height));
         var cut = PixelClip.GetWindow(this) ?? new RectangleGeometry();
-        cut.Rect = new Rect(-Reach, -Reach, final.Width + Reach, final.Height + 2 * Reach);
+        cut.Rect = new Rect(-Reach, -Reach, final.Width + Reach + Beyond, final.Height + 2 * Reach);
         if (PixelClip.GetWindow(this) != cut) PixelClip.SetWindow(this, cut);
         return final;
     }

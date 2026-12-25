@@ -8,8 +8,8 @@ using BrimDeck.Core;
 
 namespace BrimDeck;
 
-// The notices page shares its width between the notice in front and the list (DeckSettings.NoticeListShare). The hairline at the
-// list's left edge can be dragged to give either column more of the width, within NoticeColumns' range and the columns' least
+// The notices page shares its width between the notice in front and the list (DeckSettings.NoticeListShare). The list stands
+// at the right, or at the left (DeckSettings.NoticeListLeft). The hairline between the two can be dragged to give either column more of the width, within NoticeColumns' range and the columns' least
 // widths; the share is saved when the drag ends, and a double-click on the line gives back the default. As the clipboard page's
 // divider (MainWindow.ShelfArrange.cs), the line widens and brightens under the pointer and takes the accent while dragged.
 public partial class MainWindow
@@ -21,6 +21,16 @@ public partial class MainWindow
     // The line last built and how it is drawn lit or at rest, for the end of a drag.
     private (Border Grip, Action<bool> Show)? _listDivider;
 
+    // The list at the left of the notice in front: the columns change places, and the hairline, its button and the paddings beside it
+    // are mirrored.
+    private bool ListLeft => Settings.NoticeListLeft;
+    private int ListIndex => ListLeft ? 0 : 1;
+    private int FocusIndex => ListLeft ? 1 : 0;
+    // The list column's room beside its hairline, and the focus's: 20 from the hairline, and at the page's right edge the 6 that the
+    // page's margin leaves out for the list's scroll bar (PageMargin).
+    private Thickness ListInset => ListLeft ? new(0, 0, ListLead, 0) : new(ListLead, 0, 0, 0);
+    private Thickness FocusInset => ListLeft ? new(20, 4, 6, 0) : new(0, 4, 20, 0);
+
     private double ListShare => _listShareDrag ?? Settings.NoticeListShare;
 
     // The list folded into a strip of icons (DeckSettings.NoticeListCollapsed). A session's turns, shown in the list's place, unfold it
@@ -29,7 +39,8 @@ public partial class MainWindow
 
     // The strip's width: its hairline, the column's padding, and the rows' icons with as much room on their right as on their left
     // (the rows' fill reaches 8 out of the padding, and the icon sits 8 into the fill).
-    private const double RailWidth = 1 + ListPadding - 8 + 8 + 24 + ListPadding;
+    // At the page's left the page's own margin is the room beyond the icons.
+    private double RailWidth => ListLeft ? 24 + ListLead : ListLead + 24 + ListPadding;
 
     // The list's width on a page of this inner width, as the columns' star widths and least widths give it.
     private double NoticeListWidth(double total) => ListCompact ? RailWidth : UnfoldedListWidth(total);
@@ -37,8 +48,9 @@ public partial class MainWindow
 
     private void AddNoticeColumns()
     {
-        NoticesContent.ColumnDefinitions.Add(new ColumnDefinition { MinWidth = FocusMinimum });
         NoticesContent.ColumnDefinitions.Add(new ColumnDefinition());
+        NoticesContent.ColumnDefinitions.Add(new ColumnDefinition());
+        NoticesContent.ColumnDefinitions[FocusIndex].MinWidth = FocusMinimum;
         FitListColumn();
     }
 
@@ -46,7 +58,7 @@ public partial class MainWindow
     private void FitListColumn()
     {
         if (NoticesContent.ColumnDefinitions.Count != 2) return;
-        var (focus, list) = (NoticesContent.ColumnDefinitions[0], NoticesContent.ColumnDefinitions[1]);
+        var (focus, list) = (NoticesContent.ColumnDefinitions[FocusIndex], NoticesContent.ColumnDefinitions[ListIndex]);
         focus.Width = ListCompact ? new GridLength(1, GridUnitType.Star) : new GridLength(100 - ListShare, GridUnitType.Star);
         list.Width = ListCompact ? new GridLength(RailWidth) : new GridLength(ListShare, GridUnitType.Star);
         list.MinWidth = ListCompact ? 0 : ListMinimum;
@@ -54,26 +66,30 @@ public partial class MainWindow
 
     // The list column's padding inside its hairline (ListColumn, TurnsColumn).
     private const double ListPadding = 14;
-    // Where the list column's content begins: the hairline (drawn by NoticeListDivider) and the padding.
+    // From the list column's edge at the focus to its content: the hairline (drawn by NoticeListDivider) and the padding.
     private const double ListLead = 1 + ListPadding;
 
     // A line down the column's height, of this width, in two parts with the button's height left out of its middle, where the
     // button sits; set paints both parts (null draws nothing).
-    private static (Grid Line, Action<Brush?> Set) ToggleGapLine(double width)
+    private (Grid Line, Action<Brush?> Set) ToggleGapLine(double width, double offset)
     {
         var (upper, lower) = (new Border { Width = width }, new Border { Width = width });
         Grid.SetRow(lower, 2);
         var line = new Grid
         {
-            HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false,
+            HorizontalAlignment = LineSide, Margin = FromLineSide(offset), IsHitTestVisible = false,
             RowDefinitions = { new RowDefinition(), new RowDefinition { Height = new GridLength(ToggleSize) }, new RowDefinition() },
             Children = { upper, lower }
         };
         return (line, brush => { upper.Background = brush; lower.Background = brush; });
     }
 
+    // The side of the list column its hairline is on, and a margin of this much from that side.
+    private HorizontalAlignment LineSide => ListLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+    private Thickness FromLineSide(double offset) => ListLeft ? new(0, 0, offset, 0) : new(offset, 0, 0, 0);
+
     // Laid in the list column (whose content begins ListLead in), drawing its hairline: the part that takes the pointer is 12 DIP
-    // wide, from 6 left of the hairline to where the rows' fill begins, reaching out of the column's padding (a grid does not clip
+    // wide, 6 to each side of the column's edge, reaching out of the column's padding (a grid does not clip
     // what lies beyond it). At rest it draws nothing over the hairline. Folded into the strip, the line is not dragged. Over its
     // middle sits the button that folds the list and unfolds it (NoticeListToggle), with a part around it where the line is not
     // dragged. The hairline and the lit line stop at the button, whose fill lets the panel show through.
@@ -83,14 +99,12 @@ public partial class MainWindow
     {
         bool compact = ListCompact;
         var toggle = NoticeListToggle(compact, out arrow);
-        var (hairline, setHairline) = ToggleGapLine(1);
-        hairline.Margin = new Thickness(-ListLead, 0, 0, 0);
+        var (hairline, setHairline) = ToggleGapLine(1, -ListLead);
         setHairline(UI.Brush(UI.Hairline));
-        var (line, setLine) = ToggleGapLine(2);
-        line.Margin = new Thickness(DividerGrip / 2, 0, 0, 0);
+        var (line, setLine) = ToggleGapLine(2, DividerGrip / 2);
         var grip = new Border
         {
-            Width = DividerGrip, Margin = new Thickness(-(ListLead + DividerGrip / 2), 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
+            Width = DividerGrip, Margin = FromLineSide(-(ListLead + DividerGrip / 2)), HorizontalAlignment = LineSide,
             Background = Brushes.Transparent, Cursor = compact ? null : Cursors.SizeWE, Child = line
         };
         if (compact) return new Grid { Children = { hairline, grip, toggle } };
@@ -99,7 +113,7 @@ public partial class MainWindow
         var quiet = new Border
         {
             Width = DividerGrip, Height = ToggleSize + 2 * ToggleQuiet, Margin = grip.Margin,
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = LineSide, VerticalAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent, Cursor = Cursors.Arrow
         };
         quiet.MouseLeftButtonDown += (_, e) => e.Handled = true;
@@ -125,9 +139,9 @@ public partial class MainWindow
         return divider;
     }
 
-    // The round button on the hairline's middle: an arrow toward the side the line moves to, right to fold the list into the strip,
-    // left to unfold it.
-    private static readonly Geometry FoldMark = FrozenGeometry("M 9,5 L 16,12 L 9,19"), UnfoldMark = FrozenGeometry("M 15,5 L 8,12 L 15,19");
+    // The round button on the hairline's middle: an arrow toward the side the line moves to: with the list at the right, right to
+    // fold it into the strip and left to unfold it; at the left, the other way round.
+    private static readonly Geometry RightMark = FrozenGeometry("M 9,5 L 16,12 L 9,19"), LeftMark = FrozenGeometry("M 15,5 L 8,12 L 15,19");
     private const double ToggleSize = 22;
     // How far above and below the button the line cannot be dragged.
     private const double ToggleQuiet = 16;
@@ -135,20 +149,20 @@ public partial class MainWindow
     private Button NoticeListToggle(bool compact, out FrameworkElement arrow)
     {
         string name = compact ? Loc.T("展开通知列表", "Show the notice list") : Loc.T("收起通知列表", "Fold the notice list");
-        var mark = new Path { Data = compact ? UnfoldMark : FoldMark, Stroke = UI.Brush(UI.Primary), StrokeThickness = 2.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+        var mark = new Path { Data = compact == ListLeft ? RightMark : LeftMark, Stroke = UI.Brush(UI.Primary), StrokeThickness = 2.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
         var icon = new Viewbox { Width = 10, Height = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = new Canvas { Width = 24, Height = 24, Children = { mark } } };
         arrow = icon;
         // Drawn as the focus's buttons (PillButton): round, and square in a pixel theme (PanelTheme.Corner); the fill at rest, the
         // selected fill under the pointer, the pressed fill pressed, and no ring (the accent ring is the keyboard's alone). The fills
         // are see-through, as the other buttons', so that the panel's grain, glow and glass show through; the hairline stops at the
         // button (ToggleGapLine). No tip: the arrow says it.
-        var face = new Border { Width = ToggleSize, Height = ToggleSize, CornerRadius = new CornerRadius(PanelTheme.Corner(ToggleSize / 2)), Child = icon };
+        var face = new SmoothBorder { Width = ToggleSize, Height = ToggleSize, CornerRadius = new CornerRadius(PanelTheme.Corner(ToggleSize / 2)), Child = icon };
         var button = new Button
         {
             Content = face, Cursor = Cursors.Hand, Template = NoticeButtonTemplate, FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"),
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
-            // Centered on the hairline, which lies ListLead left of the column's content.
-            Margin = new Thickness(-(ListLead - .5 + ToggleSize / 2), 0, 0, 0)
+            HorizontalAlignment = LineSide, VerticalAlignment = VerticalAlignment.Center,
+            // Centered on the hairline, which lies ListLead out of the column's content.
+            Margin = FromLineSide(-(ListLead - .5 + ToggleSize / 2))
         };
         void Paint(bool over, bool down)
         {
@@ -170,7 +184,7 @@ public partial class MainWindow
     {
         if (BeginListMove() is not { } move) return;
         var reveal = _listReveal;
-        var column = NoticesContent.ColumnDefinitions[1];
+        var column = NoticesContent.ColumnDefinitions[ListIndex];
         // Timed from the first frame drawn: BeginListMove rebuilds the list column and lays it out, and timed from before that
         // the move would begin part of the way through.
         long start = 0;
@@ -178,7 +192,7 @@ public partial class MainWindow
         {
             if (start == 0) start = System.Diagnostics.Stopwatch.GetTimestamp();
             double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            if (ms < ListMoveLength && reveal == _listReveal && NoticesContent.ColumnDefinitions.Count == 2 && NoticesContent.ColumnDefinitions[1] == column)
+            if (ms < ListMoveLength && reveal == _listReveal && NoticesContent.ColumnDefinitions.Count == 2 && NoticesContent.ColumnDefinitions[ListIndex] == column)
             {
                 move.Draw(ms);
                 return;
@@ -209,7 +223,8 @@ public partial class MainWindow
         }
 
         _listMoving = true;
-        var column = NoticesContent.ColumnDefinitions[1];
+        double railWidth = RailWidth;
+        var column = NoticesContent.ColumnDefinitions[ListIndex];
         double wide = fold ? column.ActualWidth : UnfoldedListWidth(total);
         void Replace(bool collapsed)
         {
@@ -222,8 +237,8 @@ public partial class MainWindow
         {
             Replace(false);
             if (_listReveal is null || _pageScroll is null || NoticesContent.ColumnDefinitions.Count != 2) { _listMoving = false; return null; }
-            column = NoticesContent.ColumnDefinitions[1];
-            column.Width = new GridLength(RailWidth);
+            column = NoticesContent.ColumnDefinitions[ListIndex];
+            column.Width = new GridLength(railWidth);
         }
         column.MinWidth = 0;
         var reveal = _listReveal;
@@ -234,7 +249,7 @@ public partial class MainWindow
         var (rail, number, word) = RailHead(center, moving: true);
         var host = (Grid)reveal.Parent;
         rail.VerticalAlignment = VerticalAlignment.Top;
-        rail.Margin = new Thickness(rail.Margin.Left, ((FrameworkElement)reveal.Child).Margin.Top, 0, 0);
+        rail.Margin = new Thickness(rail.Margin.Left, ((FrameworkElement)reveal.Child).Margin.Top, rail.Margin.Right, 0);
         rail.IsHitTestVisible = false;
         host.Children.Insert(0, rail);
         NoticesContent.UpdateLayout();
@@ -244,7 +259,7 @@ public partial class MainWindow
         var tools = head.Children[2];
         var moveNumber = reveal.Unread > 0 ? MoveUnread(title, count, number, rail, reveal.Unread, reveal.CountLead) : null;
         var edge = new LinearGradientBrush(Colors.Black, Colors.Transparent, 0) { MappingMode = BrushMappingMode.Absolute };
-        var rows = MoveListRows(scroll, edge, wide);
+        var rows = MoveListRows(scroll, edge, railWidth - wide);
         var summary = reveal.Summary;
         bool finished = false;
         void Draw(double ms)
@@ -252,7 +267,7 @@ public partial class MainWindow
             if (finished) return;
             double q = MotionCurve.Ease(ms / ListMoveLength);
             if (!fold) q = 1 - q;
-            double width = wide + (RailWidth - wide) * q;
+            double width = wide + (railWidth - wide) * q;
             column.Width = new GridLength(width);
             turn.Angle = 180 * q;
             double words = fold ? 1 - MotionCurve.Linear(ms, 110) : MotionCurve.Linear(ms - 30, 120);
@@ -297,7 +312,7 @@ public partial class MainWindow
             reveal.Arrow.ClearValue(RenderTransformProperty);
             reveal.ContentWidth = double.NaN;
             if (fold) Replace(true);
-            else if (NoticesContent.ColumnDefinitions.Count == 2 && NoticesContent.ColumnDefinitions[1] == column) FitListColumn();
+            else if (NoticesContent.ColumnDefinitions.Count == 2 && NoticesContent.ColumnDefinitions[ListIndex] == column) FitListColumn();
             _listMoving = false;
         }
         _finishListMove = Finish;
@@ -335,7 +350,8 @@ public partial class MainWindow
         };
     }
 
-    private static (Action<double, double, double> Draw, Action Clear) MoveListRows(ScrollViewer scroll, Brush edge, double wide)
+    // change: how much wider the column is at the end of a fold (less than 0), by which the scroll bar moves with the column's edge.
+    private static (Action<double, double, double> Draw, Action Clear) MoveListRows(ScrollViewer scroll, Brush edge, double change)
     {
         var list = (Panel)scroll.Content;
         var bar = scroll.Template.FindName("PART_VerticalScrollBar", scroll) as FrameworkElement;
@@ -353,39 +369,39 @@ public partial class MainWindow
         var foot = new TranslateTransform();
         if (bar != null) bar.RenderTransform = slide;
         double top = scroll.VerticalOffset, bottom = top + scroll.ViewportHeight;
-        var rows = new List<(Border Row, DrawingBrush Paint, GeometryDrawing Fill, FrameworkElement Words, double Opacity, UIElement Bin)>();
+        var rows = new List<(Border Row, double Radius, DrawingBrush Paint, GeometryDrawing Fill, FrameworkElement Words, double Opacity, UIElement Bin)>();
         foreach (FrameworkElement row in list.Children)
         {
             double y = PixelClip.Offset(row).Y;
             if (y >= bottom) break;
             if (y + row.ActualHeight <= top || row is not Border { Child: Grid grid } border || !RowParts.TryGetValue(row, out var parts)) continue;
             double radius = border.CornerRadius.TopRight;
-            var fill = new RectangleGeometry { RadiusX = radius, RadiusY = radius };
             // Changing UIElement.Clip invalidates arrange, even when only the geometry changes.
-            var shape = new GeometryDrawing(border.Background, null, fill);
+            var shape = new GeometryDrawing(border.Background, null, null);
             var paint = new DrawingBrush(shape)
             {
                 ViewboxUnits = BrushMappingMode.Absolute, ViewportUnits = BrushMappingMode.Absolute,
                 Viewbox = new Rect(row.RenderSize), Viewport = new Rect(row.RenderSize)
             };
             if (row.OpacityMask is LinearGradientBrush fade) fade.Transform = foot;
-            rows.Add((border, paint, shape, parts.Words, parts.Words.Opacity, grid.Children[^1]));
+            rows.Add((border, radius, paint, shape, parts.Words, parts.Words.Opacity, grid.Children[^1]));
         }
         void Draw(double q, double opacity, double raised)
         {
             shift.Y = -lift * (lift > 1 ? raised : q);
             foot.Y = -shift.Y - (lift > 1 ? lift : 0);
-            if (bar != null) { bar.Opacity = opacity; slide.X = (RailWidth - wide) * q; }
+            if (bar != null) { bar.Opacity = opacity; slide.X = change * q; }
             if (rows.Count == 0) list.Opacity = opacity;
-            foreach (var (row, paint, fill, words, rest, bin) in rows)
+            foreach (var (row, radius, paint, fill, words, rest, bin) in rows)
             {
                 row.Child.OpacityMask = q > 0 && opacity > 0 ? edge : null;
                 if (row.Background != paint) fill.Brush = row.Background;
                 if (fill.Brush is not SolidColorBrush { Color.A: 0 })
                 {
                     double width = row.ActualWidth + (RailRowWidth - row.ActualWidth) * q;
-                    var rect = (RectangleGeometry)fill.Geometry;
-                    rect.Rect = new Rect(-rect.RadiusX, 0, width + rect.RadiusX, row.ActualHeight);
+                    // The corners on the right, as the row's own; those on the left are the row's, so the shape begins beyond them.
+                    double before = 2 * radius;
+                    fill.Geometry = SmoothCorners.Outline(new Rect(-before, 0, width + before, row.ActualHeight), radius, keep: false);
                     row.Background = q == 0 ? fill.Brush : paint;
                 }
                 words.Opacity = rest * opacity;
@@ -398,7 +414,7 @@ public partial class MainWindow
             scroll.ClearValue(RenderTransformProperty);
             list.Opacity = 1;
             scroll.Margin = margin;
-            foreach (var (row, paint, fill, words, rest, bin) in rows)
+            foreach (var (row, _, paint, fill, words, rest, bin) in rows)
             {
                 if (row.Background == paint) row.Background = fill.Brush;
                 if (row.OpacityMask is LinearGradientBrush fade) fade.ClearValue(Brush.TransformProperty);
@@ -418,6 +434,12 @@ public partial class MainWindow
         _app.PanelSettingsEdited(this);
     }
 
+    private void ShareColumns(double share)
+    {
+        NoticesContent.ColumnDefinitions[FocusIndex].Width = new GridLength(100 - share, GridUnitType.Star);
+        NoticesContent.ColumnDefinitions[ListIndex].Width = new GridLength(share, GridUnitType.Star);
+    }
+
     private void WatchListShareDrag()
     {
         if (_listShareWatching) return;
@@ -428,13 +450,10 @@ public partial class MainWindow
             e.Handled = true;
             double total = NoticesContent.ActualWidth;
             if (total <= 0 || NoticesContent.ColumnDefinitions.Count != 2) return;
-            double list = total - (PixelClip.Position(e, NoticesContent).X - _listShareGrab);
-            list = Math.Clamp(list, ListMinimum, Math.Max(ListMinimum, total - FocusMinimum));
-            double share = NoticeColumns.Clamp(list / total * 100);
+            double share = NoticeColumns.ShareAt(PixelClip.Position(e, NoticesContent).X - _listShareGrab, total, ListLeft, ListMinimum, FocusMinimum);
             if (Math.Abs(share - _listShareDrag.Value) < .05) return;
             _listShareDrag = share;
-            NoticesContent.ColumnDefinitions[0].Width = new GridLength(100 - share, GridUnitType.Star);
-            NoticesContent.ColumnDefinitions[1].Width = new GridLength(share, GridUnitType.Star);
+            ShareColumns(share);
         };
         NoticesContent.MouseLeftButtonUp += (_, e) =>
         {
@@ -459,11 +478,7 @@ public partial class MainWindow
         if (Math.Abs(share - Settings.NoticeListShare) < .05)
         {
             // Back where it started: the columns go back to the saved share.
-            if (NoticesContent.ColumnDefinitions.Count == 2)
-            {
-                NoticesContent.ColumnDefinitions[0].Width = new GridLength(100 - share, GridUnitType.Star);
-                NoticesContent.ColumnDefinitions[1].Width = new GridLength(share, GridUnitType.Star);
-            }
+            if (NoticesContent.ColumnDefinitions.Count == 2) ShareColumns(share);
             return;
         }
         // The page already shows the new widths: it is fitted to the settings that come back rather than built again, unless

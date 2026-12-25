@@ -70,9 +70,10 @@ public sealed record IgnoredMediaApp(string AppId = "", string Name = "", string
 // Trae reads the USD usage quota and local token records of Trae / TRAE SOLO; TraeCn reads the credits and local token records of Trae CN / TRAE SOLO CN (TraeUsage).
 // Doubao reads the personal, team and enterprise quotas of a Doubao / DoubaoWork account signed in from settings; Dola does the same for the international edition (DoubaoQuotaUsage).
 // VolcengineArk and BytePlusArk read Coding Plan, Agent Plan (personal, team and enterprise seats) and account balance with an AccessKey ID and Secret Access Key entered by hand, or with an OAuth device sign-in from settings (VolcengineArkUsage).
+// Muse reads the weekly allowance of Meta's personal agent with a browser sign-in from settings (MuseUsage); it is not Muse Code.
 // Statistics sources are saved as numbers. 8 and 9 were a short-lived split of Claude and are retired:
 // SettingsMigrations maps them back to Claude, and later members keep their saved numbers.
-public enum ProviderId { Claude, Codex, Antigravity, Cursor, GlmChina, NewApi, Sub2Api, Custom, ZCode = 10, GlmGlobal = 11, Dsh = 12, DeepSeek = 13, GrokBot = 14, Kimi = 15, KimiApi = 16, OpenCode = 17, OpenCodeGo = 18, OpenRouter = 19, Pi = 20, CodeAgent = 21, CommandCode = 22, CommandCodeApi = 23, WorkBuddy = 24, WorkBuddyAi = 25, MiMo = 26, MiMoApi = 27, MiMoTokenPlan = 28, MiMoLinked = 29, KimiPlatform = 30, Qoder = 31, QoderCn = 32, Qianwen = 33, QwenCloud = 34, QwenWorkCn = 35, QwenWork = 36, Trae = 37, TraeCn = 38, Doubao = 39, Dola = 40, VolcengineArk = 41, BytePlusArk = 42, Hermes = 43, CodeBuddy = 44, CodeBuddyCn = 45, Copilot = 46 }
+public enum ProviderId { Claude, Codex, Antigravity, Cursor, GlmChina, NewApi, Sub2Api, Custom, ZCode = 10, GlmGlobal = 11, Dsh = 12, DeepSeek = 13, GrokBot = 14, Kimi = 15, KimiApi = 16, OpenCode = 17, OpenCodeGo = 18, OpenRouter = 19, Pi = 20, CodeAgent = 21, CommandCode = 22, CommandCodeApi = 23, WorkBuddy = 24, WorkBuddyAi = 25, MiMo = 26, MiMoApi = 27, MiMoTokenPlan = 28, MiMoLinked = 29, KimiPlatform = 30, Qoder = 31, QoderCn = 32, Qianwen = 33, QwenCloud = 34, QwenWorkCn = 35, QwenWork = 36, Trae = 37, TraeCn = 38, Doubao = 39, Dola = 40, VolcengineArk = 41, BytePlusArk = 42, Hermes = 43, CodeBuddy = 44, CodeBuddyCn = 45, Copilot = 46, Muse = 47 }
 public enum SettingsTheme { System, Light, Dark }
 // Pages are saved as numbers, so new members go at the end; their order in the page switch is DeckSettings.PageOrder.
 public enum DeckPage { Usage, Music, Monitor, Clipboard, Devices, Notices, Agenda, Weather }
@@ -249,7 +250,8 @@ public enum ClockDateFormat { MonthDaySlash, MonthDayDash, MonthDayWords, YearSl
 public enum ClockWeekday { After, Before, Hidden }
 public static class ClockDates
 {
-    // The date as the clock shows it. The dash formats keep two digits for the month and the day, as ISO dates do.
+    // The date as the clock shows it, in the planner's calendar (AgendaLocale.Main). The dash formats keep two digits for the month and
+    // the day, as ISO dates do; the Persian calendar's dates go from the largest part to the smallest, or day first in words.
     public static string Text(DateTime date, ClockDateFormat format, ClockWeekday weekday, bool english)
     {
         var invariant = System.Globalization.CultureInfo.InvariantCulture;
@@ -263,6 +265,24 @@ public static class ClockDates
             _ => date.ToString("M/d", invariant)
         };
         string name = english ? date.ToString("ddd", invariant) : "周" + "日一二三四五六"[(int)date.DayOfWeek];
+        var system = AgendaLocale.Current.Main;
+        if (system != CalendarSystem.Gregorian && CalendarSystems.Of(DateOnly.FromDateTime(date), system) is { } own)
+        {
+            string month = CalendarSystems.MonthName(own, system);
+            bool persian = system == CalendarSystem.Persian;
+            day = format switch
+            {
+                ClockDateFormat.MonthDayWords when english && persian => $"{own.Day} {month}",
+                ClockDateFormat.MonthDayWords when !english => $"{own.Month}月{own.Day}日",
+                ClockDateFormat.YearWords when english => persian ? $"{own.Day} {month} {own.Year}" : $"{month[..3]} {own.Day}, {own.Year}",
+                ClockDateFormat.YearWords => $"{own.Year}年{own.Month}月{own.Day}日",
+                ClockDateFormat.YearSlash => english && !persian ? $"{own.Month}/{own.Day}/{own.Year}" : $"{own.Year}/{own.Month}/{own.Day}",
+                ClockDateFormat.YearDash => $"{own.Year:0000}-{own.Month:00}-{own.Day:00}",
+                ClockDateFormat.MonthDayDash => $"{own.Month:00}-{own.Day:00}",
+                ClockDateFormat.MonthDayWords => day,
+                _ => $"{own.Month}/{own.Day}"
+            };
+        }
         return weekday switch { ClockWeekday.Before => name + " " + day, ClockWeekday.Hidden => day, _ => day + " " + name };
     }
 }
@@ -443,6 +463,7 @@ public static class AppPresets
     // A long list would be hard to review, and the exceptions are meant for a few shell-level apps.
     public const int MaximumFullscreenExceptions = 32;
     public const int MaximumIgnoredMediaApps = 32;
+    public const int MaximumLyricPlayers = 32;
     public const string WarningColor = "#E5C890", CriticalColor = "#E78284";
     // Painted half hours give at most 24 periods a day, and days with the same periods share them.
     public const int MaximumOffPeakPeriods = 7 * 24;
@@ -458,7 +479,7 @@ public static class AppPresets
     public static string Name(ProviderId id) => ProviderCatalog.Name(id);
     // The original preset colors: coral for Claude, mint for Codex, periwinkle for Antigravity, light gray for Cursor.
     public static string ThemeColor(ProviderId id) => id switch
-    { ProviderId.Claude => "#E5A385", ProviderId.Codex => "#98DBB0", ProviderId.Antigravity => "#9CB9FF", ProviderId.ZCode => "#3A538D", ProviderId.Copilot => "#A68CFF", ProviderId.Dsh => "#6081DA", ProviderId.Kimi => "#68CDEB", ProviderId.OpenCode => "#8E8E93", ProviderId.CodeAgent => "#22D3C5", ProviderId.CommandCode => "#7A60E3", ProviderId.CodeBuddy or ProviderId.CodeBuddyCn => "#684AF5", ProviderId.WorkBuddy or ProviderId.WorkBuddyAi => "#98DBB0", ProviderId.MiMo or ProviderId.MiMoLinked => "#FF6900", ProviderId.Qoder or ProviderId.QoderCn => "#27BD51", ProviderId.QwenWorkCn or ProviderId.QwenWork => "#1DCA63", ProviderId.Trae or ProviderId.TraeCn => "#32F08C", ProviderId.Doubao or ProviderId.Dola => "#5BA4FF", ProviderId.VolcengineArk or ProviderId.BytePlusArk => "#4F8CFF",
+    { ProviderId.Claude => "#E5A385", ProviderId.Codex => "#98DBB0", ProviderId.Antigravity => "#9CB9FF", ProviderId.ZCode => "#3A538D", ProviderId.Copilot => "#A68CFF", ProviderId.Dsh => "#6081DA", ProviderId.Kimi => "#68CDEB", ProviderId.OpenCode => "#8E8E93", ProviderId.CodeAgent => "#22D3C5", ProviderId.CommandCode => "#7A60E3", ProviderId.CodeBuddy or ProviderId.CodeBuddyCn => "#684AF5", ProviderId.WorkBuddy or ProviderId.WorkBuddyAi => "#98DBB0", ProviderId.MiMo or ProviderId.MiMoLinked => "#FF6900", ProviderId.Qoder or ProviderId.QoderCn => "#27BD51", ProviderId.QwenWorkCn or ProviderId.QwenWork => "#1DCA63", ProviderId.Trae or ProviderId.TraeCn => "#32F08C", ProviderId.Doubao or ProviderId.Dola => "#5BA4FF", ProviderId.VolcengineArk or ProviderId.BytePlusArk => "#4F8CFF", ProviderId.Muse => "#3D8BFF",
       ProviderId.GlmChina or ProviderId.GlmGlobal or ProviderId.MiMoApi or ProviderId.MiMoTokenPlan or ProviderId.Qianwen or ProviderId.QwenCloud or ProviderId.DeepSeek or ProviderId.KimiApi or ProviderId.KimiPlatform or ProviderId.OpenCodeGo or ProviderId.CommandCodeApi or ProviderId.OpenRouter or ProviderId.NewApi or ProviderId.Sub2Api or ProviderId.Custom => ManualColor, _ => "#D4D5DF" };
     // Sources entered by hand share one purple by default.
     public const string ManualColor = "#CC9EED";
@@ -552,6 +573,8 @@ public sealed class DeckSettings
     // A first start replaces the default with the Windows display language (SettingsStore.Load); files saved before
     // English existed are Chinese (SettingsMigrations).
     public string Language { get; set; } = Loc.English;
+    // The time zone times are shown in (DeckTime): a zone id of Windows, or empty to follow Windows.
+    public string TimeZone { get; set; } = "";
     // The family the interface's text is drawn in (UiFonts), in front of the app's own fonts; empty is those fonts alone, as before
     // the setting existed. Icons, figures in code and the clock styles' own faces are not affected. A file without it reads as empty.
     public string UiFont { get; set; } = "";
@@ -813,6 +836,10 @@ public sealed class DeckSettings
     public bool BodianFullControl { get; set; }
     // Applications whose playback is not shown: their songs stay off the panel and out of the source menu.
     public List<IgnoredMediaApp> IgnoredMediaApps { get; set; } = [];
+    // How many seconds before the reported position each listed player's lyrics are shown, by LyricLeads.Players; a player at
+    // its default is not kept. LyricPlayers are the players added by hand, each with its own.
+    public Dictionary<string, double> PlayerLyricLeads { get; set; } = [];
+    public List<LyricPlayer> LyricPlayers { get; set; } = [];
     public DefaultDeckPage DefaultPage { get; set; }
     // A right click on the expanded panel opens the settings window.
     public bool RightClickSettings { get; set; } = true;
@@ -873,6 +900,8 @@ public sealed class DeckSettings
     // The panel window can be captured on its own by recording apps (OBS window capture). Off, the window keeps the no-activate
     // style that recording apps cannot capture, and that keeps it out of Alt+Tab.
     public bool WindowCapture { get; set; }
+    // The collapsed panel moves by a pixel every few minutes, so that an OLED screen does not wear unevenly under it (PixelShift).
+    public bool PixelShift { get; set; }
     public WindowBehavior Maximized { get; set; } = WindowBehavior.Line;
     public WindowBehavior Borderless { get; set; } = WindowBehavior.Hide;
     public WindowBehavior Exclusive { get; set; } = WindowBehavior.Hide;
@@ -937,6 +966,8 @@ public sealed class DeckSettings
     // entry, and the file transfer two, under a larger icon.
     public ClipView ShelfClipView { get; set; } = ClipView.Single;
     public FileView ShelfFileView { get; set; } = FileView.Two;
+    // The file transfer's names end in their extension (Shelf.ShownName).
+    public bool ShelfFileExtensions { get; set; } = true;
     public double MonitorHeight { get; set; } = MonitorSizes.Default.Height;
     public MonitorPalette MonitorPalette { get; set; } = MonitorPalette.Theme;
     // The Custom scheme's colors; kept while another scheme is chosen.
@@ -1026,7 +1057,13 @@ public sealed class DeckSettings
     // AgendaDoneTodos: where a day's ticked to-dos show. AgendaFromNotices: a notice that names a time offers to add it as an
     // event; off, the time is not looked for, and the notice can still be added by hand. AgendaRemindOthers: the events of
     // calendars another program keeps in the planner's folder (a sync tool) remind too; off, only BrimDeck's own events remind.
-    public AgendaWeekStart AgendaWeekStart { get; set; }
+    public AgendaWeekStart AgendaWeekStart { get; set; } = AgendaWeekStart.Region;
+    // The calendars of the month, and the festivals in it (AgendaLocale). AgendaHolidayRegions: the countries and regions whose
+    // festivals show, as two-letter codes; "" is the chosen time zone's.
+    public AgendaMainCalendar AgendaMainCalendar { get; set; }
+    public AgendaSecondCalendar AgendaSecondCalendar { get; set; }
+    public bool AgendaHolidays { get; set; } = true;
+    public List<string> AgendaHolidayRegions { get; set; } = [""];
     public int AgendaEventMinutes { get; set; } = AgendaCalendar.DefaultEventLength;
     public int? AgendaRemindTimed { get; set; } = AgendaReminders.DefaultTimed;
     public int? AgendaRemindAllDay { get; set; } = AgendaReminders.DefaultAllDay;
@@ -1080,6 +1117,10 @@ public sealed class DeckSettings
     // user's own. AgentStyleOf names the style of each tool that does not use the default, by AgentHarnesses id.
     public List<BrimDeck.Core.Agents.AgentStyle> AgentStyles { get; set; } = [BrimDeck.Core.Agents.AgentStyle.Default()];
     public Dictionary<string, string> AgentStyleOf { get; set; } = new(StringComparer.Ordinal);
+    // The figures of a turn shown in a session's focus on the notices page (AgentFigures), none for no figures there, and whether
+    // they are laid out as a table rather than as cells.
+    public List<BrimDeck.Core.Agents.AgentFigure> AgentFiguresShown { get; set; } = [.. BrimDeck.Core.Agents.AgentFigures.Default];
+    public bool AgentFiguresTable { get; set; }
 
     // The style a tool's moments show with: its own choice, else the default. A tool the settings do not know (one connected
     // by hand) uses the default.
@@ -1201,6 +1242,10 @@ public sealed class DeckSettings
     // the notice's buttons can be clicked (NoticeActions.OnIsland); once the notice is gone the island opens on hover again. Off
     // by default; the indicator and a notice in one part's place have no buttons and keep opening.
     public bool NoticeHoverStays { get; set; }
+    // While a notice shows on the island, opening the panel from it (resting on it or a click) opens the notices page with that
+    // notice in front; off, the panel opens on the page it opens on otherwise (DefaultPage). The notice's own buttons and the
+    // notices hotkey open the notices page either way. On by default.
+    public bool NoticeOpensPage { get; set; } = true;
     // Recognises a verification code in a notice and offers a button that copies it, on the island and on the notices page (see
     // NoticeCodes). On by default: the words are read on this machine only, and only a click writes the clipboard.
     public bool NoticeCodeCopy { get; set; } = true;
@@ -1224,10 +1269,12 @@ public sealed class DeckSettings
     public NoticePopupStyle HiddenNoticeStyle { get; set; } = NoticePopupStyle.Auto;
     public double NoticesWidth { get; set; } = 460;
     public double NoticesHeight { get; set; } = 280;
-    // The notices page's list column, its share of the page's width in percent: set by dragging the line at its left edge, back
+    // The notices page's list column stands at the left of the notice in front, not at its right (NoticeLayoutPreview draws both).
+    public bool NoticeListLeft { get; set; }
+    // The notices page's list column, its share of the page's width in percent: set by dragging the line between the columns, back
     // to the default with a double-click on it.
     public double NoticeListShare { get; set; } = NoticeColumns.DefaultShare;
-    // The list column folded into a strip of icons, by the button on the line at its left edge; unfolded again by the same button.
+    // The list column folded into a strip of icons, by the button on the line between the columns; unfolded again by the same button.
     public bool NoticeListCollapsed { get; set; }
     public List<NoticeAppRule> NoticeApps { get; set; } = [];
     // The applications listed for a new user (DefaultNoticeApps) have been added: they are added once, so one the user removes
@@ -1236,6 +1283,9 @@ public sealed class DeckSettings
     // The Windows Clock row that versions before 1.3.3 listed for a new user has been taken out (OldDefaultClock). It goes once, and
     // only while still as it was listed, so a Clock row the user changed or adds again stays.
     public bool NoticeClockUnlisted { get; set; }
+    // WeCom has been added to a list made before BrimDeck knew it, so that it is received like the other common chats. It is added
+    // once: switched off afterwards, it stays off.
+    public bool NoticeWeComListed { get; set; }
     // The mailboxes whose new mail comes as notices (MailCenter); what signs each in is kept in secrets.dat, not here.
     public List<BrimDeck.Core.Mail.MailAccount> MailAccounts { get; set; } = [];
     public bool MailPreferRichText { get; set; } = true;
@@ -1377,7 +1427,9 @@ public sealed class DeckSettings
         copy.AgentQuestionsHeld = [.. AgentQuestionsHeld ?? []];
         copy.AgentHarnessesSeen = [.. AgentHarnessesSeen ?? []];
         copy.AgentStyles = [.. (AgentStyles ?? []).Select(style => style.Copy())];
+        copy.AgendaHolidayRegions = [.. AgendaHolidayRegions ?? [""]];
         copy.AgentStyleOf = new(AgentStyleOf ?? [], StringComparer.Ordinal);
+        copy.AgentFiguresShown = [.. AgentFiguresShown ?? []];
         copy.MailAccounts = (MailAccounts ?? []).Select(account => account.Copy()).ToList();
         copy.ThemeChoices = (ThemeChoices ?? []).ToDictionary(pair => pair.Key, pair => pair.Value.Copy());
         copy.FullscreenRules = FullscreenRules.Select(rule => rule with { }).ToList();
@@ -1385,6 +1437,8 @@ public sealed class DeckSettings
         copy.NoticeApps = (NoticeApps ?? []).Select(rule => rule.Copy()).ToList();
         copy.NoticeStyles = (NoticeStyles ?? new()).Copy();
         copy.IgnoredMediaApps = [.. IgnoredMediaApps ?? []];
+        copy.PlayerLyricLeads = new(PlayerLyricLeads ?? [], StringComparer.Ordinal);
+        copy.LyricPlayers = [.. LyricPlayers ?? []];
         copy.DeviceChoices = [.. (DeviceChoices ?? []).Select(device => device.Copy())];
         copy.WeatherCities = [.. (WeatherCities ?? []).Select(city => city with { })];
         copy.Weather = (Weather ?? new()).Copy();
@@ -1403,6 +1457,7 @@ public sealed class DeckSettings
         AgentQuestionsHeld = [.. (AgentQuestionsHeld ?? []).Where(id => id is { Length: > 0 }).Distinct(StringComparer.Ordinal)];
         AgentHarnessesSeen = [.. (AgentHarnessesSeen ?? []).Where(id => id is { Length: > 0 }).Distinct(StringComparer.Ordinal)];
         AgentStyles = BrimDeck.Core.Agents.AgentStyle.Normalize(AgentStyles);
+        AgentFiguresShown = BrimDeck.Core.Agents.AgentFigures.Normalize(AgentFiguresShown);
         // A tool keeps its choice only while that style exists and is not the default, which needs no entry.
         AgentStyleOf = (AgentStyleOf ?? []).Where(pair => pair.Key is { Length: > 0 } && pair.Value != BrimDeck.Core.Agents.AgentStyle.DefaultId && AgentStyles.Any(style => style.Id == pair.Value))
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
@@ -1450,7 +1505,11 @@ public sealed class DeckSettings
         if (!Enum.IsDefined(AgendaStripMode)) AgendaStripMode = AgendaStripMode.Auto;
         if (!Enum.IsDefined(AgendaStripEventForm)) AgendaStripEventForm = AgendaStripEventForm.Title;
         if (!Enum.IsDefined(AgendaStripTodoForm)) AgendaStripTodoForm = AgendaStripTodoForm.Count;
-        if (!Enum.IsDefined(AgendaWeekStart)) AgendaWeekStart = AgendaWeekStart.Monday;
+        if (!Enum.IsDefined(AgendaWeekStart)) AgendaWeekStart = AgendaWeekStart.Region;
+        if (!Enum.IsDefined(AgendaMainCalendar)) AgendaMainCalendar = AgendaMainCalendar.Region;
+        if (!Enum.IsDefined(AgendaSecondCalendar)) AgendaSecondCalendar = AgendaSecondCalendar.Region;
+        AgendaHolidayRegions = [.. (AgendaHolidayRegions ?? [""]).Select(code => (code ?? "").Trim().ToUpperInvariant())
+            .Where(code => code.Length == 0 || code.Length == 2 && code.All(char.IsAsciiLetterUpper)).Distinct()];
         if (!AgendaCalendar.EventLengths.Contains(AgendaEventMinutes)) AgendaEventMinutes = AgendaCalendar.DefaultEventLength;
         // A reminder out of range for its kind of event is none, as an event's own is (AgendaReminders.Normalize).
         AgendaRemindTimed = AgendaReminders.Normalize(AgendaRemindTimed, false);
@@ -1545,6 +1604,7 @@ public sealed class DeckSettings
         // "system" or two valid, different times; anything else keeps the theme's own choice.
         ThemeDaylight = PanelThemes.NormalizeDaylightSetting(ThemeDaylight);
         Language = Loc.Normalize(Language);
+        TimeZone = DeckTime.Normalize(TimeZone);
         UiFont = UiFonts.Normalize(UiFont);
         if (!Enum.IsDefined(Style)) Style = CompactStyle.Notch;
         if (Style != CompactStyle.Line) ShapeStyle = Style;
@@ -1603,6 +1663,8 @@ public sealed class DeckSettings
         IgnoredMediaApps = (IgnoredMediaApps ?? []).OfType<IgnoredMediaApp>().Where(app => !string.IsNullOrWhiteSpace(app.AppId))
             .Select(app => new IgnoredMediaApp(app.AppId.Trim(), (app.Name ?? "").Trim(), (app.Path ?? "").Trim()))
             .DistinctBy(app => app.AppId, StringComparer.OrdinalIgnoreCase).Take(AppPresets.MaximumIgnoredMediaApps).ToList();
+        PlayerLyricLeads = LyricLeads.Normalize(PlayerLyricLeads);
+        LyricPlayers = LyricLeads.Normalize(LyricPlayers);
         DisplayMonitors = (DisplayMonitors ?? []).OfType<ChosenDisplay>().Where(d => !string.IsNullOrWhiteSpace(d.Id))
             .Select(d => d with { Id = d.Id.Trim(), Name = (d.Name ?? "").Trim() }).DistinctBy(d => d.Id).ToList();
         if (Display == DisplayPlacement.Chosen && DisplayMonitors.Count == 0) Display = DisplayPlacement.Primary;
@@ -1638,6 +1700,12 @@ public sealed class DeckSettings
             foreach (var listed in DefaultNoticeApps()) if (NoticeRule(listed.Key) is null) NoticeApps.Add(listed);
             NoticeAppsListed = true;
         }
+        if (!NoticeWeComListed)
+        {
+            // First, so that a list already at its limit of 500 does not lose it again at the next load.
+            if (NoticeRule(WeComApp.AppKey) is null) NoticeApps.Insert(0, DefaultNoticeApps().First(rule => rule.Key == WeComApp.AppKey));
+            NoticeWeComListed = true;
+        }
         foreach (var rule in NoticeApps)
         {
             rule.Name = (rule.Name ?? "").Trim();
@@ -1660,14 +1728,15 @@ public sealed class DeckSettings
     // Whether a source's notices are received: a taskbar-flash chat while it is listed, any other source (a Windows application
     // included) unless switched off.
     public bool NoticeReceives(string appKey) => NoticeRule(appKey) is { } rule ? rule.Enabled : !NoticeKeys.ListedOnly(appKey);
-    // What a new user's list of applications holds: QQ (its notifications' application id is "QQ") and WeChat's, DingTalk's
-    // and Feishu's taskbar flash (ChatFlash). The Windows Clock was listed too while an unlisted Windows application's notices were not
+    // What a new user's list of applications holds: QQ (its notifications' application id is "QQ") and WeChat's, WeCom's,
+    // DingTalk's and Feishu's taskbar flash (ChatFlash). The Windows Clock was listed too while an unlisted Windows application's notices were not
     // received; they are now, so it is no longer listed, and a file listed then loses it once (NoticeClockUnlisted).
     private const string OldDefaultClock = "windows:Microsoft.WindowsAlarms_8wekyb3d8bbwe!App";
     public static IReadOnlyList<NoticeAppRule> DefaultNoticeApps() =>
     [
         new() { Key = NoticeKeys.Windows("QQ"), Name = "QQ" },
         new() { Key = "flash:wechat", Name = Loc.T("微信", "WeChat") },
+        new() { Key = WeComApp.AppKey, Name = Loc.T("企业微信", "WeCom") },
         new() { Key = "flash:dingtalk", Name = Loc.T("钉钉", "DingTalk") },
         new() { Key = "flash:feishu", Name = Loc.T("飞书", "Feishu") }
     ];
@@ -1853,4 +1922,12 @@ public static class NoticeColumns
     // The list's share in percent: about 308 of 760 by default, as the page was laid out before it could be dragged.
     public const double DefaultShare = 40.5, MinShare = 28, MaxShare = 60;
     public static double Clamp(double share) => double.IsFinite(share) ? Math.Clamp(Math.Round(share, 1), MinShare, MaxShare) : DefaultShare;
+
+    // The list's share with the line between the columns at this place across a page of this width: the list lies right of the
+    // line, or left of it (listLeft), and neither column gets less than its least width.
+    public static double ShareAt(double line, double total, bool listLeft, double leastList, double leastFocus)
+    {
+        double list = Math.Clamp(listLeft ? line : total - line, leastList, Math.Max(leastList, total - leastFocus));
+        return Clamp(list / total * 100);
+    }
 }

@@ -98,6 +98,51 @@ static class AjazzDeviceTests
             && BrandFamilies.Find(headset with { OutputIds = new HashSet<byte> { 3 } })?.Ways.Count is null or 0);
 
         Ahub(check, Native);
+        Evision(check, Native);
+        Nearlink(check, Native);
+    }
+
+    // #651: the AK966's owners' answers (ferloom/Wireless-Device-Battery-Monitor #451).
+    private static void Evision(Action<string, bool> check, Func<HidShape, Dongles.Protocol?> native)
+    {
+        var receiver = Shape(0x320F, 0x5088, 0xFF1C, 0x92, iface: 1, outputIds: [0x04], name: "AJAZZ AK966 ");
+        var way = BrandFamilies.Find(receiver)?.Ways.Single();
+        check("AJAZZ AK966 / AK992 are taken on their collection; other keyboards on 5088 and 5055 are not",
+            new[] { 0x5088, 0x5055, 0x50C3 }.All(p => native(receiver with { Product = p }) is null
+                && BrandFamilies.Find(receiver with { Product = p }) is { Family.Prefix: "ajazz", Ways.Count: 1 })
+            && BrandFamilies.Find(receiver with { Product = 0x50C3, Name = "" })!.Value.Family.DisplayName(receiver with { Product = 0x50C3, Name = "" }) == "AJAZZ AK992"
+            && native(receiver with { Name = "VGN S99 2.4G Dongle" }) == Dongles.Protocol.Vgn
+            && !AjazzDevices.TakesEvision(receiver with { Name = "VGN S99 2.4G Dongle" })
+            && !AjazzDevices.TakesEvision(receiver with { Product = 0x5055, Name = "Wireless Gaming Keyboard" })
+            && !AjazzDevices.TakesEvision(receiver with { UsagePage = 1, Usage = 0, InputLength = 33, OutputLength = 33 }));
+        byte[] Answer(byte command, byte level, byte state) => BrandFamilies.Frame(64, 0x04, 0x01, 0x00, command, 0x00, 0x00, 0x00, 0x00, level, state);
+        check("AJAZZ AK966 reads level, charging and away",
+            way!.Request.SequenceEqual(BrandFamilies.Frame(64, 0x04, 0x01, 0x00, 0x1A))
+            && way.Parse(Answer(0x1A, 0x46, 0)) == new BatteryRead(70) && way.Parse(Answer(0x1A, 0x5D, 1)) == new BatteryRead(93, true)
+            && way.Parse(Answer(0xFF, 0, 0)) is { Asleep: true, Percent: null }
+            && way.Parse(Answer(0x1A, 100, 2)) == new BatteryRead(100, true)
+            && way.Parse(way.Request) is null && way.Parse(Answer(0x1A, 101, 0)) is null && way.Parse(Answer(0x1A, 70, 3)) is null);
+        var asleep = new DeviceBattery("ajazz:320F:5088", "AJAZZ AK966", DeviceKind.Keyboard, DeviceSource.Hid, 80) { Hardware = "320F:5088", Asleep = true };
+        var cable = asleep with { Key = "ajazz:320F:5055", Hardware = "320F:5055", Percent = 93, Charging = true, Asleep = false };
+        check("AJAZZ AK966 on its cable leaves out its own sleeping receiver, not another keyboard's",
+            Dongles.Shadowed(asleep, [asleep, cable]) && !Dongles.Shadowed(asleep, [asleep, cable with { Percent = null }])
+            && !Dongles.Shadowed(asleep with { Asleep = false }, [asleep, cable])
+            && !Dongles.Shadowed(asleep with { Name = "VGN S99 2.4G Dongle" }, [asleep, cable]));
+    }
+
+    // #651: the AJ179 NearLink owner's answer (ferloom/Wireless-Device-Battery-Monitor #1347).
+    private static void Nearlink(Action<string, bool> check, Func<HidShape, Dongles.Protocol?> native)
+    {
+        var receiver = Shape(0x7768, 0x642E, 0xFFB2, 1, iface: 1, outputIds: [0x06]);
+        var way = BrandFamilies.Find(receiver)?.Ways.Single();
+        byte[] answer = BrandFamilies.Frame(64, 0x06, 0x05, 0x24, 0, 0, 1, 0, 0x2E, 0x6D, 0x0F, 0x10, 1, 1, 0x5A);
+        byte[] With(int at, byte value) { var r = (byte[])answer.Clone(); r[at] = value; return r; }
+        check("AJAZZ AJ179 NearLink reads the measured level on its receiver alone",
+            native(receiver) is null && way!.Request.SequenceEqual(BrandFamilies.Frame(64, 0x06, 0x05)) && way.Parse(answer) == new BatteryRead(90)
+            && way.Parse(way.Request) is null && way.Parse(With(2, 0x26)) is null && way.Parse(With(13, 0)) is null && way.Parse(With(13, 101)) is null
+            && new[] { 0x6425, 0x6426, 0x6434 }.All(p => !AjazzDevices.TakesNearlink(receiver with { Product = p }))
+            && !AjazzDevices.TakesNearlink(receiver with { UsagePage = 0xFFB3 })
+            && BrandFamilies.Find(receiver with { OutputIds = new HashSet<byte> { 0x07 } }) is { Ways.Count: 0 });
     }
 
     // #509: the AJ200P NL AI MC's receiver 363C:ED00, with the reporter's measured answers.

@@ -133,8 +133,8 @@ public static class AgendaQuery
         var spans = new List<(DateOnly First, DateOnly Last)>();
         foreach (var item in data.Events)
         {
-            // A time changed alone may last longer or shorter than its series.
-            if (item.DayCount == 1 && item.Changes.Count == 0)
+            // A time changed alone may last longer or shorter than its series, and one of another zone may run past midnight in half the year.
+            if (item.DayCount == 1 && item.Changes.Count == 0 && item.Zones is null)
             {
                 if (count > 0 && singleDays.Count == count) continue;
                 foreach (var time in item.Occurrences(first, last)) singleDays.Add(time.FirstDay);

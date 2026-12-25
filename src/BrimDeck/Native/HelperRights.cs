@@ -75,7 +75,8 @@ internal static class HelperRights
 // shell that starts it. A program started directly by a process run as administrator would run as administrator too.
 internal static class ShellLaunch
 {
-    public static bool Start(string file, string arguments, string directory)
+    // shown: the program opens its window as usual; otherwise it is asked to start hidden, as BrimDeck's helpers do.
+    public static bool Start(string file, string arguments, string directory, bool shown = false)
     {
         try
         {
@@ -90,7 +91,7 @@ internal static class ShellLaunch
             view.GetItemObject(0, ref dispatch, out object folderView); // SVGIO_BACKGROUND
             var application = folderView.GetType().InvokeMember("Application", BindingFlags.GetProperty, null, folderView, null);
             if (application is null) return false;
-            application.GetType().InvokeMember("ShellExecute", BindingFlags.InvokeMethod, null, application, [file, arguments, directory, "open", 0]);
+            application.GetType().InvokeMember("ShellExecute", BindingFlags.InvokeMethod, null, application, [file, arguments, directory, "open", shown ? 1 : 0]);
             return true;
         }
         catch (Exception error) when (error is COMException or InvalidCastException or TargetInvocationException or MissingMethodException or ArgumentException)

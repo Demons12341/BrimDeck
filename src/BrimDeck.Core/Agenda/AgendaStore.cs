@@ -112,7 +112,7 @@ public sealed class AgendaStore(string directory)
     }
 
     // "rule", "changes", "repeat", "until" and "skipped" stay last: an unknown rule keeps them (EventKeys[..^5]).
-    private static readonly string[] EventKeys = ["id", "title", "start", "end", "allDay", "detail", "source", "created", "remind", "rule", "changes", "repeat", "until", "skipped"];
+    private static readonly string[] EventKeys = ["id", "title", "start", "end", "allDay", "detail", "source", "created", "remind", "kept", "zoneStart", "rule", "changes", "repeat", "until", "skipped"];
     // How "repeat" is written; an event that does not repeat has no "repeat", "until" or "skipped".
     private static readonly Dictionary<AgendaRepeat, string> RepeatNames = new()
     {
@@ -130,6 +130,9 @@ public sealed class AgendaStore(string directory)
         node["allDay"] = item.AllDay; node["detail"] = item.Detail; node["source"] = Node(item.Source); node["created"] = AgendaTime.Text(item.Created);
         // Only an event with a reminder has "remind": minutes before its start.
         if (item.Remind is { } remind) node["remind"] = remind; else node.Remove("remind");
+        // Only an event of a file written elsewhere may have these (AgendaEvent.Kept, Zones: its first start on that zone's clock).
+        if (item.Kept is { } kept) node["kept"] = kept;
+        if (item.Zones is { } zones) node["zoneStart"] = AgendaTime.Text(zones.Start);
         // A rule of another calendar application: "repeat" is "rule" and "rule" has its RRULE parts (AgendaRule.Text).
         if (RepeatNames.TryGetValue(item.Repeat, out var repeat) || item.Rule is not null)
         {
@@ -172,8 +175,8 @@ public sealed class AgendaStore(string directory)
     }
 
     // An event that makes sense, put in shape (AgendaBook.Shape), or null. A missing id is made up; a missing creation time
-    // takes the start's.
-    internal static AgendaEvent? Event(JsonObject node)
+    // takes the start's. local: the planner's zone, for an event that counts its days in another (the index).
+    internal static AgendaEvent? Event(JsonObject node, TimeZoneInfo? local = null)
     {
         if (Text(node["title"]) is not { } title || AgendaTime.Parse(Text(node["start"])) is not { } start) return null;
         bool allDay = node["allDay"] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
@@ -191,9 +194,13 @@ public sealed class AgendaStore(string directory)
         var skipped = (node["skipped"] as JsonArray ?? []).Select(day => AgendaTime.ParseDay(Text(day))).OfType<DateOnly>().Distinct().ToList();
         // A reminder that cannot be read, or one out of range (AgendaReminders.Normalize), is dropped: the event stays, without one.
         int? remind = node["remind"] is System.Text.Json.Nodes.JsonValue minutes && minutes.TryGetValue<int>(out var read) ? read : null;
+        var kept = Text(node["kept"]);
+        var zones = kept is not null && local is not null && AgendaTime.Parse(Text(node["zoneStart"])) is { } zoneStart ? AgendaIcsItems.KeptZones(kept, local, zoneStart) : null;
+        // Without its zone the event would repeat on other days: it is not read (AgendaFolder then reads its file).
+        if (local is not null && zones is null && node["zoneStart"] is not null) return null;
         var item = AgendaBook.Shape(Id(node), title, start, end, allDay, Text(node["detail"]), Source(node["source"]), created, repeat, AgendaTime.ParseDay(Text(node["until"])), skipped, remind,
-            rule, changes);
-        return item is null ? null : item with { Extra = Rest(node, unknown ? EventKeys[..^5] : EventKeys) };
+            rule, changes, zones);
+        return item is null ? null : item with { Kept = kept, Extra = Rest(node, unknown ? EventKeys[..^5] : EventKeys) };
     }
 
     private static AgendaChange? Change(JsonObject node)

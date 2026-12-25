@@ -12,6 +12,9 @@ public static class AgendaCalendar
     // weekdays (4 + 18), a gap (4) that keeps the first row's chosen fill off the weekdays, and six rows. A week is WeekHeight
     // high; Narrow needs its title, the week (6 + 46) and room for a row of the day and the add bar.
     public const double MonthWidth = 238, CellHeight = 36, MinCellHeight = 30, MaxCellHeight = 50, WeekHeight = 46, MonthGap = 4, MonthHead = 24 + 4 + 18 + MonthGap;
+    // With something under the dates (AgendaLocale.HasUnder) the month is wider, 42 a day, so that three Chinese characters fit, and a
+    // week is higher where the page has the room. A month's cell lower than MinUnderCell has no room for it and leaves it out.
+    public const double UnderMonthWidth = 294, MinUnderCell = 37, UnderWeekHeight = 58;
     public const double WideHeight = MonthHead + 6 * MinCellHeight, NarrowHeight = 24 + 6 + WeekHeight + 6 + 40 + 34;
     // Below this panel width the month gives way to the week. From WideWidth to FullWidth the month (down to NarrowMonthWidth,
     // 30 a day) and the gap holding the line between it and the day (Divider, down to NarrowDivider) narrow, so the day keeps
@@ -22,26 +25,32 @@ public static class AgendaCalendar
     public static AgendaLayout LayoutFor(double panelWidth, double height)
         => panelWidth >= WideWidth && height >= WideHeight ? AgendaLayout.Wide : height >= NarrowHeight ? AgendaLayout.Narrow : AgendaLayout.Short;
 
-    // The wide month's width and the gap after it, for the page's width: whole DIPs, full from FullWidth on.
-    public static (double Month, double Divider) WideColumns(double panelWidth)
+    // The wide month's width and the gap after it, for the page's width: whole DIPs, full from FullWidth on (from as much more as the
+    // month is wider with something under the dates, so the day keeps its room).
+    public static (double Month, double Divider) WideColumns(double panelWidth, bool under = false)
     {
-        double share = Math.Clamp((panelWidth - WideWidth) / (FullWidth - WideWidth), 0, 1);
-        return (Math.Round(NarrowMonthWidth + share * (MonthWidth - NarrowMonthWidth)), Math.Round(NarrowDivider + share * (Divider - NarrowDivider)));
+        double month = under ? UnderMonthWidth : MonthWidth;
+        double share = Math.Clamp((panelWidth - WideWidth) / (FullWidth + month - MonthWidth - WideWidth), 0, 1);
+        return (Math.Round(NarrowMonthWidth + share * (month - NarrowMonthWidth)), Math.Round(NarrowDivider + share * (Divider - NarrowDivider)));
     }
 
     // A cell's height in the wide month: six rows fill what the column has under its head, within the cell's limits.
     public static double CellHeightFor(double height) => Math.Clamp(Math.Floor((height - MonthHead) / 6), MinCellHeight, MaxCellHeight);
 
-    // The first day of day's week; weeks begin on Monday unless the settings say Sunday (DeckSettings.AgendaWeekStart).
-    public static DateOnly WeekStart(DateOnly day, AgendaWeekStart first = AgendaWeekStart.Monday)
-        => day.AddDays(-(((int)day.DayOfWeek + (first == AgendaWeekStart.Sunday ? 0 : 6)) % 7));
+    // A week's height in the narrow form, for the height the page has.
+    public static double WeekHeightFor(double height, bool under) => under && height >= NarrowHeight + UnderWeekHeight - WeekHeight ? UnderWeekHeight : WeekHeight;
+
+    // The first day of day's week, for weeks that begin on first (AgendaLocale.WeekStart).
+    public static DateOnly WeekStart(DateOnly day, DayOfWeek first = DayOfWeek.Monday)
+        => day.AddDays(-(((int)day.DayOfWeek - (int)first + 7) % 7));
 
     // The seven weekdays in the order a week shows them.
-    public static IReadOnlyList<DayOfWeek> Weekdays(AgendaWeekStart first = AgendaWeekStart.Monday)
-        => [.. Enumerable.Range(first == AgendaWeekStart.Sunday ? 0 : 1, 7).Select(day => (DayOfWeek)(day % 7))];
+    public static IReadOnlyList<DayOfWeek> Weekdays(DayOfWeek first = DayOfWeek.Monday)
+        => [.. Enumerable.Range((int)first, 7).Select(day => (DayOfWeek)(day % 7))];
 
-    // The first day the month view shows: the first day of the week the month begins in. The view always shows six weeks from it.
-    public static DateOnly FirstShown(int year, int month, AgendaWeekStart first = AgendaWeekStart.Monday) => WeekStart(new DateOnly(year, month, 1), first);
+    // The first day the month view shows for the month that begins on month: the first day of the week that day is in. The view always
+    // shows six weeks from it, which holds a month of any of the calendars.
+    public static DateOnly FirstShown(DateOnly month, DayOfWeek first = DayOfWeek.Monday) => WeekStart(month, first);
 
     // Where a new event on day starts: on today the next half hour (14:20 gives 14:30), at the latest 23:00; on another day 09:00.
     public static DateTime NewEventStart(DateOnly day, DateTime now)

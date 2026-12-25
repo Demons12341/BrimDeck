@@ -56,11 +56,13 @@ internal sealed class TaskbarFlashWatch : IDisposable
 
     private static int ProcessOf(nint window) { GetWindowThreadProcessId(window, out uint pid); return (int)pid; }
 
-    // The foreground window is the flashing one or belongs to the same process.
+    // The foreground window is the flashing one or belongs to the same process. A hidden window is not in use: for some seconds
+    // after a window is closed to the tray Windows may still give it as the foreground one (WeCom, 2026-12-24: a message that
+    // came 3 seconds after closing flashed for 2.6 seconds before the foreground changed).
     private static bool InApplication(nint window)
     {
         var foreground = GetForegroundWindow();
-        if (foreground == 0) return false;
+        if (foreground == 0 || !IsWindowVisible(foreground)) return false;
         if (foreground == window) return true;
         GetWindowThreadProcessId(window, out uint flashing);
         GetWindowThreadProcessId(foreground, out uint front);
@@ -80,5 +82,6 @@ internal sealed class TaskbarFlashWatch : IDisposable
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterShellHookWindow(nint window);
     [DllImport("user32.dll")] private static extern bool DeregisterShellHookWindow(nint window);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
 }

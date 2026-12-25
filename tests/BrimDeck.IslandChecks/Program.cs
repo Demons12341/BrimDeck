@@ -28,6 +28,8 @@ internal static class Checks
             var share = at >= 0 && at + 1 < lineArgs.Length && lineArgs[at + 1].Split('/') is [var index, var of] ? (int.Parse(index), int.Parse(of)) : (0, 1);
             return CompactLineChecks.Run(lineArgs.Where((_, i) => at < 0 || i != at && i != at + 1).FirstOrDefault(), share);
         }
+        // "bolt [folder]": only the part of "line" that holds the pixel theme's power bolt off its figure.
+        if (args is ["bolt", ..]) return CompactLineChecks.RunBolt(args.ElementAtOrDefault(1));
         if (args is ["toasts"]) { WindowsToastChecks.Run(); return 0; }
         if (args is ["clipboard"]) return ClipboardChecks.Run();
         if (args is ["picker"]) return PickerMarkChecks.Run();
@@ -38,6 +40,8 @@ internal static class Checks
         if (args is ["theme-interaction-editor"]) return ThemeInteractionChecks.Editor();
         // "placement": a DirectWrite text is drawn again when a parent moves it to a new device-pixel phase (TextPlacementChecks).
         if (args is ["placement"]) return TextPlacementChecks.Run();
+        // "font-faces": text is drawn in the weight it is laid out in, also from a variable font (FontFaceChecks).
+        if (args is ["font-faces"]) return FontFaceChecks.Run();
         if (args is ["monitor-grid", ..]) return MonitorGridChecks.Run(args.ElementAtOrDefault(1));
         // "clips": compare layout and pixel clips off screen, including scroll viewports.
         if (args is ["clips"]) return PixelClipChecks.Run();
@@ -46,9 +50,10 @@ internal static class Checks
         // "outline": off-screen pixel comparison of IslandBorder with AlwaysOutlineClip = true vs false.
         if (args is ["outline"]) return IslandOutlineChecks.Run();
         if (args is ["settings-lines", ..]) return SettingsLineChecks.Run(args.Length > 1 ? args[1] : null);
+        if (args is ["data-access"]) return DataFolderAccessChecks.Run();
         if (args is ["settings-switches"]) return SettingsSwitchChecks.Run();
-        // "agent-icons": the copies of the icons coding agents' reports name (AgentIconChecks).
-        if (args is ["agent-icons"]) return AgentIconChecks.Run();
+        // "agent-icons": the copies of the icons coding agents' reports name (AgentIconChecks), and the time their rings are at (AgentTurnChecks).
+        if (args is ["agent-icons"]) return Math.Max(AgentIconChecks.Run(), AgentTurnChecks.Run());
         if (args is ["music-launchers"]) return MusicLauncherChecks.Run();
         // "wheel": a list that glides with the wheel and follows a touchpad (WheelGlideChecks).
         if (args is ["wheel"]) return WheelGlideChecks.Run();

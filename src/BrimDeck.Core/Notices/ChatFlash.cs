@@ -17,15 +17,14 @@ public static class ChatFlashApps
     // 3.2 seconds (measured 2026-11-26), and again. Four seconds of stillness end a message, so a flashing that goes on is one.
     public static readonly TimeSpan DingTalkQuiet = TimeSpan.FromSeconds(4);
 
-    // WeChat, Feishu and DingTalk are on (DingTalk flashes while "消息任务栏图标闪动" is on in its settings). Feishu flashes its
+    // WeChat, WeCom, Feishu and DingTalk are on (DingTalk flashes while "消息任务栏图标闪动" is on in its settings). Feishu flashes its
     // button about five times within four seconds for each message while its window is not in front, also with its banner
     // off, and not for a chat set to "免打扰" or with "新消息通知" off (measured 2026-11-26 on Feishu 8.9): the filter's window
-    // makes that one message. The others are rows waiting to be verified on a real machine (their executable names are not
-    // checked).
+    // makes that one message. QQ sends Windows notifications instead; its row is off.
     public static readonly IReadOnlyList<ChatFlashApp> All =
     [
         new("wechat", "微信", "WeChat", ["Weixin.exe", "WeChat.exe"], true, ChatRestore.WeChatUri),
-        new("wecom", "企业微信", "WeCom", ["WXWork.exe"], false),
+        new("wecom", "企业微信", "WeCom", [WeComApp.Program], true),
         new("qq", "QQ", "QQ", ["QQ.exe"], false),
         new("feishu", "飞书", "Feishu", ["Feishu.exe", "Lark.exe"], true),
         new("dingtalk", "钉钉", "DingTalk", ["DingTalk.exe"], true, QuietGap: DingTalkQuiet)
@@ -40,8 +39,9 @@ public static class ChatFlashApps
 
     // Where an installed chat's program is, from the icons Windows' list of installed programs names for its entries
     // (Uninstall\*\DisplayIcon: "D:\Tencent\Weixin\Weixin.exe" in quotes, or D:\Tencent\QQNT\QQ.exe,0): the first that is one
-    // of the application's executables, written out in full on a local drive.
-    public static string? InstalledPath(ChatFlashApp app, IEnumerable<string?> displayIcons)
+    // of the application's executables, written out in full on a local drive, and there (exists, when given: an entry may be left
+    // from an earlier installation).
+    public static string? InstalledPath(ChatFlashApp app, IEnumerable<string?> displayIcons, Func<string, bool>? exists = null)
     {
         foreach (var icon in displayIcons)
         {
@@ -50,7 +50,7 @@ public static class ChatFlashApps
             if (path.StartsWith('"')) path = path.IndexOf('"', 1) is var end and > 0 ? path[1..end] : "";
             else if (path.LastIndexOf(',') is var comma and > 0 && int.TryParse(path[(comma + 1)..], out _)) path = path[..comma];
             path = path.Trim();
-            if (NoticeIntake.IsLocalWindowsPath(path) && Find(path, [app]) is not null) return path;
+            if (NoticeIntake.IsLocalWindowsPath(path) && Find(path, [app]) is not null && exists?.Invoke(path) != false) return path;
         }
         return null;
     }

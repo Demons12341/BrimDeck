@@ -606,7 +606,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             followRow = Toggle(Loc.T("字体应用到设置窗口", "Apply font to settings window"), S.SettingsFollowsFont,
                 on => { Change(s => s.SettingsFollowsFont = on); RebuildTheme(); });
         }
-        Group(Row(Loc.T("主题", "Theme"),SegmentBorder(themes)),Row(Loc.T("语言", "Language"),language),Row(Loc.T("缩放", "Scale"),scale),BackgroundTransparencyRow(),ContentTransparencyRow(),
+        Group(Row(Loc.T("主题", "Theme"),SegmentBorder(themes)),Row(Loc.T("语言", "Language"),language),TimeZoneRow(),Row(Loc.T("缩放", "Scale"),scale),BackgroundTransparencyRow(),ContentTransparencyRow(),
             fontRow,followRow,Row(Loc.T("字体预览", "Font preview"),fontSample));
         Interaction(); WindowRules();
     }
@@ -796,7 +796,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     // the user added and their quota sources, the largest loss of any page, so it says so.
     private string ResetConfirmText(int page) => Loc.T($"将把“{_pages[page]}”页的全部设置恢复为默认值。", $"This puts every setting on the {_pages[page]} page back to its default.")
         + (page == 3 ? Loc.T("\n\n应用列表也会换回默认：你添加的应用、各应用的额度来源与自定义设置都会消失。", "\n\nThe application list also goes back to the default: the applications you added, and each one's quota source and custom settings, are removed.") : "")
-        + (page == NoticeAppsSettingsPage ? Loc.T("\n\n列表换回 QQ、微信、钉钉和飞书：你添加的应用、各应用的等级、横幅开关与单独设置的样式都会消失。", "\n\nThe list goes back to QQ, WeChat, DingTalk and Feishu: the applications you added, and each one's level, banner switch and own looks, are removed.") : "")
+        + (page == NoticeAppsSettingsPage ? Loc.T("\n\n列表换回 QQ、微信、企业微信、钉钉和飞书：你添加的应用、各应用的等级、横幅开关与单独设置的样式都会消失。", "\n\nThe list goes back to QQ, WeChat, WeCom, DingTalk and Feishu: the applications you added, and each one's level, banner switch and own looks, are removed.") : "")
         + (page == AgentsSettingsPage ? Loc.T("\n\n你新建的样式会被删除，所有工具改用“默认”样式；“仅在岛上审批”“仅在岛上回答”改回“仅提醒”。已开启的工具保持开启。", "\n\nThe styles you made are deleted and every tool uses “Default”; every “Island only” item goes back to “Notice only”. Tools that are on stay on.") : "");
     private void ResetPage()
     {
@@ -812,8 +812,8 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         {
             switch(_page)
             {
-                case 0:s.StartupMode=Native.StartupRegistration.Mode();s.FullSpeed=defaults.FullSpeed;s.ShowTrayIcon=defaults.ShowTrayIcon;s.MemoryMode=defaults.MemoryMode;s.Theme=defaults.Theme;s.Language=Loc.SystemLanguage();s.OpenDelay=defaults.OpenDelay;s.ClickToExpand=defaults.ClickToExpand;s.CloseDelay=defaults.CloseDelay;s.Animations=defaults.Animations;s.AnimationDuration=defaults.AnimationDuration;s.AlwaysOnTop=defaults.AlwaysOnTop;s.ForceTopmost=defaults.ForceTopmost;s.Maximized=defaults.Maximized;s.Borderless=defaults.Borderless;s.Exclusive=defaults.Exclusive;s.Occupied=defaults.Occupied;s.FullscreenRules=[];s.PanelScale=defaults.PanelScale;s.CompactSurfaceTransparency=defaults.CompactSurfaceTransparency;s.ExpandedSurfaceTransparency=defaults.ExpandedSurfaceTransparency;s.CompactRimTransparency=defaults.CompactRimTransparency;s.ExpandedRimTransparency=defaults.ExpandedRimTransparency;s.CompactContentTransparency=defaults.CompactContentTransparency;s.ExpandedContentTransparency=defaults.ExpandedContentTransparency;s.UiFont=defaults.UiFont;s.SettingsFollowsFont=defaults.SettingsFollowsFont;
-                    s.ClickThrough=defaults.ClickThrough;s.ClickThroughPanel=defaults.ClickThroughPanel;s.ClickThroughKeyboard=defaults.ClickThroughKeyboard;s.WindowCapture=defaults.WindowCapture;break;
+                case 0:s.StartupMode=Native.StartupRegistration.Mode();s.FullSpeed=defaults.FullSpeed;s.ShowTrayIcon=defaults.ShowTrayIcon;s.MemoryMode=defaults.MemoryMode;s.Theme=defaults.Theme;s.Language=Loc.SystemLanguage();s.TimeZone=defaults.TimeZone;s.OpenDelay=defaults.OpenDelay;s.ClickToExpand=defaults.ClickToExpand;s.CloseDelay=defaults.CloseDelay;s.Animations=defaults.Animations;s.AnimationDuration=defaults.AnimationDuration;s.AlwaysOnTop=defaults.AlwaysOnTop;s.ForceTopmost=defaults.ForceTopmost;s.Maximized=defaults.Maximized;s.Borderless=defaults.Borderless;s.Exclusive=defaults.Exclusive;s.Occupied=defaults.Occupied;s.FullscreenRules=[];s.PanelScale=defaults.PanelScale;s.CompactSurfaceTransparency=defaults.CompactSurfaceTransparency;s.ExpandedSurfaceTransparency=defaults.ExpandedSurfaceTransparency;s.CompactRimTransparency=defaults.CompactRimTransparency;s.ExpandedRimTransparency=defaults.ExpandedRimTransparency;s.CompactContentTransparency=defaults.CompactContentTransparency;s.ExpandedContentTransparency=defaults.ExpandedContentTransparency;s.UiFont=defaults.UiFont;s.SettingsFollowsFont=defaults.SettingsFollowsFont;
+                    s.ClickThrough=defaults.ClickThrough;s.ClickThroughPanel=defaults.ClickThroughPanel;s.ClickThroughKeyboard=defaults.ClickThroughKeyboard;s.WindowCapture=defaults.WindowCapture;s.PixelShift=defaults.PixelShift;break;
                 case HotkeysPage:foreach(var kind in Enum.GetValues<HotkeyKind>())s.SetHotkey(kind,defaults.Hotkey(kind));break;
                 case 1:s.Style=defaults.Style;s.LineOpens=defaults.LineOpens;s.NotchSummary=defaults.NotchSummary;s.NotchMusic=defaults.NotchMusic;s.CapsuleSummary=defaults.CapsuleSummary;s.CapsuleMusic=defaults.CapsuleMusic;s.MusicIndicatorProgress=defaults.MusicIndicatorProgress;
                     s.QuotaRingNames=defaults.QuotaRingNames;s.QuotaRingLabels=defaults.QuotaRingLabels;s.QuotaRingFigures=defaults.QuotaRingFigures;s.QuotaRingResets=defaults.QuotaRingResets;
@@ -842,7 +842,9 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
                     s.MusicLyricColor=defaults.MusicLyricColor;s.MusicLyricCustomColor=defaults.MusicLyricCustomColor;break;
                 case MusicGesturesPage:s.MusicDragLeft=defaults.MusicDragLeft;s.MusicDragRight=defaults.MusicDragRight;s.MusicDragUp=defaults.MusicDragUp;s.MusicDragDown=defaults.MusicDragDown;
                     s.MusicSwipeLeft=defaults.MusicSwipeLeft;s.MusicSwipeRight=defaults.MusicSwipeRight;break;
-                case 6:s.NeteaseAutoFullControl=defaults.NeteaseAutoFullControl;s.CloudyFullControl=defaults.CloudyFullControl;s.AppleMusicFullControl=defaults.AppleMusicFullControl;s.BodianFullControl=defaults.BodianFullControl;break;
+                case 6:s.NeteaseAutoFullControl=defaults.NeteaseAutoFullControl;s.CloudyFullControl=defaults.CloudyFullControl;s.AppleMusicFullControl=defaults.AppleMusicFullControl;s.BodianFullControl=defaults.BodianFullControl;
+                    // The players added by hand stay listed, at their default.
+                    s.PlayerLyricLeads=[];s.LyricPlayers=[.. s.LyricPlayers.Select(player=>player with{Lead=0})];break;
                 // The default theme, with its own colors and suggested clock, the clock reset as the collapsed page resets it; the
                 // other themes keep what was saved for them.
                 case ThemePage:{ChooseTheme(s,defaults.PanelTheme);var palette=PanelThemes.Resolve(PanelTheme.Find(defaults.PanelTheme));
@@ -850,18 +852,19 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
                     PanelThemes.ApplyMatching(palette,s);break;}
                 // The two switches (collapsed and expanded view) and the applications (the other page) stay as they are.
                 case NoticesSettingsPage:s.NoticePopupsEnabled=defaults.NoticePopupsEnabled;s.NoticePopupsIncludePlain=defaults.NoticePopupsIncludePlain;s.IndicatorNoticeStyle=defaults.IndicatorNoticeStyle;s.HiddenNoticeStyle=defaults.HiddenNoticeStyle;
-                    s.NoticeStyles=new();s.NoticeStaySeconds=defaults.NoticeStaySeconds;s.NoticeSoundVolume=defaults.NoticeSoundVolume;s.NoticeStripIcons=defaults.NoticeStripIcons;s.NoticeStripSummary=defaults.NoticeStripSummary;s.NoticeLineDot=defaults.NoticeLineDot;s.NoticeStripAgents=defaults.NoticeStripAgents;s.NoticeAgentsMerged=defaults.NoticeAgentsMerged;s.NoticeHoverStays=defaults.NoticeHoverStays;
+                    s.NoticeStyles=new();s.NoticeStaySeconds=defaults.NoticeStaySeconds;s.NoticeSoundVolume=defaults.NoticeSoundVolume;s.NoticeStripIcons=defaults.NoticeStripIcons;s.NoticeStripSummary=defaults.NoticeStripSummary;s.NoticeLineDot=defaults.NoticeLineDot;s.NoticeStripAgents=defaults.NoticeStripAgents;s.NoticeAgentsMerged=defaults.NoticeAgentsMerged;s.NoticeHoverStays=defaults.NoticeHoverStays;s.NoticeOpensPage=defaults.NoticeOpensPage;s.NoticeListLeft=defaults.NoticeListLeft;
                     s.NoticeRespectFocus=defaults.NoticeRespectFocus;s.NoticesPausedUntil=null;s.NoticeHistory=defaults.NoticeHistory;s.NoticeHistoryHours=defaults.NoticeHistoryHours;break;
                 // The list goes back to the applications a new user has; the WSL distributions stay, as they are set up in them.
                 case NoticeAppsSettingsPage:s.NoticeApps=[.. DeckSettings.DefaultNoticeApps()];s.NoticeAppsListed=true;break;
                 // The styles and where approvals and questions are answered; the tools stay on or off as they are, as turning one
                 // changes the tool's own settings file, and the tools found and seen are what BrimDeck learned, not settings.
-                case AgentsSettingsPage:s.AgentStyles=defaults.AgentStyles;s.AgentStyleOf=defaults.AgentStyleOf;s.AgentApprovalsHeld=defaults.AgentApprovalsHeld;s.AgentQuestionsHeld=defaults.AgentQuestionsHeld;
+                case AgentsSettingsPage:s.AgentStyles=defaults.AgentStyles;s.AgentStyleOf=defaults.AgentStyleOf;s.AgentApprovalsHeld=defaults.AgentApprovalsHeld;s.AgentQuestionsHeld=defaults.AgentQuestionsHeld;s.AgentFiguresShown=defaults.AgentFiguresShown;s.AgentFiguresTable=defaults.AgentFiguresTable;
                     _agentStyleShown=BrimDeck.Core.Agents.AgentStyle.DefaultId;_agentStyleRenaming=false;break;
                 // The planner's habits and what its collapsed part shows; the notch's and capsule's switches for the part are Collapsed
                 // view's (case 1), the page and its size Expanded view's (case 2). The events, to-dos and notes are data, not settings.
                 case AgendaSettingsPage:s.AgendaStripMode=defaults.AgendaStripMode;s.AgendaStripEvents=defaults.AgendaStripEvents;s.AgendaStripTodos=defaults.AgendaStripTodos;s.AgendaStripNote=defaults.AgendaStripNote;
-                    s.AgendaStripEventForm=defaults.AgendaStripEventForm;s.AgendaStripTodoForm=defaults.AgendaStripTodoForm;s.AgendaWeekStart=defaults.AgendaWeekStart;s.AgendaEventMinutes=defaults.AgendaEventMinutes;
+                    s.AgendaStripEventForm=defaults.AgendaStripEventForm;s.AgendaStripTodoForm=defaults.AgendaStripTodoForm;s.AgendaWeekStart=defaults.AgendaWeekStart;s.AgendaMainCalendar=defaults.AgendaMainCalendar;s.AgendaSecondCalendar=defaults.AgendaSecondCalendar;
+                    s.AgendaHolidays=defaults.AgendaHolidays;s.AgendaHolidayRegions=defaults.AgendaHolidayRegions;s.AgendaEventMinutes=defaults.AgendaEventMinutes;
                     s.AgendaRemindTimed=defaults.AgendaRemindTimed;s.AgendaRemindAllDay=defaults.AgendaRemindAllDay;s.AgendaSnoozeMinutes=defaults.AgendaSnoozeMinutes;s.AgendaLeftTodos=defaults.AgendaLeftTodos;
                     s.AgendaDoneTodos=defaults.AgendaDoneTodos;s.AgendaFromNotices=defaults.AgendaFromNotices;s.AgendaRemindOthers=defaults.AgendaRemindOthers;break;
             }
@@ -918,7 +921,10 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             Toggle(Loc.T("同时检测后方窗口", "Also check windows behind"), S.BackgroundWindows, value => Change(s => s.BackgroundWindows = value, DeckRefresh.None),
                 help: Loc.T("开启后，正在使用的窗口后方有窗口最大化、无边框全屏或与收起的 BrimDeck 重叠时，也按上面对应的规则处理。关闭后只检测正在使用的窗口。",
                     "When on, a window behind the window you are using that is maximized, in borderless full screen or overlapping the collapsed BrimDeck also follows the matching rule above. When off, only the window you are using is checked.")),
-            ExceptionsRow()
+            ExceptionsRow(),
+            Toggle(Loc.T("像素位移", "Pixel shift"), S.PixelShift, value => Change(s => s.PixelShift = value, DeckRefresh.None),
+                help: Loc.T("收起的面板每 2 分钟移动 1 个像素，降低 OLED 烧屏风险。",
+                    "Moves the collapsed panel by 1 pixel every 2 minutes to lower the risk of OLED burn-in."))
         })
         {
             rules.Children.Add(new Border { Height = 1, Background = UI.Brush(_palette.RowDivider) });
@@ -1117,12 +1123,8 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     // The lists have dozens of buttons each. Only the selector itself is needed until the list opens.
     private Action BuildSourceMenu(DropDownButton select, AppEntry entry, bool quota, ProviderId selected, Func<ProviderId, string> label)
     {
-        var layer = _sourceLayer;
-        var scroll = _scroll;
         var sources = quota ? ProviderCatalog.Sources : ProviderCatalog.UsageSources;
         var search = new SourceSearch(sources, label);
-        var field = SearchField(quota ? Loc.T("搜索配额来源", "Search quota sources") : Loc.T("搜索统计应用", "Search usage apps"), out var input);
-        field.Margin = new Thickness(2, 2, 2, 5);
         var items = new StackPanel();
         var options = new Dictionary<ProviderId, Button>();
         Button? current = null;
@@ -1165,6 +1167,19 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             }
             AutomationProperties.SetName(item, Loc.T("选择 ", "Select ") + label(id)); items.Children.Add(item);
         }
+        // Rank across quota groups while searching.
+        return SearchMenu(select, quota ? Loc.T("搜索配额来源", "Search quota sources") : Loc.T("搜索统计应用", "Search usage apps"), 224, items, current,
+            text => search.Find(text).Select(id => options[id]));
+    }
+
+    // The list of a DropDownButton, with a search field over it: items as they stand while nothing is typed, and what find gives
+    // for the words typed. current is brought into view as it opens. A list wider than the button ends where the button does.
+    private Action SearchMenu(DropDownButton select, string hint, double width, StackPanel items, Button? current, Func<string, IEnumerable<Button>> find)
+    {
+        var layer = _sourceLayer;
+        var scroll = _scroll;
+        var field = SearchField(hint, out var input);
+        field.Margin = new Thickness(2, 2, 2, 5);
         var original = items.Children.Cast<UIElement>().ToArray();
         var empty = TextLine(Loc.T("没有匹配的结果", "No matches"), 12, TextSecondary);
         empty.Margin = new Thickness(10, 8, 10, 8);
@@ -1175,7 +1190,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         // Keep the field the same width when filtering removes the scroll bar.
-        var panel = new DockPanel { Width = 224 };
+        var panel = new DockPanel { Width = width };
         DockPanel.SetDock(field, Dock.Top);
         panel.Children.Add(field);
         panel.Children.Add(list);
@@ -1187,12 +1202,12 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         KeyboardNavigation.SetTabNavigation(surface, KeyboardNavigationMode.Cycle);
         input.TextChanged += (_, _) =>
         {
-            // Rank across quota groups while searching. Restore their headings and original order when cleared.
+            // Headings and the original order come back when the field is cleared.
             items.Children.Clear();
             if (string.IsNullOrWhiteSpace(input.Text))
                 foreach (var row in original) items.Children.Add(row);
             else
-                foreach (var id in search.Find(input.Text)) items.Children.Add(options[id]);
+                foreach (var item in find(input.Text)) items.Children.Add(item);
             if (items.Children.Count == 0) items.Children.Add(empty);
             list.ScrollToTop();
         };
@@ -1280,7 +1295,8 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             surface.MaxHeight = Math.Max(0, Math.Min(surface.MaxHeight, down ? below : above));
             // Keep the field still when an upward-opening list gets shorter.
             if (!down) surface.Height = Math.Min(surface.DesiredSize.Height, surface.MaxHeight);
-            Canvas.SetLeft(surface, Math.Clamp(at.X, 0, Math.Max(0, layer.ActualWidth - surface.DesiredSize.Width)));
+            double left = surface.DesiredSize.Width > select.ActualWidth && at.X + surface.DesiredSize.Width > layer.ActualWidth - 24 ? at.X + select.ActualWidth - surface.DesiredSize.Width : at.X;
+            Canvas.SetLeft(surface, Math.Clamp(left, 0, Math.Max(0, layer.ActualWidth - surface.DesiredSize.Width)));
             Canvas.SetTop(surface, down ? at.Y + select.ActualHeight : at.Y - surface.Height);
             select.CloseMenu = CloseMenu;
             _shownPopups.Add(surface);

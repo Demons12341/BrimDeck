@@ -157,7 +157,7 @@ internal static class NoticeLevelTests
     {
         var odd = new DeckSettings
         {
-            NoticeAppsListed = true, NoticeStaySeconds = 5,
+            NoticeAppsListed = true, NoticeWeComListed = true, NoticeStaySeconds = 5,
             NoticeApps = [new() { Key = "a", Level = NoticeLevel.Persistent }, new() { Key = "b", Level = NoticeLevel.Silent }, new() { Key = "c", Level = (NoticeLevel)40 }]
         };
         odd.Normalize();

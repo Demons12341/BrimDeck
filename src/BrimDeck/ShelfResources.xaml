@@ -10,12 +10,12 @@
     <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"/><Setter Property="FontSize" Value="12"/>
     <Setter Property="Foreground" Value="{DynamicResource PanelPrimary}"/><Setter Property="Background" Value="{DynamicResource PanelPopup}"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
-      <Border Margin="12" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource PanelPopupBorder}" BorderThickness="1" CornerRadius="{DynamicResource PanelR10}" Padding="{TemplateBinding Padding}">
+      <local:SmoothBorder Margin="12" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource PanelPopupBorder}" BorderThickness="1" CornerRadius="{DynamicResource PanelR10}" Padding="{TemplateBinding Padding}">
         <Border.Effect><DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="5" Direction="270" Opacity=".5"/></Border.Effect>
         <ScrollViewer MaxHeight="400" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="True">
           <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
         </ScrollViewer>
-      </Border>
+      </local:SmoothBorder>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="ShelfMenuItem" TargetType="MenuItem">
@@ -24,21 +24,21 @@
     <Setter Property="Foreground" Value="{DynamicResource PanelPrimary}"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
       <Grid>
-        <Border x:Name="Chrome" Background="Transparent" CornerRadius="{DynamicResource PanelR6}" Height="{TemplateBinding Height}" Padding="{TemplateBinding Padding}">
+        <local:SmoothBorder x:Name="Chrome" Background="Transparent" CornerRadius="{DynamicResource PanelR6}" Height="{TemplateBinding Height}" Padding="{TemplateBinding Padding}">
           <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <ContentPresenter ContentSource="Header" VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}"/>
             <local:BrowserLabel x:Name="Hint" Grid.Column="1" Text="{TemplateBinding InputGestureText}" Margin="12,0,0,0" FontSize="11" Foreground="{DynamicResource PanelTertiary}" VerticalAlignment="Center"/>
             <Path x:Name="Arrow" Grid.Column="1" Data="M0,0 L3.5,3.5 L0,7" Stroke="{DynamicResource PanelSecondary}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Margin="12,0,1,0" VerticalAlignment="Center" Visibility="Collapsed"/>
           </Grid>
-        </Border>
+        </local:SmoothBorder>
         <!-- Beside the menu, level with its row: the frame's 12 DIP for the shadow is not counted where the submenu is placed (seen on
              screen), so the offsets take only the menu's padding and outline. -->
         <Popup x:Name="PART_Popup" Placement="Right" HorizontalOffset="2" VerticalOffset="-5" IsOpen="{TemplateBinding IsSubmenuOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="None">
-          <Border Margin="12" Background="{DynamicResource PanelPopup}" BorderBrush="{DynamicResource PanelPopupBorder}" BorderThickness="1" CornerRadius="{DynamicResource PanelR10}" Padding="4" MinWidth="128" MaxWidth="280">
+          <local:SmoothBorder Margin="12" Background="{DynamicResource PanelPopup}" BorderBrush="{DynamicResource PanelPopupBorder}" BorderThickness="1" CornerRadius="{DynamicResource PanelR10}" Padding="4" MinWidth="128" MaxWidth="280">
             <Border.Effect><DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="5" Direction="270" Opacity=".5"/></Border.Effect>
             <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
-          </Border>
+          </local:SmoothBorder>
         </Popup>
       </Grid>
       <ControlTemplate.Triggers>
@@ -48,23 +48,23 @@
       </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
-  <!-- The monitor sort button expands in place. Its top row replaces the closed button. -->
+  <!-- The monitor sort button expands in place. Its top row replaces the closed button, whose corners it has. -->
   <Style x:Key="MonitorSortMenu" TargetType="ContextMenu">
     <Setter Property="OverridesDefaultStyle" Value="True"/>
     <Setter Property="HasDropShadow" Value="False"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
-      <Border Background="{DynamicResource PanelPopup}" CornerRadius="{DynamicResource PanelR10}">
+      <local:SmoothBorder Background="{DynamicResource PanelPopup}" CornerRadius="{DynamicResource PanelR6}">
         <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
-      </Border>
+      </local:SmoothBorder>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="MonitorSortChoice" TargetType="MenuItem">
     <Setter Property="OverridesDefaultStyle" Value="True"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
-      <Border x:Name="Choice" Background="Transparent" CornerRadius="{DynamicResource PanelR10}">
+      <local:SmoothBorder x:Name="Choice" Background="Transparent" CornerRadius="{DynamicResource PanelR6}">
         <ContentPresenter ContentSource="Header" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
-      </Border>
+      </local:SmoothBorder>
       <ControlTemplate.Triggers>
         <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Choice" Property="Background" Value="{DynamicResource PanelHover}"/></Trigger>
         <Trigger Property="IsChecked" Value="True"><Setter TargetName="Choice" Property="Background" Value="{DynamicResource PanelFillSelected}"/></Trigger>
@@ -100,9 +100,9 @@
       <!-- No Padding here: the text box gives its padding to its text itself (as the settings' fields rely on); passing it to the
            frame as well put the text twice as far in as the placeholder. -->
       <!-- The outline is blue only while the box has the keyboard; otherwise the popups' faint outline. -->
-      <Border x:Name="Frame" Background="#12FFFFFF" BorderBrush="{DynamicResource PanelPopupBorder}" BorderThickness="1" CornerRadius="{DynamicResource PanelR6}">
+      <local:SmoothBorder x:Name="Frame" Background="#12FFFFFF" BorderBrush="{DynamicResource PanelPopupBorder}" BorderThickness="1" CornerRadius="{DynamicResource PanelR6}">
         <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
-      </Border>
+      </local:SmoothBorder>
       <ControlTemplate.Triggers>
         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource PanelAccent}"/></Trigger>
       </ControlTemplate.Triggers>

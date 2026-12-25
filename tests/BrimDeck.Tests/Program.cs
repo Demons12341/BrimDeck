@@ -26,14 +26,17 @@ try
     await TraeUsageTests.Run(root, Check);
     await ProfileDirectoryTests.Run(root, Check);
     await DoubaoQuotaUsageTests.Run(root, Check);
+    await MuseUsageTests.Run(root, Check);
     await VolcengineArkUsageTests.Run(root, Check);
     await NoticeProtocolTests.Run(Check);
     NoticeMomentsTests.Run(Check);
     NoticeAgendaTests.Run(Check);
     await NoticeWslOpsTests.Run(Check);
     NoticeCoreTests.Run(root, Check);
+    NoticeEmptyFitTests.Run(Check);
     NoticeLevelTests.Run(root, Check);
     NoticeReboundTests.Run(Check);
+    PixelNoticeTests.Run(Check);
     AgentShowTests.Run(Check);
     NoticeSoundTests.Run(Check);
     BrimCliTests.Run(Check);
@@ -41,6 +44,7 @@ try
     WslTranscriptWatchTests.Run(Check);
     AgentHookTests.Run(Check);
     AgentSpeedTests.Run(Check);
+    AgentFiguresTests.Run(Check);
     AgentSpeedCodeAgentTests.Run(root, Check);
     AgentSpeedQoderTests.Run(root, Check);
     AgentSpeedSqliteTests.Run(root, Check);
@@ -94,10 +98,12 @@ try
     DaylightTests.Run(root, Check);
     PanelThemeEditorTests.Run(root, Check);
     PixelBlocksTests.Run(root, Check);
+    CornerCurveTests.Run(Check);
     ThemeCoverageTests.Run(Check, Environment.GetEnvironmentVariable("BRIMDECK_THEME_REPORT") == "1");
     DisplayLayoutTests.Run(Check);
     ProfileTests.Run(Check);
     MediaAppTargetTests.Run(Check);
+    LyricLeadsTests.Run(Check);
     CollapsedHoverTests.Run(Check);
     EdgeFrameTests.Run(Check);
     CollapsedMoveTests.Run(Check);
@@ -129,6 +135,7 @@ try
     DevicePollingTests.Run(Check);
     DeviceUseTests.Run(Check);
     CompactTextRuleTests.Run(Check);
+    SmoothCornerRuleTests.Run(Check);
     OwnerModalTests.Run(Check);
     DeviceReadTests.Run(Check);
     BrandFamilyTests.Run(Check);
@@ -170,6 +177,7 @@ try
     UsageTrendTests.Run(Check);
     FullscreenRuleTests.Run(Check);
     IndicatorCapsuleTests.Run(Check);
+    PixelShiftTests.Run(Check);
     LanguageTests.Run(root, Check);
     await ConfiguredProviderTests.Run(Check);
     await ZCodeUsageTests.Run(root, Check);
@@ -183,6 +191,7 @@ try
     await OpenCodeUsageTests.Run(root, Check);
     await GrokBotUsageTests.Run(root, Check);
     await CursorUsageTests.Run(root, Check);
+    TimeZoneTests.Run(root, Check);
     AgendaTests.Run(root, Check);
     AgendaReminderTests.Run(root, Check);
     AgendaFolderTests.Run(root, Check);
@@ -190,6 +199,7 @@ try
     AgendaRuleTests.Run(Check);
     AgendaStripTests.Run(Check);
     SettingsStoreTests.Run(root, Check);
+    AgendaLocaleTests.Run(Check);
     await ClaudeQuotaTests.Run(root, Check);
     await QuotaParserTests.Run(Check);
     await PricingCatalogTests.Run(root, Check);

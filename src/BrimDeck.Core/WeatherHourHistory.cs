@@ -75,20 +75,53 @@ public static class WeatherHourHistory
     }
 
     // 把一份快照里的整点数据并入历史，写盘失败不影响刷新。保留当前整点之前 KeepHours 小时以来的数据：预报里的小时
-    // 过去之后仍留着，过去的小时和当前小时用的就是同一来源当时的预报。没有给出当前整点时以最新整点为基准。
-    public static void Record(string key, IEnumerable<HourPoint> hours, string? now = null) => Merge(key, hours, now, replace: true);
+    // 过去之后仍留着，没有实况（Observe）的小时用的就是同一来源当时的预报。没有给出当前整点时以最新整点为基准。
+    public static void Record(string key, IEnumerable<HourPoint> hours, string? now = null) => Merge(key, hours, now);
 
-    // 只在历史里还没有这个小时的数据时记下（后台读取的实况）：已有的预报不被替换。
-    public static void Fill(string key, HourPoint hour, string now) => Merge(key, [hour], now, replace: false);
+    // 记下某个整点的实况（ObservedAt 不为空）：替换这个小时的预报；已有实况时，只由观测时间更接近整点的替换。
+    public static void Observe(string key, HourPoint observed, string now)
+    {
+        lock (Lock)
+        {
+            var known = LoadLocked(key).GetValueOrDefault(observed.Time);
+            if (known?.ObservedAt is not null && FromHour(known) <= FromHour(observed)) return;
+            Record(key, [Overlay(observed, known)], now);
+        }
+    }
+
+    // 实况的观测时间与所属整点相差多久。
+    private static TimeSpan FromHour(HourPoint hour) => (hour.ObservedAt!.Value.DateTime - ParseTime(hour.Time)).Duration();
+
+    // 实况没有的读数（降水概率、空气质量等）沿用这个小时的预报。
+    internal static HourPoint Overlay(HourPoint observed, HourPoint? forecast) => new()
+    {
+        Time = observed.Time,
+        ObservedAt = observed.ObservedAt,
+        Temperature = observed.Temperature ?? forecast?.Temperature,
+        FeelsLike = observed.FeelsLike ?? forecast?.FeelsLike,
+        Humidity = observed.Humidity ?? forecast?.Humidity,
+        Code = observed.Code ?? forecast?.Code,
+        RainProb = observed.RainProb ?? forecast?.RainProb,
+        PrecipMm = observed.PrecipMm ?? forecast?.PrecipMm,
+        WindKmh = observed.WindKmh ?? forecast?.WindKmh,
+        WindGustKmh = observed.WindGustKmh ?? forecast?.WindGustKmh,
+        WindDirDeg = observed.WindDirDeg ?? forecast?.WindDirDeg,
+        PressureHpa = observed.PressureHpa ?? forecast?.PressureHpa,
+        Uv = observed.Uv ?? forecast?.Uv,
+        DewPointC = observed.DewPointC ?? forecast?.DewPointC,
+        CloudPercent = observed.CloudPercent ?? forecast?.CloudPercent,
+        VisibilityKm = observed.VisibilityKm ?? forecast?.VisibilityKm,
+        Aqi = observed.Aqi ?? forecast?.Aqi,
+    };
 
     private static bool Same(HourPoint a, HourPoint b)
         => a.Time == b.Time && a.Temperature == b.Temperature && a.FeelsLike == b.FeelsLike && a.Humidity == b.Humidity
             && a.Code == b.Code && a.RainProb == b.RainProb && a.PrecipMm == b.PrecipMm && a.WindKmh == b.WindKmh
             && a.WindGustKmh == b.WindGustKmh && a.WindDirDeg == b.WindDirDeg && a.PressureHpa == b.PressureHpa
             && a.Uv == b.Uv && a.DewPointC == b.DewPointC && a.CloudPercent == b.CloudPercent && a.VisibilityKm == b.VisibilityKm
-            && a.Aqi == b.Aqi;
+            && a.Aqi == b.Aqi && a.ObservedAt == b.ObservedAt;
 
-    private static void Merge(string key, IEnumerable<HourPoint> hours, string? now, bool replace)
+    private static void Merge(string key, IEnumerable<HourPoint> hours, string? now)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
         lock (Lock)
@@ -99,11 +132,7 @@ public static class WeatherHourHistory
             foreach (var hour in hours)
             {
                 if (string.IsNullOrWhiteSpace(hour.Time) || !hour.HasData()) continue;
-                if (dict.TryGetValue(hour.Time, out var known))
-                {
-                    if (!replace && known.HasData()) continue;
-                    if (Same(known, hour)) continue;
-                }
+                if (dict.TryGetValue(hour.Time, out var known) && Same(known, hour)) continue;
                 dict[hour.Time] = hour;
                 changed = true;
             }

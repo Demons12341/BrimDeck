@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using BrimDeck.Core;
 using BrimDeck.Native;
 
@@ -41,6 +42,7 @@ public partial class SettingsWindow
     private void ClipboardSettings()
     {
         WatchShelf();
+        ShelfTroubleRow();
         var notice = Toggle(Loc.T("复制时在岛上提示", "Notify on the island when copying"), S.ClipboardCopyNotice, value => Change(s => s.ClipboardCopyNotice = value, DeckRefresh.None),
             help: Loc.T("复制文字或图片后，以通知形式在岛上短暂显示内容摘要，不进入通知记录。需要开启记录剪贴板，通知未开启时不提示。",
                 "Briefly shows a summary on the island as a notice after copying text or an image; not kept in notice history. Requires clipboard recording; nothing shows while notices are off."));
@@ -125,8 +127,10 @@ public partial class SettingsWindow
     private void TransferSettings()
     {
         WatchShelf();
+        ShelfTroubleRow();
         // One choice for both buttons: the right button always does what the left does not.
-        Group(MusicChoice(Loc.T("拖出文件", "Drag files out"), S.TransferDragOut,
+        Group(Toggle(Loc.T("显示文件扩展名", "Show file extensions"), S.ShelfFileExtensions, value => Change(s => s.ShelfFileExtensions = value)),
+            MusicChoice(Loc.T("拖出文件", "Drag files out"), S.TransferDragOut,
                 [(TransferDragOut.Copy, Loc.T("左键复制，右键移动", "Left copies, right moves")), (TransferDragOut.Move, Loc.T("左键移动，右键复制", "Left moves, right copies"))],
                 value => Change(s => s.TransferDragOut = value, DeckRefresh.None), width: Loc.IsEnglish ? 344 : 292,
                 // The last Chinese sentence is two characters wider than the description's width and would leave them alone on a
@@ -138,6 +142,27 @@ public partial class SettingsWindow
         SectionTitle(Loc.T("分类", "Categories"), help: () => Loc.T("一个文件可以放进多个分类。单击筛选按钮设置自动放入的规则。拖动调整顺序。原文件不受影响。",
             "A file can be in several categories. The filter button sets what goes in by itself. Drag to reorder. The original files are not touched."));
         ShowShelfLists(ShelfSide.Files);
+    }
+
+    // At the top of both pages while the saved list does not show (ShelfService.Trouble): why, and what can be done.
+    private Border? _shelfTrouble;
+    private void ShelfTroubleRow() => Target.Children.Add(_shelfTrouble = new Border { Child = ShelfTroubleGroup() });
+    private StackPanel? ShelfTroubleGroup()
+    {
+        var shelf = _app.Shelf;
+        var trouble = shelf.Trouble;
+        if (trouble == ShelfTrouble.None) return null;
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+        void Add(Button button) { if (buttons.Children.Count > 0) button.Margin = new Thickness(8, 0, 0, 0); buttons.Children.Add(button); }
+        string file = shelf.SetAsidePath ?? shelf.DataFile;
+        // A folder that is not there cannot be opened.
+        if (trouble != ShelfTrouble.FolderMissing)
+            Add(ActionButton(Loc.T("打开文件夹", "Open folder"), () => MainWindow.ShowInFolder(file)));
+        if (trouble == ShelfTrouble.SetAside) Add(ActionButton(Loc.T("知道了", "Got it"), shelf.DismissSetAside));
+        else Add(ActionButton(Loc.T("重试", "Retry"), () => { bool read = shelf.Retry(); SaveStatus(read ? "" : ShelfTroubleText.StillUnread, !read); }));
+        var reason = TextLine(ShelfTroubleText.Reason(shelf), 11.5, _palette.Negative);
+        reason.TextWrapping = TextWrapping.Wrap; reason.TextTrimming = TextTrimming.None; reason.Margin = new Thickness(0, 2, 0, 0);
+        return Collect(() => Group(Row(ShelfTroubleText.Title(trouble), buttons, reason)));
     }
 
     private Border? _categories, _favorites;
@@ -166,18 +191,40 @@ public partial class SettingsWindow
     // Copies and changes made on the panel show on these pages while one is open; what a page changes it rebuilds itself.
     private void WatchShelf()
     {
+        _shelfStale = false;
         if (_shelfWatching) return;
         _shelfWatching = true;
         _app.Shelf.Changed += ShelfDataChanged;
+        LostKeyboardFocus += (_, _) => CatchUp();
+        PreviewMouseLeftButtonUp += (_, _) => CatchUp();
         Closed += (_, _) => _app.Shelf.Changed -= ShelfDataChanged;
     }
     private void ShelfDataChanged()
     {
-        if (_page is not (ClipboardSettingsPage or TransferSettingsPage) || _shelfOwnEdit || _phraseEdit is not null || _appDrag is not null || Keyboard.FocusedElement is TextBox) return;
+        if (_app.Shelf.Trouble == ShelfTrouble.None && _status.Text == ShelfTroubleText.StillUnread) SaveStatus("");
+        if (_page is not (ClipboardSettingsPage or TransferSettingsPage) || _shelfOwnEdit) return;
+        if (_phraseEdit is not null || _appDrag is not null || Keyboard.FocusedElement is TextBox)
+        {
+            // The notice takes no typing, so it is never left behind; the lists follow once the user is done with them (CatchUp).
+            _shelfStale = true; RefreshShelfTrouble();
+            return;
+        }
         RefreshShelfLists();
+    }
+    private bool _shelfStale;
+    // After the click that ended the typing, so that the button under the pointer is still there for it.
+    private void CatchUp()
+    {
+        if (_shelfStale) Dispatcher.BeginInvoke(() => { if (_shelfStale && Mouse.LeftButton == MouseButtonState.Released) ShelfDataChanged(); }, DispatcherPriority.Background);
+    }
+    private void RefreshShelfTrouble()
+    {
+        if (_shelfTrouble is not null) { using (OwnFonts()) _shelfTrouble.Child = ShelfTroubleGroup(); }
     }
     private void RefreshShelfLists()
     {
+        _shelfStale = false;
+        RefreshShelfTrouble();
         RefreshCategories();
         if (_favorites is not null) { using (OwnFonts()) _favorites.Child = Collect(FavoritesList); }
     }

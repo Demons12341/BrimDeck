@@ -20,6 +20,7 @@ internal sealed class SourceSearch(IEnumerable<ProviderId> sources, Func<Provide
         ProviderId.MiMo or ProviderId.MiMoApi or ProviderId.MiMoLinked or ProviderId.MiMoTokenPlan => ["小米"],
         ProviderId.Qianwen or ProviderId.QwenWorkCn or ProviderId.QwenWork or ProviderId.QwenCloud => ["千问", "Qwen", "Qianwen"],
         ProviderId.Doubao => ["豆包"],
+        ProviderId.Muse => ["Meta", "Meta AI"],
         ProviderId.VolcengineArk => ["火山方舟"],
         ProviderId.Custom => ["自定义"],
         _ => []

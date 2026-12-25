@@ -4,6 +4,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BrimDeck;
+using BrimDeck.Core;
 using BrimDeck.Native;
 
 // A text drawn by DirectWrite (CompactRaster) is rasterized at its device-pixel phase. When an ancestor moves it without laying it
@@ -87,15 +88,39 @@ internal static class TextPlacementChecks
             Settle();
             Check("a replacement scale transform still changes the text grid", probe.Renders > renders);
 
+            CheckSwitchWords(Check);
             CheckHostSize(window, Check);
             CheckBackdrops(window, Check);
             CheckAdjacentLabels(window, Check);
             CheckEdges(window, Check);
             CheckGlow(window, Check);
+            CheckHeaderOverGlow(window, Check);
             CheckMonitorClearType(window, Check);
+            CheckStripClearType(window, Check);
         }
         finally { window.Close(); }
         return failures == 0 ? 0 : 1;
+    }
+
+    // The weather page's switch: the room above and below each word in the chosen fill is the same but for the pixel an odd
+    // difference leaves over. "小" and "时" reach less far down than "多", so on one baseline for all three they stood high.
+    private static void CheckSwitchWords(Action<string, bool> check)
+    {
+        string[] names = ["小时", "多日", "详情"];
+        foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2 })
+        {
+            var off = names.Select(name =>
+            {
+                var words = AgendaDraw.Label(name, 12, "#FFFFFF", whole: true);
+                var face = new Border { Height = 20, Child = words, Background = Brushes.Black, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left };
+                var root = new Grid { UseLayoutRounding = true, Children = { face } };
+                VisualTreeHelper.SetRootDpi(root, new DpiScale(scale, scale));
+                words.FitHeight(face, 20, names);
+                root.Measure(new Size(200, 60)); root.Arrange(new Rect(0, 0, 200, 60)); root.UpdateLayout();
+                return InkMiddle(face, 0, face.ActualWidth, scale) - face.ActualHeight * scale / 2;
+            }).ToArray();
+            check($"the weather switch's words are in the middle of its fill at {scale:0%} (off by {string.Join(", ", off.Select(o => o.ToString("0.00")))} pixels)", off.All(o => Math.Abs(o) <= .75));
+        }
     }
 
     private static void CheckHostSize(Window window, Action<string, bool> check)
@@ -223,6 +248,30 @@ internal static class TextPlacementChecks
         hover.Opacity = .5;
         check("a visible overlay still uses grayscale", TextSurface.Behind(label) == null);
 
+        // The planner's fields lay their fill under the whole frame, which must not count as something drawn over the ground.
+        foreach (bool ring in new[] { true, false })
+        {
+            var field = AgendaFields.Box(PanelTheme.Main, _ => { }, ring: ring);
+            field.Text = "19:30"; field.Background = Brushes.Navy;
+            window.Content = new Grid { Background = Brushes.Black, Children = { field } };
+            Settle();
+            check($"a planner field{(ring ? " with a ring" : "")} shows its words' ground", field.Template.FindName("PART_ContentHost", field) is Visual words && TextSurface.Behind(words) == Colors.Navy);
+        }
+
+        // The arrow at the end of a usage row, level with the row's figures as they are drawn (RowMark). Rows of an even and an odd
+        // height: the figures move by half a pixel, which rounds either way.
+        foreach (double high in new[] { 17d, 18 })
+        {
+            var figure = UI.Centered("26.4M", 11, "#FFFFFF");
+            figure.HorizontalAlignment = HorizontalAlignment.Left;
+            var arrow = new RowMark(UI.CenteredSymbol("›", 12, "#FFFFFF"), figure, figure) { HorizontalAlignment = HorizontalAlignment.Right };
+            var usage = new Grid { Width = 80, Height = high, Background = Brushes.Black, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left, Children = { figure, arrow } };
+            window.Content = new Grid { Background = Brushes.Black, UseLayoutRounding = true, Children = { usage } }; // as the panel's window
+            Settle();
+            double scale = VisualTreeHelper.GetDpi(usage).PixelsPerDip, apart = InkMiddle(usage, 0, 45, scale) - InkMiddle(usage, 65, 80, scale);
+            check($"a usage row {high} high has its arrow level with its figures ({apart:0.00} pixels apart)", Math.Abs(apart) <= .3);
+        }
+
         var rows = new StackPanel();
         for (int i = 0; i < 8; i++)
             rows.Children.Add(new BrowserLabel { Text = "19:30", FontSize = 11, Height = 20 });
@@ -256,6 +305,20 @@ internal static class TextPlacementChecks
         check("horizontal fades protect both edges while keeping the middle clear", !Clear(0) && Clear(2) && !Clear(4));
         mask.RelativeTransform = new TranslateTransform(.5, 0);
         check("a transformed gradient is not a plain edge fade", !Clear(2));
+    }
+
+    // The middle of the ink between two places across, in device pixels: a row the ink only touches counts for as much as it holds.
+    private static double InkMiddle(FrameworkElement drawn, double from, double to, double scale)
+    {
+        int width = (int)Math.Ceiling(drawn.ActualWidth * scale), height = (int)Math.Ceiling(drawn.ActualHeight * scale);
+        var picture = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        picture.Render(drawn);
+        var pixels = new byte[width * height * 4];
+        picture.CopyPixels(pixels, width * 4, 0);
+        var rows = Enumerable.Range(0, height).Select(y => (double)Enumerable.Range((int)(from * scale), (int)((to - from) * scale)).Max(x => pixels[(y * width + x) * 4 + 1])).ToArray();
+        double most = rows.Max();
+        int top = Array.FindIndex(rows, r => r > most * .12), foot = Array.FindLastIndex(rows, r => r > most * .12);
+        return (top + 1 - rows[top] / most + foot + rows[foot] / most) / 2;
     }
 
     private static void CheckGlow(Window window, Action<string, bool> check)
@@ -326,6 +389,39 @@ internal static class TextPlacementChecks
         check("artwork above the glow still prevents LCD compositing", TextSurface.ForLabel(label, null, out var art) == null && art == null);
     }
 
+    // The notices page's filter in the header: its words lie over the glow inside the page, with the switch's see-through track and
+    // the chosen segment's fill between them.
+    private static void CheckHeaderOverGlow(Window window, Action<string, bool> check)
+    {
+        static Brush Fill(byte alpha, Color color) { var brush = new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B)); brush.Freeze(); return brush; }
+        var glow = new TextGlow(new Rect(-20, -40, 160, 100), Color.FromArgb(64, 255, 0, 0), [(0, 1), (1, 0)]);
+        var column = new Grid { Children = { glow } };
+        var page = new Grid { Children = { column } };
+        var stage = new PageStage { Margin = new Thickness(0, 30, 0, 0), Children = { page } };
+        var label = new BrowserLabel { Text = "全部", FontSize = 15 };
+        var segment = new Border { Child = label, Background = Brushes.Transparent };
+        var track = new Border { Background = Fill(51, Colors.White), Child = segment, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        window.Content = new Border { Background = Brushes.Black, Child = new Grid { Children = { new ClipGrid { Children = { stage } }, new Grid { Children = { track } } } } };
+        Rest();
+        // The glow lies from -20,-10 to 140,90 here; its middle at 60,40.
+        byte Red(double x, double y) => label.OverGlow is { } map ? map.At(x, y, Colors.Black).R : (byte)0;
+        check("words in the header are drawn for the glow of the page and the track over it",
+            label.OnGround && Red(60, 40) == 102 && Red(140, 40) == 51);
+        segment.Background = Fill(128, Colors.Blue);
+        BrowserLabel.RefreshBackground(track);
+        check("the chosen segment's fill over the track is taken in at once", label.OnGround && Red(60, 40) == 51);
+        page.Opacity = .5;
+        check("a fading page's glow is not a known ground", TextSurface.ForLabel(label, null, out _) == null);
+        page.Opacity = 1;
+        column.Children.Add(new Border { Background = Brushes.Blue, Margin = new Thickness(0, -30, 0, 0) });
+        Settle();
+        check("artwork in the page over its glow is not a known ground", TextSurface.ForLabel(label, null, out _) == null);
+        column.Children.RemoveAt(1);
+        stage.Clip = new RectangleGeometry(new Rect(0, -20, 400, 200));
+        Settle();
+        check("a glow cut off within the words is not a known ground", TextSurface.ForLabel(label, null, out _) == null);
+    }
+
     private sealed class MonitorTextProbe : RasterTextElement
     {
         public Color? SeenGround;
@@ -378,6 +474,39 @@ internal static class TextPlacementChecks
         check("MonitorDraw falls back to grayscale without ClearType subpixels on translucent surfaces",
             probe.SeenGround == null && graySubpixel == 0);
         TextOptions.SetTextRenderingMode(root, TextRenderingMode.Auto);
+    }
+
+    // The collapsed row's readings are drawings inside their element. Another part before them in the row took their ClearType away, and
+    // letters first drawn while the row faded in stayed gray (a dial's letter changes with nothing).
+    private static void CheckStripClearType(Window window, Action<string, bool> check)
+    {
+        var strip = new MonitorStrip([new CompactReading { Item = CompactMonitorItems.Memory, ShowValue = false }],
+            new StripColors(MonitorColors.For(MonitorPalette.Sea)), 1, true, new StripPresence(), VisualTreeHelper.GetDpi(window).PixelsPerDip) { Width = 40, Margin = new Thickness(60, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var row = new Grid { Children = { new Border { Width = 40, Height = 20, Background = Brushes.Gray, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top }, strip } };
+        var root = new Border { Background = Brushes.Black, Child = row };
+        TextClarity.SetClearType(root, true);
+        row.Opacity = .5;
+        window.Content = root;
+        strip.Update(null, false);
+        Settle();
+        bool faded = Colored();
+        row.Opacity = 1;
+        strip.InvalidateVisual();
+        Settle();
+        check("the collapsed row's letters are gray while the row fades and take ClearType once it is opaque, with another part before them", !faded && Colored());
+
+        // Without a reading the dial is its gray track alone, so any color is the letter's.
+        bool Colored()
+        {
+            double dpi = VisualTreeHelper.GetDpi(root).PixelsPerDip;
+            int w = (int)Math.Ceiling(120 * dpi), h = (int)Math.Ceiling(28 * dpi);
+            var image = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
+            image.Render(root);
+            var pixels = new byte[w * h * 4];
+            image.CopyPixels(pixels, w * 4, 0);
+            for (int i = 0; i < pixels.Length; i += 4) if (Math.Abs(pixels[i] - pixels[i + 2]) > 24) return true;
+            return false;
+        }
     }
 
     // Long enough for the settled layout's timer (BrowserLabel.SettledLayout: 100 ms without a layout change).

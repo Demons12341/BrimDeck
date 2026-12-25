@@ -57,10 +57,10 @@ public partial class MainWindow
                 for (int i = Math.Min(from, to); i <= Math.Max(from, to); i++) _picked.Add(visible[i].Id);
             }
             else if (!_picked.Remove(clip.Id)) { _picked.Add(clip.Id); _clipAnchor = clip.Id; }
-            RenderShelf();
+            UpdateShelf();
             return;
         }
-        if (_picked.Count > 0) { _picked.Clear(); RenderShelf(); }
+        if (_picked.Count > 0) { _picked.Clear(); UpdateShelf(); }
         _clipAnchor = clip.Id;
         if (Settings.ClipboardClickCopyOnly) CopyClip(clip);
         else PasteClip(clip);
@@ -144,7 +144,7 @@ public partial class MainWindow
             start = null; _banding = false; band.Visibility = Visibility.Collapsed;
             host.ReleaseMouseCapture();
             if (!drawn && !additive) _picked.Clear();
-            if (!before.SetEquals(_picked)) RenderShelf();
+            if (!before.SetEquals(_picked)) UpdateShelf();
             else if (_expanded && !_pointerInside && !ShelfHolds) PointerChanged(false);
         };
         host.LostMouseCapture += (_, _) => { start = null; _banding = false; band.Visibility = Visibility.Collapsed; };

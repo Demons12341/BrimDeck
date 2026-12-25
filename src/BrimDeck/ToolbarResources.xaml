@@ -10,11 +10,11 @@
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="Button">
         <Grid>
-          <Border x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="{Binding CornerRadius, ElementName=Chrome}" Opacity="0"/>
-          <Border x:Name="PressLayer" Background="{DynamicResource PanelPressed}" CornerRadius="{Binding CornerRadius, ElementName=Chrome}" Opacity="0"/>
-          <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource PanelR5}" Padding="{TemplateBinding Padding}">
+          <local:SmoothBorder x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="{Binding CornerRadius, ElementName=Chrome}" Opacity="0"/>
+          <local:SmoothBorder x:Name="PressLayer" Background="{DynamicResource PanelPressed}" CornerRadius="{Binding CornerRadius, ElementName=Chrome}" Opacity="0"/>
+          <local:SmoothBorder x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource PanelR5}" Padding="{TemplateBinding Padding}">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          </Border>
+          </local:SmoothBorder>
         </Grid>
         <ControlTemplate.Triggers>
           <Trigger Property="IsPressed" Value="True"><Setter Property="Foreground" Value="{DynamicResource PanelPrimary}"/></Trigger>
@@ -27,11 +27,11 @@
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="Button">
         <Grid>
-          <Border x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="{DynamicResource PanelR6}" Opacity="0"/>
-          <Border x:Name="PressLayer" Background="{DynamicResource PanelPressed}" CornerRadius="{DynamicResource PanelR6}" Opacity="0"/>
-          <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource PanelR6}" Padding="{TemplateBinding Padding}">
+          <local:SmoothBorder x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="{DynamicResource PanelR6}" Opacity="0"/>
+          <local:SmoothBorder x:Name="PressLayer" Background="{DynamicResource PanelPressed}" CornerRadius="{DynamicResource PanelR6}" Opacity="0"/>
+          <local:SmoothBorder x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource PanelR6}" Padding="{TemplateBinding Padding}">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          </Border>
+          </local:SmoothBorder>
         </Grid>
         <ControlTemplate.Triggers>
           <Trigger Property="IsPressed" Value="True"><Setter Property="Foreground" Value="{DynamicResource PanelPrimary}"/></Trigger>
@@ -60,27 +60,28 @@
     <Setter Property="Width" Value="28"/><Setter Property="Height" Value="24"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
       <Grid>
-        <Border x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="{DynamicResource PanelR6}" Opacity="0"/>
-        <Border x:Name="PressLayer" Background="{DynamicResource PanelPressed}" CornerRadius="{DynamicResource PanelR6}" Opacity="0"/>
-        <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource PanelR6}">
+        <local:SmoothBorder x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="{DynamicResource PanelR6}" Opacity="0"/>
+        <local:SmoothBorder x:Name="PressLayer" Background="{DynamicResource PanelPressed}" CornerRadius="{DynamicResource PanelR6}" Opacity="0"/>
+        <local:SmoothBorder x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource PanelR6}">
           <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        </Border>
+        </local:SmoothBorder>
       </Grid>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="MediaSourceMenu" TargetType="ContextMenu">
     <Setter Property="OverridesDefaultStyle" Value="True"/><Setter Property="HasDropShadow" Value="False"/>
     <Setter Property="UseLayoutRounding" Value="True"/><Setter Property="Width" Value="280"/>
-    <!-- 4 around the rows' fills: 3 here and the rows' own 1 above and below (MediaSourceMenuItem). -->
+    <!-- 4 around the rows' fills: 3 here and the rows' own 1 above and below (MediaSourceMenuItem). The frame's corner is the rows' 6
+         and the room between the two, so the room is the same around the corners. -->
     <Setter Property="Padding" Value="4,3"/>
     <Setter Property="FontFamily" Value="{DynamicResource FontPanel}"/>
     <Setter Property="Foreground" Value="{DynamicResource PanelPrimary}"/><Setter Property="Background" Value="{DynamicResource PanelPopup}"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
-      <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource PanelPopupBorder}" BorderThickness="1" CornerRadius="{DynamicResource PanelR8}" Padding="{TemplateBinding Padding}">
+      <local:SmoothBorder x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource PanelPopupBorder}" BorderThickness="1" CornerRadius="{DynamicResource PanelR10}" Padding="{TemplateBinding Padding}">
         <ScrollViewer MaxHeight="400" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="True">
           <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
         </ScrollViewer>
-      </Border>
+      </local:SmoothBorder>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="MediaSourceMenuItem" TargetType="MenuItem">
@@ -88,7 +89,7 @@
     <!-- 1 above and below each row: the fills of two rows stay 2 apart, never one block. -->
     <Setter Property="Height" Value="28"/><Setter Property="Padding" Value="8,0,10,0"/><Setter Property="Margin" Value="0,1"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
-      <Border x:Name="Chrome" Background="Transparent" CornerRadius="{DynamicResource PanelR6}" Height="{TemplateBinding Height}" Padding="{TemplateBinding Padding}">
+      <local:SmoothBorder x:Name="Chrome" Background="Transparent" CornerRadius="{DynamicResource PanelR6}" Height="{TemplateBinding Height}" Padding="{TemplateBinding Padding}">
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="10"/><ColumnDefinition Width="4"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
           <!-- The check column doubles as the pin control. Its 16 DIP hit area reaches into the
@@ -116,7 +117,7 @@
           </Button>
           <ContentPresenter Grid.Column="2" ContentSource="Header" VerticalAlignment="Center" HorizontalAlignment="Stretch"/>
         </Grid>
-      </Border>
+      </local:SmoothBorder>
       <!-- Later triggers win. At rest every row shows only its check. On hover the check column becomes the pin:
            outline for an unpinned row, filled for the pinned one. Tag is "pinned" for the pinned row and "single"
            when there is nothing to choose between; a single row keeps its check on hover. -->

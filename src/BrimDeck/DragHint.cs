@@ -38,7 +38,7 @@ internal sealed class DragHint : Window
 
     // The frame keeps to its word at the window's top-left corner. Windows gives a window a least size (136 x 39 at 100 %), far
     // more than a word of two characters needs; stretched over the window, the frame was a box that large with the word in a corner.
-    internal static Border Frame(PanelLook look) => new()
+    internal static Border Frame(PanelLook look) => new SmoothBorder
     {
         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, SnapsToDevicePixels = true,
         Child = new BrowserLabel { FontFamily = UI.PanelFont, FontSize = 12, TextWrapping = TextWrapping.NoWrap, Foreground = UI.Brush(look.Primary) },

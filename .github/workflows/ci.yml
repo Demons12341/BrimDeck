@@ -87,6 +87,13 @@ jobs:
         run: |
           dotnet run --project tests/BrimDeck.IslandChecks -c Release -p:Platform=x64 --no-build -- placement
           if ($LASTEXITCODE -ne 0) { throw 'The text placement check failed.' }
+      # The face a text is drawn with is the one it is laid out with, in weight and glyph widths, also from a variable font. Fonts
+      # the runner does not have are skipped (tests/BrimDeck.IslandChecks/FontFaceChecks.cs).
+      - name: Font faces
+        timeout-minutes: 5
+        run: |
+          dotnet run --project tests/BrimDeck.IslandChecks -c Release -p:Platform=x64 --no-build -- font-faces
+          if ($LASTEXITCODE -ne 0) { throw 'The font face check failed.' }
       - name: Expanded panel text backdrops
         timeout-minutes: 5
         run: |

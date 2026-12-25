@@ -143,7 +143,8 @@ public sealed class TraeSpeed : ISpeedFeed
                 input = rawInput - cacheRead - cacheWrite;
             }
             if (input == 0 && cacheRead == 0 && cacheWrite == 0 && output == 0) continue;
-            timed.Add(new TimedResponse(began, time, Math.Max(0, input), Math.Max(0, cacheWrite), Math.Max(0, cacheRead), Math.Max(0, output)));
+            timed.Add(new TimedResponse(began, time, Math.Max(0, input), Math.Max(0, cacheWrite), Math.Max(0, cacheRead), Math.Max(0, output))
+                { ThinkingTokens = Count(row[5]), NoCacheRead = Count(row[7]) is null, NoCacheWrite = Count(row[8]) is null });
         }
         if (timed.Count > TranscriptSpeed.Kept)
             timed.RemoveRange(0, timed.Count - TranscriptSpeed.Kept);

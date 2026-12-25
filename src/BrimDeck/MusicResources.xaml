@@ -40,9 +40,9 @@
           <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource MusicTrackButton}" Command="Slider.IncreaseLarge" Background="Transparent"/></Track.IncreaseRepeatButton>
         </Track>
         <Canvas IsHitTestVisible="False">
-          <Border x:Name="TimeBubble" Canvas.Left="{TemplateBinding BubbleX}" Canvas.Top="-27" Width="52" Height="24" Background="{DynamicResource PanelBubble}" BorderBrush="{DynamicResource PanelBubbleBorder}" BorderThickness="1" CornerRadius="{DynamicResource PanelR5}" Visibility="{TemplateBinding BubbleVisible}">
+          <local:SmoothBorder x:Name="TimeBubble" Canvas.Left="{TemplateBinding BubbleX}" Canvas.Top="-27" Width="52" Height="24" Background="{DynamicResource PanelBubble}" BorderBrush="{DynamicResource PanelBubbleBorder}" BorderThickness="1" CornerRadius="{DynamicResource PanelR5}" Visibility="{TemplateBinding BubbleVisible}">
             <local:BrowserLabel Text="{TemplateBinding BubbleText}" Foreground="{DynamicResource PanelPrimary}" FontFamily="{DynamicResource FontLabel}" FontSize="11.5" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          </Border>
+          </local:SmoothBorder>
         </Canvas>
       </Grid>
     </ControlTemplate></Setter.Value></Setter>
@@ -59,8 +59,8 @@
     <Setter Property="local:Feedback.Fade" Value="True"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
       <Grid>
-        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource PanelR12}"/>
-        <Border x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="{DynamicResource PanelR12}" Opacity="0"/>
+        <local:SmoothBorder Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource PanelR12}"/>
+        <local:SmoothBorder x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="{DynamicResource PanelR12}" Opacity="0"/>
         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
       </Grid>
       <ControlTemplate.Triggers>

@@ -102,8 +102,8 @@ public static class HermesUsage
         snapshot.Entries = entries;
         snapshot.UsageComplete = unread == 0;
         if (unread == databases.Count) { snapshot.UsageNote = Loc.T("Hermes 记录暂时无法读取。", "The Hermes records cannot be read right now."); return; }
-        snapshot.UsageNote = Loc.T($"本机 Hermes {start.LocalDateTime:yyyy-MM-dd} 起 · {sessions.Count} 个会话 · {requests} 次模型请求",
-            $"Local Hermes since {start.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(sessions.Count, "session", "sessions") + " · " + Loc.Count((int)Math.Min(requests, int.MaxValue), "model request", "model requests"));
+        snapshot.UsageNote = Loc.T($"本机 Hermes {start.Wall():yyyy-MM-dd} 起 · {sessions.Count} 个会话 · {requests} 次模型请求",
+            $"Local Hermes since {start.Wall():yyyy-MM-dd} · " + Loc.Count(sessions.Count, "session", "sessions") + " · " + Loc.Count((int)Math.Min(requests, int.MaxValue), "model request", "model requests"));
         if (unread > 0) snapshot.UsageNote += Loc.T(" · 部分记录未能读取", " · Some records could not be read");
     }
 
@@ -130,7 +130,7 @@ public static class HermesUsage
     private static DateTimeOffset? Time(string? seconds)
     {
         if (!double.TryParse(seconds, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || !double.IsFinite(value)) return null;
-        try { return DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Round(value * 1000)).ToLocalTime(); }
+        try { return DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Round(value * 1000)).Here(); }
         catch (ArgumentOutOfRangeException) { return null; }
     }
 }

@@ -42,9 +42,9 @@ public partial class MainWindow
     private DispatcherTimer? _dropLeave;
     private ContextMenu? _shelfMenu;
     private PointerPressObserver? _shelfMenuPress;
-    private TextBox? _searchBox, _editBox;
+    private TextBox? _editBox;
     private double _clipOffset, _fileOffset;
-    private Rectangle? _fileFrame;
+    private SmoothRectangle? _fileFrame;
     private readonly List<(Border Tab, Guid? Id, ShelfSide Side)> _shelfTabs = [];
     private readonly Dictionary<Guid, (Border Row, Grid Aux)> _shelfRows = [];
     private ShelfLayout _shelfLayout = ShelfLayout.For(ShelfSizes.Default.Width, ShelfSizes.Default.Height);
@@ -57,7 +57,7 @@ public partial class MainWindow
     // Typing needs the foreground. Window.IsActive is false when Deactivated runs, but WPF clears the keyboard focus only on
     // WM_KILLFOCUS, which can come later: the search box still held it there and kept the panel open after a press elsewhere.
     internal bool ShelfHolds => _shelfMenu?.IsOpen == true || _shelfEdit is not null || _dropping || _draggingOut || _shareDrag is not null || _listShareDrag is not null || _banding
-        || IsActive && _searchBox?.IsKeyboardFocusWithin == true || AgendaHolds;
+        || IsActive && _shelfSearch?.Box.IsKeyboardFocusWithin == true || AgendaHolds;
     private ShelfData ShelfData => _app.Shelf.Data;
 
     private void InitializeShelf()
@@ -88,15 +88,6 @@ public partial class MainWindow
         ShelfContent.Background = Brushes.Transparent;
         ExpandedContent.PreviewMouseDown += ShelfPreviewMouseDown;
         ExpandedContent.PreviewMouseUp += ShelfPreviewMouseUp;
-        // A press anywhere else on the panel lets go of the search box: the keyboard goes back to the window it came from, and the
-        // search and its results stay. A panel holding the keyboard for a hotkey keeps it (PanelKeyboard).
-        PreviewMouseLeftButtonDown += (_, e) =>
-        {
-            if (PanelKeys.Holding) return;
-            if (_searchBox is not { IsKeyboardFocusWithin: true } box || box.Parent is not Visual host) return;
-            if (e.OriginalSource is Visual pressed && (host == pressed || host.IsAncestorOf(pressed))) return;
-            EndTyping(); Keyboard.ClearFocus();
-        };
         // Typing ends when the user goes to another window; the panel then closes as usual once the pointer is away.
         Deactivated += (_, _) =>
         {
@@ -110,7 +101,7 @@ public partial class MainWindow
     private bool _shelfStale;
     private void ShelfChanged()
     {
-        if (IsShelfPage && _expanded && !_preview) RenderShelf(); else _shelfStale = true;
+        if (IsShelfPage && _expanded && !_preview) UpdateShelf(); else _shelfStale = true;
         int count = Settings.ShowsTransfer(EffectiveStyle) ? ShelfData.Files.Count : 0;
         if (count != _transferShown && !_expanded) RenderCompact();
     }
@@ -184,8 +175,11 @@ public partial class MainWindow
     // it, as the rows show how long ago each copy was made.
     // The day is part of it, and the minute while the details show (they say when an entry was added); the rows' times change in
     // place (ShelfRowsCurrent).
-    private sealed record ShelfBuild(double Width, double Height, object Settings, int Theme, string Language, DateTime Day, long DetailMinute, double Dpi, double Scale);
+    private sealed record ShelfBuild(double Width, double Height, object Settings, int Theme, string Language, string Zone, DateTime Day, long DetailMinute, double Dpi, double Scale);
     private ShelfBuild? _shelfBuilt;
+    private ShelfBuild ShelfBuildFor(double width, double height, bool detail) =>
+        new(width, height, Settings, Look.Generation, Loc.Language, DeckTime.Zone.Id, DeckTime.Today, detail ? DeckTime.Clock.Ticks / TimeSpan.TicksPerMinute : 0,
+            VisualTreeHelper.GetDpi(this).DpiScaleY, _scale);
 
     // lazy: asked for with the data or the settings (RenderUsage) rather than by a change of the page itself. The usage is read every
     // minute, and each read used to build this page again, twice, whether or not the panel was open. A lazy render keeps the rows
@@ -205,8 +199,7 @@ public partial class MainWindow
         // In the lowest panels the toolbar leaves 2 DIP under the page switch (PanelHeader); the page keeps 4 more below it.
         // Stacked keeps the exact same page margins as side by side (only the collapsed sidebar protrudes StripOutset into the side margin).
         ShelfContent.Margin = new Thickness(layout.Side, height < 150 ? 4 : 0, layout.Side, layout.Tier == ShelfTier.Compact ? 8 : 12);
-        var build = new ShelfBuild(width, height, Settings, Look.Generation, Loc.Language, DateTime.Today, showingDetail ? DateTime.Now.Ticks / TimeSpan.TicksPerMinute : 0,
-            VisualTreeHelper.GetDpi(this).DpiScaleY, _scale);
+        var build = ShelfBuildFor(width, height, showingDetail);
         bool keep = lazy && !_shelfStale && build == _shelfBuilt && ShelfContent.Children.Count > 0 && (showingDetail || ShelfRowsCurrent(files: _expanded || _preview));
         if (lazy && !keep && !_expanded && !_preview) { _shelfStale = true; return; }
         if (!keep)
@@ -228,9 +221,14 @@ public partial class MainWindow
         if (keep) return;
 
         // Side by side or stacked as cards (MainWindow.ShelfArrange.cs). Compute filtered lists once for the whole pass.
-        List<ClipEntry> visibleClips = Settings.ShelfShown == ShelfShown.Files ? [] : VisibleClips();
-        List<TransferFile> visibleFiles = Settings.ShelfShown == ShelfShown.Clipboard ? [] : VisibleFiles();
-        ShelfContent.Children.Add(ShelfColumns(layout, visibleClips, visibleFiles));
+        var visibleClips = _clipsShown = ClipsToShow();
+        var visibleFiles = _filesShown = FilesToShow();
+        _shelfShows = ShelfShowsNow();
+        // The columns are the first child (StretchShelf), under the strip that says the saved list could not be read.
+        var columns = ShelfColumns(layout, visibleClips, visibleFiles);
+        columns.Margin = new Thickness(0, TroubleRoom(height), 0, 0);
+        ShelfContent.Children.Add(columns);
+        if (_app.Shelf.Trouble != ShelfTrouble.None) ShelfContent.Children.Add(ShelfTroubleBar(layout, height));
         RefocusTyping();
     }
 
@@ -239,6 +237,7 @@ public partial class MainWindow
     {
         _pendingTiles.Clear();
         _shelfRows.Clear(); _rowRules.Clear(); _shelfTimes.Clear(); _shelfFacts.Clear(); _shelfTabs.Clear();
+        _shelfShows = null; _clipRows = null; _fileRows = null; _shelfHeaders.Clear(); _shelfBodies.Clear(); _pickerSheet = null;
         _fileFrame = null; _fileTotal = null; _divider = null; _acrossViewer = null; _acrossGlide = null;
     }
     // During a resize, and while the divider between the columns is dragged, the page is built again only where its sizes step (row
@@ -258,7 +257,7 @@ public partial class MainWindow
         if (stepped && !dragged) { RenderShelf(); return; }
         if (stepped) SettleShare(); else _shelfLayout = layout;
         if (layout.Stacked) { PlaceDeck(); return; }
-        if (ShelfContent.Children.Count == 1 && ShelfContent.Children[0] is Grid { ColumnDefinitions.Count: 3 } grid)
+        if (ShelfContent.Children.Count > 0 && ShelfContent.Children[0] is Grid { ColumnDefinitions.Count: 3 } grid)
             grid.ColumnDefinitions[2].Width = new GridLength(layout.FileColumn);
     }
     private void RememberShelfScroll()
@@ -299,13 +298,14 @@ public partial class MainWindow
         var column = new Grid();
         column.RowDefinitions.Add(new RowDefinition { Height = new GridLength(layout.Header + ListGap) });
         column.RowDefinitions.Add(new RowDefinition());
-        column.Children.Add(ColumnHeader(ShelfSide.Clipboard, layout.ClipColumn, layout, clips, null));
+        AddHeader(column, ShelfSide.Clipboard, layout, clips, null);
         AddClipBody(column, layout, clips);
         return column;
     }
     private void AddClipBody(Grid column, ShelfLayout layout, List<ClipEntry> clips)
     {
         FrameworkElement body;
+        _pickerSheet = null;
         if (_shelfEdit is not null) body = TextEditor(layout);
         else if (PickerShown is { } page) body = PickerBody(page, layout);
         else
@@ -314,7 +314,7 @@ public partial class MainWindow
             body = clips.Count == 0 ? ClipEmpty(layout) : Banded(ClipList(clips, layout), ShelfSide.Clipboard);
             if (!Searching && _clipTab == ShelfData.Favorites) body = FavoritesBody(layout, body);
         }
-        Grid.SetRow(body, 1); column.Children.Add(body);
+        AddBody(column, ShelfSide.Clipboard, body);
     }
     private Grid FileColumn(ShelfLayout layout, List<TransferFile> files)
     {
@@ -327,14 +327,15 @@ public partial class MainWindow
         // columns; on the right, the same distance from the text, whose row ends 4 DIP past it.
         // Stacked, stop 4 DIP short of the hairline divider (StripGap - 4), matching side by side (Gap / 2 - 4).
         double corner = Look.Corner(8), left = layout.Stacked ? Math.Min(12, layout.StripGap - 4) : Math.Min(12, layout.Gap / 2 - 4);
-        var frame = new Rectangle { RadiusX = corner, RadiusY = corner, StrokeThickness = 1, StrokeDashArray = [4, 3], Margin = new Thickness(-left, -ListGap, -(left - 4), -4), IsHitTestVisible = false };
+        var frame = new SmoothRectangle { Radius = corner, StrokeThickness = 1, StrokeDashArray = [4, 3], Margin = new Thickness(-left, -ListGap, -(left - 4), -4), IsHitTestVisible = false };
         Grid.SetRow(frame, 1); column.Children.Add(frame); _fileFrame = frame; ShowDropFrame();
-        column.Children.Add(ColumnHeader(ShelfSide.Files, layout.FileColumn, layout, null, files));
-        // In the way the settings choose for the file transfer (MainWindow.ShelfViews.cs).
-        var body = files.Count == 0 ? FileEmpty(layout) : Banded(FileList(files, layout), ShelfSide.Files);
-        Grid.SetRow(body, 1); column.Children.Add(body);
+        AddHeader(column, ShelfSide.Files, layout, null, files);
+        AddFileBody(column, layout, files);
         return column;
     }
+    // In the way the settings choose for the file transfer (MainWindow.ShelfViews.cs).
+    private void AddFileBody(Grid column, ShelfLayout layout, List<TransferFile> files) =>
+        AddBody(column, ShelfSide.Files, files.Count == 0 ? FileEmpty(layout) : Banded(FileList(files, layout), ShelfSide.Files));
     private void ShowDropFrame()
     {
         if (_fileFrame is null) return;
@@ -410,6 +411,11 @@ public partial class MainWindow
     {
         var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, layout.Header / 2) };
         if (Searching) { panel.Children.Add(Label(Loc.T("没有匹配的文件", "No files match"), layout.Body, Look.Secondary, HorizontalAlignment.Center)); return panel; }
+        if (_app.Shelf.Blocked && _app.Shelf.Trouble != ShelfTrouble.None)
+        {
+            panel.Children.Add(Label(Loc.T("暂时无法显示已保存的文件", "Saved files unavailable"), layout.Body, Look.Secondary, HorizontalAlignment.Center));
+            return panel;
+        }
         panel.Children.Add(Label(_fileTab is null ? Loc.T("把文件拖到这里", "Drag files here") : Loc.T("这个分类还没有文件", "This category is empty"), layout.Body, Look.Secondary, HorizontalAlignment.Center));
         return WithKinds(ShelfSide.Files, panel, layout);
     }
@@ -440,7 +446,7 @@ public partial class MainWindow
         string name = side == ShelfSide.Clipboard ? Loc.T("剪贴板", "Clipboard") : Loc.T("文件中转", "File transfer");
         // The name and the filters, left to right; "分类 ⌄" last takes what room is left, its word trimmed to it.
         var tabs = new DockPanel { LastChildFill = false, VerticalAlignment = VerticalAlignment.Center };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, -4, 0) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, -3, 0) };
         Grid.SetColumn(buttons, 1);
         row.Children.Add(tabs); row.Children.Add(buttons);
         var title = Label(name, layout.Title, Look.Primary, HorizontalAlignment.Left); title.FontWeight = FontWeights.SemiBold;
@@ -641,7 +647,7 @@ public partial class MainWindow
         face.Children.Add(content);
         // From the dot to "⌄", which balances the dot at the right.
         if (chosen) face.Children.Add(Underline(6, 6));
-        var picker = new Border { Height = TabHeight(layout), CornerRadius = new CornerRadius(Look.Corner(6)), Child = face, Background = Brushes.Transparent, Cursor = Cursors.Hand,
+        var picker = new SmoothBorder { Height = TabHeight(layout), CornerRadius = new CornerRadius(Look.Corner(6)), Child = face, Background = Brushes.Transparent, Cursor = Cursors.Hand,
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(picker, Loc.T("分类：", "Categories: ") + text);
         // Where the name has no room at all, only the dot and "⌄" are left, and the tip always says which category is shown.
@@ -673,14 +679,14 @@ public partial class MainWindow
         owner.Unloaded += (_, _) => tip.IsOpen = false;
         return tip;
     }
-    // "清除": a bin, 22 DIP square with 2 at its right; what it clears is said when the pointer rests on it.
+    // "清除": a bin, 24 DIP square; what it clears is said when the pointer rests on it.
     private const double ClearWidth = 24;
     private const string BinIcon = "M 2.5,4.5 H 13.5 M 6,4.5 V 3 H 10 V 4.5 M 4,4.5 L 4.7,13.5 H 11.3 L 12,4.5 M 6.8,7 V 11 M 9.2,7 V 11";
     private Border ClearButton(string tip, Action click)
     {
         var glyph = MenuGlyph(BinIcon, Look.Secondary); glyph.Margin = new Thickness(0); glyph.HorizontalAlignment = HorizontalAlignment.Center;
-        var button = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
-            Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 2, 0) };
+        var button = new SmoothBorder { Width = 24, Height = 24, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
+            Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
         HoverTip(button, tip);
         AutomationProperties.SetName(button, tip);
         button.MouseEnter += (_, _) => { button.Background = UI.Brush(Look.Hex("hover")); glyph.Stroke = UI.Brush(Look.Primary); };
@@ -696,8 +702,8 @@ public partial class MainWindow
     private Border DragAllButton()
     {
         var glyph = MenuGlyph(DragOutIcon, Look.Secondary); glyph.Margin = new Thickness(0); glyph.HorizontalAlignment = HorizontalAlignment.Center;
-        var button = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
-            Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 2, 0) };
+        var button = new SmoothBorder { Width = 24, Height = 24, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
+            Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center };
         var tip = HoverTip(button, Loc.T("拖出全部文件", "Drag out all files"));
         AutomationProperties.SetName(button, Loc.T("拖出全部文件", "Drag out all files"));
         button.MouseEnter += (_, _) => { button.Background = UI.Brush(Look.Hex("hover")); glyph.Stroke = UI.Brush(Look.Primary); };
@@ -710,9 +716,12 @@ public partial class MainWindow
     }
     private void ChooseShelfTab(ShelfSide side, Guid? id)
     {
+        // The change of category marks every panel's page out of date (InitializeShelf); this one is brought up to date here.
+        bool stale = _shelfStale;
         if (side == ShelfSide.Clipboard) _clipTab = id; else _fileTab = id;
+        _shelfStale = stale;
         _picked.Clear();
-        BuildShelf(lazy: false, resetScroll: side);
+        UpdateShelf(resetScroll: side);
     }
 
     // A filter: its text, a dot in the category's color, and the underline when it is the one shown.
@@ -729,7 +738,7 @@ public partial class MainWindow
         // dot lies a little apart at the left, so a line from the dot to the name's end looked left of the filter's weight, while one
         // starting under the dot's middle looked too far right.
         if (selected) face.Children.Add(Underline(6, color is null ? 6 : 6 - DotReach));
-        var tab = new Border
+        var tab = new SmoothBorder
         {
             Height = TabHeight(layout), CornerRadius = new CornerRadius(Look.Corner(6)), Child = face, Background = Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, AllowDrop = true
@@ -794,7 +803,7 @@ public partial class MainWindow
     // ---- Rows ----
     private Border RowFrame(ShelfLayout layout, double height, bool picked)
     {
-        var frame = new Border
+        var frame = new SmoothBorder
         {
             Height = height, CornerRadius = new CornerRadius(Look.Corner(6)), Padding = new Thickness(8, 0, 4, 0), Margin = new Thickness(-8, 0, 0, 0),
             Background = picked ? PickedFill : Brushes.Transparent, Cursor = Cursors.Hand
@@ -950,13 +959,13 @@ public partial class MainWindow
         string facts = Facts();
         bool showFacts = !exists || layout.FileSize;
         // Short of room, the name is cut at the end of its stem; an extension of up to four letters (.docx) always shows after it.
-        string extension = Shelf.SplitName(file.Name).Extension;
-        var stem = Label(file.Name[..^extension.Length], layout.Body, Look.Primary, HorizontalAlignment.Left);
+        var (stemText, extension) = Shelf.ShownName(file.Name, Settings.ShelfFileExtensions || folder);
+        var stem = Label(stemText, layout.Body, Look.Primary, HorizontalAlignment.Left);
         var ext = Label(extension, layout.Body, Look.Primary, HorizontalAlignment.Left);
         ext.ClipToBounds = true;
         if (Searching)
         {
-            stem.Inlines.Clear(); AddHighlighted(stem.Inlines, file.Name[..^extension.Length], Look.Primary);
+            stem.Inlines.Clear(); AddHighlighted(stem.Inlines, stemText, Look.Primary);
             ext.Inlines.Clear(); AddHighlighted(ext.Inlines, extension, Look.Primary);
         }
         var name = new ClipDockPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Opacity = exists ? 1 : .45 };
@@ -968,7 +977,7 @@ public partial class MainWindow
         {
             double factsWidth = showFacts ? TextWidth(shown, layout.Aux, FontWeights.Normal) + 10 : 0;
             double nameRoom = Math.Max(20, layout.FileColumn - layout.Icon - 8 - 12 - Math.Max(factsWidth, 22));
-            if (!tipped && TextWidth(file.Name, layout.Body, FontWeights.Normal) > nameRoom) { tipped = true; WholeNameTip(name, () => file.Name); }
+            if (!tipped && TextWidth(stemText + extension, layout.Body, FontWeights.Normal) > nameRoom) { tipped = true; WholeNameTip(name, () => file.Name); }
         }
         NameTip(facts);
         Grid.SetColumn(name, 1); grid.Children.Add(name);
@@ -1036,7 +1045,7 @@ public partial class MainWindow
     // A button at a row's end: a 22 DIP face (its icon centred, hover lights it) inside a press area as tall as the row.
     private Border RowAction(FrameworkElement icon, double width, Thickness faceMargin, ShelfLayout layout, Action act)
     {
-        var face = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(Look.Corner(6)), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Right,
+        var face = new SmoothBorder { Width = 22, Height = 22, CornerRadius = new CornerRadius(Look.Corner(6)), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center, Margin = faceMargin, Child = icon };
         var button = new Border { Width = width, Height = layout.Row, Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = face };
         void Paint(string color) { if (icon is Shape shape) { shape.Stroke = UI.Brush(color); if (shape.Fill is not null) shape.Fill = shape.Stroke; } else if (icon is TextBlock text) text.Foreground = UI.Brush(color); }
@@ -1313,10 +1322,10 @@ public partial class MainWindow
                 for (int i = Math.Min(from, to); i <= Math.Max(from, to); i++) _picked.Add(visible[i].Id);
             }
             else if (!_picked.Remove(file.Id)) { _picked.Add(file.Id); _pickAnchor = file.Id; }
-            RenderShelf();
+            UpdateShelf();
             return;
         }
-        if (_picked.Count > 0) { _picked.Clear(); RenderShelf(); }
+        if (_picked.Count > 0) { _picked.Clear(); UpdateShelf(); }
         _pickAnchor = file.Id;
         if (!ShelfFiles.Exists(file.Path)) return;
         WaitForSecondClick(file);
@@ -1372,7 +1381,7 @@ public partial class MainWindow
     {
         if (_shelfNotice is null)
         {
-            _shelfNotice = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 6, 12, 6), BorderThickness = new Thickness(1), IsHitTestVisible = false,
+            _shelfNotice = new SmoothBorder { CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 6, 12, 6), BorderThickness = new Thickness(1), IsHitTestVisible = false,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(12, 0, 12, 10),
                 Child = new BrowserLabel { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis } };
             Grid.SetRow(_shelfNotice, 1); Panel.SetZIndex(_shelfNotice, 10);
@@ -1429,7 +1438,7 @@ public partial class MainWindow
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or FileNotFoundException) { }
     }
-    private static void ShowInFolder(string path)
+    internal static void ShowInFolder(string path)
     {
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { }
@@ -1452,7 +1461,8 @@ public partial class MainWindow
     private void BeginDrop(bool opened)
     {
         _dropping = true;
-        _shelfDetail = null; _shelfEdit = null; _editingNote = false; _editReturn = null; _shelfSearching = false; _shelfQuery = "";
+        _shelfDetail = null; _shelfEdit = null; _editingNote = false; _editReturn = null;
+        EndShelfSearch();
         if (opened)
         {
             _dropOpened = true; _dropReturn = null;
@@ -1595,7 +1605,7 @@ public partial class MainWindow
     {
         var label = new BrowserLabel { Text = text, FontFamily = UI.PanelFont, FontSize = 12, FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
             Foreground = primary ? UI.Brush(Look.Hex("surface")) : UI.Brush(Look.Primary), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        var face = new Border { Height = 26, CornerRadius = new CornerRadius(Look.Corner(13)), Padding = new Thickness(12, 0, 12, 0), Child = label,
+        var face = new SmoothBorder { Height = 26, CornerRadius = new CornerRadius(Look.Corner(13)), Padding = new Thickness(12, 0, 12, 0), Child = label,
             Background = primary ? UI.Brush(Look.Primary) : UI.Brush(Look.FillSelected) };
         var button = new Button { Content = face, Cursor = Cursors.Hand, Focusable = false, Padding = new Thickness(0), BorderThickness = new Thickness(0), Background = Brushes.Transparent };
         button.Template = new ControlTemplate(typeof(Button)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) };

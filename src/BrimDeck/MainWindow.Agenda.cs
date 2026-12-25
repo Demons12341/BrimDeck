@@ -28,7 +28,7 @@ public partial class MainWindow
     internal Func<DateTime>? AgendaClock
     {
         get => _agendaClock;
-        set { _agendaClock = value; if (_agenda is not null) _agenda.Clock = value ?? (() => DateTime.Now); }
+        set { _agendaClock = value; if (_agenda is not null) _agenda.Clock = value ?? (() => DeckTime.Clock); }
     }
 
     internal AgendaCenter AgendaData => _app.Agenda;
@@ -39,6 +39,7 @@ public partial class MainWindow
         if (_app.Agenda is not { } agenda) return;
         agenda.Changed += AgendaChanged;
         agenda.RevealRequested += AgendaRevealRequested;
+        agenda.Rezoned += AgendaRezoned;
         if (_app.Notices?.Icons is { } icons) icons.Loaded += AgendaIconLoaded;
         // A press elsewhere on the panel lets go of a box of the page (PlannerPage.PressedAt); going to another window keeps what
         // was typed.
@@ -57,7 +58,7 @@ public partial class MainWindow
         Activated += (_, _) => PlannerTrace.Note("panel activated");
         Closed += (_, _) =>
         {
-            agenda.Changed -= AgendaChanged; agenda.RevealRequested -= AgendaRevealRequested;
+            agenda.Changed -= AgendaChanged; agenda.RevealRequested -= AgendaRevealRequested; agenda.Rezoned -= AgendaRezoned;
             if (_app.Notices?.Icons is { } loaded) loaded.Loaded -= AgendaIconLoaded;
             ReleaseAgendaPage();
         };
@@ -86,7 +87,7 @@ public partial class MainWindow
         AgendaContent.Margin = new Thickness(_header.ContentSide, 0, _header.ContentSide, AgendaBottom);
         if (_agenda is null)
         {
-            _agenda = new PlannerPage(this) { Clock = _agendaClock ?? (() => DateTime.Now) };
+            _agenda = new PlannerPage(this) { Clock = _agendaClock ?? (() => DeckTime.Clock) };
             _agenda.IsVisibleChanged += AgendaVisibilityChanged;
             AgendaContent.Children.Clear();
             AgendaContent.Children.Add(_agenda);
@@ -112,6 +113,13 @@ public partial class MainWindow
         });
     }
 
+    // The events' times moved with the time zone: an open editor of one, here or on the notices page, follows.
+    private void AgendaRezoned(IReadOnlyDictionary<string, TimeSpan> moved, Func<string, DateTime, DateTime> movedTime)
+    {
+        _agenda?.Rezoned(moved, movedTime);
+        if (_noticeForm is { EventId: { } id } form && _app.Agenda.Book.FindEvent(id) is { } series) form.Editor.MoveTimes(moved.GetValueOrDefault(id), series);
+    }
+
     // "查看" from a notices page: meant for this panel (or any), while it is open; another open panel may have taken it already.
     private void AgendaRevealRequested(AgendaReveal reveal)
     {
@@ -125,8 +133,8 @@ public partial class MainWindow
 
     // A button of a planner reminder's notice (AgendaReminders), on the island, the notices page or from NoticeCenter.RunAsync:
     // "查看日程" opens this panel's planner on the event; "5 分钟后再提醒" puts the reminder off, by the minutes the settings have
-    // now (AgendaCenter.SnoozeDelay) unless delay says otherwise. Whether it did.
-    internal bool AgendaReminderAction(Notice notice, string key, TimeSpan? delay = null, DateTime? at = null)
+    // now (AgendaCenter.SnoozeDelay) unless delay says otherwise, or to the event's start (atStart). Whether it did.
+    internal bool AgendaReminderAction(Notice notice, string key, TimeSpan? delay = null, bool atStart = false)
     {
         var center = _app.Notices;
         switch (key)
@@ -140,7 +148,7 @@ public partial class MainWindow
                 OpenPlanner(reveal, fromNotice: true);
                 return true;
             case AgendaReminders.SnoozeAction:
-                return _app.Agenda.Snooze(notice, delay ?? AgendaCenter.SnoozeDelay, at);
+                return _app.Agenda.Snooze(notice, delay ?? AgendaCenter.SnoozeDelay, atStart);
             default: return false;
         }
     }

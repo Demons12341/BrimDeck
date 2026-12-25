@@ -516,7 +516,7 @@ public sealed class ConfiguredProviders : IDisposable
                 ProviderSnapshot snapshot = new(entry.QuotaSource) { Configurations = [entry.ConfigurationKey], Source = ProviderCatalog.Name(entry.QuotaSource) };
                 try
                 {
-                    if (RetryUntil(requestKey, now) is { } retry) throw new ProviderReadException(Loc.T("请求频繁", "Too many requests"), Loc.T($"站点要求在 {retry.LocalDateTime:HH:mm:ss} 后重试。", $"The site asks to retry after {retry.LocalDateTime:HH:mm:ss}."));
+                    if (RetryUntil(requestKey, now) is { } retry) throw new ProviderReadException(Loc.T("请求频繁", "Too many requests"), Loc.T($"站点要求在 {retry.Wall():HH:mm:ss} 后重试。", $"The site asks to retry after {retry.Wall():HH:mm:ss}."));
                     // A Volcengine Ark row can read with the sign-in from settings alone (ScriptSession.RunVolcengineArkAsync).
                     if (secret.Length == 0 && entry.QuotaSource != ProviderId.Custom && !(ProviderCatalog.NeedsAkSk(entry.QuotaSource) && SignedInToArk(entry)))
                         throw new ProviderReadException(Loc.T("未配置", "Not configured"), ProviderCatalog.NeedsAkSk(entry.QuotaSource)
@@ -556,7 +556,7 @@ public sealed class ConfiguredProviders : IDisposable
                     { 401 => Loc.T("站点拒绝了这个密钥，请在设置中更新。", "The site rejected this key. Update it in settings."), 403 => Loc.T("站点拒绝访问，请检查密钥权限。", "The site refused access. Check the key's permissions."),
                         429 => Loc.T("请求频繁，稍后自动重试。", "Too many requests. Retrying automatically later."), _ => deadline.IsCancellationRequested ? Loc.T("读取超时，稍后重试。", "Reading timed out. Retrying later.") : session.Redact(message) };
                     if (snapshot.Status.Length > 200) snapshot.Status = snapshot.Status[..200];
-                    if (snapshot.IsStale) snapshot.Status += Loc.T($" 显示 {snapshot.QuotaTime?.LocalDateTime:MM-dd HH:mm} 读取的数据。", $" Showing the data read at {snapshot.QuotaTime?.LocalDateTime:MM-dd HH:mm}.");
+                    if (snapshot.IsStale) snapshot.Status += Loc.T($" 显示 {snapshot.QuotaTime?.Wall():MM-dd HH:mm} 读取的数据。", $" Showing the data read at {snapshot.QuotaTime?.Wall():MM-dd HH:mm}.");
                 }
                 if (session.RetryAt is { } next) _retryAt[requestKey] = next;
                 return new(snapshot, timer.Elapsed.TotalSeconds, session.Logs);

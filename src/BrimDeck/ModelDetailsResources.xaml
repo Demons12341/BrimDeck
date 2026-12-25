@@ -7,10 +7,10 @@
     <Setter Property="local:Feedback.Fade" Value="True"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
       <Grid>
-        <Border x:Name="HoverLayer" Background="{DynamicResource PanelFill}" CornerRadius="{DynamicResource PanelR5}" Opacity="0"/>
-        <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource PanelR5}" Padding="{TemplateBinding Padding}">
+        <local:SmoothBorder x:Name="HoverLayer" Background="{DynamicResource PanelFill}" CornerRadius="{DynamicResource PanelR5}" Opacity="0"/>
+        <local:SmoothBorder x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource PanelR5}" Padding="{TemplateBinding Padding}">
           <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
-        </Border>
+        </local:SmoothBorder>
       </Grid>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
@@ -23,9 +23,9 @@
     <Setter Property="local:Feedback.Fade" Value="True"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
       <Grid>
-        <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"/>
-        <Border x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="8" Opacity="0"/>
-        <Border x:Name="PressLayer" Background="{DynamicResource PanelPressed}" CornerRadius="8" Opacity="0"/>
+        <local:SmoothBorder x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"/>
+        <local:SmoothBorder x:Name="HoverLayer" Background="{DynamicResource PanelHover}" CornerRadius="8" Opacity="0"/>
+        <local:SmoothBorder x:Name="PressLayer" Background="{DynamicResource PanelPressed}" CornerRadius="8" Opacity="0"/>
         <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
       </Grid>
     </ControlTemplate></Setter.Value></Setter>

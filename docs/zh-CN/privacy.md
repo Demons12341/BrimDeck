@@ -4,9 +4,9 @@ BrimDeck 仅读取应用已有的登录状态与用量记录，不会修改、�
 
 ## 读取的数据
 
-下表列出默认位置。同步 TRAE、Cursor、千问办公、QwenWork 或 Grok Bot 时，BrimDeck 会在当前 Windows 会话中检查对应应用的启动参数，识别 `--user-data-dir` 指定的本地绝对路径。BrimDeck 只在内存中缓存识别出的目录和进程编号，不保存完整命令行。应用退出或同时使用多个无法区分的目录时，BrimDeck 按环境变量或默认目录查找。
+下表列出默认位置。同步 TRAE、Grok Build、千问办公、QwenWork 或 Grok Bot 时，BrimDeck 会在当前 Windows 会话中检查对应应用的启动参数，识别 `--user-data-dir` 指定的本地绝对路径。BrimDeck 只在内存中缓存识别出的目录和进程编号，不保存完整命令行。应用退出或同时使用多个无法区分的目录时，BrimDeck 按环境变量或默认目录查找。
 
-TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`。BrimDeck 只能读取自己启动时继承的环境变量。ZCode 的会话数据库也可由 `ZCODE_SESSION_DB_PATH`、`ZCODE_SESSION_DB` 或 `cli\config.json` 中的 `storage.sessionDbPath` 指定。
+TRAE 和 Grok Build 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`。BrimDeck 只能读取自己启动时继承的环境变量。ZCode 的会话数据库也可由 `ZCODE_SESSION_DB_PATH`、`ZCODE_SESSION_DB` 或 `cli\config.json` 中的 `storage.sessionDbPath` 指定。
 
 在 BrimDeck 设置中登录的配额来源，可以逐行登录不同的账号。升级后，原有各行继续使用原来的登录。重新登录或退出只影响当前行。各行仍共用同一统计应用的本机用量记录。
 
@@ -15,8 +15,8 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 | Claude | 读取 Claude Code 的登录（`%USERPROFILE%\.claude\.credentials.json`），不可用时改用 Claude 桌面版的登录，向 Anthropic 查询账户用量。账户同时属于多个组织（例如个人 Pro 与 Team）时，用桌面版为各组织保存的登录分别查询。每一行可以单独关闭"联网获取额度"：关闭的行不读取登录、不联网，只显示 Claude 桌面版在本机记录的额度（`plan-usage-history.json`） | 读取 Claude Code 的本地会话记录（`projects\**\*.jsonl`），不含 Claude 桌面版的普通聊天 |
 | Codex | 读取 `%USERPROFILE%\.codex\auth.json` 中的登录，向 OpenAI 查询账户用量；查询失败时显示会话记录中的配额，并标明可能已过时 | 读取本地会话记录（`sessions` 与 `archived_sessions`） |
 | Antigravity | 从正在运行的 Antigravity 桌面版或 Antigravity IDE 的本机服务（仅限 127.0.0.1）读取；读数超过 24 小时或额度窗口已重置时停止显示，过期数据在下次保存时从缓存文件移除。未发现可访问的本地服务端点且已开启“通过 CLI 读取”（默认关闭）时，在后台运行 `agy -p /usage` 读取，每次同步读取一次，运行时不允许它打开浏览器 | 读取 `%USERPROFILE%\.gemini` 下桌面版与 CLI 的本地会话数据库 |
-| Cursor | 以只读方式从 `%APPDATA%\Cursor\User\globalStorage\state.vscdb` 读取登录，向 Cursor 查询账户用量 | 向 Cursor 查询账户用量明细，包含该账户在其他设备上的用量 |
-| Grok Bot | 读取 Grok Bot 桌面版自己的登录（`%APPDATA%\Grok Bot\sand-secrets.json`），向 Cursor 查询该账户的每周额度。每一行可以单独关闭"联网获取额度"：关闭的行不读取登录、不联网，只显示 Grok Bot 桌面版在本机缓存的每周额度（`%APPDATA%\Grok Bot\sand-client-persistence`） | 不提供 |
+| Grok Build | 以只读方式从 `%APPDATA%\Cursor\User\globalStorage\state.vscdb` 读取登录，向 Grok Build 查询账户用量 | 向 Grok Build 查询账户用量明细，包含该账户在其他设备上的用量 |
+| Grok Bot | 读取 Grok Bot 桌面版自己的登录（`%APPDATA%\Grok Bot\sand-secrets.json`），向 Grok Build 查询该账户的每周额度。每一行可以单独关闭"联网获取额度"：关闭的行不读取登录、不联网，只显示 Grok Bot 桌面版在本机缓存的每周额度（`%APPDATA%\Grok Bot\sand-client-persistence`） | 不提供 |
 | ZCode | 读取 ZCode 的登录，查询 Coding Plan、Start Plan 与 MCP 每日额度 | 读取本地请求记录（`%USERPROFILE%\.zcode\cli\db\db.sqlite`） |
 | DeepSeek Harness | 读取 DeepSeek Harness 的登录（`%USERPROFILE%\.dsh\.credentials.yaml`），向 DeepSeek 开放平台查询账户余额与累计消费金额；未登录账户时，使用其中保存的 API 密钥查询余额 | 读取本地会话记录（`%USERPROFILE%\.dsh\sessions`） |
 | GitHub Copilot | 自动读取时，先按 `~/.copilot/data.db` 中的默认账户从 Windows 凭据管理器读取桌面版登录，仅向 `api.github.com/copilot_internal/user` 查询配额。其次通过 Copilot SDK 查询 Copilot CLI 账户。最后按 VS Code 当前账户标识匹配 `%LOCALAPPDATA%\copilot\copilot-user-cache.json` 中的快照，显示快照时间。选择“登录 Copilot”后，登录由 Copilot 保存，BrimDeck 仅保存账户标识，只查询这个账户。选择“退出登录”后，BrimDeck 清除所选账户标识，恢复自动读取，不会退出其他客户端的账户 | 读取 `~/.copilot/session-state/*/events.jsonl`（支持 `COPILOT_HOME`），按模型请求去重。统计本机全部账户和自定义模型的用量，不包含未记录用量的请求 |
@@ -35,6 +35,7 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 | TRAE、TRAE CN | 读取客户端保存的登录（TRAE 为 `%APPDATA%\Trae` 或 `TRAE SOLO` 下 `User\globalStorage\storage.json` 中的 `iCubeAuthInfo://icube.cloudide` 或其他以 `iCubeAuthInfo://` 开头的登录键，TRAE CN 为 `Trae CN` 或 `TRAE SOLO CN` 下的同名键），只向登录中记录的服务地址查询套餐与用量：TRAE 只发往 trae.ai 下的地址，TRAE CN 只发往 trae.cn 下的地址；不续期登录，不修改客户端文件 | 以只读方式在内存中解密读取本机对话数据库（`ModularData\ai-agent\database.db` 及同目录 `-wal`）中的模型与 Token 记录，不向磁盘写入解密后的文件 |
 | 千问、QwenCloud | 使用在设置中通过浏览器登录获得的凭据（加密保存在 BrimDeck 设置目录的 `secrets.dat`）查询 Token Plan、账户余额与本月扣费。千问的凭据只发往 t.qianwenai.com、cli.qianwenai.com 与 cs-data.qianwenai.com；QwenCloud 的凭据只发往 t.qwencloud.com 与 cli.qwencloud.com。凭据不续期 | 不提供 |
 | 豆包、Dola | 使用在设置中通过独立浏览器窗口登录获得的会话（分别加密保存在 BrimDeck 设置目录的 `doubao-quota-session*.dat` 与 `dola-quota-session*.dat`），向 www.doubao.com 或 www.dola.com 查询个人、团队与企业订阅额度及额度包；登录窗口使用独立临时目录，登录后删除 | 不提供 |
+| Muse | 使用在设置中通过独立浏览器窗口登录获得的会话（加密保存在 BrimDeck 设置目录的 `muse-session*.dat`），向 muse.ai 查询每周额度与额外购买的 Token；登录窗口使用独立临时目录，登录后删除；不读取 Muse 桌面版的登录 | 不提供 |
 | 火山方舟、BytePlus ModelArk | 使用在设置中填写的 AK/SK，或通过浏览器登录获得的临时凭据（均加密保存在 BrimDeck 设置目录的 `secrets.dat`；登录经 signin.volcengine.com / signin.byteplus.com 授权与自动续期），向 ark.cn-beijing.volcengineapi.com 与 open.volcengineapi.com（火山方舟）或 ark.ap-southeast-1.byteplusapi.com 与 billing.byteplusapi.com（BytePlus ModelArk）查询个人与团队/企业的 Coding Plan、Agent Plan 额度与账户余额。AK/SK 只用于对请求签名，Secret Access Key 不以明文传输 | 不提供 |
 | 智谱 GLM、Z.ai GLM、Xiaomi MiMo API、Xiaomi MiMo Token Plan、DeepSeek、Kimi Code API、Kimi 开放平台、OpenCode Go、Command Code API、OpenRouter、New API、Sub2API、自定义 | 使用在设置中填写的密钥与站点地址；Kimi Code API 的密钥只发往 api.kimi.com 与 api.kimi.ai，读取的额度不写入 `kimi-quota.json`；Kimi 开放平台的密钥只发往 api.moonshot.cn 与 api.moonshot.ai；OpenCode Go 的密钥只发往 opencode.ai；Command Code API 的密钥只发往 api.commandcode.ai；Xiaomi MiMo API 的密钥只发往 api.xiaomimimo.com；Xiaomi MiMo Token Plan 的密钥只发往 token-plan-cn、token-plan-sgp 与 token-plan-ams.xiaomimimo.com；OpenRouter 的密钥只发往 openrouter.ai。密钥只通过 HTTPS 或发往本机地址；New API、Sub2API、自定义来源打开“允许 HTTP”后，也会通过 HTTP 以明文发送 | 不提供 |
 
@@ -62,16 +63,17 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 | `secrets.dat` | 手动填写的 API 密钥、AK/SK 与 CodeBuddy、WorkBuddy、千问、QwenCloud、火山方舟、BytePlus ModelArk 的登录凭据，使用 Windows 的加密功能按当前用户加密。文件损坏无法读取时，下次保存或删除密钥会先将其原样复制为 `secrets.broken-<时间>.dat` 保留（仍为加密内容），再从空白开始，其中的密钥需要重新填写 |
 | `mimo-session*.dat` | Xiaomi MiMo 的小米账号登录信息，使用 Windows 的加密功能按当前用户加密 |
 | `doubao-quota-session*.dat`、`dola-quota-session*.dat` | 豆包与 Dola 的浏览器登录会话，使用 Windows 的加密功能按当前用户加密 |
+| `muse-session*.dat` | Muse 的浏览器登录会话，使用 Windows 的加密功能按当前用户加密 |
 | `model-prices.json`、`manual-model-prices.json` | 同步的模型单价、手动添加的单价 |
 | `official-prices.json` | 从 OpenRouter 同步的模型厂商官方渠道单价，只包含记录中用到的模型，以及 Kimi Code 计费所需的 Kimi K3、K3.1 Pro 与 K3.1 Pro Highspeed。没有这个文件时，读取旧版本保存的 `moonshot-prices.json` |
 | `claude-quota.json` | 最近一次联网读取的 Claude 额度（各项百分比、重置时间与订阅名称），重启后接口被限流时用来继续显示 Fable 等额度；不含登录令牌；账户与组织仅以其 ID 的单向哈希记录（不保存 ID 本身），每个组织一条，只在同一账户登录时使用；超过 7 天不再使用，登录失效或退出登录时删除 |
 | `kimi-quota.json` | 最近一次联网读取的 Kimi Code 额度（各项百分比、重置时间、加油包与会员等级），登录过期或接口暂时不可用时继续显示，重启后同样适用；不含登录令牌与其他账户资料；账户仅以其 ID 连同服务地址的单向哈希记录（不保存 ID 本身），只在同一站点的同一账户登录时使用；超过 7 天不再使用，退出登录或账户未订阅 Kimi Code 套餐时删除 |
 | `usage-last-seen.json` | 各内置来源与用量统计来源最近一次读到的用量，用于启动后在新数据到达前先显示（标注“上次读取”）：各项额度的百分比、金额、重置时间与订阅名称，以及按日期和模型汇总的 Token 数与费用。不含登录令牌、API 密钥、账户信息、文件路径或会话内容；自定义来源不保存。超过 24 小时的读数不再显示；AI 用量页和收起时的用量显示都关闭后，最迟在下次启动时删除；删除这个文件没有影响 |
 | `update-prompt.txt`、`updates\` | 已提示过的版本号、下载的安装包或免安装压缩包（免安装版更新时还有解压出的新版本文件） |
-| `cursor-prices.json` | Cursor 合并套餐每周已含用量的读数（金额与各类 Token 数），用于估算该套餐下的费用 |
+| `cursor-prices.json` | Grok Build 合并套餐每周已含用量的读数（金额与各类 Token 数），用于估算该套餐下的费用 |
 | `apple-music-lyrics.json` | Apple Music 中每首歌匹配到的歌词编号，重启后再次播放时直接使用 |
 | `agenda\` | “计划”页的日程、待办和便签（包括便签中的图片），标准日历格式（`.ics`），每条一个文件；从通知加入的条目另记来源应用、发送者（或标题）与图标，不含通知正文。不加密，以便重装 Windows 后仍能读取。用同步工具同步这个文件夹时，这些内容（包括来源信息）会随文件上传到你选择的日历服务器 |
-| `shelf.dat`、`shelf\` | 剪贴板记录、文件中转的文件路径和两者的分类、最近使用的表情与符号，以及复制的图片和网页、Word 等附带的格式（每条一个文件），不加密。普通的剪贴板记录在退出 BrimDeck 时清除（异常退出的，在下次启动时清除），开启“退出后保留历史”时改为保留，超过所选保存时长后删除；“常用”和一直保留的分类中的内容保留到手动删除 |
+| `shelf.dat`、`shelf\` | 剪贴板记录、文件中转的文件路径和两者的分类、最近使用的表情与符号，以及复制的图片和网页、Word 等附带的格式（每条一个文件），不加密。`shelf.dat` 损坏时，原文件另存为 `shelf\shelf.unreadable-日期-时间.dat`，它和其中记录的图片保留到手动删除这个文件。普通的剪贴板记录在退出 BrimDeck 时清除（异常退出的，在下次启动时清除），开启“退出后保留历史”时改为保留，超过所选保存时长后删除；“常用”和一直保留的分类中的内容保留到手动删除 |
 | `themes\` | 自定义的面板主题文件 |
 | `backups\` | 导入配置前自动保存的备份（最近 5 份），内容与导出的配置文件相同；其中的 API 密钥与邮箱授权码是 `secrets.dat` 的原样副本，仍按当前用户加密，只能在本机本账户导入 |
 | `sensor-stops.json`、`sensor-pending.json` | 系统监控因电脑卡住而停止读取的项目（硬盘或显卡的型号、主板型号与 BIOS 版本），以及正在读取的项目，用于在下次启动时发现上次卡住的读取；在设置中重新开启后删除对应记录 |
@@ -94,7 +96,7 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 ## 联网与安全
 
 - 仅连接以下地址：各工具的官方接口、你在设置中填写的站点、OpenRouter 模型目录及记录中用到的模型的渠道列表（同步模型单价，只发送模型名称）、歌词服务（LRCLIB、网易云音乐、QQ 音乐、酷狗音乐、汽水音乐、酷我）、播放器提供的封面地址，以及 GitHub Releases（检查更新；启用增强传感器时下载传感器服务与 PawnIO 官方模块）。
-- 下载更新时，BrimDeck 先测试直接连接 GitHub 的速度，足够快时只连接 GitHub。不够快时，同时测试 gh-proxy 的几个节点（v4、cdn、v6、axisnow.gh-proxy.org），从最快的线路下载安装包或免安装压缩包。这些节点会看到你的 IP 地址和所下载的文件名。版本信息 `update.json` 始终直接从 GitHub 读取，下载的文件必须与其中记录的大小和 SHA-256 一致才会安装。
+- 下载更新时，BrimDeck 默认先从 GitHub 下载，速度足够时只连接 GitHub。速度持续较慢或下载失败时，会连接 gh-proxy 的节点（v4、cdn、v6、axisnow.gh-proxy.org）测试速度，并改用更快的线路。你也可以在“下载线路”中固定使用一条线路；展开线路列表时，会逐个连接这些节点测试速度。这些节点会看到你的 IP 地址和所下载的文件名。版本信息 `update.json` 始终直接从 GitHub 读取，下载的文件必须与其中记录的大小和 SHA-256 一致才会安装。
 - Claude 桌面版的数据目录包括 `%APPDATA%\Claude`、商店版 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude` 和 `%LOCALAPPDATA%\Packages\AnthropicPBC.Claude_*\LocalCache\Roaming\Claude`，以及 `%LOCALAPPDATA%\Claude-Data\<安装名>`。
 - 读取的登录令牌仅在内存中使用，不写入磁盘；Claude 桌面版与 Grok Bot 桌面版的登录缓存使用当前用户的 Windows 加密功能在内存中解密。
 - 自定义脚本在沙盒中运行，无法访问文件、进程或 .NET 对象，限制详见[支持的工具](ai-tools.md#自定义脚本)。

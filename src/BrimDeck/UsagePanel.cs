@@ -127,15 +127,15 @@ public partial class MainWindow
 
     // A snapshot is read-only once published, so what a filter selects from it is kept with it: a render that finds the same snapshot,
     // the same number of days and the same date takes the earlier list instead of sorting the (tens of thousands of) entries again.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ProviderSnapshot, Dictionary<(int Days, DateTime Start), List<TokenEntry>>> EntryFilters = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ProviderSnapshot, Dictionary<(int Days, DateTimeOffset Start), List<TokenEntry>>> EntryFilters = new();
     private static List<TokenEntry> Entries(ProviderSnapshot snapshot, int days)
     {
-        var start = DateTime.Now.Date.AddDays(1 - days);
+        var start = DeckTime.Moment(DeckTime.Today.AddDays(1 - days));
         var filters = EntryFilters.GetOrCreateValue(snapshot);
         if (filters.TryGetValue((days, start), out var kept)) return kept;
         // A new date or a new day count replaces what was kept: few filters are asked for at once.
         if (filters.Count >= 4) filters.Clear();
-        return filters[(days, start)] = snapshot.Entries.Where(x => x.Time.LocalDateTime >= start).ToList();
+        return filters[(days, start)] = snapshot.Entries.Where(x => x.Time >= start).ToList();
     }
 
     // The cheap part of a render: clock, gear tooltip and the synchronization button. Run on every expansion.
@@ -143,7 +143,7 @@ public partial class MainWindow
     {
         RenderSyncButton();
         RenderPageSwitch();
-        ClockLabel.Text = DateTime.Now.ToString("HH:mm");
+        ClockLabel.Text = DeckTime.Clock.ToString("HH:mm");
         // The gear shows a tooltip only while it carries the update notice.
         var updates = _app.Updates;
         SettingsButton.ToolTip = updates.NoticeVersion is { } version ? Loc.T($"新版本 {version} 可用", $"Version {version} is available")
@@ -165,9 +165,9 @@ public partial class MainWindow
     private bool _usageDirty;
     private PanelHeader _usageHeaderBuilt = PanelHeader.For(36, 20);
     private abstract record UsageBuild;
-    private sealed record ColumnsUsageBuild(string Form, object Snapshots, object Settings, int ApplicationPage, string QuotaPages, int Theme, string Language, long Minute, double Dpi, double Scale) : UsageBuild;
+    private sealed record ColumnsUsageBuild(string Form, object Snapshots, object Settings, int ApplicationPage, string QuotaPages, int Theme, string Language, string Zone, long Minute, double Dpi, double Scale) : UsageBuild;
     private sealed record ModelDetailsBuild(object Snapshots, object Settings, UsageDateRange Range, string Apps, bool Chart, bool TrendCost, bool TrendHourly,
-        (bool Expanded, bool Compact, bool Tiny) Tiers, double Header, int Theme, string Language, bool Refreshing, bool FirstReadEnded) : UsageBuild;
+        (bool Expanded, bool Compact, bool Tiny) Tiers, double Header, int Theme, string Language, string Zone, bool Refreshing, bool FirstReadEnded) : UsageBuild;
 
     private UsageBuild? CurrentBuild(ColumnFit? fit)
     {
@@ -175,12 +175,12 @@ public partial class MainWindow
         {
             var apps = string.Join(",", _modelApps.Order());
             return new ModelDetailsBuild(Snapshots, Settings, ModelRange, apps, _modelChart, _trendCost, _trendHourly,
-                ModelTiers, PanelHeader.ToolbarFor(ContentCanvas.Height), Look.Generation, Loc.Language, Refreshing, _firstReadEnded);
+                ModelTiers, PanelHeader.ToolbarFor(ContentCanvas.Height), Look.Generation, Loc.Language, DeckTime.Zone.Id, Refreshing, _firstReadEnded);
         }
         if (fit is null) return null;
         return new ColumnsUsageBuild(fit.Form, Snapshots, Settings, _applicationPage,
-            string.Join(",", _quotaPages.OrderBy(page => page.Key).Select(page => $"{page.Key:N}:{page.Value}")), Look.Generation, Loc.Language,
-            DateTime.Now.Ticks / TimeSpan.TicksPerMinute, VisualTreeHelper.GetDpi(this).DpiScaleY, _scale);
+            string.Join(",", _quotaPages.OrderBy(page => page.Key).Select(page => $"{page.Key:N}:{page.Value}")), Look.Generation, Loc.Language, DeckTime.Zone.Id,
+            DeckTime.Clock.Ticks / TimeSpan.TicksPerMinute, VisualTreeHelper.GetDpi(this).DpiScaleY, _scale);
     }
 
     internal void OnUsagePageExpanded()
@@ -321,11 +321,11 @@ public partial class MainWindow
             AutomationProperties.SetName(button, item.Name);
             strip.Children.Add(button);
         }
-        if (glide is null) return new Border { Child = strip, Background = UI.Brush(Look.Fill), CornerRadius = new CornerRadius(Look.Corner(6)), Padding = new Thickness(1) };
+        if (glide is null) return new SmoothBorder { Child = strip, Background = UI.Brush(Look.Fill), CornerRadius = new CornerRadius(Look.Corner(6)), Padding = new Thickness(1) };
         // motion-review F8: the fill is laid out once at its new width; a change of width is drawn by stretching it from its
         // left edge, so the glide lays nothing out again.
         var shift = new TranslateTransform(); var stretch = new ScaleTransform();
-        var fill = new Border { Background = UI.Brush(Look.FillSelected), CornerRadius = new CornerRadius(Look.Corner(5)), HorizontalAlignment = HorizontalAlignment.Left,
+        var fill = new SmoothBorder { Background = UI.Brush(Look.FillSelected), CornerRadius = new CornerRadius(Look.Corner(5)), HorizontalAlignment = HorizontalAlignment.Left,
             IsHitTestVisible = false, RenderTransform = new TransformGroup { Children = { stretch, shift } }, Visibility = Visibility.Hidden };
         var host = new Grid { Children = { fill, strip } };
         int chosen = items.ToList().FindIndex(item => item.Active);
@@ -355,7 +355,7 @@ public partial class MainWindow
                 stretch.BeginAnimation(ScaleTransform.ScaleXProperty, widen);
             }
         };
-        return new Border { Child = host, Background = UI.Brush(Look.Fill), CornerRadius = new CornerRadius(Look.Corner(6)), Padding = new Thickness(1) };
+        return new SmoothBorder { Child = host, Background = UI.Brush(Look.Fill), CornerRadius = new CornerRadius(Look.Corner(6)), Padding = new Thickness(1) };
     }
     // Where each gliding strip's fill was last, by its key.
     private static readonly Dictionary<string, (double X, double Width, long At)> SegmentFills = [];
@@ -729,7 +729,7 @@ public partial class MainWindow
         var expiryText = quota.ExpiresAt is { } expiry ? (expiry <= DateTimeOffset.Now ? Loc.T("已到期", "Expired") : Loc.T(UI.ShortReset(expiry) + "到期", "expires " + UI.ShortReset(expiry))) : "";
         var countText = CountLabel(quota, left);
         var sideText = countText.Length > 0 ? countText : quota.Kind is MetricKind.Balance or MetricKind.Spend && quota.UsedPercent is { } percent
-            ? left ? Loc.T($"{100 - used:0.#}% 剩余", $"{100 - used:0.#}% left") : Loc.T($"{Math.Max(0, percent):0.#}% 已用", $"{Math.Max(0, percent):0.#}% used") : quota.Unlimited ? Loc.T("无上限", "No limit") : "";
+            ? left ? Loc.T($"{100 - used:0.#}% 剩余", $"{100 - used:0.#}% left") : Loc.T($"{Math.Max(0, percent):0.#}% 已用", $"{Math.Max(0, percent):0.#}% used") : quota.Unlimited ? Loc.T("无上限", "No limit") : quota.LeftText;
         // Times sit beside the number, next to the track; shares, counts and "无上限" sit at the label's right.
         // A quota with both a reset and an expiry keeps the reset below and moves the expiry up.
         bool expiryAbove = resetText.Length > 0 && expiryText.Length > 0;
@@ -737,6 +737,7 @@ public partial class MainWindow
         bool text = quota.Kind == MetricKind.Text;
         // An account balance in a row with off-peak time takes both spots: peak or off-peak now above, the time to the next
         // switch below. The panel is drawn again each minute, so the countdown stays current.
+        // The off-peak hours are hours of this PC (Windows' time zone), whichever zone the times are shown in.
         var clock = DateTime.Now;
         bool offPeak = quota.Kind == MetricKind.Balance && quota.Label == "账户余额" && entry.OffPeak.Count > 0, offPeakNow = offPeak && entry.IsOffPeak(clock);
         var change = offPeak ? entry.NextOffPeakChange(clock) : null;
@@ -745,7 +746,7 @@ public partial class MainWindow
         {
             var reset = UI.Fixed(upperText, layout.Reset, layout.LabelRow, Look.Tertiary);
             reset.HorizontalAlignment = HorizontalAlignment.Right; reset.Margin = new Thickness(6, 0, 0, 0);
-            reset.ToolTip = text ? null : offPeak ? OffPeakTooltip(entry) : expiryAbove ? quota.ExpiresAt!.Value.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss")
+            reset.ToolTip = text ? null : offPeak ? OffPeakTooltip(entry) : expiryAbove ? quota.ExpiresAt!.Value.Wall().ToString("yyyy-MM-dd HH:mm:ss")
                 : countText.Length > 0 ? CountTooltip(quota, left) : MetricPercentTooltip(quota, left);
             Grid.SetColumn(reset, 1); labelRow.Children.Add(reset);
         }
@@ -760,13 +761,14 @@ public partial class MainWindow
         {
             var right = UI.Line(rightText, layout.Reset, Look.Tertiary);
             right.FontFamily = UI.PanelFont;
-            right.ToolTip = text ? null : offPeak ? Loc.T($"{change:yyyy-MM-dd HH:mm} 转为" + (offPeakNow ? "高峰时段" : "低峰时段"), (offPeakNow ? "Peak" : "Off-peak") + $" from {change:yyyy-MM-dd HH:mm}")
+            right.ToolTip = text ? null : offPeak ? Loc.T($"{ChangeAt():yyyy-MM-dd HH:mm} 转为" + (offPeakNow ? "高峰时段" : "低峰时段"), (offPeakNow ? "Peak" : "Off-peak") + $" from {ChangeAt():yyyy-MM-dd HH:mm}")
                 : timed ? CreditHoursTooltip(quota, hours.At!.Value, hours.On)
-                : (quota.ResetAt ?? quota.ExpiresAt)!.Value.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss");
+                : (quota.ResetAt ?? quota.ExpiresAt)!.Value.Wall().ToString("yyyy-MM-dd HH:mm:ss");
             right.VerticalAlignment = VerticalAlignment.Bottom; right.HorizontalAlignment = HorizontalAlignment.Right;
             right.Margin = new Thickness(6, 0, 0, 1); Grid.SetColumn(right, 1); numbers.Children.Add(right);
         }
         block.Children.Add(numbers);
+        DateTime? ChangeAt() => change is { } at ? new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Local)).Wall() : null;
         var now = DateTimeOffset.Now;
         double? pace = quota.Pace(now);
         double reach = Math.Min(layout.Track / 2, layout.RowGap - 1);
@@ -787,7 +789,7 @@ public partial class MainWindow
     // Two-column tooltip over a quota bar with an even-pace line: muted labels on the left, values on the right.
     internal static FrameworkElement PaceTooltip(DateTimeOffset reset, double used, double pace, DateTimeOffset now, string countdown, bool left)
     {
-        var rows = UsageMetric.PaceRows(used, pace, reset.LocalDateTime, now.LocalDateTime, countdown.Length > 0 ? countdown : UI.ShortReset(reset), left);
+        var rows = UsageMetric.PaceRows(used, pace, reset.Wall(), now.Wall(), countdown.Length > 0 ? countdown : UI.ShortReset(reset), left);
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -820,13 +822,15 @@ public partial class MainWindow
         }.Where(part => part.Length > 0));
         var idle = Loc.T("闲时", "Idle hours") + Rate(CreditPeriod.Idle) + Loc.T("：其余时间", ": every other hour") + (weekends.Length == 0 ? Loc.T("，包括周末全天", ", all weekend included") : "");
         var own = quota.Period == CreditPeriod.Busy ? Loc.T("忙时", "Busy hours") : Loc.T("闲时", "Idle hours");
-        var next = own + (on ? Loc.T($"进行中，{at.LocalDateTime:MM-dd HH:mm} 结束", $" now, until {at.LocalDateTime:MM-dd HH:mm}")
-            : Loc.T($" {at.LocalDateTime:MM-dd HH:mm} 开始", $" from {at.LocalDateTime:MM-dd HH:mm}"));
+        var next = own + (on ? Loc.T($"进行中，{at.Wall():MM-dd HH:mm} 结束", $" now, until {at.Wall():MM-dd HH:mm}")
+            : Loc.T($" {at.Wall():MM-dd HH:mm} 开始", $" from {at.Wall():MM-dd HH:mm}"));
         return string.Join("\n", busy, idle, next);
     }
 
     // The row's off-peak time in the words the settings write under its week.
-    private static string OffPeakTooltip(AppEntry entry) => Loc.T("低峰时间：", "Off-peak time: ") + OffPeakWeek.From(entry.OffPeak).Describe();
+    private static string OffPeakTooltip(AppEntry entry) => Loc.T("低峰时间：", "Off-peak time: ") + OffPeakWeek.From(entry.OffPeak).Describe() + WindowsZoneNote;
+    // Said beside the off-peak hours while the times are shown in another zone than Windows' own, whose hours they are.
+    internal static string WindowsZoneNote => DeckTime.Zone.Id == TimeZoneInfo.Local.Id ? "" : Loc.T("（按 Windows 时区）", " (Windows' time zone)");
 
     // A rounded share hides small usage of a large grant, so counts show the exact amounts. With what is left chosen the figure
     // that comes first is what is left, as the number and the bar show it.
@@ -858,7 +862,7 @@ public partial class MainWindow
         var lines = new List<string>();
         // Quota values, windows and the plan already appear in the column.
         if (snapshot.Id == ProviderId.Copilot && snapshot.Source.Length > 0) lines.Add(snapshot.Source);
-        if (snapshot.QuotaTime is { } time) lines.Add(Loc.T($"更新时间：{time.LocalDateTime:MM-dd HH:mm:ss}", $"Updated: {time.LocalDateTime:MM-dd HH:mm:ss}"));
+        if (snapshot.QuotaTime is { } time) lines.Add(Loc.T($"更新时间：{time.Wall():MM-dd HH:mm:ss}", $"Updated: {time.Wall():MM-dd HH:mm:ss}"));
         if ((!snapshot.LiveQuota || snapshot.IsStale) && snapshot.Status.Length > 0 && snapshot.Status != Loc.T("已连接", "Connected")) lines.Add(snapshot.Status);
         return lines.Count > 0 ? string.Join("\n", lines) : snapshot.LiveQuota || snapshot.Metrics.Count > 0 ? null : Loc.T("尚未获取配额", "Quota not read yet");
     }
@@ -880,13 +884,16 @@ public partial class MainWindow
         // Each row prices its records once; the figure and its tooltip share the result.
         long total = entries.Sum(x => x.Total);
         var cost = snapshot.UsageAvailable ? _app.Prices.Summarize(entries) : null;
-        FrameworkElement tokens = snapshot.UsageAvailable ? UI.Centered(UI.Number(total), layout.Foot, Look.Secondary)
-            : UI.CenteredSymbol("—", layout.Foot, Look.Secondary);
+        var figure = snapshot.UsageAvailable ? UI.Centered(UI.Number(total), layout.Foot, Look.Secondary) : null;
+        // The arrow, and the dashes that stand for figures, level with the row's letters: the figure's, or without one the caption's.
+        RowMark Mark(string symbol, double size, string color, FontWeight? weight = null)
+            => new(UI.CenteredSymbol(symbol, size, color, weight), figure ?? (FrameworkElement)caption, figure ?? UI.Centered(label, layout.Foot, Look.Tertiary));
+        FrameworkElement tokens = figure ?? (FrameworkElement)Mark("—", layout.Foot, Look.Secondary);
         tokens.HorizontalAlignment = HorizontalAlignment.Left;
         tokens.ToolTip = ProviderCatalog.UsageTip(snapshot.Id) + "\n" + (snapshot.UsageAvailable ? Loc.T($"{label} Token · {total:N0}", $"{label} tokens · {total:N0}") : snapshot.UsageNote)
             + (snapshot.LastSeenAt is not null && snapshot.UsageAvailable ? "\n" + snapshot.UsageNote : ""); Grid.SetColumn(tokens, 1); row.Children.Add(tokens);
         FrameworkElement price = snapshot.UsageAvailable ? UI.Centered(UI.Amount(cost!), layout.Foot, Look.Primary, FontWeights.SemiBold)
-            : UI.CenteredSymbol("—", layout.Foot, Look.Tertiary, FontWeights.SemiBold);
+            : Mark("—", layout.Foot, Look.Tertiary, FontWeights.SemiBold);
         price.Margin = new Thickness(grouped ? 12 : 8, 0, 0, 0); price.ToolTip = snapshot.UsageAvailable ? UI.CostNote(cost!, _app.Prices) : snapshot.UsageNote; Grid.SetColumn(price, 2); row.Children.Add(price);
         // The "+" for unpriced records hangs in the arrow column, so the amounts of both rows still end on one vertical line.
         if (cost is { Unpriced: > 0 })
@@ -894,7 +901,7 @@ public partial class MainWindow
             var plus = UI.Centered("+", layout.Foot, Look.Primary, FontWeights.SemiBold);
             plus.HorizontalAlignment = HorizontalAlignment.Left; plus.ToolTip = price.ToolTip; Grid.SetColumn(plus, 3); row.Children.Add(plus);
         }
-        var arrow = UI.CenteredSymbol("›", layout.Foot + 1, Look.Tertiary); arrow.HorizontalAlignment = HorizontalAlignment.Right;
+        var arrow = Mark("›", layout.Foot + 1, Look.Tertiary); arrow.HorizontalAlignment = HorizontalAlignment.Right;
         Grid.SetColumn(arrow, 3); row.Children.Add(arrow);
         var link = DetailLink(row, Loc.T($"查看 {entry.Name} {label}明细", $"Show {entry.Name} {label.ToLowerInvariant()} details"), () => OpenModelDetails(snapshot.Id, days));
         // Extend the highlight into the column inset without shifting the aligned totals.

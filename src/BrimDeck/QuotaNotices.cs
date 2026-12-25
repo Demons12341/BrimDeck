@@ -40,8 +40,8 @@ internal static class QuotaNotices
     private static string Reset(DateTimeOffset? at)
     {
         if (at is not { } time) return "";
-        var local = time.ToLocalTime();
-        string when = local.Date == DateTime.Today ? local.ToString("HH:mm", Loc.Culture) : local.ToString("MM-dd HH:mm", Loc.Culture);
+        var local = time.Here();
+        string when = local.Date == DeckTime.Today ? local.ToString("HH:mm", Loc.Culture) : local.ToString("MM-dd HH:mm", Loc.Culture);
         return Loc.T(when + " 重置", "resets " + when);
     }
 
@@ -84,7 +84,7 @@ internal static class QuotaNotices
         var color = (Color)ColorConverter.ConvertFromString(entry is null ? look.Hex("accent") : look.QuotaTheme(entry));
         var (bg, border) = NoticeLetter.TintBrushes(color);
         var plate = new Grid { Width = size, Height = size };
-        plate.Children.Add(new Border
+        plate.Children.Add(new SmoothBorder
         {
             CornerRadius = new CornerRadius(Math.Round(size * .28)),
             Background = bg,

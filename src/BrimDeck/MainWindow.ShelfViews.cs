@@ -99,12 +99,14 @@ public partial class MainWindow
         }
         return true;
     }
+    // clips: the page's own list (_clipsShown), which UpdateShelf changes in place, so a row built later finds its neighbours.
     private FrameworkElement ClipList(List<ClipEntry> clips, ShelfLayout layout)
     {
         ShelfRowList list;
+        IReadOnlyList<object?> State(object item) => item is ClipEntry[] block ? [.. block.SelectMany(clip => ClipState(clip, clips, layout))] : ClipState((ClipEntry)item, clips, layout);
         if (layout.ClipView == ClipView.Blocks)
             list = new ShelfRowList(item => BlockRow((ClipEntry[])item, layout), (item, row) => { foreach (var clip in (ClipEntry[])item) ForgetRow(clip.Id, row); })
-            { ItemsSource = clips.Chunk(layout.ClipColumns).ToList(), Margin = new Thickness(-8, 0, 0, 0) };
+            { State = State, Margin = new Thickness(-8, 0, 0, 0) };
         else
         {
             // Only the rows in view are built (ShelfRowList); a row reaches from the list's left edge, its text 8 DIP in.
@@ -121,8 +123,10 @@ public partial class MainWindow
                     return row;
                 },
                 (item, row) => ForgetRow(((ClipEntry)item).Id, row))
-            { ItemsSource = clips, Margin = new Thickness(-8, 0, 0, 0) };
+            { State = State, Margin = new Thickness(-8, 0, 0, 0) };
         }
+        list.Update(ClipItems(clips, layout));
+        _clipRows = list;
         _ = new WheelGlide(list.Viewer, WheelStep(layout.ClipView switch { ClipView.Blocks => layout.BlockHeight + layout.BlockGap, ClipView.Three => layout.ThreeRow, _ => layout.Row }));
         Fade(PassWheel(list.Viewer), ShelfSide.Clipboard, _clipOffset);
         return list;
@@ -132,6 +136,7 @@ public partial class MainWindow
     private FrameworkElement FileList(List<TransferFile> files, ShelfLayout layout)
     {
         var view = layout.FileView;
+        IReadOnlyList<object?> State(object item) => item is TransferFile[] tiles ? [.. tiles.SelectMany(file => FileState(file, files, layout))] : FileState((TransferFile)item, files, layout);
         // Prefetch a small lookahead window; ShelfRowList demand-loads the rest as they scroll into view.
         int pixels = LargePixels(layout);
         foreach (var file in files.Take(28)) { if (view == FileView.Single) ShelfFiles.Icon(file.Path); else ShelfFiles.Large(file.Path, pixels); }
@@ -143,13 +148,15 @@ public partial class MainWindow
             var row = new ShelfRowList(
                 item => FileTile((TransferFile)item, layout, layout.TileAcross, across: true),
                 (item, tile) => ForgetRow(((TransferFile)item).Id, tile), across: true)
-            { ItemsSource = files };
+            { State = State };
+            row.Update(files);
+            _fileRows = row;
             return AcrossList(row.Viewer, row, layout.TileAcross);
         }
         ShelfRowList list;
         if (view == FileView.Grid)
             list = new ShelfRowList(item => TileRow((TransferFile[])item, layout), (item, row) => { foreach (var file in (TransferFile[])item) ForgetRow(file.Id, row); })
-            { ItemsSource = files.Chunk(layout.FileColumns).ToList(), Margin = new Thickness(-8, 0, 0, 0) };
+            { State = State, Margin = new Thickness(-8, 0, 0, 0) };
         else
             list = new ShelfRowList(
                 (item, at) =>
@@ -165,7 +172,9 @@ public partial class MainWindow
                     return row;
                 },
                 (item, row) => ForgetRow(((TransferFile)item).Id, row))
-            { ItemsSource = files, Margin = new Thickness(-8, 0, 0, 0) };
+            { State = State, Margin = new Thickness(-8, 0, 0, 0) };
+        list.Update(FileItems(files, layout));
+        _fileRows = list;
         _ = new WheelGlide(list.Viewer, WheelStep(view switch { FileView.Grid or FileView.Column => layout.TileHeight, FileView.Two => layout.TwoRow, _ => layout.Row }));
         Fade(PassWheel(list.Viewer), ShelfSide.Files, _fileOffset);
         return list;
@@ -258,12 +267,13 @@ public partial class MainWindow
     // the extension kept (Shelf.TileName). The second line gives way: to the buttons under the pointer, to "已粘贴" after a paste,
     // and for good to "已不存在" when the file is gone; the name then stands on the first line alone. `width` is the cell's width,
     // which says how many buttons it has room for; in the one row it is also the tile's own width.
-    private readonly Dictionary<(string Name, double Width, int Lines, double Size, int Font, double Dpi, string Culture), Shelf.TileLines> _tileNames = [];
+    private readonly Dictionary<(string Name, bool Extensions, double Width, int Lines, double Size, int Font, double Dpi, string Culture), Shelf.TileLines> _tileNames = [];
     private Border FileTile(TransferFile file, ShelfLayout layout, double width, bool across)
     {
         bool exists = ShelfFiles.Exists(file.Path), picked = _picked.Contains(file.Id);
+        bool extensions = Settings.ShelfFileExtensions || exists && ShelfFiles.IsFolder(file.Path);
         double line = layout.TileLine, size = layout.TileText;
-        var frame = new Border
+        var frame = new SmoothBorder
         {
             // The tile stands 1 DIP inside its cell on every side: lit or chosen, tiles next to each other keep a gap between them
             // rather than running together.
@@ -316,11 +326,11 @@ public partial class MainWindow
         void Lay()
         {
             if (laid <= 0) return;
-            var key = (file.Name, laid, lines, size, Fonts.Version, VisualTreeHelper.GetDpi(this).PixelsPerDip,
+            var key = (file.Name, extensions, laid, lines, size, Fonts.Version, VisualTreeHelper.GetDpi(this).PixelsPerDip,
                 System.Globalization.CultureInfo.CurrentUICulture.Name);
             if (!_tileNames.TryGetValue(key, out var split))
             {
-                split = Shelf.TileName(file.Name, laid - 1, lines, value => TextWidth(value, size, FontWeights.Normal));
+                split = Shelf.TileName(file.Name, laid - 1, lines, value => TextWidth(value, size, FontWeights.Normal), extensions);
                 if (_tileNames.Count >= 256) _tileNames.Clear();
                 _tileNames[key] = split;
             }
@@ -367,7 +377,7 @@ public partial class MainWindow
     {
         var row = new UniformGrid { Rows = 1, Columns = layout.FileColumns, Margin = new Thickness(8, 0, 0, 0) };
         double width = layout.FileColumn / Math.Max(1, layout.FileColumns);
-        if (!_expanded || _preview || !Animates || Resizing)
+        if (!_expanded || _preview || !Animates || Resizing || _shelfUpdating)
         {
             foreach (var file in files) row.Children.Add(FileTile(file, layout, width, across: false));
             return row;
@@ -484,7 +494,7 @@ public partial class MainWindow
             if (ShelfFiles.Modified(file.Path) is { } modified) facts += (facts.Length > 0 ? " · " : "") + modified.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             return facts;
         }
-        var (stemText, extension) = Shelf.SplitName(file.Name);
+        var (stemText, extension) = Shelf.ShownName(file.Name, Settings.ShelfFileExtensions || folder);
         var stem = Label(stemText, layout.Body, Look.Primary, HorizontalAlignment.Left);
         var ext = Label(extension, layout.Body, Look.Primary, HorizontalAlignment.Left);
         ext.ClipToBounds = true;
@@ -499,7 +509,7 @@ public partial class MainWindow
         name.Children.Add(ext); name.Children.Add(stem);
         // The row's end keeps room for one button (AuxSlot), as the one-line row's does.
         double room = Math.Max(20, layout.FileColumn - layout.TileIcon - 10 - 34);
-        if (TextWidth(file.Name, layout.Body, FontWeights.Normal) > room) WholeNameTip(name, () => file.Name);
+        if (TextWidth(stemText + extension, layout.Body, FontWeights.Normal) > room) WholeNameTip(name, () => file.Name);
         var facts = Label(Facts(), layout.Aux, exists ? Look.Tertiary : WarnColor, HorizontalAlignment.Left);
         Typography.SetNumeralAlignment(facts, FontNumeralAlignment.Tabular);
         // The row's end as the one-line row has it: empty at rest, the buttons under the pointer, "已粘贴" after a paste.
@@ -823,7 +833,7 @@ public partial class MainWindow
         var rest = UI.Brush(Look.Fill);
         // The block's own fill at rest, kept on it for the row's lighting to go back to (AttachRow, FlashEnded).
         bool picked = _picked.Contains(clip.Id);
-        var frame = new Border { Height = layout.BlockHeight, CornerRadius = new CornerRadius(corner), Background = picked ? PickedFill : rest, Cursor = Cursors.Hand, Tag = rest };
+        var frame = new SmoothBorder { Height = layout.BlockHeight, CornerRadius = new CornerRadius(corner), Background = picked ? PickedFill : rest, Cursor = Cursors.Hand, Tag = rest };
         var body = new Grid();
         body.RowDefinitions.Add(new RowDefinition());
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(layout.BlockFoot) });
@@ -831,18 +841,18 @@ public partial class MainWindow
         string left = "";
         if (picture)
         {
-            var art = new Border { CornerRadius = new CornerRadius(corner), Background = UI.Brush(Look.Fill), IsHitTestVisible = false };
+            var art = new SmoothBorder { CornerRadius = new CornerRadius(corner), Background = UI.Brush(Look.Fill), IsHitTestVisible = false };
             ShowThumb(art, clip, width, layout.BlockHeight);
             Grid.SetRowSpan(art, 2); body.Children.Add(art);
             // The time is read on the picture: the block darkens toward its bottom edge.
             var shade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
             shade.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0, 0, 0), 0)); shade.GradientStops.Add(new GradientStop(Color.FromArgb(200, 0, 0, 0), 1));
-            var foot = new Border { Height = layout.BlockFoot + 12, VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(0, 0, corner, corner), Background = shade, IsHitTestVisible = false };
+            var foot = new SmoothBorder { Height = layout.BlockFoot + 12, VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(0, 0, corner, corner), Background = shade, IsHitTestVisible = false };
             Grid.SetRowSpan(foot, 2); body.Children.Add(foot);
         }
         else if (clip.Kind == ClipKind.Color && Shelf.TryColor(clip.Text, out var c))
         {
-            body.Children.Add(new Border { CornerRadius = new CornerRadius(Look.Corner(5)), Background = new SolidColorBrush(Color.FromRgb(c.R, c.G, c.B)), Margin = new Thickness(side, layout.BlockPad, side, 2) });
+            body.Children.Add(new SmoothBorder { CornerRadius = new CornerRadius(Look.Corner(5)), Background = new SolidColorBrush(Color.FromRgb(c.R, c.G, c.B)), Margin = new Thickness(side, layout.BlockPad, side, 2) });
             left = clip.Text.Trim();
         }
         else
@@ -943,7 +953,7 @@ public partial class MainWindow
             // The drawing on its 24 unit field, in the middle of the card whatever its outline measures.
             var glyph = new Path { Data = CachedGeometry(data), Stroke = UI.Brush(color), StrokeThickness = 1.6, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
             var drawing = new Canvas { Width = 24, Height = 24, Children = { glyph }, LayoutTransform = new ScaleTransform(icon / 24, icon / 24), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var card = new Border
+            var card = new SmoothBorder
             {
                 Width = width, Height = height, CornerRadius = new CornerRadius(Look.Corner(5)), BorderThickness = new Thickness(1), BorderBrush = UI.Brush(Look.Hex("outline")),
                 Background = new SolidColorBrush(Mix(front ? .12 : .08)), Child = drawing, RenderTransformOrigin = new Point(.5, .5), RenderTransform = new RotateTransform(angle)

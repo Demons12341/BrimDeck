@@ -114,7 +114,7 @@ internal static class AgentSpeedTraeTests
         check("AgentSpeed (TRAE): times responses from preceding user/tool row, excludes tool time, sub-agents, unfinished/deleted/malformed rows",
             feed is not null && feed.Source == traeDb + "|" + sid
             && timed.Count == 2
-            && speed is { Input: 38500, CacheWrite: 0, CacheRead: 0, Output: 300, Millis: 6000, Responses: 2 }
+            && speed is { Input: 38500, CacheWrite: null, CacheRead: null, Output: 300, Millis: 6000, Responses: 2 }
             && Math.Abs(speed.PerSecond - 50) < 0.001);
 
         // 2. Unreadable database does not throw and keeps last known responses; fixed SQL stays identical across polls.
@@ -145,6 +145,7 @@ internal static class AgentSpeedTraeTests
             parsed.Count == 2
             && parsed[0] is { Input: 7500, CacheRead: 2000, CacheWrite: 500, Output: 100 }
             && parsed[1] is { Input: 10500, Output: 50 }
+            && parsed[0] is { ThinkingTokens: 30, NoCacheRead: false, NoCacheWrite: false } && parsed[1] is { ThinkingTokens: 10, NoCacheRead: true, NoCacheWrite: true }
             && combined is { Output: 150, Millis: 2500, Responses: 2 }
             && AgentSpeedFeeds.Open(new SpeedTarget("trae", "bad'session", null, At(0)), places, At(1)) is null
             && AgentSpeedFeeds.Open(new SpeedTarget("trae", "", null, At(0)), places, At(1)) is null);

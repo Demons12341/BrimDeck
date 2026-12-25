@@ -67,12 +67,12 @@ internal static class NoticeHistoryTests
         var other = hub.Receive(Cli("make", "m2", "测试通过"), T0.AddHours(1)).Notice!;
         int saves = 0;
         hub.Persist += _ => saves++;
-        var gone = hub.Notices.Where(n => !NoticeHub.KeptByClearing(n, T0.AddHours(1))).Select(n => n.Id).ToList();
-        int deleted = hub.Delete([.. gone, "no-such-id"]);
+        int deleted = hub.Delete([later.Id, asked.Id, plain.Id, "no-such-id"]);
         int noop = hub.Delete(["no-such-id"]);
+        bool onlyOther = hub.Notices.SequenceEqual([other]) && hub.NextDue() is null;
         hub.Clear();
-        check("Pending: future reminders and awaited notices survive MaxCount/ClearDone/KeptByClearing; batch Delete saves once; Clear empties index",
-            keptUnderMax && keptClearDone && gone.Count == 2 && deleted == 2 && noop == 0 && saves == 2
+        check("Pending: future reminders survive MaxCount/ClearDone; batch Delete takes reminders and awaited notices too, saves once; Clear empties index",
+            keptUnderMax && keptClearDone && deleted == 3 && noop == 0 && onlyOther && saves == 2
             && hub.Notices.Count == 0 && hub.Find(later.Id) is null && hub.Find(asked.Id) is null && hub.Find(plain.Id) is null && hub.Find(other.Id) is null);
     }
 

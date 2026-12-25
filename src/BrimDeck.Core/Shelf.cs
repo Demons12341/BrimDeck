@@ -96,6 +96,8 @@ public sealed class ShelfData
     public List<TransferFile> Files { get; set; } = [];
     public List<ShelfCategory> ClipCategories { get; set; } = [new ShelfCategory { Id = Favorites, Name = "常用" }];
     public List<ShelfCategory> FileCategories { get; set; } = [];
+    // The name a damaged shelf.dat was given when it was moved aside (ShelfService), until the user has said they know of it.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? SetAside { get; set; }
 
     public List<ShelfCategory> Categories(ShelfSide side) => side == ShelfSide.Clipboard ? ClipCategories : FileCategories;
     // The categories the user made, which can be renamed, colored, reordered and deleted.
@@ -141,6 +143,7 @@ public sealed class ShelfData
         }),
         ClipCategories = ClipCategories.ConvertAll(CloneCategory),
         FileCategories = FileCategories.ConvertAll(CloneCategory),
+        SetAside = SetAside,
     };
 
     private static ShelfCategory CloneCategory(ShelfCategory category) => new()
@@ -166,8 +169,9 @@ public sealed class ShelfData
     public static ShelfData Deserialize(byte[] bytes)
     {
         var data = JsonSerializer.Deserialize<ShelfData>(bytes, Options) ?? new();
-        data.Clips = [.. (data.Clips ?? []).Where(clip => clip is not null && (clip.Kind == ClipKind.Image || clip.Text.Length > 0))];
-        data.Files = [.. (data.Files ?? []).Where(file => file is not null && file.Path.Length > 0)];
+        data.Clips = [.. (data.Clips ?? []).Where(clip => clip is not null && (clip.Kind == ClipKind.Image || clip.Text is { Length: > 0 }))];
+        foreach (var clip in data.Clips) { clip.Text ??= ""; clip.Source ??= ""; }
+        data.Files = [.. (data.Files ?? []).Where(file => file is not null && file.Path is { Length: > 0 })];
         data.ClipCategories = [.. (data.ClipCategories ?? []).Where(category => category is not null)];
         data.FileCategories = [.. (data.FileCategories ?? []).Where(category => category is not null && category.Id != Favorites)];
         data.RecentEmoji = [.. (data.RecentEmoji ?? []).Where(text => !string.IsNullOrEmpty(text)).Distinct().Take(PickerCatalog.RecentKept)];
@@ -175,7 +179,12 @@ public sealed class ShelfData
         data.FavoriteEmoji = [.. (data.FavoriteEmoji ?? []).Where(text => !string.IsNullOrEmpty(text)).Distinct()];
         data.FavoriteSymbols = [.. (data.FavoriteSymbols ?? []).Where(text => !string.IsNullOrEmpty(text)).Distinct()];
         foreach (var category in data.ClipCategories.Concat(data.FileCategories))
-            if (category.Rule is { } rule) rule.Conditions = [.. (rule.Conditions ?? []).Where(condition => condition is not null)];
+        {
+            category.Name ??= ""; category.Color ??= "#9CB9FF";
+            if (category.Rule is not { } rule) continue;
+            rule.Conditions = [.. (rule.Conditions ?? []).Where(condition => condition is not null)];
+            foreach (var condition in rule.Conditions) { condition.Values = [.. (condition.Values ?? []).Where(value => value is not null)]; condition.Value ??= ""; }
+        }
         // "常用" comes first, also in history saved before it existed, and the phrases written then are in it.
         data.ClipCategories.RemoveAll(category => category.Id == Favorites);
         data.ClipCategories.Insert(0, new ShelfCategory { Id = Favorites, Name = "常用" });
@@ -340,6 +349,17 @@ public static class Shelf
         if (extension.Length is < 2 or > 5 || extension.Length == name.Length) extension = "";
         return (name[..^extension.Length], extension);
     }
+    // The name's parts as the file transfer shows them. With the extensions hidden (DeckSettings.ShelfFileExtensions) an extension
+    // of any length goes, and what is left is one part. Only letters, digits, "-" and "_" with at least one letter count as one
+    // there: "v1.2", "archive.001" and "Dr. Smith" keep their whole name. A folder has no extension: its caller asks for them shown.
+    public static (string Stem, string Extension) ShownName(string name, bool extensions)
+    {
+        if (extensions) return SplitName(name);
+        string extension = Path.GetExtension(name);
+        bool hidden = extension.Length > 1 && extension.Length < name.Length && extension.Any(char.IsAsciiLetter)
+            && extension.Skip(1).All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+        return (hidden ? name[..^extension.Length] : name, "");
+    }
 
     // A file's name under a large icon (FileView.Grid, Row and Column), on one or two lines of `width` as `measure` measures text.
     // The first line takes as much of the name as fits; where that would break a word or a number written in Latin letters and
@@ -350,10 +370,10 @@ public static class Shelf
     {
         public bool Cut => First.EndsWith('…') || Second.EndsWith('…');
     }
-    public static TileLines TileName(string name, double width, int lines, Func<string, double> measure)
+    public static TileLines TileName(string name, double width, int lines, Func<string, double> measure, bool extensions = true)
     {
-        var (stem, extension) = SplitName(name);
-        if (measure(name) <= width) return new(stem, "", extension, false);
+        var (stem, extension) = ShownName(name, extensions);
+        if (measure(stem + extension) <= width) return new(stem, "", extension, false);
         // The longest start of `text` that fits `room` with `tail` after it; at least one character, and never half of a pair.
         string Fit(string text, double room, string tail)
         {
@@ -403,6 +423,46 @@ public static class Shelf
         }
         data.Clips.Insert(0, entry);
         return entry;
+    }
+
+    // What was recorded and changed while the saved list could not be read (ShelfService) goes into that list once it is read:
+    // the new entries on top in their order, each in the saved categories whose rules it meets. The same text or file in both is one
+    // entry, the later one, with the categories and the note of the earlier.
+    public static void Merge(ShelfData saved, ShelfData since)
+    {
+        for (int i = since.Clips.Count - 1; i >= 0; i--)
+        {
+            var clip = since.Clips[i];
+            if (clip.Kind != ClipKind.Image && saved.Clips.FirstOrDefault(known => known.Kind != ClipKind.Image && known.Text == clip.Text) is { } same)
+            {
+                saved.Clips.Remove(same);
+                clip.Categories.AddRange(same.Categories.Except(clip.Categories).ToList());
+                clip.Manual |= same.Manual;
+                if (string.IsNullOrEmpty(clip.Note)) clip.Note = same.Note;
+            }
+            saved.Clips.Insert(0, clip);
+            ShelfRules.Apply(saved, clip);
+        }
+        for (int i = since.Files.Count - 1; i >= 0; i--)
+        {
+            var file = since.Files[i];
+            if (saved.Files.FirstOrDefault(known => string.Equals(known.Path, file.Path, StringComparison.OrdinalIgnoreCase)) is { } same)
+            {
+                saved.Files.Remove(same);
+                file.Categories.AddRange(same.Categories.Except(file.Categories).ToList());
+            }
+            saved.Files.Insert(0, file);
+            ShelfRules.Apply(saved, file);
+        }
+        // The new categories join last: their rules have been applied to these entries already, and one taken out by hand since stays out.
+        foreach (var side in new[] { ShelfSide.Clipboard, ShelfSide.Files })
+            foreach (var category in since.OwnCategories(side).ToList())
+                if (saved.Categories(side).All(known => known.Id != category.Id)) saved.Categories(side).Add(category);
+        foreach (var page in new[] { PickerPage.Emoji, PickerPage.Symbols })
+        {
+            saved.SetRecent(page, [.. since.Recent(page).Union(saved.Recent(page)).Take(PickerCatalog.RecentKept)]);
+            foreach (string text in Enumerable.Reverse(since.PickerFavorites(page))) saved.SetPickerFavorite(page, text, true);
+        }
     }
 
     // The same for the file transfer, which has no "常用": every file in "全部", a category's files in it. Only the records go; the
@@ -588,7 +648,7 @@ public static class Shelf
         var span = now - time;
         if (span < TimeSpan.FromMinutes(1)) return Loc.T("刚刚", "Now");
         if (span < TimeSpan.FromHours(1)) return Loc.T($"{(int)span.TotalMinutes} 分钟前", $"{(int)span.TotalMinutes} min");
-        var local = time.ToLocalTime(); var today = now.ToLocalTime().Date;
+        var local = time.Here(); var today = now.Here().Date;
         if (local.Date == today) return local.ToString("HH:mm", CultureInfo.InvariantCulture);
         if (local.Date == today.AddDays(-1)) return Loc.T("昨天", "Yesterday");
         return local.Year == today.Year ? local.ToString(Loc.T("M月d日", "MMM d"), CultureInfo.CurrentCulture) : local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -599,7 +659,7 @@ public static class Shelf
     public static string WhenExact(DateTimeOffset time, DateTimeOffset now)
     {
         string when = When(time, now);
-        var local = time.ToLocalTime(); var today = now.ToLocalTime().Date;
+        var local = time.Here(); var today = now.Here().Date;
         string clock = local.ToString("HH:mm", CultureInfo.InvariantCulture);
         if (when == clock) return when;
         return now - time < TimeSpan.FromHours(1) || local.Year == today.Year ? when + " · " + clock : when;
@@ -724,8 +784,6 @@ public sealed record ShelfLayout(ShelfTier Tier, double Side, double Gap, double
     public const double DetailText = 13.5;
     // The details show their facts in a column at the right from this width on, else in a line at the bottom.
     public static bool DetailSide(double width) => width >= 560;
-    // The search box: 36 % of the panel's width, between 180 and 280.
-    public static double SearchWidth(double width) => Math.Round(Math.Clamp(width * .36, 180, 280));
 }
 
 // The stacked page (MainWindow.ShelfArrange.cs). The active column sits directly on the panel with the same margins as side by

@@ -3,7 +3,7 @@
 Each column of the AI usage page can be set up separately in Settings › Quotas and usage:
 
 - **Quota source**: the plan, quota usage and reset countdowns shown in the column.
-- **Usage app**: the tokens and estimated cost for Today and Week (the last 7 days) at the bottom of the column, and its model details.
+- **Usage app**: the tokens and estimated cost for Today and Week (the last 7 days) at the bottom of the column, and its model details. "Share" in the model details is the row's part of all tokens in the selected apps and period.
 - **Display name and colors**: a custom name, and the theme, warning and critical colors.
 
 The same tool can appear in several columns. It is read only once, and totals are never counted twice.
@@ -12,7 +12,7 @@ The same tool can appear in several columns. It is read only once, and totals ar
 | --- | :---: | :---: | --- |
 | Claude | ✓ | ✓ | Sign in to Claude Code or the Claude desktop app on this PC. Usage comes from Claude Code |
 | Codex | ✓ | ✓ | Sign in to Codex on this PC |
-| Cursor | ✓ | ✓ | Sign in to Cursor on this PC |
+| Grok Build (formerly Cursor) | ✓ | ✓ | Sign in to Grok Build desktop on this PC. Usage includes the CLI and other devices on the same account. Unified plans show a shared weekly allowance and include Grok Bot in the billing records. |
 | Grok Bot | ✓ | | Sign in to the Grok Bot desktop app on this PC |
 | Antigravity | ✓ | ✓ | Reads from the running Antigravity desktop app or Antigravity IDE first, keeping readings for up to 24 hours and dropping each quota window when it resets; when no local endpoint is accessible and "Read via CLI" is on, reads in the background from the signed-in Antigravity CLI (`agy -p /usage`) once per sync. The switch is off by default; expand the row to turn it on |
 | ZCode | ✓ | ✓ | Sign in to ZCode on this PC |
@@ -32,6 +32,7 @@ The same tool can appear in several columns. It is read only once, and totals ar
 | QwenWork CN, QwenWork | ✓ | ✓ | Sign in to the QwenWork CN (千问办公) or QwenWork desktop app on this PC |
 | TRAE, TRAE CN | ✓ | ✓ | Sign in to TRAE (or TRAE SOLO) or TRAE CN (or TRAE SOLO CN) on this PC |
 | Doubao, Dola | ✓ | | Sign in to a Doubao (including DoubaoWork) or Dola account in the browser from settings |
+| Muse | ✓ | | Sign in to a muse.ai account in the browser from settings |
 | Qoder, Qoder CN | ✓ | ✓ | Sign in to Qoder CLI or the Qoder desktop app on this PC, or open a signed-in Qoder IDE (likewise for Qoder CN). Token usage of the CLI and desktop app has to be switched on in settings |
 | Zhipu GLM, Z.ai GLM | ✓ | | Enter an API key in settings |
 | Volcengine Ark, BytePlus ModelArk | ✓ | | Enter an AccessKey ID and Secret Access Key, or sign in to a Volcengine or BytePlus account in the browser, in settings |
@@ -50,7 +51,7 @@ Sources you enter by hand and Grok Bot have no local usage records; choose anoth
 
 ## Cost estimates
 
-When a record carries its own amount (Cursor, OpenCode and Command Code, for example), that amount is used. Other records are costed at the prices in the OpenRouter model list.
+When a record carries its own amount (Grok Build, OpenCode and Command Code, for example), that amount is used. Other records are costed at the prices in the OpenRouter model list.
 
 A price in that list usually comes from the cheapest provider and can differ from the model maker's list price. For example, GLM-5.3 is listed at 0.07 and 1.4 USD per million input and output tokens, while Z.AI charges 1.4 and 4.4. So for each model your records use, BrimDeck looks up the model maker's own endpoint on OpenRouter and uses its prices instead; a model whose maker has no endpoint there keeps the list price. Each model's endpoint prices are looked up once a day and saved on this PC; when a lookup fails, the prices saved before are used. Prices added by hand take precedence.
 
@@ -84,9 +85,9 @@ Rows whose quota source is Claude or Grok Bot can be expanded, and each row has 
 
 ## Grok Bot
 
-A Grok Bot row shows only the weekly allowance of the account signed in to the Grok Bot desktop app: the share used, the reset time and the plan name. Other Cursor quotas and on-demand spending are not shown.
+A Grok Bot row shows only the weekly allowance of the account signed in to the Grok Bot desktop app: the share used, the reset time and the plan name. Other Grok Build quotas and on-demand spending are not shown.
 
-- **Online**: read with the Grok Bot desktop app's own sign-in, not the Cursor editor's, and the sign-in is never renewed. If the sign-in has expired, open the Grok Bot desktop app.
+- **Online**: read with the Grok Bot desktop app's own sign-in, not the Grok Build editor's, and the sign-in is never renewed. If the sign-in has expired, open the Grok Bot desktop app.
 - **Offline**: shows the weekly allowance the Grok Bot desktop app cached on this PC, timed when the desktop app last read it.
 - When the account uses a pooled enterprise allowance, the share used is not shown.
 
@@ -222,6 +223,14 @@ Doubao and DoubaoWork share the same account, subscription and quota backend (ww
 
 - **Quota**: displays every active subscription on the account together, including personal subscription windows (5-hour, 7-day, monthly, etc.), team and enterprise subscription windows (with enterprise entitlement groups), creation quota packages and activity rewards—even when an account holds both personal and team/enterprise subscriptions.
 - **Sign-in**: expand the Doubao or Dola row in settings and click "Sign in in the browser". BrimDeck opens an isolated browser window with a temporary profile, without touching your regular browser. For Doubao it saves the session cookies once the server accepts them and closes the window; for Dola, close the window yourself after signing in and BrimDeck then reads the session (this lets Dola sign in with a Google account too). The temporary profile is then removed. The session is stored encrypted for the current Windows user.
+
+## Muse
+
+Muse (muse.ai) is Meta's personal agent. Its desktop app, phone apps and website share one account and one allowance. It is a quota-only source: Muse runs in the cloud and keeps no token records on this PC. Muse Code, Meta's coding tool for the terminal, is not included.
+
+- **Quota**: the share of the weekly allowance used, its reset time and the plan name. When Muse returns the number of tokens left, it is shown at the right of the weekly allowance; when the account has tokens bought on top, they get a line of their own, "Extra tokens". Anything Muse does not return is left out.
+- **Sign-in**: expand the Muse row in settings and click "Sign in in the browser". BrimDeck opens an isolated browser window with a temporary profile, without touching your regular browser or reading the sign-in of the Muse desktop app. Once you have signed in, the window closes by itself; BrimDeck then reads the allowance, which can take a few seconds, and removes the temporary profile. The session is stored encrypted for the current Windows user.
+- **Where it comes from**: Muse has no public interface for the allowance, so BrimDeck uses the one of the muse.ai website itself. After a change to the site it may be unreadable for a while; the last figures are shown until then.
 
 ## Volcengine Ark and BytePlus ModelArk
 

@@ -36,8 +36,9 @@ public partial class MainWindow
         count.HorizontalAlignment = word.HorizontalAlignment = HorizontalAlignment.Center;
         count.TextAlignment = word.TextAlignment = TextAlignment.Center;
         var line = new StackPanel { Height = NoticeLines.HeadLine + NoticeListGap, Margin = new Thickness(0, -RailHeadLift, 0, RailHeadLift), Children = { count, word } };
-        // Centered over the icons, which lie 8 left of the column's content (the rows' fill reaches out of the padding).
-        var head = new Grid { Width = RailRowWidth, Margin = new Thickness(-8, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Children = { line } };
+        // Centered over the icons, which begin where the column's content does: the head reaches 8 out on both sides, as the rows'
+        // fill does, so that a count wider than the icons is not cut in a strip no wider than they are (at the page's left).
+        var head = new Grid { Width = RailRowWidth, Margin = new Thickness(-8, 0, -8, 0), HorizontalAlignment = HorizontalAlignment.Left, Children = { line } };
         void Refresh(int shown)
         {
             // From a thousand on, 999+; the name says the whole count. Shown at 0 too: "0 未读".
@@ -65,7 +66,7 @@ public partial class MainWindow
     {
         // As high as a row unfolded (its padding and its two lines), its icon in the same place.
         double rowHeight = 7 + NoticeLines.RowTitleLine + NoticeLines.RowGap + NoticeLines.RowPreviewLine + 7;
-        var row = new Border
+        var row = new SmoothBorder
         {
             CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Width = RailRowWidth, Height = rowHeight, Padding = new Thickness(8, (rowHeight - 24) / 2, 8, 0),
             HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand

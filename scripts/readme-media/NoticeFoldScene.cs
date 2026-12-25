@@ -13,7 +13,7 @@ namespace ReadmeMedia;
 
 // The notices list unfolded and folded into its strip of icons (DeckSettings.NoticeListCollapsed), each with the focus's glow as
 // it is drawn now and as it was drawn before it was held to the unfolded column's width (glow-stretched), in the dark, light and
-// pixel themes; for checking.
+// pixel themes; the frames of folding and unfolding with the list at the right and at the left (-left); for checking.
 internal sealed partial class Renderer
 {
     private async Task NoticeFoldScene()
@@ -87,7 +87,11 @@ internal sealed partial class Renderer
         _settings.NoticeListCollapsed = false;
         Refresh();
         UseScale(1);
-        await FoldFrames(hub);
+        await FoldFrames(hub, "");
+        // The search's move left the list folded.
+        _settings.NoticeListCollapsed = false; _settings.NoticeListLeft = true; Refresh();
+        await FoldFrames(hub, "left-");
+        _settings.NoticeListCollapsed = false; _settings.NoticeListLeft = false; Refresh();
         await Settle();
         var failures = new List<string>();
         void Check(bool good, string what)
@@ -102,6 +106,24 @@ internal sealed partial class Renderer
             return ((Action<double>, Action))Program.Call(_deck, "BeginListMove", [])!;
         }
         _settings.NoticeListCollapsed = false;
+        Program.Call(_deck, "RenderNotices", [typeof(bool)], true);
+        await Settle();
+        // Another notice picked replaces the focus alone (SwapFocusColumn): it stays in its column, clear of the list.
+        foreach (bool left in new[] { false, true })
+        {
+            _settings.NoticeListLeft = left; Refresh();
+            Program.Call(_deck, "RenderNotices", [typeof(bool)], true);
+            await Settle();
+            var page = (Grid)Program.Field(_deck, "NoticesContent")!;
+            var built = page.Children[0];
+            Program.Call(_deck, "PickNotice", [typeof(Notice)], hub.Notices[left ? 3 : 4]);
+            await Settle();
+            var (focus, list) = ((FrameworkElement)page.Children[0], (FrameworkElement)page.Children[1]);
+            double focusAt = focus.TranslatePoint(new Point(), page).X, listAt = list.TranslatePoint(new Point(), page).X;
+            Check(!ReferenceEquals(built, focus) && (left ? listAt + list.ActualWidth <= focusAt : focusAt + focus.ActualWidth <= listAt),
+                $"picked notice stays beside the list, list at the {(left ? "left" : "right")}");
+        }
+        _settings.NoticeListLeft = false; Refresh();
         Program.Call(_deck, "RenderNotices", [typeof(bool)], true);
         await Settle();
         var move = Begin();
@@ -157,7 +179,7 @@ internal sealed partial class Renderer
         _settings.PanelTheme = wasTheme; look.Invoke(null, [_settings, false, false]); Refresh();
     }
 
-    private async Task FoldFrames(NoticeHub hub)
+    private async Task FoldFrames(NoticeHub hub, string side)
     {
         var island = (FrameworkElement)Program.Field(_deck, "Island")!;
         var clock = (TextBlock)Program.Field(_deck, "ClockLabel")!;
@@ -170,7 +192,7 @@ internal sealed partial class Renderer
             var image = Capture(1);
             var at = island.TranslatePoint(new Point(), _stage);
             var rect = new Int32Rect((int)Math.Round(at.X), (int)Math.Round(at.Y), 760, 350);
-            Write(new CroppedBitmap(image, rect), Path.Combine(output, $"notice-fold-motion-{name}.png"));
+            Write(new CroppedBitmap(image, rect), Path.Combine(output, $"notice-fold-motion-{side}{name}.png"));
             Console.WriteLine(name);
         }
         async Task Move(string name, params int[] times)
@@ -198,12 +220,12 @@ internal sealed partial class Renderer
         Program.SetField(_deck, "_noticeSearching", true);
         Program.SetField(_deck, "_noticeQuery", "消息");
         Build();
-        ((TextBox)Program.Field(_deck, "_noticeSearchBox")!).Text = "消息";
+        ((TextBox)Program.GetProperty(_deck, "NoticeSearchBox")!).Text = "消息";
         await Settle();
         await Move("search", 0, 40, 100, 160, 240);
         Program.SetField(_deck, "_noticeFocus", null);
         Program.SetField(_deck, "_noticeSearching", false);
         Program.SetField(_deck, "_noticeQuery", "");
-        ((TextBox)Program.Field(_deck, "_noticeSearchBox")!).Text = "";
+        ((TextBox)Program.GetProperty(_deck, "NoticeSearchBox")!).Text = "";
     }
 }

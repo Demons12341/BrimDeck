@@ -23,9 +23,9 @@ public partial class MainWindow
     // Below this width the strip puts its buttons under its words (StackStrip); the verification code's strip shortens its words.
     private const double CompactStripWidth = 300;
 
-    // What NoticeAgenda read from each notice, by its revision and whether times were looked for (DeckSettings.AgendaFromNotices):
+    // What NoticeAgenda read from each notice, by its revision, whether times were looked for (DeckSettings.AgendaFromNotices) and the time zone:
     // the page is built again every second while a time moves, and a notice is read only once. Its words are only held here in memory.
-    private readonly Dictionary<string, (int Revision, bool Times, NoticeAgendaRead Read)> _agendaReads = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (int Revision, bool Times, string Zone, NoticeAgendaRead Read)> _agendaReads = new(StringComparer.Ordinal);
     private const int AgendaReadsKept = 512;
     // The items added from each notice, as of the book's revision.
     private Dictionary<string, AgendaFromNotice>? _agendaAdded;
@@ -72,10 +72,11 @@ public partial class MainWindow
     {
         // Off, no time is looked for: no strip offers one, and the notice can still be added by hand as one of plain words.
         bool times = AgendaCenter.Habits.AgendaFromNotices;
-        if (_agendaReads.TryGetValue(notice.Id, out var kept) && kept.Revision == notice.Revision && kept.Times == times) return kept.Read;
+        var zone = DeckTime.Zone;
+        if (_agendaReads.TryGetValue(notice.Id, out var kept) && kept.Revision == notice.Revision && kept.Times == times && kept.Zone == zone.Id) return kept.Read;
         if (_agendaReads.Count >= AgendaReadsKept) _agendaReads.Clear();
-        var read = NoticeAgenda.Read(notice, TimeZoneInfo.Local, times);
-        _agendaReads[notice.Id] = (notice.Revision, times, read);
+        var read = NoticeAgenda.Read(notice, zone, times, TimeZoneInfo.Local);
+        _agendaReads[notice.Id] = (notice.Revision, times, zone.Id, read);
         return read;
     }
 
@@ -95,6 +96,9 @@ public partial class MainWindow
 
     private NoticeOffer OfferOf(Notice notice, DateTime now)
     {
+        // A coding agent's session is not a message: a time or a code in its name (often the first prompt) is about the work, not
+        // something to add to the planner or copy.
+        if (IsSession(notice)) return new(NoticeAgendaRead.None, [], null, null);
         var code = NoticeCodes.Code(notice, Settings.NoticeCodeCopy);
         // A strip the user closed is not offered again (StripClose); the verification code still is. A planner reminder is about an
         // event the planner has already; a rain alert's times are when it rains, nothing to plan. With the planner page off the notice
@@ -110,7 +114,7 @@ public partial class MainWindow
     // What the strip, the to-do button and the row's mark show for the notice, for FocusKey and RowKey.
     private string AgendaKey(Notice notice)
     {
-        var offer = OfferOf(notice, DateTime.Now);
+        var offer = OfferOf(notice, DeckTime.Clock);
         var (item, todo) = offer.Added is { } added ? NoticeAgenda.Latest(added) : (null, null);
         return string.Join('\u0002', offer.Code is not null, Settings.CodesHidden, offer.Open.Kind, offer.Todo,
             string.Join(',', offer.Open.Times.Select(time => time.Moment.Start.Ticks + (offer.Added is { } from && NoticeAgenda.Added(time.Moment, from) is not null ? "+" : ""))),
@@ -122,7 +126,7 @@ public partial class MainWindow
     // Between the words and the buttons; null when there is nothing to offer.
     private FrameworkElement? NoticeAgendaStrip(Notice notice)
     {
-        var now = DateTime.Now;
+        var now = DeckTime.Clock;
         var offer = OfferOf(notice, now);
         if (offer.Code is { } code) return CodeStrip(code);
         if (offer.NotAdded is [var first, ..]) return TimesStrip(notice, offer, first, now);
@@ -180,7 +184,7 @@ public partial class MainWindow
         {
             title = Loc.T("已加入待办", "Added as a to-do");
             string todoId = todo!.Id;
-            chip = _stripChip = new AgendaDayChip(Look, () => DateOnly.FromDateTime(DateTime.Now), 20, Look.FillSelected, 11.5) { Day = todo.Day, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            chip = _stripChip = new AgendaDayChip(Look, () => DateOnly.FromDateTime(DeckTime.Clock), 20, Look.FillSelected, 11.5) { Day = todo.Day, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
             chip.Picked += picked => _app.Agenda.Book.SetTodoDay(todoId, picked);
             day = todo.Day ?? today;
             undo = () => _app.Agenda.Book.RemoveTodo(todo.Id);
@@ -250,7 +254,7 @@ public partial class MainWindow
         button.Click += (_, _) =>
         {
             var menu = NewMenu();
-            var today = DateTime.Today;
+            var today = DeckTime.Today;
             var added = AddedFrom(notice.Id);
             foreach (var time in offer.Open.Times)
             {
@@ -271,7 +275,7 @@ public partial class MainWindow
         // A title too long to take as it is is for the user to confirm: the editor opens with it selected (NoticeAgenda.EventText).
         var text = NoticeAgenda.EventText(notice, time);
         if (text.Confirm) { OpenNoticeForm(notice, time, select: true); return; }
-        _app.Agenda.Book.AddEvent(text.Title, moment.Start, end, moment.AllDay, DateTime.Now, text.Body, AgendaSource.From(notice), remind: habits.AgendaRemind(moment.AllDay));
+        _app.Agenda.Book.AddEvent(text.Title, moment.Start, end, moment.AllDay, DeckTime.Clock, text.Body, AgendaSource.From(notice), remind: habits.AgendaRemind(moment.AllDay));
     }
 
     // ----- The event and to-do buttons -----
@@ -291,10 +295,10 @@ public partial class MainWindow
     // The words of the to-do a notice offers to add, the event's being made of the same notice; null when it offers none, and
     // while the form is open for it: its own buttons add it then.
     private string? NoticeTodoOffer(Notice notice)
-        => !NoticeFormOpen(notice) && OfferOf(notice, DateTime.Now).Todo && NoticeAgenda.TodoText(notice) is { Length: > 0 } text ? text : null;
+        => !NoticeFormOpen(notice) && OfferOf(notice, DeckTime.Clock).Todo && NoticeAgenda.TodoText(notice) is { Length: > 0 } text ? text : null;
 
     private void AddNoticeTodo(Notice notice, string text)
-        => _app.Agenda.Book.AddTodo(text, DateOnly.FromDateTime(DateTime.Today), DateTime.Now, source: AgendaSource.From(notice));
+        => _app.Agenda.Book.AddTodo(text, DateOnly.FromDateTime(DeckTime.Today), DeckTime.Clock, source: AgendaSource.From(notice));
 
     private Button RoundGlyphButton(string icon, string name, Action click)
     {
@@ -324,13 +328,13 @@ public partial class MainWindow
 
     private void AddNoticeAgendaMark(TextBlock line, Notice notice, DateTimeOffset now)
     {
-        if (NoticeAgendaMark(notice, now.ToLocalTime().DateTime) is not var (mark, color, then)) return;
+        if (NoticeAgendaMark(notice, now.Wall()) is not var (mark, color, then)) return;
         line.Inlines.Add(new Run(mark + " · ") { Foreground = UI.Brush(color) });
         if (then is not null) line.Inlines.Add(new Run(then + " · "));
     }
 
     private string NoticeAgendaRowKey(Notice notice, DateTimeOffset now)
-        => NoticeAgendaMark(notice, now.ToLocalTime().DateTime) is var (mark, _, then) ? mark + "\u0002" + then : "";
+        => NoticeAgendaMark(notice, now.Wall()) is var (mark, _, then) ? mark + "\u0002" + then : "";
 
     // ----- Parts of the strip -----
 
@@ -349,7 +353,7 @@ public partial class MainWindow
         Grid.SetColumn(texts, 1); grid.Children.Add(texts);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
         Grid.SetColumn(actions, 2); grid.Children.Add(actions);
-        var frame = new Border { Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(10, 7, 6, 7), CornerRadius = new CornerRadius(PanelTheme.Corner(8)), Background = UI.Brush(UI.Fill), Child = grid };
+        var frame = new SmoothBorder { Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(10, 7, 6, 7), CornerRadius = new CornerRadius(PanelTheme.Corner(8)), Background = UI.Brush(UI.Fill), Child = grid };
         return (frame, texts, actions);
     }
 
@@ -426,7 +430,7 @@ public partial class MainWindow
     // A small grey capsule button on the strip: 24 high, its words in the face (CopyCode writes into it).
     private static Button StripButton(string text, string name, Action click)
     {
-        var face = new Border { CornerRadius = new CornerRadius(PanelTheme.Corner(12)), Background = UI.Brush(UI.FillSelected), Padding = new Thickness(12, 0, 12, 0), Height = 24 };
+        var face = new SmoothBorder { CornerRadius = new CornerRadius(PanelTheme.Corner(12)), Background = UI.Brush(UI.FillSelected), Padding = new Thickness(12, 0, 12, 0), Height = 24 };
         face.Child = UI.InkCentered(text, 12, 24, UI.Primary, FontWeights.SemiBold);
         var button = new Button { Content = face, Cursor = Cursors.Hand, FocusVisualStyle = (Style)Application.Current.FindResource("PanelPillKeyboardFocus"), Template = NoticeButtonTemplate };
         // On the strip's fill the button is the selected fill; under the pointer and pressed the hover and pressed fills lie over it.
@@ -445,10 +449,11 @@ public partial class MainWindow
     }
 
     // "×" at the strip's right end: closes the strip for this notice, which then offers nothing more for the planner (kept with
-    // the notice, NoticeHub.DismissAgenda). What it added stays in the planner.
+    // the notice, NoticeHub.DismissAgenda). What it added stays in the planner. As high as the words beside it (StripLink), so
+    // that it does not make the narrow strip's row of actions higher.
     private Button StripClose(Notice notice)
     {
-        var close = AgendaDraw.IconButton(Look, CloseIcon, Loc.T("关闭", "Close"), () => _app.Notices.Hub.DismissAgenda(notice.Id));
+        var close = AgendaDraw.IconButton(Look, CloseIcon, Loc.T("关闭", "Close"), () => _app.Notices.Hub.DismissAgenda(notice.Id), height: 20);
         close.Margin = new Thickness(4, 0, 0, 0); close.VerticalAlignment = VerticalAlignment.Center;
         return close;
     }
@@ -458,7 +463,7 @@ public partial class MainWindow
     {
         // Its words centred by their ink, as the strip's title and day button are.
         var label = AgendaDraw.Label(text, 11.5, UI.Secondary);
-        var face = new Border { CornerRadius = new CornerRadius(PanelTheme.Corner(6)), Padding = new Thickness(6, 0, 6, 0), Height = 20, Background = Brushes.Transparent, Child = label };
+        var face = new SmoothBorder { CornerRadius = new CornerRadius(PanelTheme.Corner(6)), Padding = new Thickness(6, 0, 6, 0), Height = 20, Background = Brushes.Transparent, Child = label };
         label.FitHeight(face, 20);
         var button = new Button { Content = face, Cursor = Cursors.Hand, Margin = new Thickness(4, 0, 0, 0), FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"), Template = NoticeButtonTemplate };
         Feel(button, (over, down) => face.Background = down ? UI.Brush(PanelTheme.Hex("pressed")) : over ? UI.Brush(PanelTheme.Hex("hover")) : Brushes.Transparent);

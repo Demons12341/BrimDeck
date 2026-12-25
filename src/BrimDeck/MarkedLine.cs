@@ -71,11 +71,50 @@ internal sealed class MarkedLine : Panel
         string text = block.Text.Length > 0 ? block.Text : "国";
         var line = new FormattedText(text, CultureInfo.CurrentUICulture, block.FlowDirection, face, block.FontSize, Brushes.Black, null,
             TextOptions.GetTextFormattingMode(block), pixels);
-        double baseline = Math.Floor(line.Baseline * pixels + .5) / pixels;
+        double own = double.IsFinite(block.LineHeight) ? FixedLineBaseline(block, text, pixels) : line.Baseline;
+        double baseline = Math.Floor(own * pixels + .5) / pixels;
         var kind = CompactText.Wide(text) ? InkKind.Wide : InkKind.Letters;
         return block.Padding.Top + baseline - CompactText.InkRise(face, block.FontSize, kind, pixels);
     }
 
+    // The first line's baseline in block's fixed line height, which is not the font's own. Laid out as one line apart from block:
+    // TextBlock.BaselineOffset of a text of several lines is the last line's.
+    private static double FixedLineBaseline(TextBlock block, string text, double pixels)
+    {
+        var line = new TextBlock { Text = text.Split('\r', '\n')[0], FontFamily = block.FontFamily, FontSize = block.FontSize, FontWeight = block.FontWeight, FontStyle = block.FontStyle,
+            FontStretch = block.FontStretch, LineHeight = block.LineHeight, LineStackingStrategy = block.LineStackingStrategy, UseLayoutRounding = block.UseLayoutRounding };
+        TextOptions.SetTextFormattingMode(line, TextOptions.GetTextFormattingMode(block));
+        VisualTreeHelper.SetRootDpi(line, new DpiScale(pixels, pixels));
+        line.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return line.BaselineOffset;
+    }
+
     // Moved to a screen at another scale, the letters fall on other pixels.
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi) => InvalidateMeasure();
+}
+
+// A drawn mark in a row of a table (an arrow, a dash) with its middle on the middle of the letters of the row's words, which stand in
+// another cell: the words are centred by their line box, in which the letters sit low, so a mark centred in the row stood a pixel
+// above them. words: laid out before this in the same row, which this fills from top to bottom. letters: a text as the words are
+// drawn, which says where in their box the letters are.
+internal sealed class RowMark : Decorator
+{
+    private readonly FrameworkElement _words;
+    private readonly TextBlock _letters;
+
+    public RowMark(FrameworkElement mark, FrameworkElement words, TextBlock letters)
+    {
+        _words = words; _letters = letters;
+        mark.VerticalAlignment = VerticalAlignment.Top; mark.UseLayoutRounding = false;
+        Child = mark;
+    }
+
+    protected override Size ArrangeOverride(Size final)
+    {
+        double middle = VisualTreeHelper.GetOffset(_words).Y + MarkedLine.LetterMiddle(_letters, UI.PixelsPerDip(this));
+        Child.Arrange(new Rect(0, middle - Child.DesiredSize.Height / 2, final.Width, Child.DesiredSize.Height));
+        return final;
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi) => InvalidateArrange();
 }

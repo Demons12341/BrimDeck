@@ -45,18 +45,24 @@ public sealed partial class SettingsWindow
     }
 
     // A common app. AppId is the id its notifications carry and its Start menu entry is registered under, by which it is known to be
-    // installed; WeChat sends no notifications and has none.
+    // installed; those noticed another way have none.
     private sealed record CommonApp(string Key, string Name, string? AppId);
 
-    private static CommonApp[] CommonApps() =>
-    [
-        new(WeChatRows.AppKey, Loc.T("微信", "WeChat"), null),
-        new(NoticeKeys.Windows("QQ"), "QQ", "QQ"),
-        new(DingTalkPopups.AppKey, Loc.T("钉钉", "DingTalk"), null),
-        new(FeishuBanners.AppKey, Loc.T("飞书", "Feishu"), null)
-    ];
+    private CommonApp[] CommonApps()
+    {
+        string telegram = TelegramApp.Listed(_app.Notices.Hub.KnownApps.OrderByDescending(app => app.LastSeen).Select(app => app.Key), AppInstalled);
+        return
+        [
+            new(WeChatRows.AppKey, Loc.T("微信", "WeChat"), null),
+            new(WeComApp.AppKey, Loc.T("企业微信", "WeCom"), null),
+            new(NoticeKeys.Windows("QQ"), "QQ", "QQ"),
+            new(DingTalkPopups.AppKey, Loc.T("钉钉", "DingTalk"), null),
+            new(FeishuBanners.AppKey, Loc.T("飞书", "Feishu"), null),
+            new(NoticeKeys.Windows(telegram), "Telegram", telegram)
+        ];
+    }
 
-    private static bool IsCommonApp(string key) => CommonApps().Any(app => app.Key == key);
+    private bool IsCommonApp(string key) => CommonApps().Any(app => app.Key == key);
 
     // Each source's row on the page shown ("应用" or "邮箱"), by its key, for a notice's menu to open the settings on it.
     private readonly Dictionary<string, FrameworkElement> _noticeSourceRows = new(StringComparer.Ordinal);
@@ -76,8 +82,8 @@ public sealed partial class SettingsWindow
 
     private void CommonAppsSection(NoticeCenter center)
     {
-        SectionTitle(Loc.T("常用应用", "Common apps"), help: () => Loc.T("这些应用的消息可以在岛上提示。QQ 需要在它的设置中打开消息通知；微信、钉钉、飞书可以选择提示方式。展开一行可以看到方法。",
-            "These apps' messages can show on the island. QQ needs message notifications turned on in its settings; for WeChat, DingTalk and Feishu, choose how their messages are noticed. Open a row to see how."));
+        SectionTitle(Loc.T("常用应用", "Common apps"), help: () => Loc.T("这些应用的消息可以在岛上提示。QQ 和 Telegram 需要在各自的设置中改用 Windows 通知；微信、钉钉、飞书可以选择提示方式；企业微信按任务栏闪烁提示。展开一行可以看到方法。",
+            "These apps' messages can show on the island. QQ and Telegram need to be switched to Windows notifications in their own settings; for WeChat, DingTalk and Feishu, choose how their messages are noticed; WeCom is noticed by its taskbar flash. Open a row to see how."));
         var rows = new List<FrameworkElement> { AppColumns(windows: true) };
         foreach (var app in CommonApps()) rows.Add(NoticeAppRow(center, app.Key, app.Name, windows: true, app));
         GroupShown([.. rows]);
@@ -303,6 +309,9 @@ public sealed partial class SettingsWindow
             if (center.ChatFlashError is { } error) return (NoteDot.Problem, Loc.T("无法监视任务栏：", "Could not watch the taskbar: ") + error, null, null);
             return S.NoticeRule(app.Key)?.ReadContent == true ? WeChatShort(center) : (NoteDot.Good, Loc.T("按任务栏闪烁提示", "Noticed by its taskbar flash"), null, null);
         }
+        if (app.Key == WeComApp.AppKey)
+            return center.ChatFlashError is { } refused ? (NoteDot.Problem, Loc.T("无法监视任务栏：", "Could not watch the taskbar: ") + refused, null, null)
+                : (NoteDot.Good, Loc.T("按任务栏闪烁提示", "Noticed by its taskbar flash"), null, null);
         if (app.Key == DingTalkPopups.AppKey) return DingTalkShort(center, show);
         if (app.Key == FeishuBanners.AppKey) return FeishuShort(center, show);
         string appId = app.Key["windows:".Length..];
@@ -324,6 +333,7 @@ public sealed partial class SettingsWindow
     {
         var panel = new StackPanel { Margin = new Thickness(32, 0, 0, 0) };
         if (app.Key == WeChatRows.AppKey) panel.Children.Add(WeChatModes(center, rule, app.Name, changed));
+        else if (app.Key == WeComApp.AppKey) panel.Children.Add(WeComNote());
         else if (app.Key == DingTalkPopups.AppKey) panel.Children.Add(DingTalkModes(center, rule, app.Name, changed));
         else if (app.Key == FeishuBanners.AppKey) panel.Children.Add(FeishuModes(center, rule, app.Name, changed));
         else
@@ -333,6 +343,14 @@ public sealed partial class SettingsWindow
             if (center.Hub.KnownApps.All(known => known.Key != app.Key) && CommonSteps(app.Key) is { } steps) panel.Children.Add(Steps(steps.Heading, steps.Steps));
         }
         return panel;
+    }
+
+    // WeCom has one way of being noticed (WeComApp): what it shows, in place of a choice.
+    private FrameworkElement WeComNote()
+    {
+        var text = TextLine(Loc.T("企业微信图标闪烁时提示“有新消息”，无法显示具体消息内容。", "\"New message\" when WeCom's taskbar button flashes. The message's content cannot be shown."), 12.5, TextPrimary);
+        text.TextWrapping = TextWrapping.Wrap; text.TextTrimming = TextTrimming.None; text.Margin = new Thickness(0, 12, 0, 12);
+        return new Border { Child = text, BorderBrush = UI.Brush(_palette.RowDivider), BorderThickness = new Thickness(0, 1, 0, 0) };
     }
 
     // While the application's notifications are off in Windows: that, and the way to Windows Settings to turn them on.
@@ -355,7 +373,8 @@ public sealed partial class SettingsWindow
 
     // What to turn on in a common app for its messages to reach Windows' notifications. QQ's, in its own words (its settings'
     // "消息通知" page, 桌面弹窗提醒: 通知类型 set to "Windows通知", 通知显示消息详情, then a switch for each kind of message).
-    // DingTalk's and Feishu's are with their two ways (DingTalkModes, FeishuModes).
+    // Telegram's, in the words of its Simplified Chinese and English interfaces (7.5). DingTalk's and Feishu's are with their two
+    // ways (DingTalkModes, FeishuModes).
     private static (string Heading, string[] Steps)? CommonSteps(string key) => key switch
     {
         "windows:QQ" => (Loc.T("在 QQ 中改用 Windows 通知", "Switch QQ to Windows notifications"),
@@ -364,6 +383,12 @@ public sealed partial class SettingsWindow
                  "Under \"桌面弹窗提醒\" (desktop popups), set \"通知类型\" (notification type) to \"Windows通知\" (Windows notifications) and turn on \"通知显示消息详情\" (show message details)."),
              Loc.T("在下面打开想要提醒的消息，例如“好友消息”“群聊消息”。",
                  "Below, turn on the messages you want to be told of, such as \"好友消息\" (friends' messages) and \"群聊消息\" (group messages).")]),
+        _ when key.StartsWith("windows:", StringComparison.Ordinal) && TelegramApp.Is(key["windows:".Length..]) => (Loc.T("在 Telegram 中改用 Windows 通知", "Switch Telegram to Windows notifications"),
+            [Loc.T("打开 Telegram 的“设置”，进入“通知与声音”。", "Open Telegram's Settings and go to \"Notifications and Sounds\"."),
+             Loc.T("向下滚动到“系统整合”，打开“使用 Windows 原生通知”。它默认关闭，此时 Telegram 只显示自己的弹窗，BrimDeck 收不到消息。",
+                 "Scroll down to \"System integration\" and turn on \"Use Windows notifications\". It is off by default: Telegram then only shows popups of its own, and BrimDeck receives nothing."),
+             Loc.T("回到这一页顶部，确认“桌面通知”已打开，“名称”和“文本”已勾选。不勾选“文本”时，不显示消息内容。",
+                 "Back at the top of the page, check that \"Desktop notifications\" is on and \"Name\" and \"Text\" are ticked. Without \"Text\", the message's content is not shown.")]),
         _ => null
     };
 

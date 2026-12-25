@@ -19,9 +19,9 @@ public static class NoticeText
         var age = now - time;
         if (age < TimeSpan.FromMinutes(1)) return Loc.T("刚刚", "Just now");
         if (age < TimeSpan.FromHours(1)) return Loc.T($"{(int)age.TotalMinutes} 分钟前", $"{(int)age.TotalMinutes} min ago");
-        var local = time.ToLocalTime();
-        if (local.Date == now.ToLocalTime().Date) return local.ToString("HH:mm", CultureInfo.InvariantCulture);
-        if (local.Date == now.ToLocalTime().Date.AddDays(-1)) return Loc.T("昨天 ", "Yesterday ") + local.ToString("HH:mm", CultureInfo.InvariantCulture);
+        var local = time.Here();
+        if (local.Date == now.Here().Date) return local.ToString("HH:mm", CultureInfo.InvariantCulture);
+        if (local.Date == now.Here().Date.AddDays(-1)) return Loc.T("昨天 ", "Yesterday ") + local.ToString("HH:mm", CultureInfo.InvariantCulture);
         return local.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
     }
 

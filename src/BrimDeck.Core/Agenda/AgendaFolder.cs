@@ -43,8 +43,9 @@ public sealed class AgendaFolder(string dataFolder, bool mustExist = false)
     public const string FolderName = "agenda", Events = "events", Todos = "todos", Notes = "notes", Meta = ".brimdeck";
     private const string IndexName = "index.json", StateName = "state.json";
     // 2: a note's pictures (Key, type, size) are kept with it. 3: an event's full rule and its changed times. 4: a picture's line and width.
-    // 5: a picture's place in its line.
-    private const int IndexFormat = 5;
+    // 5: a picture's place in its line. 6: a rule by another calendar (AgendaRule.ByCalendar), which was kept as an event that does not repeat.
+    // 7: the zone a series counts its days in (AgendaEvent.Zones) and what a new file of an event takes over (Kept).
+    private const int IndexFormat = 7;
     public string DataFolder { get; } = dataFolder;
     public string RootPath => Path.Combine(DataFolder, FolderName);
     private string MetaPath => Path.Combine(RootPath, Meta);
@@ -179,7 +180,8 @@ public sealed class AgendaFolder(string dataFolder, bool mustExist = false)
 
     // ---- Looking for changes ----
 
-    public AgendaFolderScan Scan(TimeZoneInfo zone)
+    // all: every file is read again, changed or not (the planner's times are now in another zone).
+    public AgendaFolderScan Scan(TimeZoneInfo zone, bool all = false)
     {
         lock (_gate)
         {
@@ -188,16 +190,19 @@ public sealed class AgendaFolder(string dataFolder, bool mustExist = false)
             var changed = new List<AgendaFileEntry>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool retry = false;
+            // Without its stamp a file is read again, by the next scan if this one cannot.
+            if (all) foreach (var path in _stamps.Keys.ToList()) _stamps[path] = (-1, -1);
             try
             {
                 foreach (var (path, info) in Files())
                 {
                     seen.Add(path);
                     if (_stamps.TryGetValue(path, out var stamp) && stamp == (info.Length, info.LastWriteTimeUtc.Ticks)) continue;
-                    if (ReadFile(path, info, zone) is { } entry) changed.Add(entry); else retry = true;
+                    if (ReadFile(path, info, zone) is { } entry) changed.Add(entry);
+                    else retry = true;
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return new([], [], true, false, seq); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return new(changed, [], true, false, seq); }
             var removed = _stamps.Keys.Where(path => !seen.Contains(path)).ToList();
             foreach (var path in removed) _stamps.Remove(path);
             return new(changed, removed, retry, false, seq);
@@ -356,7 +361,12 @@ public sealed class AgendaFolder(string dataFolder, bool mustExist = false)
                 if (each is not JsonObject node || Str(node["path"]) is not { } file || Long(node["length"]) is not { } length || Long(node["time"]) is not { } ticks) continue;
                 long? order = Long(node["order"]);
                 AgendaFileItem? item = null;
-                if (node["event"] is JsonObject ev && AgendaStore.Event(ev) is { } readEvent) item = AgendaFileItem.Of(readEvent, order);
+                if (node["event"] is JsonObject ev)
+                {
+                    // One that cannot be read is read from its file.
+                    if (AgendaStore.Event(ev, zone) is not { } readEvent) continue;
+                    item = AgendaFileItem.Of(readEvent, order);
+                }
                 else if (node["todo"] is JsonObject todo && AgendaStore.Todo(todo) is { } readTodo) item = AgendaFileItem.Of(readTodo, order);
                 else if (AgendaTime.ParseDay(Str(node["day"])) is { } day && Str(node["note"]) is { } note)
                     item = AgendaFileItem.Of(day, note) with { Pictures = IndexPictures(node["pictures"]) };

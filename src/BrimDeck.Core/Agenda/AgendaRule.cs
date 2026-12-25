@@ -9,8 +9,9 @@ public enum AgendaFrequency { Daily, Weekly, Monthly, Yearly }
 // of each month. The event keeps it (AgendaEvent.Rule) while its repeat stays "不重复" in the editor; the rule is written back as
 // it was read, with UNTIL changed when times are deleted from a day on. Its last day is the event's Until (COUNT is turned into
 // it when the file is read). Rules with parts the planner cannot follow (BYWEEKNO, BYYEARDAY, several times a day) are not
-// read as one: the event shows once, and the file keeps the rule.
-public sealed record AgendaRule
+// read as one: the event shows once, and the file keeps the rule. A rule by another calendar's months and days, which the editor
+// does offer, is in AgendaRule.Calendar.cs.
+public sealed partial record AgendaRule
 {
     // The rule's parts without UNTIL and COUNT, as written back: "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE".
     public required string Text { get; init; }
@@ -27,7 +28,7 @@ public sealed record AgendaRule
     public DayOfWeek WeekStart { get; init; } = DayOfWeek.Monday;
 
     private static readonly string[] Codes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
-    private static readonly string[] Allowed = ["FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "BYMONTHDAY", "BYMONTH", "BYSETPOS", "WKST"];
+    private static readonly string[] Allowed = ["FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "BYMONTHDAY", "BYMONTH", "BYSETPOS", "WKST", "RSCALE", "SKIP"];
 
     public static string Code(DayOfWeek day) => Codes[(int)day];
 
@@ -64,6 +65,10 @@ public sealed record AgendaRule
         }
         var until = Get("UNTIL");
         if (until is not null && count is not null) return null;
+        var text = string.Join(';', parts.Where(each => each.Key is not ("UNTIL" or "COUNT")).Select(each => each.Key + "=" + each.Value));
+        // SKIP has a meaning only with an RSCALE (RFC 7529 §4); the Gregorian one says nothing new.
+        if (Get("RSCALE") is not (null or "GREGORIAN" or "GREGORY")) return ParseCalendar(parts, text) is { } byCalendar ? (byCalendar, until, count) : null;
+        if (Get("SKIP") is not null && (Get("RSCALE") is null || Get("SKIP") != "OMIT")) return null;
 
         var days = new List<(int, DayOfWeek)>();
         foreach (var item in List(Get("BYDAY")))
@@ -87,7 +92,6 @@ public sealed record AgendaRule
             if (code < 0) return null;
             weekStart = (DayOfWeek)code;
         }
-        var text = string.Join(';', parts.Where(each => each.Key is not ("UNTIL" or "COUNT")).Select(each => each.Key + "=" + each.Value));
         var rule = new AgendaRule
         {
             Text = text, Frequency = frequency, Interval = interval, Days = days, MonthDays = monthDays, Months = months, Positions = positions, WeekStart = weekStart
@@ -109,10 +113,14 @@ public sealed record AgendaRule
         return list;
     }
 
+    // Whether the rule names the days it takes, or leaves them to the first one.
+    public bool NamesDays => ByCalendar || Days.Count > 0 || MonthDays.Count > 0 || Months.Count > 0 || Positions.Count > 0;
+
     // Whether a time of a series that started on first starts on day (a day after first; the first day always has one).
     public bool Matches(DateOnly first, DateOnly day)
     {
         if (day <= first) return day == first;
+        if (ByCalendar) return MatchesCalendar(first, day);
         if (!InStep(first, day)) return false;
         if (Positions.Count == 0) return InSet(first, day);
         var (from, to) = Period(day);
@@ -183,13 +191,19 @@ public sealed record AgendaRule
         return Days.Any(each => each.Day == day.DayOfWeek && (each.Nth == 0 || (each.Nth > 0 ? each.Nth == fromStart : -each.Nth == fromEnd)));
     }
 
-    // The day of the count-th time of a series that starts on first, or null when there is none within 200 years.
+    // The day of the count-th time of a series that starts on first, or null when there is none within 200 years. By a calendar whose table ends
+    // before that, the last time there is: the times up to it are known.
     public DateOnly? CountedUntil(DateOnly first, int count)
     {
         var last = first.AddYears(200);
         int seen = 0;
+        var latest = first;
         for (var day = first; day <= last; day = day.AddDays(1))
-            if (Matches(first, day) && ++seen == count) return day;
-        return null;
+        {
+            if (!Matches(first, day)) continue;
+            if (++seen == count) return day;
+            latest = day;
+        }
+        return ByCalendar ? latest : null;
     }
 }

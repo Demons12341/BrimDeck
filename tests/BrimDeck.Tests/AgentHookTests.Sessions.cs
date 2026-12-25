@@ -8,6 +8,57 @@ internal static partial class AgentHookTests
 {
     private static readonly TimeSpan Keep = TimeSpan.FromHours(24);
 
+    // Every tool's session keeps the project it started in while the agent changes folders.
+    private static void SessionProject(Action<string, bool> check)
+    {
+        static NoticeMessage Hook(string format, string evt, string cwd, string more = "", string? launch = null)
+            => AgentHook.Plan(format, format, format, Input($$"""{"hook_event_name":"{{evt}}","session_id":"s","cwd":"{{cwd}}"{{more}}}"""), false, launch: launch).Report!;
+        const string Prompt = ",\"prompt\":\"p\"";
+
+        // The tool gives cwd alone; the session starts in a git worktree, whose own folder is the project's name.
+        var plain = new AgentSessions();
+        plain.Apply(Hook("codex", "UserPromptSubmit", "D:/w/app/wt", Prompt), T0);
+        plain.Apply(Hook("codex", "PostToolUse", "D:/w/app/wt/src"), T0.AddSeconds(1));
+        plain.Apply(Hook("codex", "SessionStart", "D:/w/app/wt/src", ",\"source\":\"compact\""), T0.AddSeconds(2));
+        plain.Apply(Hook("codex", "Stop", "D:/w"), T0.AddSeconds(3));
+        check("Session project: the first folder reported stays, whichever folder the agent changes to",
+            plain.All is [{ Project: "wt", WorkspacePath: "D:/w/app/wt", State: AgentState.Done }]);
+        plain.Apply(Hook("codex", "SessionStart", "D:/w/other", ",\"source\":\"resume\""), T0.AddSeconds(4));
+        check("Session project: a session resumed in another folder takes that folder", plain.All is [{ Project: "other", WorkspacePath: "D:/w/other" }]);
+
+        // The kept sessions are read after the first reports of a new run came in.
+        AgentSession Kept(string id) => new(id, id, "s", AgentState.Idle, "app", "", "", T0, T0) { WorkspacePath = "D:/w/app", Title = "t" };
+        var early = new AgentSessions();
+        early.Apply(Hook("codex", "UserPromptSubmit", "D:/w/app/src", Prompt), T0.AddSeconds(1));
+        early.Apply(Hook("claude", "UserPromptSubmit", "D:/w/new/src", Prompt, "D:/w/new"), T0.AddSeconds(1));
+        early.Restore([Kept("codex"), Kept("claude")], T0.AddSeconds(2), Keep);
+        early.Apply(Hook("codex", "PostToolUse", "D:/w/app/src"), T0.AddSeconds(3));
+        check("Session project: a kept session's folder goes before one taken from cwd, not before a start folder the tool names",
+            early.Find("codex", "s") is { Project: "app", WorkspacePath: "D:/w/app" } && early.Find("claude", "s") is { Project: "new", WorkspacePath: "D:/w/new" });
+
+        // A session first seen, or kept by an earlier version, under the folder the agent was in.
+        var named = new AgentSessions();
+        named.Restore([new AgentSession("claude", "Claude Code", "s", AgentState.Idle, "src", "", "", T0, T0) { WorkspacePath = "D:/w/app/src" }], T0, Keep);
+        named.Apply(Hook("claude", "UserPromptSubmit", "D:/w/app/src", Prompt, "D:/w/app"), T0.AddSeconds(1));
+        check("Session project: the start folder the tool names corrects one taken from cwd",
+            named.All is [{ Project: "app", WorkspacePath: "D:/w/app" }]);
+
+        static string? Only(string id, string variable) => AgentHook.LaunchFolder(id, name => name == variable ? " D:/w/app " : null);
+        check("Session project: a tool's own variable names its start folder, never another tool's",
+            Only("claude", "CLAUDE_PROJECT_DIR") == "D:/w/app" && Only("qoder", "QODER_PROJECT_DIR") == "D:/w/app"
+            && Only("qoder", "CLAUDE_PROJECT_DIR") is null && Only("codex", "CLAUDE_PROJECT_DIR") is null && AgentHook.LaunchFolder("claude", _ => "") is null);
+
+        check("Session project: the folder open in the tool goes before cwd; an empty list leaves cwd",
+            Hook("cursor", "stop", "D:/w/site/src", ",\"workspace_roots\":[\"/d:/w/site\"]") is { Context: "site", Workspace: "d:/w/site", AtLaunch: true }
+            && Hook("cursor", "stop", "D:/w/site/src", ",\"workspace_roots\":[]") is { Context: "src", AtLaunch: null });
+
+        var label = new AgentSessions();
+        label.Apply(Report("working", title: "p"), T0);
+        var renamed = Report("working"); renamed.Context = "other";
+        label.Apply(renamed, T0.AddSeconds(1));
+        check("Session project: a name that came without a folder can still change", label.All is [{ Project: "other" }]);
+    }
+
     private static void Sessions(Action<string, bool> check)
     {
         var folder = Path.Combine(Path.GetTempPath(), "BrimDeck-AgentSeen-" + Guid.NewGuid().ToString("N"));
@@ -123,6 +174,63 @@ internal static partial class AgentHookTests
         Stacks(check);
     }
 
+    // A Codex session whose prompt no hook told: read from its rollout, the first for the session's name and the last for its turn.
+    private static void CodexPrompts(Action<string, bool> check)
+    {
+        static string User(string content) => "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"UserMessage\",\"content\":[" + content + "]}}}";
+        static string Text(string words) => "{\"type\":\"text\",\"text\":\"" + words + "\"}";
+        const string context = "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"<environment_context>\"}]}}";
+        const string picture = "{\"type\":\"image\"}";
+        // The id's time is 2026-12-25 13:00 UTC.
+        const string id = "01a2ad4a-3241-71d3-b33c-cbb7191a0304";
+        var began = DateTimeOffset.FromUnixTimeMilliseconds(0x01a2ad4a3241).LocalDateTime;
+        var home = Path.Combine(Path.GetTempPath(), "BrimDeck-CodexPrompts-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(home, "sessions", began.ToString("yyyy"), began.ToString("MM"), began.ToString("dd"))).FullName;
+            var file = Path.Combine(folder, "rollout-x-" + id + ".jsonl");
+            (string?, string?) Read(int days, params string[] lines)
+            {
+                File.WriteAllText(file, string.Concat(lines.Select(line => line + "\n")));
+                return AgentTitles.CodexPromptsOf(id, began.AddDays(days), home);
+            }
+            check("Codex prompts: first and last from the rollout, without added context, past records longer than a chunk and after weeks",
+                Read(0, context, User(Text("One")), "not json", new string('x', TranscriptTail.Chunk * 2), User(picture + "," + Text("Two"))) == ("One", "Two")
+                && Read(30, context, User(Text("One"))) == ("One", "One"));
+            check("Codex prompts: a picture alone is no name; none without prompts or rollout",
+                Read(0, User(picture), User(Text("One")), User(picture)) == ("One", "") && Read(0, context) == (null, null)
+                && AgentTitles.CodexPromptsOf("01a2ad4a-0000-71d3-b33c-cbb7191a0304", began, home) == (null, null));
+            const string started = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}";
+            check("Codex prompts: a turn whose prompt is in a record too long does not get the turn's before",
+                Read(0, started, User(Text("One")), started, User(Text(new string('x', TranscriptTail.Chunk)))) == ("One", null));
+            // A sparse middle: longer than what is read of a rollout.
+            using (var stream = new FileStream(file, FileMode.Create))
+            {
+                stream.Write(System.Text.Encoding.UTF8.GetBytes(User(Text("One")) + "\n"));
+                stream.Seek(20L << 20, SeekOrigin.Begin);
+                stream.Write(System.Text.Encoding.UTF8.GetBytes("\n" + User(Text("Two")) + "\n"));
+            }
+            check("Codex prompts: the middle of a long rollout is passed over", AgentTitles.CodexPromptsOf(id, began, home) == ("One", "Two"));
+        }
+        finally { if (Directory.Exists(home)) Directory.Delete(home, true); }
+
+        var cleared = new AgentSessions();
+        var hook = Report("working"); hook.Context = "src";
+        cleared.Apply(hook, T0);
+        string key = cleared.All.Single().Key, turn = cleared.All.Single().Turns[^1].Id!;
+        bool folderFirst = cleared.All.Single().Shown == "src" && !cleared.PromptedByKey(key, null, null, turn) && cleared.All.Single().Shown == "src";
+        bool filled = cleared.PromptedByKey(key, "Two", "One", turn) && cleared.All.Single() is { Shown: "One", Prompt: "Two", Turns: [{ Prompt: "Two" }] };
+        var asked = new AgentSessions();
+        asked.Apply(Report("question", title: "Which one?"), T0);
+        bool question = asked.All.Single().Turns[^1].Prompt.Length == 0
+            || asked.PromptedByKey(key, "Two", "One", null) && asked.All.Single() is { Shown: "One", Turns: [{ Prompt: "Which one?" }] };
+        var next = new AgentSessions();
+        next.Apply(hook, T0);
+        bool late = next.PromptedByKey(key, "Two", "One", "another turn") && next.All.Single() is { Shown: "One", Turns: [{ Prompt: "" }] };
+        check("Codex prompts: name the session by the first and its turn by the last; the folder's name without them; none for a turn begun meanwhile",
+            folderFirst && filled && question && late);
+    }
+
     private static void Turns(Action<string, bool> check)
     {
         var sessions = new AgentSessions();
@@ -162,6 +270,7 @@ internal static partial class AgentHookTests
             && AgentTitles.ClaudeTitle(["{\"type\":\"custom-title\",\"customTitle\":\"A\",\"sessionId\":\"s\"}", "not json", "{\"type\":\"custom-title\",\"customTitle\":\"B\",\"sessionId\":\"s\"}"]) == "B"
             && AgentTitles.CodexTitle(["{\"id\":\"a1\",\"thread_name\":\"Old\"}", "{\"id\":\"a1\",\"thread_name\":\"New\"}"], "a1") == "New"
             && AgentTitles.CodexTitle(["{\"id\":\"a1x\",\"thread_name\":\"Near\"}"], "a1") is null);
+        CodexPrompts(check);
 
         var keptSessions = new AgentSessions();
         keptSessions.Apply(Report("working", title: "first"), T0);

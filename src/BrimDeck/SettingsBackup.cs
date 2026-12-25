@@ -150,7 +150,7 @@ public sealed partial class SettingsWindow
         var name = TextLine(fileName, 13, TextPrimary, FontWeights.SemiBold); name.TextTrimming = TextTrimming.CharacterEllipsis; name.ToolTip = fileName;
         root.Children.Add(name);
         var manifest = package.Manifest;
-        string time = manifest.Exported.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        string time = manifest.Exported.Here().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
         string origin = manifest.BeforeImport ? Loc.T($"导入前自动备份 · {time}", $"Saved automatically before an import · {time}")
             : manifest.Computer.Length > 0 ? Loc.T($"{manifest.Computer} 导出 · {time} · BrimDeck {manifest.Version}", $"Exported on {manifest.Computer} · {time} · BrimDeck {manifest.Version}")
             : Loc.T($"导出于 {time} · BrimDeck {manifest.Version}", $"Exported {time} · BrimDeck {manifest.Version}");

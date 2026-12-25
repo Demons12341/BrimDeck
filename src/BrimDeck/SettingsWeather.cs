@@ -172,7 +172,7 @@ public sealed partial class SettingsWindow
         {
             var look = PanelTheme.Main;
             var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var clock = UI.Centered(DateTime.Now.ToString("HH:mm"), 12.5, look.Secondary);
+            var clock = UI.Centered(DeckTime.Clock.ToString("HH:mm"), 12.5, look.Secondary);
             row.Children.Add(new WeatherInkText(clock) { Height = 16 });
             var badge = CompactWeatherBadge.Build(Loc.T("五常街道 · 余杭区", "San Francisco · California"), 13, 12, 2, true, S.Weather, 1, look.Primary, look.Secondary, new WeatherInks(look));
             badge.Margin = new Thickness(14, 0, 0, 0);

@@ -6,7 +6,8 @@ public enum NoticeFilterForm { None, Text, Icons }
 // The notices page's part of the header, right of the clock: [filter] [magnifier] [gear], the clock always in the middle of the
 // panel and never covered. The filter takes the room between the clock (and a gap) and the magnifier: as words while they fit, as
 // icons otherwise. The open search box covers the filter and the magnifier, its right edge where the magnifier's was, and is as
-// wide as that room allows, up to BoxMost. All in DIPs; x is measured from the panel's left edge.
+// wide as that room allows, up to BoxMost; the clipboard page's, which has no filter, stands and measures the same. All in DIPs;
+// x is measured from the panel's left edge.
 public static class NoticeToolbarFit
 {
     // The track's padding (both sides), a word's padding (both sides), "全部"'s padding in the icon form, an icon button, the gap

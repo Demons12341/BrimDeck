@@ -350,18 +350,21 @@ internal sealed class ResizeGripLayer : RasterTextElement, IRowLayerOver
         drawing.Pop();
     }
 
-    // The bottom corner's arc, just inside the panel's outline.
+    // The bottom corner, just inside the panel's outline, over its radius on each side.
     private void Corner(DrawingContext drawing, bool left, double lit)
     {
         var r = _rect;
         double radius = Math.Max(4, _radius - 1.5);
-        var start = left ? new Point(r.X + 1.5, r.Bottom - _radius) : new Point(r.Right - 1.5, r.Bottom - _radius);
-        var end = left ? new Point(r.X + _radius, r.Bottom - 1.5) : new Point(r.Right - _radius, r.Bottom - 1.5);
+        // The panel's own curve (IslandBorder), of which only the bent part is drawn.
+        var curve = CornerCurve.For(radius, Math.Min(r.Height, r.Width / 2) - 1.5);
+        var points = curve.Points(1).Where(p => p.U <= radius && p.V <= radius)
+            .Select(p => new Point(left ? r.X + 1.5 + p.V : r.Right - 1.5 - p.V, r.Bottom - 1.5 - p.U)).ToList();
+        Point start = points[0], end = points[^1];
         var geometry = new StreamGeometry();
         using (var context = geometry.Open())
         {
             context.BeginFigure(start, false, false);
-            context.ArcTo(end, new Size(radius, radius), 0, false, left ? SweepDirection.Counterclockwise : SweepDirection.Clockwise, true, false);
+            context.PolyLineTo(points.Skip(1).ToList(), true, true);
         }
         geometry.Freeze();
         var pen = new Pen(UI.Brush(Accent), 2.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };

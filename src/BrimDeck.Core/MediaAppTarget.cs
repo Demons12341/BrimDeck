@@ -91,9 +91,14 @@ public static class MediaAppTarget
 
     // Whether a source is left out: its session's id is an ignored one, or it is the process an ignored id names. The process
     // name also covers a player read through its own connection with no session (NetEase's log, QQ's pipe, KuGou's port).
-    public static bool Ignores(IEnumerable<IgnoredMediaApp> ignored, string appId, string processName) => ignored.Any(app =>
-        appId.Length > 0 && string.Equals(app.AppId, appId, StringComparison.OrdinalIgnoreCase)
-        || processName.Length > 0 && ProcessName(app.AppId) is { Length: > 0 } named && string.Equals(named, processName, StringComparison.OrdinalIgnoreCase));
+    public static bool Ignores(IEnumerable<IgnoredMediaApp> ignored, string appId, string processName) => ignored.Any(app => Names(app.AppId, app.Path, appId, processName));
+    // Whether an application kept in the settings is a source: by its id (a session's id, or an executable's file name), or by
+    // its executable. A program Windows knows by an id of its own choosing may report either that id or its file name.
+    public static bool Names(string kept, string path, string appId, string processName) =>
+        Names(kept, appId, processName) || Names(Path.GetFileName(path), appId, processName);
+    private static bool Names(string kept, string appId, string processName) =>
+        appId.Length > 0 && string.Equals(kept, appId, StringComparison.OrdinalIgnoreCase)
+        || processName.Length > 0 && ProcessName(kept) is { Length: > 0 } named && string.Equals(named, processName, StringComparison.OrdinalIgnoreCase);
 
     public static bool Belongs(MediaAppOwner owner, MediaAppWindow window)
     {

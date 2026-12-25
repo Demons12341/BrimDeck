@@ -254,8 +254,8 @@ public static class QwenWorkUsage
     {
         snapshot.Entries = result.Entries;
         snapshot.UsageComplete = result.Complete;
-        snapshot.UsageNote = Loc.T(Loc.Joined($"本机 {name} {start.LocalDateTime:yyyy-MM-dd} 起 · {result.Sessions} 个会话 · {result.Entries.Count} 次模型请求"),
-            $"Local {name} since {start.LocalDateTime:yyyy-MM-dd} · " + Loc.Count(result.Sessions, "session", "sessions") + " · " + Loc.Count(result.Entries.Count, "model request", "model requests"));
+        snapshot.UsageNote = Loc.T(Loc.Joined($"本机 {name} {start.Wall():yyyy-MM-dd} 起 · {result.Sessions} 个会话 · {result.Entries.Count} 次模型请求"),
+            $"Local {name} since {start.Wall():yyyy-MM-dd} · " + Loc.Count(result.Sessions, "session", "sessions") + " · " + Loc.Count(result.Entries.Count, "model request", "model requests"));
         if (!result.Complete) snapshot.UsageNote += Loc.T(" · 部分记录未能读取", " · Some records could not be read");
     }
 

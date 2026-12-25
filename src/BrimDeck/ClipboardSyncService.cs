@@ -382,7 +382,7 @@ internal sealed partial class ClipboardSyncService : IDisposable
         while (_received.Count > 64) _received.Dequeue();
     }
     private static string HashImage(byte[] png) => "PNG:" + Convert.ToHexString(SHA256.HashData(png));
-    private static string At(string what) => what + " · " + DateTime.Now.ToString("HH:mm:ss");
+    private static string At(string what) => what + " · " + DeckTime.Clock.ToString("HH:mm:ss");
 
     private async Task RunAsync(bool doubao, CancellationTokenSource stop)
     {

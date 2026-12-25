@@ -57,7 +57,9 @@ No setup is needed. Soda Music uses Windows media controls itself, and BrimDeck 
 
 The music page shows icons for installed players above “Nothing is playing”. It supports NetEase Cloud Music, QQ Music, KuGou Music, Soda Music, Bodian Music, Apple Music and Cloudy. Select an icon to open the player, even with full control turned off. BrimDeck sends no playback command. The player's own settings determine whether it resumes the last song or starts playing.
 
-When no player is found, the page shows the plain message as before.
+A player added under **Settings › Players › Other players** gets an icon here too. The icon goes away once its program is no longer on the PC.
+
+When no player is found and none was added, the page shows the plain message as before.
 
 ## Cloudy
 
@@ -67,12 +69,25 @@ Full control uses Cloudy's local interface to sync the heart and playback mode w
 
 For commands missing from older versions of Cloudy, BrimDeck uses Windows accessibility controls. If the layout hides a button, widen Cloudy's main window or bring the playback controls back into view.
 
+If Cloudy cannot be connected or its version is not supported, the reason appears under **Settings › Players › Cloudy**. The track and playback controls still work through the system media session, and lyrics are searched by song metadata.
+
 With full control and lyrics enabled, BrimDeck prefers lyrics for the exact NetEase song ID reported by Cloudy, including for local files matched to a NetEase track. For tracks without a NetEase ID, BrimDeck searches by song metadata.
 
 ## Several players and ignored apps
 
 - When several players are playing or paused, switch between them or pin one in the source menu at the top right of the music page.
 - Add apps you do not want shown under Settings › Players › Playback sources › Ignored apps. While an ignored app plays, the panel does not show its song and the source menu does not list it. Ignoring a browser ignores playback in all of its pages.
+
+## Adjusting the lyrics timing
+
+When the lyrics run behind or ahead of the singing, adjust them for each player: open the player's row under Settings › Players, then drag the Lyrics timing slider toward Earlier or Later, or type the seconds.
+
+- The number is exact to 0.01 s, up to 3 s; a positive number shows the lyrics earlier and a negative one later. The − and + buttons move it by 0.05 s.
+- Apple Music's lyrics are 0.2 s earlier by default, the other players' 0 s. A button that restores the default appears beside Lyrics timing while the number is another one.
+- The setting applies to every song in that player. It moves the lyrics only, not the playback position.
+- While a song from that player is playing, its current line shows underneath and follows each change at once.
+- For a player that is not listed, click Add player beside Other players and choose an app that is playing or browse for an executable. The music page can then open it too while nothing plays. A browser uses one setting for all its pages.
+- When a player does not report its progress, its lyrics cannot follow the song and the setting has no effect.
 
 ## Quick actions
 

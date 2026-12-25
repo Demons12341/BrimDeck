@@ -7,7 +7,8 @@ namespace BrimDeck;
 // WeChat in the notices. Without the row's "读取消息内容" only the flash of its taskbar button is told ("有新消息", ChatFlash).
 // With it the chat list is read (WeChatSource): each message is a notice under its chat's name, a click opens that chat, and
 // the notices page can answer it, and a ringing call shows from the window WeChat draws for it (CallWindowWatch) until it is
-// answered, declined or given up. Either way a click brings WeChat's window forward through WeChat's own address (ChatRestore).
+// answered, declined or given up. Either way a click brings WeChat's window forward: through WeChat's own address
+// (ChatRestore), or with several WeChats running, that of the one the notice came from (WeChatTray).
 internal sealed partial class NoticeCenter
 {
     private WeChatSource? _wechat;
@@ -44,7 +45,7 @@ internal sealed partial class NoticeCenter
     private void OnFlash(NoticeInput input, int pid)
     {
         if (!_enabled || _disposed) return;
-        if (input.AppKey == WeChatRows.AppKey) KeepFlashWeChat(input.InstanceKey, pid);
+        if (input.AppKey is WeChatRows.AppKey or WeComApp.AppKey) KeepFlashProcess(input.InstanceKey, pid);
         if (input.AppKey == WeChatRows.AppKey && (_wechatCalls is { Ringing: true } || _wechat is { } source && source.Flashed(input, pid))) return;
         if (input.AppKey == DingTalkStore.AppKey && DingTalkCovers()) return;
         if (input.AppKey == FeishuBanners.AppKey && (_feishuCalls is { Ringing: true } || _feishu is { } feishu && feishu.Flashed(input))) return;
@@ -59,44 +60,48 @@ internal sealed partial class NoticeCenter
     // Brings WeChat's window forward and, for a notice that names a chat, opens that chat in the WeChat it came from.
     private async Task<bool> OpenWeChatAsync(Notice notice)
     {
-        if (!RaiseWeChat(notice)) return false;
-        if (WeChatRows.ChatOf(notice) is { } chat && _wechat is { } source) await source.OpenAsync(WeChatRows.AccountOf(notice), chat);
+        // Read before the wait: a message read meanwhile, of another WeChat perhaps, may take the place of a plain notice.
+        string? chat = WeChatRows.ChatOf(notice);
+        int account = WeChatRows.AccountOf(notice);
+        if (!await RaiseWeChatAsync(notice)) return false;
+        if (chat is not null && _wechat is { } source) await source.OpenAsync(account, chat);
         return true;
     }
 
-    // The process of the WeChat whose taskbar button flashed for each plain "有新消息" notice, by its instance key, while BrimDeck
+    // The process of the WeChat (or WeCom) whose taskbar button flashed for each plain "有新消息" notice, by its instance key, while BrimDeck
     // runs (a notice kept from an earlier run is opened through WeChat's own address). The oldest are let go past FlashKept.
-    private readonly Dictionary<string, int> _flashWeChats = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _flashProcesses = new(StringComparer.Ordinal);
     private readonly Queue<string> _flashOrder = new();
     private const int FlashKept = 200;
 
-    private void KeepFlashWeChat(string instanceKey, int pid)
+    private void KeepFlashProcess(string instanceKey, int pid)
     {
         if (pid == 0) return;
-        if (!_flashWeChats.ContainsKey(instanceKey)) _flashOrder.Enqueue(instanceKey);
-        _flashWeChats[instanceKey] = pid;
-        while (_flashOrder.Count > FlashKept) _flashWeChats.Remove(_flashOrder.Dequeue());
+        if (!_flashProcesses.ContainsKey(instanceKey)) _flashOrder.Enqueue(instanceKey);
+        _flashProcesses[instanceKey] = pid;
+        while (_flashOrder.Count > FlashKept) _flashProcesses.Remove(_flashOrder.Dequeue());
     }
 
-    // The main window of the WeChat a notice came from (a message read from its list, or a flash of its taskbar button), when
-    // more than one WeChat runs and that window is on the desktop (minimized or not, but not closed to the tray); else 0.
-    private nint OwnWeChatWindow(Notice notice)
+    // The main window of the WeChat a notice came from (a message read from its list, or a flash of its taskbar button), on the
+    // desktop or closed to the tray, when more than one WeChat runs; else none.
+    private WeChatReader.Window OwnWeChatWindow(Notice notice)
     {
-        int pid = WeChatRows.AccountOf(notice) is > 0 and var account ? account : _flashWeChats.GetValueOrDefault(notice.InstanceKey);
-        if (pid == 0) return 0;
+        int pid = WeChatRows.AccountOf(notice) is > 0 and var account ? account : _flashProcesses.GetValueOrDefault(notice.InstanceKey);
+        if (pid == 0) return default;
         var mains = WeChatReader.FindMains();
-        return mains.Count > 1 && mains.FirstOrDefault(window => window.Pid == pid) is { Handle: not 0, Visible: true } own ? own.Handle : 0;
+        return mains.Count > 1 ? mains.FirstOrDefault(window => window.Pid == pid) : default;
     }
 
     // Brings forward the WeChat a notice came from. With one WeChat running, through WeChat's own address (ChatRestore); with
-    // several, that address reaches only one of them, so the notice's own window is brought forward. Called within the click
-    // (before any await), which lets BrimDeck set the foreground (AppWindowSystem.Foreground).
-    private bool RaiseWeChat(Notice notice)
+    // several, that address reaches only one of them, so the notice's own window is brought forward (WeChatTray), and when that
+    // fails no other account is opened in its place. Called within the click (before any await), which lets BrimDeck set the
+    // foreground.
+    private async Task<bool> RaiseWeChatAsync(Notice notice)
     {
-        if (OwnWeChatWindow(notice) is var own && own != 0)
+        if (OwnWeChatWindow(notice) is { Handle: not 0 } own)
         {
-            try { if (new AppWindowSystem().Foreground(own, !WeChatReader.Shown(own))) return true; }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { Log(ex); }
+            try { return await WeChatTray.RaiseAsync(own); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { Log(ex); return false; }
         }
         return ChatRestore.TryRestore(notice, true, new ProtocolRegistry(), new ProtocolLauncher());
     }
@@ -104,15 +109,15 @@ internal sealed partial class NoticeCenter
     // Whether the notices page offers to answer the notice: it names a chat and the list of the WeChat it came from is read now.
     public bool CanReply(Notice notice) => WeChatRows.ChatOf(notice) is not null && _wechat is { } source && source.Reads(WeChatRows.AccountOf(notice));
 
-    // Sends the words to a chat in the WeChat the notice came from, with its window left where it is. When the chat cannot be
-    // opened so (the window is minimized, say), that WeChat is brought forward and it is tried once more. The chat's notices
-    // from that WeChat are done with once it is sent.
+    // Sends the words to a chat in the WeChat the notice came from, with its window left in the background, minimized or not.
+    // Only when the chat cannot be opened there is that WeChat brought forward and the reply tried once more (nothing was sent
+    // by then). The chat's notices from that WeChat are done with once it is sent.
     public async Task<WeChatSend> ReplyAsync(Notice notice, string text)
     {
         if (_wechat is not { } source || WeChatRows.ChatOf(notice) is not { } chat) return WeChatSend.NoWeChat;
         int account = WeChatRows.AccountOf(notice);
         var result = await source.SendAsync(account, chat, text);
-        if (result is WeChatSend.NotOpened or WeChatSend.Minimized && RaiseWeChat(notice))
+        if (result is WeChatSend.NotOpened or WeChatSend.Minimized && !_disposed && _wechat == source && await RaiseWeChatAsync(notice))
             result = await source.SendAsync(account, chat, text, raised: true);
         if (result == WeChatSend.Sent && !_disposed)
             foreach (var same in Hub.Notices.Where(n => WeChatRows.ChatOf(n) == chat && WeChatRows.AccountOf(n) == account && n.SourcePresent).ToList()) { Withdraw(same.Id); Hub.SourceRemoved(same.InstanceKey); }

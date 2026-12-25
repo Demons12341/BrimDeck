@@ -74,10 +74,10 @@ internal sealed class AgentSpeedWatch(Pricing prices)
                             var prior = session.Turns[i];
                             if (prior.EndedAt is not { } end || now - end >= Settle) break;
                             if (prior.Id is { } id && AgentTurnUsage.CatchUp(timed, prior, i > 0 ? session.Turns[i - 1].EndedAt : null,
-                                now, prices, session.Harness) is { } late) found.Add((session, id, late, null));
+                                now, prices) is { } late) found.Add((session, id, late, null));
                         }
                     }
-                    if (AgentTurnUsage.Measure(timed, turn, previous?.EndedAt, now, prices, session.Harness) is { } speed) found.Add((session, turnId, speed, null));
+                    if (AgentTurnUsage.Measure(timed, turn, previous?.EndedAt, now, prices) is { } speed) found.Add((session, turnId, speed, null));
                 }
                 Catch();
             }

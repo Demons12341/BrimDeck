@@ -10,12 +10,14 @@ using BrimDeck.Core;
 
 namespace BrimDeck.Native;
 
-public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount? doubaoQuota = null) : IDesktopSources
+public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount? doubaoQuota = null, MuseAccount? muse = null) : IDesktopSources
 {
     private readonly DesktopDataDirectories _directories = new();
     public string? UserDataDirectory(string application) => _directories.Find(application);
     public string? ReadMiMoSession(Guid login) => mimo?.Read(login);
     public void SaveMiMoSession(Guid login, string session) => mimo?.Renew(login, session);
+    public string? ReadMuseSession(Guid login) => muse?.Read(login);
+    public void SaveMuseSession(Guid login, string session) => muse?.Renew(login, session);
     public string? ReadDoubaoQuotaSession(ProviderId id, Guid login) => doubaoQuota?.Read(id, login);
     public ClaudeDesktopState ReadClaudeDesktop(DataLocations locations) => ClaudeDesktopReader.Read(locations);
     public GrokBotSignIn ReadGrokBotDesktop(DataLocations locations) => GrokBotDesktopReader.Read(locations);
@@ -188,7 +190,7 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
         // database is %APPDATA%\Cursor\User\globalStorage\state.vscdb.
         var folder = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(database)))!;
         try { return ChromiumSecrets.DecryptUtf8(Path.Combine(folder, "Local State"), value[CursorSafeStorage.Length..]).Trim(); }
-        catch (CryptographicException ex) { throw new IOException("The Cursor sign-in cannot be decrypted.", ex); }
+        catch (CryptographicException ex) { throw new IOException("The Grok Build sign-in cannot be decrypted.", ex); }
     }
 
     public IReadOnlyList<string?[]>? QueryDatabase(string database, string sql)

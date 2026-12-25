@@ -226,6 +226,8 @@ public sealed class AntigravitySpeed : ISpeedFeed, ITurnSpeed
         if (finished < created || finished - created > TranscriptSpeed.Longest) return false;
 
         long input = 0, output = 0, cacheWrite = 0, cacheRead = 0;
+        // Output is thinking (9) and what it said (10) together; a zero is left out, so either one tells the other.
+        long? thinking = null;
         ReadOnlySpan<byte> idSpan = default;
         int u = 0;
         while (AntigravityUsage.TryNextField(usageSpan, ref u, out int number, out int wire, out ulong val, out int start, out int len))
@@ -239,6 +241,8 @@ public sealed class AntigravitySpeed : ISpeedFeed, ITurnSpeed
                     case 3: output = clamped; break;
                     case 4: cacheWrite = clamped; break;
                     case 5: cacheRead = clamped; break;
+                    case 9: thinking = clamped; break;
+                    case 10: thinking ??= 0; break;
                 }
             }
             else if (wire == 2 && number == 7 && idSpan.IsEmpty) idSpan = usageSpan.Slice(start, len);
@@ -246,7 +250,7 @@ public sealed class AntigravitySpeed : ISpeedFeed, ITurnSpeed
         if (output <= 0) return false;
 
         key = idSpan.IsEmpty ? "idx:" + idx.ToString(CultureInfo.InvariantCulture) : Encoding.UTF8.GetString(idSpan);
-        response = new TimedResponse(created, finished, input, cacheWrite, cacheRead, output);
+        response = new TimedResponse(created, finished, input, cacheWrite, cacheRead, output) { ThinkingTokens = thinking };
         return true;
     }
 

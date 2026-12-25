@@ -42,10 +42,11 @@ public static class NoticeAgenda
     private static readonly TimeSpan StartGrace = TimeSpan.FromMinutes(10);
 
     // Reads the notice once per revision (the caller keeps the result): the reminder's own event first, then the times in its words
-    // without one at the same moment. zone: the user's time zone, in which the reminder's start becomes wall time.
+    // without one at the same moment. zone: the time zone BrimDeck shows, in which the reminder's start becomes wall time and a
+    // message's times are read. system: Windows' own, in which a calendar program words its reminders; the zone when not given.
     // findTimes false (DeckSettings.AgendaFromNotices off): no time is looked for, neither a reminder's own nor one in the words, so
     // a notice that names one is a notice of words, which can still be added by hand; the verification code is found as before.
-    public static NoticeAgendaRead Read(Notice notice, TimeZoneInfo zone, bool findTimes = true)
+    public static NoticeAgendaRead Read(Notice notice, TimeZoneInfo zone, bool findTimes = true, TimeZoneInfo? system = null)
     {
         if (notice.Call) return NoticeAgendaRead.None;
         if (notice.Timing is { } timing && (timing.Native || timing.Kind is NoticeTimeKind.Alarm or NoticeTimeKind.Stopwatch or NoticeTimeKind.Countdown)) return NoticeAgendaRead.None;
@@ -53,13 +54,17 @@ public static class NoticeAgenda
         if (!findTimes) return TodoText(notice).Length > 0 ? new(NoticeAgendaKind.Text, []) : NoticeAgendaRead.None;
         var times = new List<NoticeAgendaTime>();
         if (Reminder(notice.Timing, zone) is { } reminded) times.Add(new(reminded, true));
-        foreach (var moment in NoticeMoments.Find(notice.Title, notice.Body, notice.CreatedAt == default ? notice.ReceivedAt : notice.CreatedAt, zone))
+        var worded = notice.Origin == NoticeOrigin.Windows && notice.Timing?.Kind == NoticeTimeKind.Event ? system ?? zone : zone;
+        foreach (var said in NoticeMoments.Find(notice.Title, notice.Body, notice.CreatedAt == default ? notice.ReceivedAt : notice.CreatedAt, worded))
         {
             if (times.Count >= NoticeMoments.MaxCount) break;
+            var moment = said.AllDay || worded.Id == zone.Id ? said : said with { Start = Moved(said.Start), End = said.End is { } end ? Moved(end) : null };
             if (!times.Any(time => Same(time.Moment, moment))) times.Add(new(moment, false));
         }
         if (times.Count > 0) return new(NoticeAgendaKind.Times, times);
         return TodoText(notice).Length > 0 ? new(NoticeAgendaKind.Text, []) : NoticeAgendaRead.None;
+
+        DateTime Moved(DateTime wall) => TimeZoneInfo.ConvertTime(DeckTime.Moment(wall, worded), zone).DateTime;
     }
 
     // The read as it stands at now (local wall time): the times not yet over; with none left, a notice of times is one of words.

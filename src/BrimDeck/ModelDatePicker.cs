@@ -18,7 +18,7 @@ namespace BrimDeck;
 // panel's shared frame clock (Motion) that runs only while something moves, at the panel's feedback pace (DatePickerTiming.Fixed);
 // with animations off (BrimDeck's or Windows') everything is set at once. Hover and press on its buttons fade as the monitor's
 // do (Feedback).
-internal sealed class ModelDatePicker : Border
+internal sealed class ModelDatePicker : SmoothBorder
 {
     private const double Inner = 228, FieldGap = 6, CellHeight = 24, Radius = 8, MessageGap = 5, MessageRise = 4, Faint = .3, Unavailable = .4;
     private static ResourceDictionary? _styles;
@@ -75,11 +75,21 @@ internal sealed class ModelDatePicker : Border
         public required Border Face;
         public required Grid Ink;
         public readonly TranslateTransform Shift = new();
-        public readonly RectangleGeometry Clip = new() { RadiusX = Radius, RadiusY = Radius };
         public readonly TextBlock[] Figures = new BrowserLabel[DatePickerMotion.Cells];
         public readonly Ellipse[] Dots = new Ellipse[DatePickerMotion.Cells];
         public Eased Column, Row, Presence;
         public int Cell = -1;
+        private Size _cut;
+
+        // The figures are cut to the face: the same shape, which moves with the face.
+        public void Cut(Size face)
+        {
+            if (_cut == face) return;
+            _cut = face;
+            var shape = SmoothCorners.Outline(new Rect(face), Radius).Clone();
+            shape.Transform = Shift;
+            Ink.Clip = shape;
+        }
     }
 
     internal ModelDatePicker(UsageDateRange range, PanelPalette? palette = null)
@@ -120,7 +130,7 @@ internal sealed class ModelDatePicker : Border
             Grid.SetColumn(field, end ? 2 : 0); fields.Children.Add(field);
             _fieldValues[end ? 1 : 0] = value;
         }
-        _fieldMark = new Border { BorderBrush = Brush("accent"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Radius), IsHitTestVisible = false,
+        _fieldMark = new SmoothBorder { BorderBrush = Brush("accent"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Radius), IsHitTestVisible = false,
             HorizontalAlignment = HorizontalAlignment.Left, Width = (Inner - FieldGap) / 2, RenderTransform = _fieldShift };
         Grid.SetColumnSpan(_fieldMark, 3); fields.Children.Add(_fieldMark);
         _body.Children.Add(fields);
@@ -164,10 +174,10 @@ internal sealed class ModelDatePicker : Border
         _page.Children.Add(faces);
         for (int m = 0; m < 2; m++)
         {
-            var face = new Border { Background = Brush("accent"), CornerRadius = new CornerRadius(Radius), Height = CellHeight, Opacity = 0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+            var face = new SmoothBorder { Background = Brush("accent"), CornerRadius = new CornerRadius(Radius), Height = CellHeight, Opacity = 0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
             var ink = new Grid { IsHitTestVisible = false, Opacity = 0 };
             var marker = new Marker { Face = face, Ink = ink, Column = new(0, timing.Glide / 1000.0), Row = new(0, timing.Glide / 1000.0), Presence = new(0, timing.Glide / 1000.0) };
-            face.RenderTransform = marker.Shift; ink.Clip = marker.Clip;
+            face.RenderTransform = marker.Shift;
             var figures = new UniformGrid { Columns = DatePickerMotion.Columns, Rows = DatePickerMotion.Rows };
             for (int i = 0; i < DatePickerMotion.Cells; i++)
             {
@@ -279,7 +289,7 @@ internal sealed class ModelDatePicker : Border
 
     internal void ChooseDate(DateTime date)
     {
-        if (date.Date > DateTime.Today) return;
+        if (date.Date > DeckTime.Today) return;
         if (_editingEnd) _end = date.Date;
         else { _start = date.Date; _editingEnd = true; }
         Refresh(Moves, false);
@@ -331,7 +341,7 @@ internal sealed class ModelDatePicker : Border
     private void FillMonth()
     {
         var first = DatePickerMotion.FirstShown(_month);
-        var today = DateTime.Today;
+        var today = DeckTime.Today;
         for (int i = 0; i < DatePickerMotion.Cells; i++)
         {
             var day = first.AddDays(i);
@@ -381,7 +391,7 @@ internal sealed class ModelDatePicker : Border
         _messageOpen.Set(error ? 1 : 0, motion, now);
         _apply.IsEnabled = SelectedRange is not null;
         _previous.IsEnabled = _month > DateTime.MinValue.AddMonths(1);
-        _next.IsEnabled = _month.AddMonths(1) <= DateTime.Today;
+        _next.IsEnabled = _month.AddMonths(1) <= DeckTime.Today;
         _applyFade.Set(_apply.IsEnabled ? 1 : Unavailable, motion, now);
         _previousFade.Set(_previous.IsEnabled ? 1 : Unavailable, motion, now);
         _nextFade.Set(_next.IsEnabled ? 1 : Unavailable, motion, now);
@@ -509,8 +519,7 @@ internal sealed class ModelDatePicker : Border
             double x = Along(marker.Column.At(now), width, dpi.DpiScaleX), y = Along(marker.Row.At(now), CellHeight, dpi.DpiScaleY), presence = marker.Presence.At(now);
             if (Math.Abs(marker.Shift.X - x) > 1e-4) marker.Shift.X = x;
             if (Math.Abs(marker.Shift.Y - y) > 1e-4) marker.Shift.Y = y;
-            var rect = new Rect(x, y, faceWidth, faceHeight);
-            if (marker.Clip.Rect != rect) marker.Clip.Rect = rect;
+            marker.Cut(new Size(faceWidth, faceHeight));
             if (Math.Abs(marker.Face.Opacity - presence) > 1e-4) marker.Face.Opacity = marker.Ink.Opacity = presence;
             moving |= marker.Column.Moving(now) || marker.Row.Moving(now) || marker.Presence.Moving(now);
         }

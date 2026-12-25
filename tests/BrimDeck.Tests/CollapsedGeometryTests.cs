@@ -64,8 +64,8 @@ internal static class CollapsedGeometryTests
 
         var narrowTall = CollapsedGeometry.Resolve(new DeckSettings { NotchWidth = 180, NotchHeight = 64 }, CompactStyle.Notch, monitor, work);
         check("Content width is never negative and maximum widths span the monitor (notch) or work area (capsule)",
-            Near(narrowTall.ContentWidth, 60)
-            && CollapsedGeometry.Resolve(new DeckSettings { NotchWidth = 180, NotchHeight = 64 }, CompactStyle.Notch, new DipRect(0, 0, 100, 600), new DipRect(0, 0, 100, 560)).ContentWidth == 0
+            Near(narrowTall.ContentWidth, 92)
+            && CollapsedGeometry.Resolve(new DeckSettings { NotchWidth = 180, NotchHeight = 64 }, CompactStyle.Notch, new DipRect(0, 0, 80, 600), new DipRect(0, 0, 80, 560)).ContentWidth == 0
             && CollapsedGeometry.Resolve(new DeckSettings { NotchWidth = 1920 }, CompactStyle.Notch, monitor, work).Surface == new DipRect(0, 0, 1920, 32)
             && CollapsedGeometry.Resolve(new DeckSettings { CapsuleWidth = 8000 }, CompactStyle.Capsule, monitor, leftBar) is { Surface: var wide } && Near(wide.X, leftBar.X) && Near(wide.Width, leftBar.Width));
 
@@ -95,6 +95,10 @@ internal static class CollapsedGeometryTests
             sharedHeader.Height == firstHeader.Height && sharedHeader.SwitchTop == firstHeader.SwitchTop && sharedHeader.Side == firstHeader.Side
             && sharedHeader.SettingsHeight == firstHeader.SettingsHeight && sharedHeader.Row == musicHeader.Row && sharedHeader.ContentSide == musicHeader.ContentSide
             && PanelHeader.For(double.NaN, double.PositiveInfinity).Height == 0);
+
+        // The least width leaves an automatic notch no wider than its content and margins need: 20 DIPs of content.
+        check("A notch with little to show is as wide as that needs",
+            Near(CollapsedGeometry.Resolve(new DeckSettings { NotchAutoWidth = true }, CompactStyle.Notch, monitor, work, contentWanted: 20, contentRequired: 20).Surface.Width, 20 + 2 * CollapsedLimits.NotchInset));
 
         // Page switcher narrowing and overflow (merged from PageSwitchFitTests, regression ac0df373).
         const int pages = 8, normal = 28, minimum = 24, padding = 4;

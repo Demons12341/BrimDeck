@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -162,11 +164,66 @@ internal static class SettingsSwitchChecks
                 "Updating a device switch replaced its row or missed the new value.");
             CheckNavigation(window);
             CheckPriceSearch(window, prices);
+            CheckCloudyError(app, window);
             Console.WriteLine("PASS settings switches");
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         finally { release.Set(); window.Close(); }
+    }
+
+    // A Cloudy whose protocol BrimDeck does not know: its row tells why, and the music page, which shows MediaSessions.Error in
+    // the lyrics' place, is told nothing. The socket stands in a folder of its own, away from a Cloudy that runs here.
+    private static void CheckCloudyError(App app, SettingsWindow window)
+    {
+        var folder = System.IO.Directory.CreateTempSubdirectory("brim-cloudy-").FullName;
+        var temp = Environment.GetEnvironmentVariable("TMP");
+        MediaSessions media;
+        Environment.SetEnvironmentVariable("TMP", folder);
+        try { media = new MediaSessions(Dispatcher.CurrentDispatcher); }
+        finally { Environment.SetEnvironmentVariable("TMP", temp); }
+        using var server = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        server.Bind(new UnixDomainSocketEndPoint(System.IO.Path.Combine(folder, "cloudy-automation.sock")));
+        server.Listen();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    using var client = await server.AcceptAsync();
+                    using var reader = new System.IO.StreamReader(new NetworkStream(client));
+                    if (await reader.ReadLineAsync() is not null)
+                        await client.SendAsync(Encoding.UTF8.GetBytes("{\"protocol\":5,\"app\":{\"pid\":1}}\n"));
+                }
+            }
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException) { }
+        });
+        var raise = typeof(App).GetMethod("RaiseMediaChanged", Fields)!.CreateDelegate<Action>(app);
+        media.Changed += raise;
+        Set(app, "Media", media);
+        try
+        {
+            // The row alone: the other players' rows need the application itself and read their installed files.
+            var row = (FrameworkElement)typeof(SettingsWindow).GetMethod("PlayerRow", Fields)!.Invoke(window, [MusicPlayerKind.Cloudy])!;
+            ((Panel)typeof(SettingsWindow).GetField("_content", Fields)!.GetValue(window)!).Children.Add(row);
+            Pump(50);
+            TextBlock[] Notes() => [.. Tree(window).OfType<TextBlock>().Where(t => t.IsVisible && t.Text.Length > 0 && t.Text == media.CloudyError)];
+            Check(media.CloudyError is null, "Cloudy reported an error with full control off.");
+            media.CloudyFullControl = true;
+            Until(() => Notes().Length == 1);
+            Check(media.CloudyError!.Contains("BrimDeck") && media.Error is null, "Cloudy's error must be told in the settings alone.");
+            var shown = Notes()[0];
+            media.CloudyFullControl = false;
+            Until(() => !shown.IsVisible);
+        }
+        finally
+        {
+            media.Changed -= raise;
+            typeof(App).GetField("<Media>k__BackingField", Fields)!.SetValue(app, null);
+            media.Dispose(); server.Dispose();
+            System.IO.Directory.Delete(folder, true);
+        }
     }
 
     private static void CheckPriceSearch(SettingsWindow window, Pricing prices)

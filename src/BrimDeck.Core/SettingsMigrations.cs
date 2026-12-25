@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using BrimDeck.Core.Agenda;
 using NodeValue = System.Text.Json.Nodes.JsonValue;
 
 namespace BrimDeck.Core;
@@ -42,6 +43,7 @@ public static class SettingsMigrations
         DriveBoxes(root);
         DriveFigures(root);
         SurfaceTransparencyApart(root);
+        PlannerWeeksKept(root);
         var settings = root.Deserialize<DeckSettings>() ?? new();
         settings.Normalize();
         return settings;
@@ -307,6 +309,15 @@ public static class SettingsMigrations
         var profiles = (root[nameof(DeckSettings.Profiles)] as JsonArray ?? []).OfType<JsonObject>().Select(profile => profile[nameof(DeckProfile.Values)]).OfType<JsonObject>();
         foreach (var values in profiles.Prepend(root))
             Split(values, "SurfaceTransparency", nameof(DeckSettings.CompactSurfaceTransparency), nameof(DeckSettings.ExpandedSurfaceTransparency));
+    }
+
+    // A new user's weeks and calendar follow the country of the time zone; whoever used the planner before that keeps the Gregorian month,
+    // and the Monday it began on where no first day was saved. Not a step: it changed while the builds count as 1.4.3.
+    private static void PlannerWeeksKept(JsonObject root)
+    {
+        if (root.ContainsKey(nameof(DeckSettings.AgendaMainCalendar))) return;
+        root[nameof(DeckSettings.AgendaMainCalendar)] = (int)AgendaMainCalendar.Gregorian;
+        if (!root.ContainsKey(nameof(DeckSettings.AgendaWeekStart))) root[nameof(DeckSettings.AgendaWeekStart)] = (int)AgendaWeekStart.Monday;
     }
 
     private static bool Flag(JsonObject root, string name) => root[name] is not NodeValue value || !value.TryGetValue(out bool flag) || flag;

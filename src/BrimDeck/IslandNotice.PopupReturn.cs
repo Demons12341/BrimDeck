@@ -146,8 +146,22 @@ internal sealed partial class IslandNotice
         double radius = Math.Min(width, height) / 2;
         double top = radius * roundTop;
         double bottom = Math.Min(radius, Mix(_shape.BottomRadius, radius));
-        var outline = IslandBorder.BuildOutline(width, height, shoulder, new CornerRadius(top, top, bottom, bottom));
         double cx = Mix(_returnFrom.X + _returnFrom.Width / 2, _returnTo.X + _returnTo.Width / 2);
+        var corners = new CornerRadius(top, top, bottom, bottom);
+        (Geometry Light, Geometry TopLight, Geometry Shade)? bevel = null;
+        Geometry outline;
+        if (_pixel)
+        {
+            // Stepped on whole device pixels at every size on the way. The notch stands inside its shoulders, whose steps are
+            // left out: its sides move from where they are at rest to where the shoulders have gone.
+            double dpi = _dpi > 0 ? _dpi : 1, stands = PixelInset, share = _shape.Shoulder > 0 ? shoulder / _shape.Shoulder : 0;
+            width = Math.Max(1, width - 2 * stands * share);
+            double left = Math.Round((cx - width / 2) * dpi) / dpi, right = Math.Round((cx + width / 2) * dpi) / dpi, foot = Math.Round((y + height) * dpi) / dpi;
+            y = Math.Round(y * dpi) / dpi;
+            (width, height, cx) = (Math.Max(1 / dpi, right - left), Math.Max(1 / dpi, foot - y), (left + right) / 2);
+            (outline, bevel) = IslandBorder.SteppedBody(width, height, shoulder, (IslandBorder.StepSide(_shape.Shoulder, _restIsland.Width, _restIsland.Height, dpi) - stands) * share, corners, _deck.Look.Current.Effects.Pixel, _look.RimWidth, dpi);
+        }
+        else outline = IslandBorder.BuildOutline(width, height, shoulder, corners);
         dc.PushTransform(new TranslateTransform(cx - width / 2, y));
         dc.PushOpacity(_surfaceOpacity * (_returnLine.HasValue ? 1 : remaining));
         // Use the popup's material from the first opening frame. Only tint the
@@ -167,16 +181,50 @@ internal sealed partial class IslandNotice
         dc.DrawGeometry(surface, null, outline);
         dc.PushOpacity(_returnLine.HasValue ? 1 - tint : remaining);
         if (_look.Gradient is { } gradient) dc.DrawGeometry(gradient, null, outline);
-        if (_look.Pattern is { } pattern) dc.DrawGeometry(pattern, null, outline);
-        if (_look.RimWidth > 0)
+        if (_look.Pattern is { } pattern) dc.DrawGeometry(_pixel ? Grain(pattern, _restIsland.X - (cx - width / 2)) : pattern, null, outline);
+        // The notch has no rim along its top edge while that lies against the screen's edge, as at rest (RestRim). It comes in
+        // over the first two DIPs away from there.
+        double topRim = _shape.Shoulder > 0 ? Math.Clamp(Math.Abs(y - _returnFrom.Y) / (2 * _k), 0, 1) : 1;
+        if (bevel is { } sides)
+        {
+            // The rim has an opacity of its own, as on the island: it does not take the surface's too.
+            dc.Pop();
+            dc.Pop();
+            dc.PushOpacity(_returnLine.HasValue ? 1 : remaining);
+            dc.PushOpacity(_returnLine.HasValue ? 1 - tint : remaining);
+            dc.DrawGeometry(Rim, null, sides.Light);
+            dc.PushOpacity(topRim);
+            dc.DrawGeometry(Rim, null, sides.TopLight);
+            dc.Pop();
+            dc.DrawGeometry(_deck.Look.BevelBrush() is { } shade ? Freeze(RimAt(shade.Clone(), _rimOpacity)) : Rim, null, sides.Shade);
+        }
+        else if (_look.RimWidth > 0)
         {
             dc.PushClip(outline);
-            dc.DrawGeometry(null, RimPen(), outline);
+            if (topRim >= 1) dc.DrawGeometry(null, RimPen(), outline);
+            else
+            {
+                dc.DrawGeometry(null, RimPen(), IslandBorder.BuildOutline(width, height, shoulder, corners, openTop: true));
+                dc.PushOpacity(topRim);
+                dc.DrawGeometry(null, RimPen(), IslandBorder.BuildTopEdge(width, height, shoulder, corners, 0));
+                dc.Pop();
+            }
             dc.Pop();
         }
         dc.Pop();
         dc.Pop();
         dc.Pop();
+    }
+
+    // The theme's grain with its tiles counted from across, where the island at rest starts: it lies still as the sides move.
+    private static Brush Grain(Brush pattern, double across)
+    {
+        if (pattern is not DrawingBrush { ViewportUnits: BrushMappingMode.Absolute, Viewport: { Width: > 0 } port } tiles) return pattern;
+        return new DrawingBrush(tiles.Drawing)
+        {
+            Viewport = new Rect(port.X + across % port.Width, port.Y, port.Width, port.Height), ViewportUnits = BrushMappingMode.Absolute,
+            Viewbox = tiles.Viewbox, ViewboxUnits = tiles.ViewboxUnits, TileMode = tiles.TileMode, Stretch = tiles.Stretch, Opacity = tiles.Opacity
+        };
     }
 
     private void ClearPopupReturn()

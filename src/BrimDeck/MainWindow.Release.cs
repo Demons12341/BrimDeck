@@ -48,7 +48,7 @@ public partial class MainWindow
                 case DeckPage.Clipboard:
                     held |= _shelfBuilt is not null;
                     ClearShelfRows();
-                    ShelfToolbar.Children.Clear(); _deck = null; _shelfBuiltFront = null; _searchBox = null; _editBox = null;
+                    ShelfToolbar.Children.Clear(); _deck = null; _shelfBuiltFront = null; _shelfSearch = null; _shelfReceive = null; _editBox = null;
                     if (_shelfNotice is { } shelfNotice)
                     {
                         _shelfNoticeTimer?.Stop(); _shelfNoticeTimer = null; _shelfNotice = null;
@@ -70,7 +70,7 @@ public partial class MainWindow
                     _pageListed.Clear(); _rowsFocus = null; _pageKey = ""; _noticeLayout = default;
                     _sessionNotices.Clear(); _sessionPlaces.Clear(); _sessionsUnread.Clear(); _conversations.Clear();
                     _agendaReads.Clear(); _agendaAdded = null; _stripChip = null;
-                    NoticeToolbar.Children.Clear(); _noticeSearchHost = null; _noticeSearchBox = null; _noticeSearchHint = null; _noticeSearchClear = null; _noticeFilter = null; _noticeFilterKey = "";
+                    NoticeToolbar.Children.Clear(); _noticeSearch = null; _noticeFilter = null; _noticeFilterKey = "";
                     ReleaseNoticeFilterMeasurements();
                     ReleaseNoticePageState();
                     break;

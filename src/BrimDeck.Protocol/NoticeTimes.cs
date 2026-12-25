@@ -4,8 +4,8 @@ namespace BrimDeck.Protocol;
 
 // Times and durations in time-kind notices (brim-notify timer, stopwatch and event). A sender gives either a duration, which
 // BrimDeck counts from when it receives the message (a WSL clock may drift from Windows' clock), or a time: an ISO 8601 time
-// with its offset, or a wall-clock time without one ("15:30", "2026-10-24 15:30"), which BrimDeck reads in Windows' own
-// time zone, so a distribution set to another zone means the same thing as the clock on the taskbar.
+// with its offset, or a wall-clock time without one ("15:30", "2026-10-24 15:30"), which BrimDeck reads in the
+// time zone it shows (Windows' own unless another is chosen), so a distribution set to another zone means the same as its clock.
 public static class NoticeTimes
 {
     public const string Alarm = "alarm", Stopwatch = "stopwatch", Countdown = "countdown", Mail = "mail", Event = "event";

@@ -31,6 +31,13 @@ internal static class HorizontalSwipeTests
             swipe.Feed(200, At(50)) == 0 && swipe.Feed(200, At(100)) == 0 && swipe.Feed(120, At(400)) == 1
             && mixed.Feed(200, At(50)) == 0 && mixed.Feed(-200, At(100)) == 0 && mixed.Feed(200, At(150)) == 0);
 
+        var wheel = new WheelSteps();
+        var touchpad = new WheelSteps();
+        check("WheelSteps steps once a notch at any pace, and once a touchpad's swipe, also when a part of it is a whole notch",
+            wheel.Feed(120, At(0)) == 1 && wheel.Feed(120, At(10)) == 1 && wheel.Feed(-240, At(20)) == -2 && wheel.Feed(0, At(30)) == 0
+            && touchpad.Feed(-119, At(0)) == 0 && touchpad.Feed(-1, At(10)) == -1 && touchpad.Feed(-120, At(20)) == 0 && touchpad.Feed(-90, At(40)) == 0
+            && touchpad.Feed(120, At(400)) == 1);
+
         // Precision touchpad pace: ~7 ms while moving, 15-25 ms while coasting.
         swipe = new HorizontalSwipe();
         int[] fingers = [0, 7, 14, 21, 28, 35], coast = [50, 70, 85, 105, 120, 140];

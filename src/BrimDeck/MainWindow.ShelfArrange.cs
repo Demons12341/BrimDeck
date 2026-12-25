@@ -36,7 +36,7 @@ public partial class MainWindow
     private (Border Grip, Action<bool> Show)? _divider;
 
     private ShelfLayout ShelfLayoutFor(double width, double height) =>
-        ShelfLayout.For(width, height, _shareDrag ?? Settings.ShelfFileShare, Settings.ShelfStacked(), Settings.ShelfShown, Settings.ShelfClipView, Settings.ShelfFileView);
+        ShelfLayout.For(width, height - TroubleRoom(height), _shareDrag ?? Settings.ShelfFileShare, Settings.ShelfStacked(), Settings.ShelfShown, Settings.ShelfClipView, Settings.ShelfFileView);
 
     private ShelfSide ShelfFront => _shelfEdit is not null ? ShelfSide.Clipboard : _dropping ? ShelfSide.Files : _shelfFront;
 
@@ -103,7 +103,7 @@ public partial class MainWindow
         {
             if (_shareDrag is null || !ShelfContent.IsMouseCaptured) return;
             e.Handled = true;
-            if (ShelfContent.Children.Count != 1 || ShelfContent.Children[0] is not Grid { ColumnDefinitions.Count: 3 } grid) return;
+            if (ShelfContent.Children.Count == 0 || ShelfContent.Children[0] is not Grid { ColumnDefinitions.Count: 3 } grid) return;
             double gap = grid.ColumnDefinitions[1].ActualWidth, inner = grid.ActualWidth - gap;
             double middle = PixelClip.Position(e, grid).X - _shareGrab;
             var view = Settings.ShelfFileView;
@@ -202,8 +202,8 @@ public partial class MainWindow
         public DeckSide SideOf(ShelfSide side) => side == ShelfSide.Clipboard ? Clips : Files;
     }
     private Deck? _deck;
-    private readonly HorizontalSwipe _shelfSwipe = new(), _stripScroll = new();
-    private long _stripTouchpadUntil;
+    private readonly HorizontalSwipe _shelfSwipe = new();
+    private readonly WheelSteps _stripScroll = new();
     // The curves of the design: cubic-bezier(.22, 1, .36, 1) for the wipe/divider sweep, and "ease" for fades and hover tones.
     private static readonly IEasingFunction DeckEase = FrozenEase(.22, 1, .36, 1), DeckFade = FrozenEase(.25, .1, .25, 1);
     private static IEasingFunction FrozenEase(double x1, double y1, double x2, double y2) { var ease = new BezierEase(x1, y1, x2, y2); ease.Freeze(); return ease; }
@@ -359,7 +359,7 @@ public partial class MainWindow
         parts.Children.Add(iconBox); parts.Children.Add(number); parts.Children.Add(label);
 
         bool onLeft = left || Settings.ShelfSameSideStack;
-        var strip = new Border
+        var strip = new SmoothBorder
         {
             Width = layout.Strip, CornerRadius = new CornerRadius(Look.Corner(8)), Background = fillBrush,
             Padding = new Thickness(0, 0, 0, bottomPad), Child = parts, IsHitTestVisible = false,
@@ -439,15 +439,8 @@ public partial class MainWindow
     }
 
     // The wheel turned over the sidebar, either way, switches the columns: each notch of a mouse wheel, and each swipe of a
-    // touchpad's scroll, whose parts are no whole notches and go on as the scroll coasts (HorizontalSwipe). Every part is counted
-    // as a swipe's, so a scroll that begins with a whole notch by chance switches once, not again as its parts add up.
-    private bool StripWheel(int delta)
-    {
-        long now = Environment.TickCount64;
-        int step = _stripScroll.Feed(delta, DateTimeOffset.UtcNow);
-        if (delta % Mouse.MouseWheelDeltaForOneLine != 0) _stripTouchpadUntil = now + (long)HorizontalSwipe.Quiet.TotalMilliseconds;
-        return now < _stripTouchpadUntil ? step != 0 : delta != 0;
-    }
+    // touchpad's scroll (WheelSteps).
+    private bool StripWheel(int delta) => _stripScroll.Feed(delta, DateTimeOffset.UtcNow) != 0;
 
     private void BringForward(ShelfSide side)
     {

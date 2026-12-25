@@ -10,7 +10,7 @@ public static class CollapsedLimits
     // are only the limits for saved values; each monitor narrows them when the shape is resolved (WidthRange).
     // The smallest widths are only what the shape itself needs; the content keeps the surface wide enough for what it shows
     // (CompactMusicLayout.RequiredWidth, CollapsedGeometry.Resolve).
-    public const double NotchWidthDefault = 238, NotchWidthMin = 72, NotchWidthMax = 8000;
+    public const double NotchWidthDefault = 238, NotchWidthMin = 56, NotchWidthMax = 8000;
     public const double NotchHeightDefault = 32, NotchHeightMin = 24, NotchHeightMax = 64;
     public const double CapsuleWidthDefault = 196, CapsuleWidthMin = 48, CapsuleWidthMax = 8000;
     public const double CapsuleHeightDefault = 32, CapsuleHeightMin = 24, CapsuleHeightMax = 64;
@@ -27,10 +27,13 @@ public static class CollapsedLimits
     // The smallest content scale the height range allows (24 / 32). The largest is 64 / 32 = 2; there is no further cap.
     public const double ContentMinScale = NotchHeightMin / BaseHeight;
     // Horizontal space kept free at each end of the content at scale 1; it grows with the scale.
-    public const double NotchInset = 30, CapsuleInset = 16;
-    // The notch's bottom corners and the curved shoulders that join it to the screen edge keep these sizes at every
-    // width and height.
-    public const double NotchCorner = 12, NotchShoulder = 16;
+    // The notch's includes its shoulder.
+    public const double NotchInset = 22, CapsuleInset = 16;
+    // The notch's bottom corners (their radius) and the curved shoulders that join it to the screen edge (how far each reaches
+    // out along the edge, and as far down the side) keep these sizes at every width and height. The shoulder is a corner of
+    // radius 5.24, which takes 1.528 times that on each side (CornerCurve). 8 is whole pixels at every quarter of scale, so the
+    // notch's sides are sharp and a notice's slices (ReboundSlices), which round it to pixels, have theirs in the same place.
+    public const double NotchCorner = 12, NotchShoulder = 8;
     // A notch on a side edge stands across the screen (EdgeFrame.Across): its content is a column (CompactColumn), with this much
     // free on either side of it at scale 1. The notch is as deep as the column needs, and never less than its height setting.
     public const double ColumnPad = 8;
@@ -49,9 +52,9 @@ public static class CollapsedLimits
 // Surface: position and size in DIPs, relative to the monitor's top-left corner.
 // Scale: Surface.Height / CollapsedLimits.BaseHeight for the notch and the capsule (0.75 to 2); 1 for the line, which has no content.
 // A notch on a side edge, deeper than its height for its column, keeps the scale of its height setting.
-// Inset: free space at each end of the content, in DIPs: the style's base inset (30 notch, 16 capsule) times Scale; 0 for the line.
+// Inset: free space at each end of the content, in DIPs: the style's base inset (22 notch, 16 capsule) times Scale; 0 for the line.
 // ContentWidth: width available to the content in DIPs, Surface.Width - 2 * Inset, never below 0. It is not divided by Scale.
-// BottomRadius and TopRadius: corner radii; Shoulder: the notch's shoulder radius (0 for the other styles).
+// BottomRadius and TopRadius: corner radii; Shoulder: how far the notch's shoulders reach (0 for the other styles).
 public sealed record CollapsedShape(CompactStyle Style, DipRect Surface, double Scale, double Inset, double ContentWidth,
     double BottomRadius, double TopRadius, double Shoulder);
 

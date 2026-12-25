@@ -612,9 +612,10 @@ internal sealed partial class WeatherView : ClipGrid
     private Button Pill(string text, Action click, bool main = false, double height = 24)
     {
         string fill = main ? Look.Primary : Look.Fill;
-        var label = Text(text, 12, main ? Look.Hex("surface") : Look.Primary, FontWeights.SemiBold);
+        var label = AgendaDraw.Label(text, 12, main ? Look.Hex("surface") : Look.Primary, FontWeights.SemiBold, whole: true);
         label.HorizontalAlignment = HorizontalAlignment.Center;
         var face = new Border { Height = height, CornerRadius = new CornerRadius(Look.Corner(height / 2)), Padding = new Thickness(height > 24 ? 16 : 12, 0, height > 24 ? 16 : 12, 0), Background = UI.Brush(fill), Child = label };
+        label.FitHeight(face, height);
         var button = AgendaDraw.Bare(face, text, click, (over, down) =>
         {
             if (main) face.Opacity = down ? .76 : over ? .88 : 1;
