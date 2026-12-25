@@ -82,6 +82,14 @@ internal interface IDrawnBounds
 
 internal static class TextSurface
 {
+    // An element that fades over nothing but the panel's own solid surface: its text keeps the drawing made for that surface, whose
+    // pixels blend with it at any opacity as they do at rest, instead of turning grayscale on the way and sharp again after it. Of two such
+    // beside each other in a panel one gives way to the other and has gone before that shows, so neither counts as drawn behind it.
+    private static readonly DependencyProperty FadesOnGroundProperty =
+        DependencyProperty.RegisterAttached("FadesOnGround", typeof(bool), typeof(TextSurface), new PropertyMetadata(false));
+    internal static void SetFadesOnGround(UIElement element, bool value) => element.SetValue(FadesOnGroundProperty, value);
+    private static bool FadesOnGround(DependencyObject element) => (bool)element.GetValue(FadesOnGroundProperty);
+
     // Lets a detached overlay host (such as the rebound notice's content slot over its self-drawn backdrop) declare the plain
     // opaque surface color drawn directly beneath it without wrapping the slot in a layout-invalidating Border.
     internal static readonly DependencyProperty DeclaredGroundProperty = DependencyProperty.RegisterAttached(
@@ -298,7 +306,7 @@ internal static class TextSurface
                 seenWindow = true;
                 if (w.Opacity < 1 || w.OpacityMask != null || w.Effect != null) return Fading(w);
             }
-            if (node is UIElement surface && (surface.Opacity < 1 || surface.Effect != null || Masked(owner, surface))) return Fading(surface);
+            if (node is UIElement surface && (surface.Opacity < 1 && !FadesOnGround(surface) || surface.Effect != null || Masked(owner, surface))) return Fading(surface);
             if (node is IslandBorder island && (island.SurfaceOpacity < 1 || island.MaterialOpacity > 0 &&
                 (island.Gradient != null || island.Decor != null || island.Pattern != null))) return null;
             if (ground.HasValue) continue;
@@ -341,6 +349,7 @@ internal static class TextSurface
                     // A leaving page in PageStage renders at a higher ZIndex above the arriving page (just like LeavingContent
                     // stood after the pages in ContentCanvas), so it is never behind the arriving page's labels.
                     if (node is PageStage leavingStage && other is UIElement otherEl && leavingStage.IsLeaving(otherEl)) continue;
+                    if (FadesOnGround(child) && FadesOnGround(other)) continue;
                     if (area.IsEmpty) return null;
                     // A sibling clipped by Clip or ClipToBounds with no effect cannot paint outside that box: if our area
                     // does not touch it, skip the descendant bounds walk over its visual subtree.

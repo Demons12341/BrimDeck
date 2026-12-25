@@ -45,12 +45,16 @@ internal sealed partial class PlannerPage : ClipGrid
     private (int Revision, DateOnly Month, DateOnly Day, DateOnly Today, int Locale, double Cell)? _calendarDrawn;
     // Fit: the width of the cell's fill, which what stands under its date is cut to.
     private sealed record CalendarCell(Action<bool> Select, Action<double> Resize, Action<double> Fit);
-    private readonly Dictionary<DateOnly, CalendarCell> _calendarCells = [];
+    // Those of the month shown, or of the week.
+    private Dictionary<DateOnly, CalendarCell> _calendarCells = [];
     private (DayOfWeek First, string Language, int LookGen)? _weekdaysDrawn;
     private (string BaseKey, string BlockState)? _blocksFast;
 
     // The frame's parts; their contents are set by Show.
-    private Grid _monthHead = null!, _monthGrid = null!, _dayHead = null!, _week = null!;
+    private Grid _monthHead = null!, _dayHead = null!, _week = null!;
+    // The wide month's column; in it the place of the days, cut at its edges, with the month shown and those built beside it (PlannerPage.Month.cs).
+    private Grid _monthColumn = null!, _monthPlace = null!;
+    private MonthSheet _monthGrid = null!;
     // The wide month's row of weekday names, filled by ShowMonth for the week's first day.
     private Grid? _weekdays;
     private Border _status = null!, _body = null!, _footer = null!;
@@ -65,6 +69,7 @@ internal sealed partial class PlannerPage : ClipGrid
     {
         _deck = deck;
         ClipToBounds = false;
+        IsVisibleChanged += (_, _) => { if (!IsVisible && _layout == AgendaLayout.Wide && _monthPlace is not null) RestMonths(ahead: false); };
         _markTimer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher) { Interval = MarkTime };
         _markTimer.Tick += (_, _) => { _markTimer.Stop(); _marked = null; Show(); };
         _noteSave = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = NoteDelay };
@@ -182,13 +187,14 @@ internal sealed partial class PlannerPage : ClipGrid
     private void BuildFrame()
     {
         _calendarDrawn = null;
-        _calendarCells.Clear();
+        _calendarCells = [];
         _weekdaysDrawn = null;
         _blocksFast = null;
         Children.Clear(); RowDefinitions.Clear(); ColumnDefinitions.Clear();
         _monthHead = new Grid { Height = 24 };
         _dayHead = new Grid { Height = 24 };
-        _monthGrid = new Grid();
+        _monthGrid = new MonthSheet();
+        _monthTurning = _monthHovered = false;
         _weekdays = null;
         _week = new Grid { Height = _weekHeight, Margin = new Thickness(0, 6, 0, 0) };
         _status = new Border { Visibility = Visibility.Collapsed };
@@ -205,14 +211,19 @@ internal sealed partial class PlannerPage : ClipGrid
                 ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AgendaCalendar.MonthWidth) });
                 ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AgendaCalendar.Divider) });
                 ColumnDefinitions.Add(new ColumnDefinition());
-                var month = new Grid();
+                // Transparent, so that the wheel turns the months between the days and under them as well.
+                var month = _monthColumn = new Grid { Background = Brushes.Transparent };
+                month.MouseWheel += MonthWheel;
+                month.MouseEnter += (_, _) => { _monthHovered = true; BuildAhead(); };
+                month.MouseLeave += (_, _) => _monthHovered = false;
                 month.RowDefinitions.Add(new RowDefinition { Height = new GridLength(24) });
                 month.RowDefinitions.Add(new RowDefinition { Height = new GridLength(22) });
                 month.RowDefinitions.Add(new RowDefinition());
                 month.Children.Add(_monthHead);
                 var weekdays = _weekdays = new Grid { Height = 18, Margin = new Thickness(0, 4, 0, 0) }; Grid.SetRow(weekdays, 1); month.Children.Add(weekdays);
-                _monthGrid.Margin = new Thickness(0, AgendaCalendar.MonthGap, 0, 0);
-                Grid.SetRow(_monthGrid, 2); month.Children.Add(_monthGrid);
+                _monthPlace = new ClipGrid { Margin = new Thickness(0, AgendaCalendar.MonthGap, 0, 0), ClipToBounds = true, Children = { _monthGrid } };
+                _monthPlace.SizeChanged += (_, _) => RestMonths(ahead: false);
+                Grid.SetRow(_monthPlace, 2); month.Children.Add(_monthPlace);
                 Children.Add(month);
                 var line = new Border { Width = 1, Background = UI.Brush(Look.Hairline), HorizontalAlignment = HorizontalAlignment.Center };
                 Grid.SetColumn(line, 1); Children.Add(line);
@@ -270,7 +281,7 @@ internal sealed partial class PlannerPage : ClipGrid
         switch (_layout)
         {
             case AgendaLayout.Wide:
-                Head(_monthHead, MonthTitle(_month), null, _month != Locale.MonthStart(today), Loc.T("上个月", "Previous month"), Loc.T("下个月", "Next month"), -1, false);
+                ShowMonthHead();
                 Head(_dayHead, DayTitle(), Switches(), false, null, null, 0, false);
                 ShowCalendar();
                 break;
@@ -294,6 +305,9 @@ internal sealed partial class PlannerPage : ClipGrid
         }
     }
 
+    private void ShowMonthHead() =>
+        Head(_monthHead, MonthTitle(_month), null, _month != Locale.MonthStart(Today), Loc.T("上个月", "Previous month"), Loc.T("下个月", "Next month"), -1, false);
+
     // A head's title, centred in the head's height by its letters as drawn (InkCentredText), as the switches' words beside it are.
     private InkCentredText Title(string text) => AgendaDraw.Label(text, 15, Look.Primary, FontWeights.SemiBold);
 
@@ -311,7 +325,7 @@ internal sealed partial class PlannerPage : ClipGrid
     {
         // A month picked just before the calendar changed is taken as the one its first day is in now.
         first = Locale.MonthStart(first);
-        if (_layout == AgendaLayout.Wide) { _month = first; Show(); return; }
+        if (_layout == AgendaLayout.Wide) { ToMonth(first); return; }
         Choose(first == Locale.MonthStart(Today) ? Today : first);
     }
 
@@ -440,8 +454,7 @@ internal sealed partial class PlannerPage : ClipGrid
         _monthPopup?.Close();
         if (days) { Choose(_day.AddDays(direction)); return; }
         if (weeks) { Choose(_day.AddDays(7 * direction)); return; }
-        _month = Locale.AddMonths(_month, direction);
-        Show();
+        ToMonth(Locale.AddMonths(_month, direction));
     }
 
     private void GoToday() { _monthPopup?.Close(); Choose(Today); }
@@ -536,36 +549,15 @@ internal sealed partial class PlannerPage : ClipGrid
             {
                 if (_calendarCells.TryGetValue(prev.Day, out var oldCell)) oldCell.Select(false);
                 if (_calendarCells.TryGetValue(_day, out var newCell)) newCell.Select(true);
+                _monthGrid.Chosen = _day;
             }
             _calendarDrawn = key;
             return;
         }
-        if (_layout == AgendaLayout.Wide) ShowMonth(first);
+        if (_layout == AgendaLayout.Wide)
+            ShowMonth(first, _calendarDrawn is { } left && left.Locale == key.Locale ? _month.CompareTo(left.Month) : 0);
         else ShowWeek(first);
         _calendarDrawn = key;
-    }
-
-    private void ShowMonth(DayOfWeek weekStart)
-    {
-        _calendarCells.Clear();
-        _monthGrid.Children.Clear(); _monthGrid.RowDefinitions.Clear(); _monthGrid.ColumnDefinitions.Clear();
-        for (int i = 0; i < 7; i++) _monthGrid.ColumnDefinitions.Add(new ColumnDefinition());
-        for (int i = 0; i < 6; i++) _monthGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(_cell) });
-        if (_weekdays is not null)
-        {
-            var weekKey = (weekStart, Loc.Language, Look.Generation);
-            if (_weekdaysDrawn != weekKey) { FillWeekdays(_weekdays, weekStart); _weekdaysDrawn = weekKey; }
-        }
-        var first = AgendaCalendar.FirstShown(_month, weekStart);
-        // Always six weeks, the month's days padded with the days before and after it, so every month fills the column alike.
-        var marks = Book.Marks(first, 42);
-        var end = Locale.AddMonths(_month, 1);
-        for (int i = 0; i < 42; i++)
-        {
-            var cell = DayCell(marks[i], marks[i].Day >= _month && marks[i].Day < end, i == 0, _cell, week: false);
-            Grid.SetRow(cell, i / 7); Grid.SetColumn(cell, i % 7);
-            _monthGrid.Children.Add(cell);
-        }
     }
 
     private void ShowWeek(DayOfWeek weekStart)
@@ -577,7 +569,7 @@ internal sealed partial class PlannerPage : ClipGrid
         for (int i = 0; i < 7; i++)
         {
             _week.ColumnDefinitions.Add(new ColumnDefinition());
-            var cell = DayCell(marks[i], true, i == 0, _weekHeight, week: true);
+            var cell = DayCell(_calendarCells, marks[i], true, i == 0, _weekHeight, week: true);
             Grid.SetColumn(cell, i);
             _week.Children.Add(cell);
         }
@@ -586,8 +578,8 @@ internal sealed partial class PlannerPage : ClipGrid
     // A day of the month or the week: its date (today's in the accent, bold), the marks under it, then its festival or its day in another
     // calendar (AgendaLocale.Under), the line of a longer event along its foot, and the chosen day's fill. At the top right "休" on a day
     // off a notice gives and "班" on one worked instead. week: the narrow form's cell, with the weekday's name over the date. first:
-    // the first day shown.
-    private FrameworkElement DayCell(AgendaDayMark mark, bool inMonth, bool first, double height, bool week)
+    // the first day shown. cells: where the cell is kept for later changes.
+    private FrameworkElement DayCell(Dictionary<DateOnly, CalendarCell> cells, AgendaDayMark mark, bool inMonth, bool first, double height, bool week)
     {
         var day = mark.Day;
         bool chosen = day == _day, today = day == Today;
@@ -693,7 +685,7 @@ internal sealed partial class PlannerPage : ClipGrid
         }
         Resize(height);
         Fit(_fill);
-        _calendarCells[day] = new CalendarCell(on => { selected = on; Paint(); }, Resize, Fit);
+        cells[day] = new CalendarCell(on => { selected = on; Paint(); }, Resize, Fit);
         return slot;
     }
     private static readonly Thickness DayInset = new(3, 1, 3, 1);

@@ -10,6 +10,7 @@ The planner page is on by default. Turn it off or resize it under Settings › E
 - Days with events have a dot under them; an event that spans several days draws a line under the dates from its first day to its last, broken around the other marks of a day. Such events that share days share one line.
 - With to-dos set to "Stay on their day", past days with unfinished to-dos show a hollow ring.
 - Click the month's title, such as "February 2027", to choose a year and month directly: scroll the years on the left, where a click turns the calendar at once, and click a month on the right, which closes the pop-up. The years to choose from run from 1900 to 2100; the arrows go on month by month past them. The date pickers work the same way.
+- Click the arrows beside the title, or turn the mouse wheel over the calendar, to go month by month: down for the next month, up for the one before; on a touchpad each swipe moves one month. Over the calendar the wheel does not switch pages or change the volume.
 - Click a day to view it. Once you leave today, "Today" appears beside the title; click it to come back.
 - When the panel is narrow, the calendar folds into one week under the date title, with arrows for the week before and after.
 - The week can start on Monday, Sunday or Saturday (Settings › Planner › Events and to-dos › Month). For new users it follows their country or region.
