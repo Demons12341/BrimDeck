@@ -40,6 +40,8 @@ internal static class Checks
         if (args is ["theme-interaction-editor"]) return ThemeInteractionChecks.Editor();
         // "placement": a DirectWrite text is drawn again when a parent moves it to a new device-pixel phase (TextPlacementChecks).
         if (args is ["placement"]) return TextPlacementChecks.Run();
+        // "font-faces": text is drawn in the weight it is laid out in, also from a variable font (FontFaceChecks).
+        if (args is ["font-faces"]) return FontFaceChecks.Run();
         if (args is ["monitor-grid", ..]) return MonitorGridChecks.Run(args.ElementAtOrDefault(1));
         // "clips": compare layout and pixel clips off screen, including scroll viewports.
         if (args is ["clips"]) return PixelClipChecks.Run();
