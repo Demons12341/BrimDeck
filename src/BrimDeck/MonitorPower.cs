@@ -301,9 +301,10 @@ internal sealed class PowerBlock : RasterTextElement
     {
         bool known = _power.HasValue;
         var (watts, history, summary) = Shown();
-        // The bolt in a square (PowerIcons draws in the shorter side) larger than a dial's room: the bolt is narrower than tall.
-        double size = Math.Round(Badge * 1.05);
-        PowerIcons.Draw(drawing, PowerIcon.Bolt, new Rect(line.X + Math.Round((Badge - size) / 2), Math.Round(line.Y + (line.Height - size) / 2), size, size),
+        // The bolt in a square in the middle of a dial's room (PowerIcons draws in the shorter side), a little larger than the square of the
+        // page's other glyphs (FramesBlock's screen): the bolt is narrower than tall. Close to the figure's height, in pixel art too.
+        double size = Math.Round(Badge * .82);
+        PowerIcons.Draw(drawing, PowerIcon.Bolt, new Rect(line.X + (Badge - size) / 2, line.Y + (line.Height - size) / 2, size, size),
             known ? Skin.Draw : Look.Tertiary, Skin, ppd);
         double right = line.X + c.Figure + c.Number;
         FigureAt(drawing, watts is { } figure ? PowerFormat.Compact(figure, 9999) : "—", watts is null ? "" : "W", Look.Primary, line, ppd, right, right + 3);
