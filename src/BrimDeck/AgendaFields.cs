@@ -557,8 +557,11 @@ internal sealed class AgendaDateField : ContentControl
     public DateOnly Date
     {
         get => _date;
-        set { bool changed = value != _date; _date = value; _label.Text.Text = AgendaText.Date(value, Today()); _label.InvalidateMeasure(); _label.InvalidateArrange(); if (changed) Changed?.Invoke(); }
+        set { bool changed = value != _date; _date = value; Write(); if (changed) Changed?.Invoke(); }
     }
+
+    // Writes the day, again when the calendar dates are written in has changed.
+    public void Write() { _label.Text.Text = AgendaText.Date(_date, Today()); _label.InvalidateMeasure(); _label.InvalidateArrange(); }
 
     public bool IsEnabledField { set { IsEnabled = value; Opacity = value ? 1 : .4; } }
 }
@@ -633,7 +636,10 @@ internal sealed class AgendaDatePopup
         double height = _clear is null ? 180 : 210;
         int now = locale.Date(_today).Year, first = locale.Date(new DateOnly(CalendarSystems.FirstYear, 1, 1)).Year, last = locale.Date(new DateOnly(CalendarSystems.LastYear, 12, 31)).Year;
         var months = new UniformGrid { Columns = 2, Rows = 6 };
-        var years = new StackPanel();
+        // Only the years in view are there: two hundred buttons took over a tenth of a second to open. Each has its place by its number,
+        // whatever height its face takes at the display scale.
+        var years = new Grid { Height = (last - first + 1) * row, Background = Brushes.Transparent };
+        var made = new Dictionary<int, Button>();
 
         Button Cell(string text, bool chosen, bool isNow, string? fill, string ink, Action? pick)
         {
@@ -641,19 +647,32 @@ internal sealed class AgendaDatePopup
             label.HorizontalAlignment = HorizontalAlignment.Center;
             var cell = AgendaDraw.Face(look, label, text, pick ?? (() => { }), 28, 6, new Thickness(0), chosen ? fill : null, chosen ? fill : null);
             AgendaDraw.Fit(cell, label, 28);
-            cell.Margin = new Thickness(1); cell.IsEnabled = pick is not null;
+            // A pixel of room under the face, which may be one taller than 28 (Fit).
+            cell.Margin = new Thickness(1, 1, 1, 0); cell.IsEnabled = pick is not null;
             return cell;
         }
-        Button Year(int year) => Cell(year.ToString(CultureInfo.InvariantCulture), year == locale.Date(_month).Year, year == now, look.FillSelected, look.Primary, () => ToYear(year));
+        void Year(int year)
+        {
+            if (made.Remove(year, out var old)) years.Children.Remove(old);
+            var cell = Cell(year.ToString(CultureInfo.InvariantCulture), year == locale.Date(_month).Year, year == now, look.FillSelected, look.Primary, () => ToYear(year));
+            cell.VerticalAlignment = VerticalAlignment.Top; cell.Margin = new Thickness(1, (year - first) * row + 1, 1, 0);
+            made[year] = cell; years.Children.Add(cell);
+        }
+        void InView(double offset)
+        {
+            int from = Math.Max(first, first + (int)(offset / row) - 1), to = Math.Min(last, first + (int)((offset + height) / row) + 1);
+            foreach (int year in made.Keys.Where(year => year < from || year > to).ToList()) { years.Children.Remove(made[year]); made.Remove(year); }
+            for (int year = from; year <= to; year++) if (!made.ContainsKey(year)) Year(year);
+        }
         void FillMonths()
         {
             months.Children.Clear();
             var shown = locale.Date(_month); var today = locale.Date(_today);
             for (int month = 1; month <= 12; month++)
             {
-                var start = CalendarSystems.MonthFirst(shown.Year, month, locale.Main);
+                var begins = CalendarSystems.MonthFirst(shown.Year, month, locale.Main);
                 months.Children.Add(Cell(CalendarSystems.MonthName(new(shown.Year, month, 1), locale.Main), month == shown.Month, shown.Year == today.Year && month == today.Month,
-                    look.Accent, look.Hex("onAccent"), start is not { } day ? null : () => ToMonth(day)));
+                    look.Accent, look.Hex("onAccent"), begins is not { } day ? null : () => ToMonth(day)));
             }
         }
         void ToYear(int year)
@@ -664,13 +683,11 @@ internal sealed class AgendaDatePopup
             var month = Enumerable.Range(1, 12).OrderBy(number => Math.Abs(number - old.Month)).Select(number => CalendarSystems.MonthFirst(year, number, locale.Main)).FirstOrDefault(start => start is not null);
             if (month is not { } day) return;
             _month = day;
-            foreach (int each in new[] { old.Year, year })
-                if (each >= first && each <= last) { years.Children.RemoveAt(each - first); years.Children.Insert(each - first, Year(each)); }
+            foreach (int each in new[] { old.Year, year }) if (made.ContainsKey(each)) Year(each);
             FillMonths();
             if (_monthOnly) _picked?.Invoke(day); else SetHead();
         }
 
-        for (int year = first; year <= last; year++) years.Children.Add(Year(year));
         FillMonths();
         var scroll = new ScrollViewer
         {
@@ -682,7 +699,10 @@ internal sealed class AgendaDatePopup
         var fade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
         foreach (var (at, color) in new[] { (0d, Colors.Transparent), (.16, Colors.Black), (.84, Colors.Black), (1d, Colors.Transparent) }) fade.GradientStops.Add(new GradientStop(color, at));
         fade.Freeze(); scroll.OpacityMask = fade;
-        scroll.ScrollToVerticalOffset((locale.Date(_month).Year - first + .5) * row - height / 2);
+        double start = Math.Clamp((locale.Date(_month).Year - first + .5) * row - height / 2, 0, years.Height - height);
+        InView(start);
+        scroll.ScrollToVerticalOffset(start);
+        scroll.ScrollChanged += (_, e) => { if (e.VerticalChange != 0) InView(e.VerticalOffset); };
         var line = new Border { Width = 1, Background = UI.Brush(look.Hex("hairline")), Margin = new Thickness(4, 2, 4, 2) };
         var body = new DockPanel { Height = height, Margin = new Thickness(0, _monthOnly ? 0 : 6, 0, 0) };
         DockPanel.SetDock(scroll, Dock.Left); DockPanel.SetDock(line, Dock.Left);
@@ -1066,6 +1086,20 @@ internal sealed class AgendaRemindField : ContentControl
             Changed?.Invoke();
         }
     }
+
+    // Takes over what another field shows, an amount that is not a reminder too.
+    public void TakeFrom(AgendaRemindField other)
+    {
+        _allDay = other._allDay; _remind = other._remind; _customMode = other._customMode;
+        Show();
+        if (!_customMode) return;
+        _unit = other._unit; ShowUnit();
+        SetAmount(other._amount.Text);
+        Typed();
+    }
+
+    // The box of the custom amount.
+    public TextBox Amount => _amount;
 
     private void Show()
     {

@@ -143,7 +143,12 @@ public sealed class AgendaLocale
         if (Second is { } second && CalendarSystems.Full(day, second) is { } full)
             lines.Add(second == CalendarSystem.Chinese && SolarTerms.Name(day) is { } term ? full + Loc.T("，", ", ") + term : full);
         foreach (var festival in Holidays?.On(day) ?? [])
-            if (festival.InParts) lines.Add(Loc.T($"{festival.Name}：仅部分地区", $"{festival.Name}: only in parts of the country"));
+        {
+            if (festival.InParts.Count == 0) continue;
+            string where = string.Join(Loc.T("、", ", "), festival.InParts.Select(region => region.Name));
+            lines.Add(Holidays!.Several ? Loc.T($"{festival.Name}：{where}仅部分地区", $"{festival.Name}: only in parts of the country ({where})")
+                : Loc.T($"{festival.Name}：仅部分地区", $"{festival.Name}: only in parts of the country"));
+        }
         if (Holidays?.On(day).Any(festival => festival.Estimated) == true) lines.Add(Loc.T("日期为推算，实际可能相差一天", "Estimated; the actual date may differ by a day"));
         return lines.Count == 0 ? null : string.Join('\n', lines);
     }

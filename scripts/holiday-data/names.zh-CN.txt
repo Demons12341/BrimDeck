@@ -359,6 +359,7 @@ Chinese New Year's Day|春节
 Chinese Spring Festival|春节
 Lunar New Year|春节
 Chinese New Year's Eve|除夕
+Day before Chinese New Year's Eve|小年夜
 Lunar New Year's Eve|除夕
 29 of Lunar New Year|腊月二十九
 The second day of Chinese New Year|年初二
@@ -400,6 +401,7 @@ Taiwan United Nations Day|台湾联合国日
 Chinese Cultural Renaissance Day|中华文化复兴节
 Coming of Age Day|成人日
 Foundation Day|建国纪念日
+NF:Foundation Day|定居纪念日
 Emperor's Birthday|天皇诞生日
 Vernal Equinox Day|春分日
 Autumnal Equinox Day|秋分日

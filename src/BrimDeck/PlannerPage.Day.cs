@@ -149,14 +149,25 @@ internal sealed partial class PlannerPage
     }
 
     // Another theme or language: the kept parts drew their colors and words from the old one, so they are made anew, with what was
-    // typed in them kept (the note saved, a to-do's words kept, the to-do box's words carried over). An open editor closes.
+    // typed in them kept (the note saved, a to-do's words kept, the to-do box's words and the editor's fields carried over).
     private void Restyle()
     {
         SaveNote();
         CommitTodo();
         _dayPopup?.Close(); _dayPopup = null;
         _monthPopup?.Close(); _monthPopup = null;
-        if (_editor is not null) DropEditor();
+        if (_editor is { } old)
+        {
+            int typing = old.TypingIn;
+            old.ClosePopups();
+            _editor = null;
+            Detach(old); CutUnderEditor();
+            // Its place on the page is the new frame's to give (PlaceEditor).
+            var editor = _editor = _makeEditor!();
+            editor.TakeFrom(old);
+            Attend(editor);
+            if (typing >= 0) Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_editor, editor) && editor.IsVisible) editor.TypeIn(typing, _deck.AgendaBeginTyping); }, System.Windows.Threading.DispatcherPriority.Input);
+        }
         Finish();
         string typed = _todoInput?.Text ?? "";
         _addChip?.Popup.Close();
@@ -525,8 +536,9 @@ internal sealed partial class PlannerPage
     private void OpenEvent(AgendaEvent? item, FrameworkElement from)
     {
         var series = item is null ? null : Book.FindEvent(item.Id) ?? item;
-        var editor = NewEditor(AgendaEditor.Kind.Event, item is null ? Loc.T("新建日程", "New event") : Loc.T("编辑日程", "Edit event"),
+        AgendaEditor Make() => NewEditor(AgendaEditor.Kind.Event, item is null ? Loc.T("新建日程", "New event") : Loc.T("编辑日程", "Edit event"),
             item is null ? Loc.T("添加", "Add") : Loc.T("保存", "Save"), delete: item is not null, convert: false, series?.Source);
+        var editor = Make();
         if (series is not null)
         {
             editor.FillEvent(series.Title, series.Detail, series.Start, series.End, series.AllDay, series.Repeat, series.Remind);
@@ -541,17 +553,22 @@ internal sealed partial class PlannerPage
             var start = AgendaCalendar.NewEventStart(_day, Now);
             editor.FillEvent("", null, start, AgendaCalendar.NewEventEnd(start, habits.AgendaEventMinutes), false, AgendaRepeat.None, habits.AgendaRemind(false));
         }
-        Open(editor, item is null ? "new" : "event:" + item.Id, from, select: false);
+        Open(editor, Make, item is null ? "new" : "event:" + item.Id, from, select: false);
     }
 
     // A to-do opened whole ("展开"), for words longer than its row: its day, "转为日程" and its words, which take the column.
     private void OpenTodo(AgendaTodo todo, FrameworkElement from)
     {
-        var editor = NewEditor(AgendaEditor.Kind.Todo, Loc.T("编辑待办", "Edit to-do"), Loc.T("保存", "Save"), delete: true, convert: true, todo.Source);
-        editor.FillTodo(todo.Text, todo.Day);
         string id = todo.Id;
-        editor.Converting += () => { if (Book.FindTodo(id) is { } kept) Convert(kept, editor.TodoText, editor.Todo is { } typed ? typed.Day : kept.Day, null); };
-        Open(editor, "todo:" + id, from, select: false);
+        AgendaEditor Make()
+        {
+            var made = NewEditor(AgendaEditor.Kind.Todo, Loc.T("编辑待办", "Edit to-do"), Loc.T("保存", "Save"), delete: true, convert: true, todo.Source);
+            made.Converting += () => { if (Book.FindTodo(id) is { } kept) Convert(kept, made.TodoText, made.Todo is { } typed ? typed.Day : kept.Day, null); };
+            return made;
+        }
+        var editor = Make();
+        editor.FillTodo(todo.Text, todo.Day);
+        Open(editor, Make, "todo:" + id, from, select: false);
     }
 
     // "转为日程": the to-do's words as a new event's (NoticeAgenda.Untitled: whole as the title when short enough; else the title is
@@ -561,11 +578,12 @@ internal sealed partial class PlannerPage
     private void Convert(AgendaTodo todo, string text, DateOnly? day, FrameworkElement? from)
     {
         var words = NoticeAgenda.Untitled(text);
-        var editor = NewEditor(AgendaEditor.Kind.Event, Loc.T("转为日程", "Make it an event"), Loc.T("转为日程", "Make it an event"), delete: false, convert: false, todo.Source);
+        AgendaEditor Make() => NewEditor(AgendaEditor.Kind.Event, Loc.T("转为日程", "Make it an event"), Loc.T("转为日程", "Make it an event"), delete: false, convert: false, todo.Source);
+        var editor = Make();
         var habits = AgendaCenter.Habits;
         var start = AgendaCalendar.NewEventStart(day ?? _day, Now);
         editor.FillEvent(words.Title, words.Body, start, AgendaCalendar.NewEventEnd(start, habits.AgendaEventMinutes), false, AgendaRepeat.None, habits.AgendaRemind(false));
-        Open(editor, "convert:" + todo.Id, from, select: words.Confirm);
+        Open(editor, Make, "convert:" + todo.Id, from, select: words.Confirm);
     }
 
     private AgendaEditor NewEditor(AgendaEditor.Kind kind, string heading, string submit, bool delete, bool convert, AgendaSource? source)
@@ -583,28 +601,32 @@ internal sealed partial class PlannerPage
     }
 
     // Puts the editor over the page and grows it from where it was opened. select: the title's words are selected for the user to
-    // keep or replace (a title taken from words too long to be one).
-    private void Open(AgendaEditor editor, string what, FrameworkElement? from, bool select)
+    // keep or replace (a title taken from words too long to be one). make: makes the like of it, empty, for another theme or language.
+    private void Open(AgendaEditor editor, Func<AgendaEditor> make, string what, FrameworkElement? from, bool select)
     {
         CommitTodo();
         _dayPopup?.Close();
         var origin = from is not null && from.IsVisible && AgendaDraw.Within(from, this) ? Bounds(from) : Rect.Empty;
         if (_editor is not null) DropEditor();
         Finish();
-        editor.Submitted += () => SubmitEditor(editor);
-        editor.Cancelled += () => { if (ReferenceEquals(_editor, editor)) CloseEditor(null); };
-        editor.Deleted += scope => DeleteEditor(editor, scope);
-        _editor = editor; _editorFor = what;
-        if (Look.Translucent)
-        {
-            editor.Swept += CutUnderEditorSoon;
-            editor.SizeChanged += (_, _) => CutUnderEditorSoon();
-        }
+        _editor = editor; _editorFor = what; _makeEditor = make;
+        Attend(editor);
         PlannerTrace.FormOpened(what);
         PlaceEditor();
         editor.Grow(() => InEditor(editor, origin), !origin.IsEmpty && Soft.For(_deck.PanelSettings));
         Show(force: true);
         editor.FocusText(_deck.AgendaBeginTyping, select);
+    }
+
+    private Func<AgendaEditor>? _makeEditor;
+    private void Attend(AgendaEditor editor)
+    {
+        editor.Submitted += () => SubmitEditor(editor);
+        editor.Cancelled += () => { if (ReferenceEquals(_editor, editor)) CloseEditor(null); };
+        editor.Deleted += scope => DeleteEditor(editor, scope);
+        if (!Look.Translucent) return;
+        editor.Swept += CutUnderEditorSoon;
+        editor.SizeChanged += (_, _) => CutUnderEditorSoon();
     }
 
     // The editor over the day's column where the month is beside it, over the whole page where it is above or the page is low; and

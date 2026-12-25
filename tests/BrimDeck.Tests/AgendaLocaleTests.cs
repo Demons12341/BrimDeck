@@ -35,6 +35,9 @@ static class AgendaLocaleTests
             && CalendarSystems.Of(D("2027-03-20"), CalendarSystem.Persian) == new CalendarDate(1405, 12, 29) && CalendarSystems.Of(D("2027-03-21"), CalendarSystem.Persian) == new CalendarDate(1406, 1, 1)
             && CalendarSystems.Of(D("2026-11-11"), CalendarSystem.Buddhist) == new CalendarDate(2569, 11, 11)
             && CalendarSystems.Full(D("2027-03-23"), CalendarSystem.Hebrew) == "希伯来历5787年亚达二月14日"
+            // A month .NET's table begins a day late, on both sides of each end.
+            && CalendarSystems.Of(D("2057-09-27"), CalendarSystem.Chinese) == new CalendarDate(2057, 8, 29) && CalendarSystems.Of(D("2057-09-28"), CalendarSystem.Chinese) == new CalendarDate(2057, 9, 1)
+            && CalendarSystems.Of(D("2057-10-27"), CalendarSystem.Chinese) == new CalendarDate(2057, 9, 30) && CalendarSystems.Of(D("2057-10-28"), CalendarSystem.Chinese) == new CalendarDate(2057, 10, 1)
             && CalendarSystems.Of(new DateOnly(2101, 12, 31), CalendarSystem.Chinese) is null && CalendarSystems.Of(new DateOnly(2100, 1, 1), CalendarSystem.Islamic) is null);
         check("Planner calendars: Persian months step across the year, and both ends of the range stay in place",
             CalendarSystems.MonthStart(D("2027-03-20"), CalendarSystem.Persian) == D("2027-02-20") && CalendarSystems.AddMonths(D("2027-02-20"), 1, CalendarSystem.Persian) == D("2027-03-21")
@@ -51,8 +54,10 @@ static class AgendaLocaleTests
             CalendarSystems.Under(D("2025-07-25"), CalendarSystem.Chinese, false) == "闰六月" && CalendarSystems.Under(D("2025-08-13"), CalendarSystem.Chinese, false) == "二十"
             && CalendarSystems.Under(D("2025-08-14"), CalendarSystem.Chinese, false) == "廿一"
             && CalendarSystems.Under(D("2027-03-20"), CalendarSystem.Gregorian, true) == "3/20" && CalendarSystems.Under(D("2027-03-20"), CalendarSystem.Gregorian, false) == "20");
-        // The spring equinox of 2026 is at 22:46 in China and the winter solstice of 2027 at 10:42.
-        check("Solar terms: on the day in China's time and only on that day",
+        // The spring equinox of 2026 is at 22:46 in China and the winter solstice of 2027 at 10:42. Minor Heat of 2045 is minutes after
+        // midnight and the spring equinox of 2051 minutes before it.
+        check("Solar terms: on the day in China's time and only on that day, near midnight too",
+            SolarTerms.Name(D("2045-07-06")) is null && SolarTerms.Name(D("2045-07-07")) == "小暑" && SolarTerms.Name(D("2051-03-20")) == "春分" && SolarTerms.Name(D("2051-03-21")) is null &&
             SolarTerms.Name(D("2026-03-20")) == "春分" && SolarTerms.Name(D("2026-03-21")) is null && SolarTerms.Name(D("2026-04-05")) == "清明" && SolarTerms.Name(D("2027-12-22")) == "冬至");
     }
 
@@ -65,6 +70,7 @@ static class AgendaLocaleTests
             && Names(china, "2031-10-01") is "中秋节、国庆节" or "国庆节、中秋节" && Names(china, "2026-02-24").Length == 0);
         check("Festivals: breaks count from the first day off, make-up workdays are not part of them, and a year without a notice has none",
             china.Break(D("2026-02-14")) is { Off: false, Festival: "春节" } && china.Break(D("2026-02-15")) is { Off: true, Index: 1, Count: 9 } && china.Break(D("2026-02-23")) is { Off: true, Index: 9, Count: 9 }
+            && china.Break(D("2020-01-19")) is { Off: false } && china.Break(D("2020-02-02")) is { Off: true, Index: 10 } && china.Break(D("2020-02-03")) is null
             && china.Break(D("2026-02-24")) is null && china.Break(D("2031-10-01")) is null);
         var far = HolidayCalendar.Read(["US"]);
         check("Festivals: the first and last years of the file and none outside it, China's in any year",
@@ -72,7 +78,13 @@ static class AgendaLocaleTests
             && Names(china, "2060-10-01").Contains("国庆节") && china.Break(D("2020-01-24")) is { Off: true, Index: 1 });
         var britain = HolidayCalendar.Read(["GB"]);
         check("Festivals: one that only parts of a country keep is there and marked, one of the whole country is not marked",
-            britain.On(D("2026-04-06")) is [{ Chinese: "复活节星期一", InParts: true }] && britain.On(D("2026-04-03")) is [{ InParts: false }] && Names(HolidayCalendar.Read(["MY"]), "2026-11-08").Contains("排灯节"));
+            britain.On(D("2026-04-06")) is [{ Chinese: "复活节星期一", InParts: [{ Code: "GB" }] }] && britain.On(D("2026-04-03")) is [{ InParts: [] }] && Names(HolidayCalendar.Read(["MY"]), "2026-11-08").Contains("排灯节")
+            // Every state of Australia keeps the first; half of Switzerland's cantons, its cities not counted, keep the second.
+            && HolidayCalendar.Read(["AU"]).On(D("2025-01-27")) is [{ Chinese: "澳大利亚日", InParts: [] }] && HolidayCalendar.Read(["CH"]).On(D("2026-11-01")) is [{ Chinese: "诸圣节", InParts: [{ Code: "CH" }] }]);
+        var taiwan = HolidayCalendar.Read(["TW"]);
+        check("Festivals: Taiwan's two days before the new year and the day off in lieu of whichever was on a weekend; Hong Kong's day in lieu is named once",
+            Names(taiwan, "2026-02-15") == "小年夜" && Names(taiwan, "2026-02-16") == "除夕" && Names(taiwan, "2026-02-20") == "小年夜补休" && Names(taiwan, "2030-02-06") == "除夕补休"
+            && Names(taiwan, "2033-02-03") == "小年夜补休" && Names(taiwan, "2033-02-04") == "除夕补休" && Names(taiwan, "2025-01-28") == "除夕" && Names(HolidayCalendar.Read(["HK"]), "2028-10-02") == "国庆日补休");
         var both = HolidayCalendar.Read(["CN", "US"]);
         check("Festivals: several regions, a festival of both named once, unknown codes, and no China breaks without China",
             Names(both, "2026-11-26") == "感恩节" && Names(both, "2026-01-01") == "元旦" && Names(both, "2026-02-14") == "情人节"
@@ -84,7 +96,9 @@ static class AgendaLocaleTests
         static string Country(string zone, string region) => AgendaLocale.CountryOf(TimeZoneInfo.FindSystemTimeZoneById(zone), region);
         check("Planner country: the zone's own, the Windows region where the zone is used there, and the region for a zone of no country",
             Country("China Standard Time", "CN") == "CN" && Country("China Standard Time", "HK") == "HK" && Country("China Standard Time", "US") == "CN" && Country("China Standard Time", "") == "CN"
-            && Country("Eastern Standard Time", "CA") == "CA" && Country("Iran Standard Time", "CN") == "IR" && Country("UTC", "DE") == "DE" && Country("UTC", "") == "");
+            && Country("Eastern Standard Time", "CA") == "CA" && Country("Iran Standard Time", "CN") == "IR" && Country("UTC", "DE") == "DE" && Country("UTC", "") == ""
+            // Zones Windows knows by a city's old name.
+            && Country("India Standard Time", "") == "IN" && Country("Nepal Standard Time", "") == "NP" && Country("FLE Standard Time", "") == "UA");
         check("Planner country: first day of a week, month calendar and the calendar under the dates; the same calendar twice shows once",
             AgendaLocale.WeekStartOf(AgendaWeekStart.Region, "CN") == DayOfWeek.Monday && AgendaLocale.WeekStartOf(AgendaWeekStart.Region, "US") == DayOfWeek.Sunday
             && AgendaLocale.WeekStartOf(AgendaWeekStart.Region, "IR") == DayOfWeek.Saturday && AgendaLocale.WeekStartOf(AgendaWeekStart.Region, "") == DayOfWeek.Monday && AgendaLocale.WeekStartOf(AgendaWeekStart.Sunday, "IR") == DayOfWeek.Sunday
@@ -119,6 +133,15 @@ static class AgendaLocaleTests
         check("Planner month: a festival goes before a solar term, a term before the lunar day; the title names a make-up workday",
             china.Under(D("2026-02-17"), false) == new AgendaUnder("春节", AgendaUnderKind.Festival) && china.Under(D("2026-02-18"), false) == new AgendaUnder("雨水", AgendaUnderKind.Term)
             && china.Under(D("2026-02-19"), false) == new AgendaUnder("初三", AgendaUnderKind.Date) && china.Festivals(D("2026-02-28")) == "补班" && china.Festivals(D("2026-02-19")) is null);
+
+        // Easter Monday is all of Germany's and parts of the United Kingdom's.
+        string Told(params string[] regions)
+        {
+            AgendaLocale.Use(new DeckSettings { AgendaMainCalendar = AgendaMainCalendar.Gregorian, AgendaSecondCalendar = AgendaSecondCalendar.None, AgendaHolidayRegions = [.. regions] }, "");
+            return AgendaLocale.Current.Details(D("2026-04-06")) ?? "";
+        }
+        check("Planner day's details: what only parts of a country keep is said of that country, whichever region comes first",
+            Told("GB") == "复活节星期一\n复活节星期一：仅部分地区" && Told("DE") == "复活节星期一" && Told("GB", "DE") == "复活节星期一\n复活节星期一：英国仅部分地区" && Told("DE", "GB") == Told("GB", "DE"));
 
         AgendaLocale.Use(new DeckSettings { AgendaMainCalendar = AgendaMainCalendar.Persian, AgendaSecondCalendar = AgendaSecondCalendar.None, AgendaHolidays = false }, "");
         var persian = AgendaLocale.Current;

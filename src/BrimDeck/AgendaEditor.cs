@@ -266,6 +266,29 @@ internal sealed class AgendaEditor : ClipGrid
         Check();
     }
 
+    // Takes over what is in another editor as it stands, unfinished times too: made anew for another theme or language, it goes on
+    // where that one was.
+    public void TakeFrom(AgendaEditor other)
+    {
+        Series = other.Series; SeriesHasEarlier = other.SeriesHasEarlier;
+        StartDay.Date = other.StartDay.Date; EndDay.Date = other.EndDay.Date;
+        Repeat.First = StartDay.Date; Repeat.Repeat = other.Repeat.Repeat;
+        AllDay.IsChecked = other.AllDay.IsChecked;
+        AllDayChanged();
+        Remind.TakeFrom(other.Remind);
+        _todoDay.Day = other._todoDay.Day;
+        foreach (var (box, from) in Boxes.Zip(other.Boxes)) { if (box.Text != from.Text) box.Text = from.Text; box.CaretIndex = from.CaretIndex; }
+        Show(other.Showing);
+    }
+    private TextBox[] Boxes => [_title, _body, _todoText, StartTime.Box, EndTime.Box, Remind.Amount];
+
+    // The box being typed in, by its place among them, or -1; and typing in one.
+    public int TypingIn => Array.FindIndex(Boxes, box => box.IsKeyboardFocusWithin);
+    public void TypeIn(int place, Action<Control> begin) => begin(Boxes[place]);
+
+    // The days written again, in the calendar dates are written in now.
+    public void WriteDays() { StartDay.Write(); EndDay.Write(); Repeat.First = StartDay.Date; _todoDay.Day = _todoDay.Day; }
+
     // The event the editor describes, or null while it cannot be one.
     public (string Title, string? Body, DateTime Start, DateTime End, bool AllDay, AgendaRepeat Repeat, int? Remind)? Event
     {

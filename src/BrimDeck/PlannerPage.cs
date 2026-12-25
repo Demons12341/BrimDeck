@@ -39,8 +39,9 @@ internal sealed partial class PlannerPage : ClipGrid
     private string _frameKey = "", _shownKey = "", _lookKey = "";
     private double _panelWidth, _width, _height, _cell = AgendaCalendar.CellHeight, _weekHeight = AgendaCalendar.WeekHeight;
     private static AgendaLocale Locale => AgendaLocale.Current;
-    // The locale the month was chosen for: another one begins its months on other days.
+    // The locale the page was last drawn for, and the calendar its month was chosen in: another one begins its months on other days.
     private int _localeSeen = -1;
+    private CalendarSystem _monthSystem;
     private (int Revision, DateOnly Month, DateOnly Day, DateOnly Today, int Locale, double Cell)? _calendarDrawn;
     // Fit: the width of the cell's fill, which what stands under its date is cut to.
     private sealed record CalendarCell(Action<bool> Select, Action<double> Resize, Action<double> Fit);
@@ -147,8 +148,15 @@ internal sealed partial class PlannerPage : ClipGrid
         if (_marked is not null && _markedDay != _day) { _marked = null; _markTimer.Stop(); }
         if (_localeSeen != Locale.Generation)
         {
-            if (_localeSeen >= 0) { _month = Locale.MonthStart(_day); SizeCalendar(); }
-            _localeSeen = Locale.Generation;
+            if (_localeSeen >= 0)
+            {
+                // The months that are open were drawn in the calendar before it, with its first day of a week.
+                _dayPopup?.Close(); _monthPopup?.Close(); _addChip?.Popup.Close();
+                _editor?.ClosePopups(); _editor?.WriteDays();
+                if (_monthSystem != Locale.Main) _month = Locale.MonthStart(_day);
+                SizeCalendar();
+            }
+            _localeSeen = Locale.Generation; _monthSystem = Locale.Main;
         }
         var now = Now;
         string baseKey = ShownBaseKey();
@@ -301,6 +309,8 @@ internal sealed partial class PlannerPage : ClipGrid
     // The wide month turns to it as by the arrows, and the day stays; the narrow week goes to its first day, or to today in today's month.
     private void GoToMonth(DateOnly first)
     {
+        // A month picked just before the calendar changed is taken as the one its first day is in now.
+        first = Locale.MonthStart(first);
         if (_layout == AgendaLayout.Wide) { _month = first; Show(); return; }
         Choose(first == Locale.MonthStart(Today) ? Today : first);
     }
@@ -445,7 +455,8 @@ internal sealed partial class PlannerPage : ClipGrid
         DropEditor();
         _day = day;
         _month = Locale.MonthStart(day);
-        _addDayPicked = false;
+        // A day picked for a to-do that is being written stays that to-do's.
+        if (_todoInput is not { } input || input.Text.Trim().Length == 0) _addDayPicked = false;
         _eventOffset = _todoOffset = 0; _blockMinute = null;
         Show();
     }
@@ -625,6 +636,8 @@ internal sealed partial class PlannerPage : ClipGrid
         var face = new Border { CornerRadius = new CornerRadius(Look.Corner(8)), Padding = new Thickness(0), Child = cell, Background = selected ? UI.Brush(Look.FillSelected) : Brushes.Transparent };
         void Paint() => face.Background = isDown ? UI.Brush(Look.Hex("pressed")) : selected ? UI.Brush(Look.FillSelected) : isOver ? UI.Brush(Look.Hex("hover")) : Brushes.Transparent;
         var button = AgendaDraw.Bare(face, name2, () => Choose(day), (over, down) => { isOver = over; isDown = down; Paint(); });
+        // The cell cuts a festival's name to three characters or so; the whole of it is in the tooltip.
+        if (Locale.Festivals(day) is not null) button.ToolTip = Locale.Details(day);
         button.IsEnabledChanged += (_, _) => button.Opacity = button.IsEnabled ? 1 : .4;
         button.Margin = DayInset;
         if (week) button.MaxWidth = MaxDayFill;

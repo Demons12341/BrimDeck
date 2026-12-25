@@ -3,10 +3,13 @@ using System.Globalization;
 namespace BrimDeck.Core.Agenda;
 
 // A festival on a day. InLieu: the day off given for it, not the day itself. Estimated: the
-// date depends on sighting the moon and may turn out a day away. InParts: not the whole country keeps it, but at least half of its states or provinces.
-public sealed record Festival(string English, string Chinese, bool InLieu = false, bool Estimated = false, bool InParts = false)
+// date depends on sighting the moon and may turn out a day away. InParts: the countries not all of which keeps it, but at least half
+// of the states or provinces.
+public sealed record Festival(string English, string Chinese, bool InLieu = false, bool Estimated = false)
 {
+    public IReadOnlyList<HolidayCalendar.Region> InParts { get; init; } = [];
     public string Name => InLieu ? Loc.T(Base + "补休", English + " (observed)") : Base;
+    internal bool Same(Festival other) => InLieu == other.InLieu && (English == other.English || Chinese.Length > 0 && Chinese == other.Chinese);
     private string Base => Chinese.Length > 0 ? Loc.T(Chinese, English) : English;
 }
 
@@ -28,8 +31,12 @@ public sealed class HolidayCalendar
     public const string China = "CN";
     public sealed record Region(string Code, string English, string Chinese) { public string Name => Loc.T(Chinese, English); }
 
-    private readonly List<object> _sources = [];
+    // Each region's festivals by day; null for China's, which are worked out.
+    private readonly List<Dictionary<DateOnly, List<Festival>>?> _sources = [];
     private readonly Dictionary<DateOnly, HolidayBreak> _breaks = [];
+
+    // Whether festivals of more than one region are shown.
+    public bool Several => _sources.Count > 1;
 
     private HolidayCalendar() { }
 
@@ -46,24 +53,27 @@ public sealed class HolidayCalendar
                 case "names": names.Add(line); break;
                 case "regions" when codes.Contains(line[..line.IndexOf('|')]):
                     var parts = line.Split('|');
-                    if (parts[0] != China) regions[parts[0]] = Days(parts[3], names, origin);
+                    if (parts[0] != China) regions[parts[0]] = Days(parts[3], new(parts[0], parts[1], parts[2]), names, origin);
                     break;
                 case "breaks" when codes.Contains(China): calendar.AddBreak(line.Split('|')); break;
                 case "": origin = DateOnly.ParseExact(line[^10..], "yyyy-MM-dd", CultureInfo.InvariantCulture); break;
             }
         foreach (var code in codes)
-            if (code == China) calendar._sources.Add(China);
+            if (code == China) calendar._sources.Add(null);
             else if (regions.TryGetValue(code, out var days)) calendar._sources.Add(days);
         return calendar;
     }
 
-    // The day's festivals, the main one first; one kept in several of the regions is named once.
+    // The day's festivals, the main one first; one kept in several of the regions, or listed under two names, is named once, with what
+    // is said of it anywhere.
     public IReadOnlyList<Festival> On(DateOnly day)
     {
         var found = new List<Festival>();
         foreach (var source in _sources)
-            foreach (var festival in source is Dictionary<DateOnly, List<Festival>> days ? days.GetValueOrDefault(day) ?? [] : ChineseFestivals.On(day))
-                if (!found.Any(other => other.Name == festival.Name)) found.Add(festival);
+            foreach (var festival in source is null ? ChineseFestivals.On(day) : source.GetValueOrDefault(day) ?? [])
+                if (found.FindIndex(festival.Same) is >= 0 and var at)
+                    found[at] = found[at] with { Estimated = found[at].Estimated || festival.Estimated, InParts = [.. found[at].InParts, .. festival.InParts] };
+                else found.Add(festival);
         return found;
     }
 
@@ -75,15 +85,13 @@ public sealed class HolidayCalendar
             .OrderBy(region => region.Name, StringComparer.Create(Loc.Culture, true))];
 
     // The country Windows' name of a time zone stands for first ("China Standard Time" is China's); null for one of no country.
-    internal static string? ZoneCountry(string zone)
-    {
-        foreach (var (section, line) in Lines())
-            if (section == "zones" && line.Length == zone.Length + 3 && line.StartsWith(zone, StringComparison.Ordinal) && line[zone.Length] == '|') return line[^2..];
-        return null;
-    }
+    internal static string? ZoneCountry(string zone) => Zones.Value.GetValueOrDefault(zone);
+    // Kept, as it is asked for every time the settings are taken.
+    private static readonly Lazy<Dictionary<string, string>> Zones = new(()
+        => Lines().Where(line => line.Section == "zones").ToDictionary(line => line.Text[..^3], line => line.Text[^2..], StringComparer.Ordinal));
 
     // "4e:107,457": the name's place in the list, e estimated, p in parts of the country, o in lieu, then days since origin.
-    private static Dictionary<DateOnly, List<Festival>> Days(string entries, List<string> names, DateOnly origin)
+    private static Dictionary<DateOnly, List<Festival>> Days(string entries, Region region, List<string> names, DateOnly origin)
     {
         var days = new Dictionary<DateOnly, List<Festival>>();
         foreach (var entry in entries.Split(' ', StringSplitOptions.RemoveEmptyEntries))
@@ -91,7 +99,7 @@ public sealed class HolidayCalendar
             int colon = entry.IndexOf(':'), digits = entry.AsSpan(0, colon).IndexOfAnyExceptInRange('0', '9');
             string flags = digits < 0 ? "" : entry[digits..colon];
             var name = names[int.Parse(entry.AsSpan(0, digits < 0 ? colon : digits), CultureInfo.InvariantCulture)].Split('|');
-            var festival = new Festival(name[0], name[1], flags.Contains('o'), flags.Contains('e'), flags.Contains('p'));
+            var festival = new Festival(name[0], name[1], flags.Contains('o'), flags.Contains('e')) { InParts = flags.Contains('p') ? [region] : [] };
             foreach (var number in entry[(colon + 1)..].Split(','))
             {
                 var day = origin.AddDays(int.Parse(number, CultureInfo.InvariantCulture));

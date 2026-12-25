@@ -92,6 +92,7 @@ internal sealed partial class Renderer
         // Gone to by the month's title: the wide month turns and keeps its day, the narrow week goes to the month's first day.
         Program.Call(Page(), "GoToMonth", [typeof(DateOnly)], new DateOnly(2044, 1, 1)); await Settle(); await Save("agenda-calendar-goto" + (Loc.IsEnglish ? "-en" : ""), scale);
         await YearClickCheck(Page());
+        await KeptCheck(Page(), Use);
         await Resize(460, 300); Program.Call(Page(), "GoToMonth", [typeof(DateOnly)], new DateOnly(2027, 2, 1)); await Settle(); await Save("agenda-calendar-goto-week" + (Loc.IsEnglish ? "-en" : ""), scale); await Resize(760, 330);
         await SettingsPage("agenda-calendar-settings" + (Loc.IsEnglish ? "-en" : ""), 23, height: 1100, theme: SettingsTheme.Light);
         await RegionMenuShot("menu", ""); await RegionMenuShot("menu-search", Loc.T("韩", "united"));
@@ -144,10 +145,44 @@ internal sealed partial class Renderer
         var body = frame.Child;
         void Click(string name) => PickerButtons(frame).Single(button => System.Windows.Automation.AutomationProperties.GetName(button) == name).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         DateOnly Shown() => (DateOnly)Program.Field(page, "_month")!;
-        Click("2030"); await Settle();
-        bool year = Shown() == new DateOnly(2030, 1, 1) && ReferenceEquals(frame.Child, body);
-        Click(CalendarSystems.MonthName(new(2030, 5, 1), CalendarSystem.Gregorian)); await Settle(); await Task.Delay(300);
-        Console.WriteLine($"year click: {(year && Shown() == new DateOnly(2030, 5, 1) ? "PASS" : "FAIL")} {Shown()}");
+        Click("2042"); await Settle();
+        bool year = Shown() == new DateOnly(2042, 1, 1) && ReferenceEquals(frame.Child, body);
+        Click(CalendarSystems.MonthName(new(2042, 5, 1), CalendarSystem.Gregorian)); await Settle(); await Task.Delay(300);
+        Console.WriteLine($"year click: {(year && Shown() == new DateOnly(2042, 5, 1) ? "PASS" : "FAIL")} {Shown()}");
+    }
+
+    // What another theme and other calendar settings leave as it was: an editor's fields, a time not finished among them; the month gone to
+    // while its calendar stays; and the day picked for a to-do being written, in the narrow week.
+    private async Task KeptCheck(object page, Action<string> use)
+    {
+        var types = new[] { typeof(AgendaEvent), typeof(FrameworkElement) };
+        Program.Call(page, "OpenEvent", types, null, (FrameworkElement)Program.Field(page, "_footer")!); await Settle();
+        object Editor() => Program.Field(page, "_editor")!;
+        TextBox Part(string name) => (TextBox)Program.Field(Editor(), name)!;
+        TextBox End() => (TextBox)Program.GetProperty(Program.GetProperty(Editor(), "EndTime")!, "Box")!;
+        var old = Editor();
+        Part("_title").Text = "Draft"; Part("_body").Text = "Words"; End().Text = "7:";
+        var theme = _settings.PanelTheme;
+        void Theme(string id) { _settings.PanelTheme = id; Type.GetType("BrimDeck.PanelTheme, BrimDeck")!.GetMethod("Use", [typeof(DeckSettings), typeof(bool), typeof(bool)])!.Invoke(null, [_settings, false, false]); Refresh(); }
+        Theme(PanelThemes.Dark); await Settle();
+        bool draft = !ReferenceEquals(old, Editor()) && Part("_title").Text == "Draft" && Part("_body").Text == "Words" && End().Text == "7:" && Part("_title").IsVisible;
+        await Save("agenda-calendar-draft" + (Loc.IsEnglish ? "-en" : ""), 2);
+        Program.Call(page, "DropEditor", []); Theme(theme);
+        Program.Call(page, "GoToMonth", [typeof(DateOnly)], new DateOnly(2042, 5, 1));
+        DateOnly Month() => (DateOnly)Program.Field(page, "_month")!;
+        _settings.AgendaWeekStart = AgendaWeekStart.Sunday; use("CN"); await Settle();
+        bool month = Month() == new DateOnly(2042, 5, 1);
+        _settings.AgendaMainCalendar = AgendaMainCalendar.Persian; use("CN"); await Settle();
+        month &= Month() == AgendaLocale.Current.MonthStart((DateOnly)Program.Field(page, "_day")!);
+        _settings.AgendaWeekStart = AgendaWeekStart.Region; _settings.AgendaMainCalendar = AgendaMainCalendar.Region; use("CN");
+        Program.Call(page, "SetView", [typeof(AgendaView)], AgendaView.Todos); await Settle();
+        var box = (TextBox)Program.Field(page, "_todoInput")!;
+        DateOnly? For() => (DateOnly?)Program.GetProperty(page, "AddDay");
+        void Pick() { Program.SetField(page, "_addDay", new DateOnly(2030, 1, 2)); Program.SetField(page, "_addDayPicked", true); }
+        Pick(); box.Text = "a"; Program.Call(page, "Choose", [typeof(DateOnly)], new DateOnly(2027, 2, 3)); bool day = For() == new DateOnly(2030, 1, 2);
+        box.Text = ""; Program.Call(page, "Choose", [typeof(DateOnly)], new DateOnly(2027, 2, 4)); day &= For() == new DateOnly(2027, 2, 4);
+        Program.Call(page, "SetView", [typeof(AgendaView)], AgendaView.Events); await Settle();
+        Console.WriteLine($"kept: {(draft && month && day ? "PASS" : "FAIL")} draft {draft}, month {month}, to-do's day {day}");
     }
 
     private static IEnumerable<Button> PickerButtons(DependencyObject at)

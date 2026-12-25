@@ -56,7 +56,9 @@ PATTERNS = [
 ]
 
 
-def chinese(name):
+def chinese(name, code=""):
+    """A name in Chinese; "NF:Foundation Day" in the list is what the name means in that country alone."""
+    if f"{code}:{name}" in ZH: return ZH[f"{code}:{name}"]
     if name in ZH: return ZH[name]
     if name.startswith("The ") and name[4:] in ZH: return ZH[name[4:]]
     for pattern, words in PATTERNS:
@@ -67,17 +69,54 @@ def chinese(name):
 
 
 def kept_in_parts(code, options, whole):
-    """The public holidays at least half of a country's states or provinces keep that its own list lacks: day -> names."""
-    parts = type(holidays.country_holidays(code)).subdivisions
+    """The public holidays at least half of a country's states or provinces keep that its own list lacks: two lists of day -> names,
+    those every one of them keeps and those only some do."""
+    # A city or a district of a state ("Brisbane", "NSW Western", "Zone A") is written out; the states are codes.
+    parts = [part for part in type(holidays.country_holidays(code)).subdivisions if not re.search("[a-z]", part)]
     count = defaultdict(int)
     for part in parts if len(parts) > 1 else ():
         for day, text in holidays.country_holidays(code, subdiv=part, years=range(FIRST, LAST + 1), **options).items():
             for each in split(text):
                 if each not in split(whole.get(day, "")): count[day, each] += 1
-    found = defaultdict(list)
+    every, some = defaultdict(list), defaultdict(list)
     for (day, name), n in sorted(count.items()):
-        if n * 2 >= len(parts): found[day].append(name)
-    return {day: "; ".join(some) for day, some in found.items()}
+        if n * 2 >= len(parts): (every if n == len(parts) else some)[day].append(name)
+    return [{day: "; ".join(each) for day, each in found.items()} for found in (every, some)]
+
+
+def taiwans_eves(found):
+    """Taiwan's days off from 2026 on begin the day before the eve, which the library names as the eve too, and so their days in lieu."""
+    eve, before = "Chinese New Year's Eve", "Day before Chinese New Year's Eve"
+    days, lieu = found[eve, False], found.get((eve, True), {})
+    earlier = [day for day in days if day + 1 in days]
+    # The days in lieu are for those that fell on a weekend, in their order.
+    moved = []
+    for first in earlier:
+        off = [day for day in sorted(lieu) if first < day < first + 15]
+        if off and (start + timedelta(first)).weekday() > 4: moved.append(off[0])
+    for observed, some in ((False, earlier), (True, moved)):
+        for day in some: found[before, observed][day] = found[eve, observed].pop(day)
+    return [(before, False), (before, True)]
+
+
+def said_twice(found):
+    """Takes out what a day's other name says already: "X (from 12pm)" beside X, "The day following X" beside a day in lieu of X."""
+    for (name, observed), days in found.items():
+        if m := re.fullmatch(r"(.+) \((?:from \d+[ap]m|Afternoon)\)", name): other = (m[1], observed)
+        elif m := re.fullmatch(r"(?:The day following|Day following) (?:the )?(.+)", name): other = (m[1], True)
+        else: continue
+        for day in [day for day in days if day in found.get(other, {})]: del days[day]
+
+
+def without_seasons(days):
+    """Without the runs of over two weeks: a season (Mongolia's 46 "New Harvest Days"), not a day."""
+    kept, run = {}, []
+    for day in [*sorted(days), None]:
+        if run and day != run[-1] + 1:
+            if len(run) <= 15: kept.update((each, days[each]) for each in run)
+            run = []
+        run.append(day)
+    return kept
 
 
 def split(text):
@@ -96,8 +135,8 @@ for code in sorted(holidays.list_supported_countries(include_aliases=False)):
         options = {"language": "en_US"} if "en_US" in localized.get(code, []) else {}
         lists = {category: holidays.country_holidays(code, years=range(FIRST, LAST + 1), categories=(category,), **options)
                  for category in CATEGORIES if category in cls.supported_categories and (code, category) not in SKIP}
-        # Those only parts of the country keep go last, and only where no other list has the name on the day.
-        lists["parts"] = kept_in_parts(code, options, lists.get("public", {}))
+        # Those of the parts of the country go last, and only where no other list has the name on the day.
+        lists["every part"], lists["parts"] = kept_in_parts(code, options, lists.get("public", {}))
         for category, days in lists.items():
             for day, text in sorted(days.items()):
                 for each in split(text):
@@ -107,16 +146,19 @@ for code in sorted(holidays.list_supported_countries(include_aliases=False)):
                     if key not in found: order.append(key)
                     found[key].setdefault((day - start).days, ("e" if "e" in flags else "") + ("p" if category == "parts" else ""))
     if not found and code != "CN": continue
+    if code == "TW": order += taiwans_eves(found)
+    said_twice(found)
     parts = []
     for name, observed in order:
-        # A season (Mongolia's 46 "New Harvest Days"), not a day.
-        if any(all(day + i in found[name, observed] for i in range(15)) for day in found[name, observed]): continue
-        if name not in index:
-            index[name] = len(names); names.append(name)
+        days = without_seasons(found[name, observed])
+        if not days: continue
+        key = (name, chinese(name, code))
+        if key not in index:
+            index[key] = len(names); names.append(key)
         by = defaultdict(list)
-        for day, flags in sorted(found[name, observed].items()): by[flags].append(day)
-        for flags, days in by.items():
-            parts.append(f"{index[name]}{flags}{'o' if observed else ''}:{','.join(map(str, days))}")
+        for day, flags in days.items(): by[flags].append(day)
+        for flags, some in by.items():
+            parts.append(f"{index[key]}{flags}{'o' if observed else ''}:{','.join(map(str, some))}")
     regions.append(f"{code}|{REGION_EN.get(code) or en.get(code, code)}|{REGION_ZH.get(code) or zh.get(code, code)}|{' '.join(parts)}")
 
 breaks = []
@@ -131,15 +173,22 @@ for year in range(FIRST, LAST_NOTICE + 1):
         # A weekend day within the break that the notice does not name (2014, 2015) is one of its days.
         whole = [first + timedelta(i) for i in range((last - first).days + 1)]
         assert all(day.isoformat() in off or day.weekday() > 4 for day in whole), (name, off)
-        breaks.append(f"{name}|{first}|{len(whole)}|{','.join(sorted(set(work)))}")
+        # A day worked instead is a weekend's; the notice of 2020 also names the Monday work began again on.
+        work = sorted(day for day in set(work) if date.fromisoformat(day).weekday() > 4)
+        breaks.append(f"{name}|{first}|{len(whole)}|{','.join(work)}")
 
-territories = get_global("zone_territories")
-zones = [f"{windows}|{territories[iana]}" for windows, iana in sorted(get_global("windows_zone_mapping").items()) if territories.get(iana, "001") not in ("001", "ZZ")]
+# Windows' zones go by their old city names (Asia/Calcutta), the countries by the new ones.
+territories, aliases = get_global("zone_territories"), get_global("zone_aliases")
+zones = []
+for windows, iana in sorted(get_global("windows_zone_mapping").items()):
+    country = territories.get(iana) or territories.get(aliases.get(iana), "ZZ")
+    if country not in ("001", "ZZ"): zones.append(f"{windows}|{country}")
+    else: assert iana.startswith("Etc/"), f"no country for {windows} ({iana})"
 
 lines = ["# Generated by scripts/holiday-data/generate.py; do not edit. Holidays: python-holidays " + holidays.__version__ + " (MIT). China's days off: holiday-cn (MIT).",
          f"# name[e estimated][p in parts of the country][o in lieu]:days since {start}", "@names"]
-missing = [name for name in names if not chinese(name)]
-lines += [f"{name}|{chinese(name)}" for name in names]
+missing = [name for name, words in names if not words]
+lines += [f"{name}|{words}" for name, words in names]
 lines += ["@regions", *regions, "@breaks CN", *breaks, "@zones", *zones, ""]
 OUT.write_text("\n".join(lines), "utf-8", newline="\n")
 print(len(names), "names,", len(missing), "without Chinese,", len(regions), "regions,", OUT.stat().st_size, "bytes")

@@ -21,6 +21,10 @@ public static class CalendarSystems
     // The Thai Buddhist year; its months and days are the Gregorian ones.
     private const int BuddhistYears = 543;
 
+    // Months of the Chinese calendar that begin a day earlier than in .NET's table and have 30 days, by the Hong Kong Observatory's
+    // tables, which agree with .NET on every other month from 1901 to 2100.
+    private static readonly (DateOnly First, int Month)[] LunarMonthsMoved = [(new(2057, 9, 28), 9), (new(2089, 9, 4), 8), (new(2097, 8, 7), 7)];
+
     public static CalendarDate? Of(DateOnly day, CalendarSystem system)
     {
         if (system == CalendarSystem.Gregorian) return new(day.Year, day.Month, day.Day);
@@ -28,6 +32,9 @@ public static class CalendarSystems
         var calendar = Calendars[system];
         var time = day.ToDateTime(TimeOnly.MinValue);
         if (time < calendar.MinSupportedDateTime || time > calendar.MaxSupportedDateTime) return null;
+        if (system == CalendarSystem.Chinese)
+            foreach (var (first, number) in LunarMonthsMoved)
+                if (day.DayNumber - first.DayNumber is >= 0 and < 30 and var past) return new(day.Year, number, past + 1);
         int year = calendar.GetYear(time), month = calendar.GetMonth(time);
         bool leap = false;
         // .NET numbers a lunisolar year's months through its leap month: the leap fourth month is 5 and the fifth is 6.
@@ -163,8 +170,25 @@ public static class SolarTerms
     ];
     internal const int Qingming = 1;
 
+    // The terms within minutes of midnight that the formula below puts on the day before, and on the day after, by the Hong Kong
+    // Observatory's tables for 1901 to 2100, which it otherwise agrees with.
+    private static readonly HashSet<DateOnly> Later =
+    [
+        new(1912, 10, 9), new(1912, 11, 23), new(1913, 9, 24), new(1951, 12, 23), new(1978, 11, 23), new(1979, 1, 21), new(2008, 5, 21), new(2014, 3, 6),
+        new(2016, 7, 7), new(2045, 7, 7), new(2047, 3, 6), new(2082, 1, 20), new(2084, 6, 5), new(2097, 5, 5)
+    ];
+    private static readonly HashSet<DateOnly> Earlier = [new(1923, 2, 19), new(1927, 9, 8), new(1928, 6, 21), new(1950, 4, 20), new(2051, 3, 20)];
+
     // The term's place from the spring equinox on, or null on a day without one.
     public static int? On(DateOnly day)
+    {
+        if (day == DateOnly.MinValue || day == DateOnly.MaxValue) return null;
+        if (Later.Contains(day)) return Reached(day.AddDays(-1));
+        if (Earlier.Contains(day)) return Reached(day.AddDays(1));
+        return Later.Contains(day.AddDays(1)) || Earlier.Contains(day.AddDays(-1)) ? null : Reached(day);
+    }
+
+    private static int? Reached(DateOnly day)
     {
         double midnight = day.DayNumber - 8 / 24.0;
         int before = (int)(Longitude(midnight) / 15), after = (int)(Longitude(midnight + 1) / 15);
