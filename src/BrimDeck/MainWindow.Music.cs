@@ -2119,7 +2119,8 @@ public partial class MainWindow
     // A line that starts before the next few looks is waited for on its own.
     private void AwaitNextLine(MediaTrack track)
     {
-        if (track.State != MediaState.Playing || !MusicPresentationVisible || _seekPreview.Pending is not null) return;
+        // The line does not come while the song waits for data; Kugou's clock runs on whatever rate its session reports.
+        if (!(UsesKugouClock ? track.State == MediaState.Playing : track.Advancing) || !MusicPresentationVisible || _seekPreview.Pending is not null) return;
         double rate = double.IsFinite(track.Rate) && track.Rate > 0 ? track.Rate : 1;
         if (NextLyric(track, DateTimeOffset.UtcNow) is not { } next || next.In / rate > .6) return;
         _lyricTurn ??= new(Dispatcher, () => { _lyricTurn!.Stop(); UpdateMusicPosition(); });

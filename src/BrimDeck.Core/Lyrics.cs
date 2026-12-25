@@ -149,7 +149,8 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
     // The current line and how far it is sung, word by word (Karaoke): the words whose time has passed and the part of the
     // word being sung, so the marquee can sweep the highlight through a character as it is sung. The words are the current
     // line's own; a line without per-word times, or none yet (an instrumental, the start of a gap), returns no words: the
-    // line is drawn whole. A paused song reports no rate: the sweep stays where the song does.
+    // line is drawn whole. A song that is paused or waits for data (MediaTrack.Advancing) reports no rate:
+    // the sweep stays where the song does.
     public (IReadOnlyList<LyricWord>? Words, LyricSweep Sweep) Karaoke(MediaTrack track, DateTimeOffset now, LyricHold? hold = null, bool simulate = false, double lead = 0)
         => Karaoke(track, track.Position(now), hold, simulate, lead);
     // position: where the song is, which the bar already shows a seek's target at while the player has not reported it.
@@ -158,7 +159,7 @@ public sealed partial record Lyrics(IReadOnlyList<LyricLine> Lines, bool Synced,
         // Without the start of a preview's clip there is nowhere to place the sweep.
         if (!CanSynchronize(track) || Seconds(track, position.TotalSeconds, lead) is not { } seconds) return (null, default);
         var (words, sweep) = Karaoke(seconds, hold, simulate, QqPreview && track.IsQqMusic ? 0 : track.Duration.TotalSeconds);
-        return (words, track.State == MediaState.Playing ? sweep : sweep with { Rate = 0 });
+        return (words, track.Advancing ? sweep : sweep with { Rate = 0 });
     }
     private readonly Dictionary<int, IReadOnlyList<LyricWord>> _simulatedWords = new();
     // Follow consecutive line timestamps, allowing for slower phrases and held notes. Before a long
