@@ -854,14 +854,33 @@ public partial class MainWindow
         }
         // Several changes in a row (a burst, icons arriving) are drawn once.
         _noticesRenderQueued = true;
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+        _noticesDrawBy = Environment.TickCount64 + NoticesWaitMost;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, DrawNoticesChange);
+    }
+
+    // Drawing a change takes 40 to 50 ms, a stop of about three frames in the middle of a scroll (2026-12-25; a working coding
+    // agent alone changes the page every few seconds). While a list is being scrolled it waits, but no longer than this in all.
+    private const int NoticesWaitMost = 3000;
+    private long _noticesDrawBy;
+    private System.Windows.Threading.DispatcherTimer? _noticesDrawLater;
+    private void DrawNoticesChange()
+    {
+        _noticesDrawLater?.Stop();
+        bool showing = _expanded && CurrentPage == DeckPage.Notices;
+        if (showing && WheelGlide.Busy && Environment.TickCount64 < _noticesDrawBy)
         {
-            // What arrived is unread on the page too (TakeArrivals).
-            bool showing = _expanded && CurrentPage == DeckPage.Notices;
-            if (showing && !_preview && !_noticeOpening) { HoldNoticeFocus(); TakeArrivals(_app.Notices); }
-            _noticesRenderQueued = false;
-            if (showing && !UpdateNoticeRows()) RenderNotices();
-        });
+            if (_noticesDrawLater is null)
+            {
+                _noticesDrawLater = new(System.Windows.Threading.DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(100) };
+                _noticesDrawLater.Tick += (_, _) => DrawNoticesChange();
+            }
+            _noticesDrawLater.Start();
+            return;
+        }
+        // What arrived is unread on the page too (TakeArrivals).
+        if (showing && !_preview && !_noticeOpening) { HoldNoticeFocus(); TakeArrivals(_app.Notices); }
+        _noticesRenderQueued = false;
+        if (showing && !UpdateNoticeRows()) RenderNotices();
     }
 
     // The notice in front stays there while the page is on screen, picked or not: what arrives goes to the top of the list without
