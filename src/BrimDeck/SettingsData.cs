@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using BrimDeck.Core;
+using BrimDeck.Native;
 
 namespace BrimDeck;
 
@@ -191,12 +192,12 @@ public sealed partial class SettingsWindow
     // Opens the move window with the current place filled in, to edit or to browse from.
     private void ChangeData(DataPart? part) => AskDataMove(part, part is { } p ? DataHome.Folder(p) : DataHome.Root);
 
-    private sealed record DataCheck(bool Ok, string Text);
-    private sealed record DataTarget(List<DataCheck> Checks, bool Existing, DateTime? Saved, long ExistingSize);
+    internal sealed record DataCheck(bool Ok, string Text, bool Denied = false);
+    internal sealed record DataTarget(List<DataCheck> Checks, bool Existing, DateTime? Saved, long ExistingSize, bool CanGrant);
 
     // Whether the data can go to the target: room, writing, a folder that can hold the data, no folder inside the other, no link,
     // not the install folder itself.
-    private static DataTarget CheckDataTarget(DataPart? part, string from, string to)
+    internal static DataTarget CheckDataTarget(DataPart? part, string from, string to)
     {
         var checks = new List<DataCheck>();
         var names = part is { } p ? DataHome.Names(p) : null;
@@ -247,7 +248,8 @@ public sealed partial class SettingsWindow
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return new(checks, existing, saved, existingSize);
+        bool canGrant = checks.Any(c => c.Denied) && checks.All(c => c.Ok || c.Denied) && DataFolderAccess.CanGrant(to);
+        return new(checks, existing, saved, existingSize, canGrant);
     }
 
     // The new place against the folders the data is in now: neither inside one nor holding one. The data folder is checked
@@ -284,13 +286,15 @@ public sealed partial class SettingsWindow
             had = Native.DiskSpace.Existing(to);
             Directory.CreateDirectory(to);
             string probe = Path.Combine(to, ".brimdeck-write-" + Guid.NewGuid().ToString("N") + ".tmp");
-            File.WriteAllText(probe, "");
-            File.Delete(probe);
+            // A failed delete must not leave a file behind that makes an empty target ineligible.
+            using var file = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
             return new(true, Loc.T("可以写入", "Can be written to"));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            return new(false, ex is UnauthorizedAccessException ? Loc.T("无法写入：没有权限", "Cannot be written to: access denied") : Loc.T("无法写入：", "Cannot be written to: ") + ex.Message.Trim().TrimEnd('.', '。'));
+            return ex is UnauthorizedAccessException
+                ? new(false, Loc.T("无法写入：没有权限", "Cannot be written to: access denied"), Denied: true)
+                : new(false, Loc.T("无法写入：", "Cannot be written to: ") + ex.Message.Trim().TrimEnd('.', '。'));
         }
         finally
         {
@@ -362,8 +366,18 @@ public sealed partial class SettingsWindow
             if (target.Existing) AskExisting(shell, part, request, target);
             else StartDataMove(shell.Window, request);
         };
+        async Task GrantAsync(string place, int mine, Button grant)
+        {
+            if (mine != round) return;
+            grant.IsEnabled = input.IsEnabled = browse.IsEnabled = false;
+            grant.Content = Loc.T("正在授权…", "Granting…");
+            var result = await Task.Run(() => DataFolderAccess.RequestAsync(place));
+            if (mine != round) return;
+            input.IsEnabled = browse.IsEnabled = true;
+            Check(result);
+        }
         // Each check is a round; one that comes back after the text changed again is dropped.
-        void Check()
+        void Check(DataFolderAccess.Result? result = null)
         {
             int mine = ++round;
             target = null; go.IsEnabled = false;
@@ -389,7 +403,20 @@ public sealed partial class SettingsWindow
                 checks.Children.Clear();
                 if (!task.IsCompletedSuccessfully) { checks.Children.Add(CheckLine(new(false, Loc.T("无法检查新位置", "The new place could not be checked")))); return; }
                 target = task.Result;
-                foreach (var check in target.Checks) checks.Children.Add(CheckLine(check));
+                foreach (var check in target.Checks)
+                {
+                    if (!check.Denied) { checks.Children.Add(CheckLine(check)); continue; }
+                    string message = result switch
+                    {
+                        DataFolderAccess.Result.Cancelled => Loc.T("已取消授权，仍无法写入", "Permission cancelled. Still unable to write."),
+                        DataFolderAccess.Result.Failed => Loc.T("授权失败，请重试或选择其他文件夹", "Could not grant access. Retry or choose another folder."),
+                        DataFolderAccess.Result.Granted => Loc.T("授权后仍无法写入，请选择其他文件夹", "Still unable to write. Choose another folder."),
+                        _ when !target.CanGrant => Loc.T("没有写入权限，请选择可写入的空文件夹", "Access denied. Choose an empty folder you can write to."),
+                        _ => check.Text
+                    };
+                    var line = CheckLine(check with { Text = message });
+                    checks.Children.Add(target.CanGrant ? WithDataGrant(line, button => _ = GrantAsync(place, mine, button)) : line);
+                }
                 go.IsEnabled = target.Checks.All(check => check.Ok);
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
@@ -415,10 +442,36 @@ public sealed partial class SettingsWindow
             input.CaretIndex = input.Text.Length;
             typing.Stop(); Check();
         };
-        shell.Window.Closed += (_, _) => typing.Stop();
+        shell.Window.Closed += (_, _) => { round++; typing.Stop(); };
         Check();
         shell.Window.ShowModal();
     }
+
+    private FrameworkElement WithDataGrant(FrameworkElement line, Action<Button> grant)
+    {
+        string label = Loc.T("授予写入权限", "Grant write access");
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        var shield = LoadIcon(IntPtr.Zero, 32518 /* IDI_SHIELD */);
+        if (shield != IntPtr.Zero)
+            content.Children.Add(new Image { Width = 14, Height = 14, Margin = new Thickness(0, 0, 5, 0),
+                Source = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(shield, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions()) });
+        content.Children.Add(new InkCentredLabel { Text = label, VerticalAlignment = VerticalAlignment.Center });
+        var button = new Button { Style = (Style)FindResource("SettingsOutlineButton"), Content = content,
+            Padding = new Thickness(9, 3, 9, 3), Margin = new Thickness(8, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = Loc.T("请求管理员确认，允许当前账户修改此文件夹及其中的文件。", "Ask an administrator to let your account modify this folder and its contents.") };
+        button.SetResourceReference(ForegroundProperty, "SettingsAccentText");
+        AutomationProperties.SetName(button, label);
+        button.Click += (_, _) => grant(button);
+        var row = new DockPanel();
+        DockPanel.SetDock(button, Dock.Right);
+        line.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(button);
+        row.Children.Add(line);
+        return row;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr LoadIcon(IntPtr instance, IntPtr name);
 
     private FrameworkElement CheckLine(DataCheck check)
     {
