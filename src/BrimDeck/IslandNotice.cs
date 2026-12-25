@@ -539,7 +539,8 @@ internal sealed partial class IslandNotice : Window
         CompositionTarget.Rendering += step;
     }
 
-    // A click or the hotkey opens the notices page with the notice in front.
+    // A click or the hotkey opens the panel from the notice: on the notices page with the notice in front, or, for a click with
+    // DeckSettings.NoticeOpensPage off, on the usual page.
     private void Activate(bool byKey) => OpenPage(byKey, acted: true);
 
     private void NameHit()
@@ -554,8 +555,9 @@ internal sealed partial class IslandNotice : Window
         AutomationProperties.SetName(_hit, Loc.T("通知", "Notice"));
     }
 
-    // acted: a click or the hotkey, rather than the pointer resting on the notice.
-    private void OpenPage(bool byKey, bool acted = false)
+    // acted: a click or the hotkey, rather than the pointer resting on the notice. button: one of the notice's buttons, which
+    // opens the notices page whatever DeckSettings.NoticeOpensPage says.
+    private void OpenPage(bool byKey, bool acted = false, bool button = false)
     {
         // A track change's title is not a notice: the panel opens as it does from the island itself.
         if (Track is not null) { _deck.OpenFromHotkey(byKey: byKey); return; }
@@ -571,8 +573,9 @@ internal sealed partial class IslandNotice : Window
         if (MemoryNotice.Owns(Notice)) { Center.Dismiss(_deck, reportToSource: false); return; }
         // The notice owns the pointer even when this display only shows notices in its collapsed form.
         // Open the panel normally in that case, keeping the click to dismiss a persistent notice.
-        if (DeckPages.Shown(_deck.PanelSettings, DeckPage.Notices)) _deck.OpenNoticesPage(byKey, Notice?.Id, fromNotice: !byKey);
+        if (DeckPages.Shown(_deck.PanelSettings, DeckPage.Notices)) _deck.OpenFromNotice(byKey, Notice?.Id, button);
         else if (acted && _item is { Persistent: true }) Center.Dismiss(_deck, reportToSource: false);
+        else if (!byKey && !Settings.NoticeOpensPage) _deck.OpenPastNotice();
         else _deck.OpenFromHotkey(byKey: byKey, fromNotice: !byKey);
     }
 
@@ -1855,7 +1858,7 @@ internal sealed partial class IslandNotice : Window
     // code, opening the source application, as many of the first two as leave the words their room (NoticeActions.Fit). An
     // agent's approval shows "允许" and "拒绝"; its question the options of a single question when they all fit, else a button
     // that opens the notices page. Returns the width they take with the gap before them. A click on a button does what it says;
-    // anywhere else on the notice opens the notices page as before.
+    // anywhere else on the notice opens the panel (OpenPage).
     private double BuildButtons(double scale, double inset, double available, bool measureOnly = false)
     {
         if (_item is not { Kind: AttentionKind.Notice } || Notice is not { } notice) return 0;
@@ -2017,13 +2020,13 @@ internal sealed partial class IslandNotice : Window
                     Center.Answer(notice, [answer]);
                     break;
                 case NoticeActions.ButtonKind.Page:
-                    OpenPage(byKey: false, acted: true);
+                    OpenPage(byKey: false, acted: true, button: true);
                     break;
                 case NoticeActions.ButtonKind.OpenApp:
                     bool opened = await Center.OpenAsync(notice);
                     // The notice may have ended or been replaced while the application started.
                     if (_item is null || _leaving || Notice?.Id != notice.Id) break;
-                    if (opened) Center.Dismiss(_deck, reportToSource: false); else OpenPage(byKey: false, acted: true);
+                    if (opened) Center.Dismiss(_deck, reportToSource: false); else OpenPage(byKey: false, acted: true, button: true);
                     break;
             }
         }

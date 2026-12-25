@@ -61,7 +61,10 @@ internal sealed partial class Renderer
         foreach (var notice in new[] { ordinary, copy })
         foreach (bool page in new[] { false, true })
         foreach (bool click in new[] { false, true })
+        // With the switch off, a notice opens the page the panel opens on otherwise; copy notices never open the notices page.
+        foreach (bool opens in notice == ordinary ? new[] { true, false } : [true])
         {
+            _settings.NoticeOpensPage = opens;
             _settings.Style = style;
             _settings.NoticesPage = page;
             _settings.ClickToExpand = click;
@@ -87,19 +90,41 @@ internal sealed partial class Renderer
             var timer = Program.Field(window, "_hoverOpen")!;
             bool armed = (bool)Program.GetProperty(timer, "IsEnabled")!;
             Program.Call(timer, "Stop", []);
-            string test = $"{style}, {notice.AppKey}, notices page={page}, click={click}";
+            string test = $"{style}, {notice.AppKey}, notices page={page}, click={click}, opens page={opens}";
             if (armed == click || armed && (TimeSpan)Program.GetProperty(timer, "Interval")! != TimeSpan.FromMilliseconds(200))
                 throw new InvalidOperationException($"Wrong hover behavior: {test}");
             if (click) Program.Call(window, "Activate", [typeof(bool)], false);
-            else Program.Call(window, "OpenPage", [typeof(bool), typeof(bool)], false, false);
+            else Program.Call(window, "OpenPage", [typeof(bool), typeof(bool), typeof(bool)], false, false, false);
             var expected = notice == copy
                 ? (click ? DeckPage.Clipboard : DeckPage.Music)
-                : (page ? DeckPage.Notices : DeckPage.Music);
+                : (page && opens ? DeckPage.Notices : DeckPage.Music);
             if (!_deck.IsExpanded || !expected.Equals(Program.GetProperty(_deck, "CurrentPage")) || Program.Field(window, "_item") is not null)
                 throw new InvalidOperationException($"Notice did not hand over to {expected}: {test}");
             Console.WriteLine($"PASS {test} -> {expected}");
             Program.SetField(_deck, "_noticeWindow", null);
             window.Close();
+            _deck.SetExpanded(false, true);
+            await Settle();
+        }
+
+        // A rain alert with the weather page off opens the panel as any notice does, and is read only where the notice comes up.
+        Program.SetProperty(_deck, "Profile", null);
+        _settings.NoticesPage = true; _settings.WeatherPage = false; _settings.ClickToExpand = false;
+        foreach (bool opens in new[] { false, true })
+        {
+            _settings.NoticeOpensPage = opens;
+            _deck.ApplySettings();
+            await Settle();
+            var rain = hub.Receive(new NoticeInput
+            {
+                Origin = NoticeOrigin.Internal, AppKey = NoticeKeys.Internal("weather"), AppName = "Weather",
+                InstanceKey = "weather:rain:" + opens, Title = "Rain in 25 min"
+            }, _now).Notice!;
+            Program.Call(_deck, "OpenWeatherRainPage", [typeof(bool), typeof(Notice), typeof(bool)], false, rain, true);
+            var expected = opens ? DeckPage.Notices : DeckPage.Music;
+            if (!_deck.IsExpanded || !expected.Equals(Program.GetProperty(_deck, "CurrentPage")) || rain.Viewed != opens)
+                throw new InvalidOperationException($"Rain alert, opens page={opens}: page {Program.GetProperty(_deck, "CurrentPage")}, read {rain.Viewed}");
+            Console.WriteLine($"PASS rain alert, weather page off, opens page={opens} -> {expected}, read={rain.Viewed}");
             _deck.SetExpanded(false, true);
             await Settle();
         }

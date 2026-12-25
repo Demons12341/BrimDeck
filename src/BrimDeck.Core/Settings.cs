@@ -1240,6 +1240,10 @@ public sealed class DeckSettings
     // the notice's buttons can be clicked (NoticeActions.OnIsland); once the notice is gone the island opens on hover again. Off
     // by default; the indicator and a notice in one part's place have no buttons and keep opening.
     public bool NoticeHoverStays { get; set; }
+    // While a notice shows on the island, opening the panel from it (resting on it or a click) opens the notices page with that
+    // notice in front; off, the panel opens on the page it opens on otherwise (DefaultPage). The notice's own buttons and the
+    // notices hotkey open the notices page either way. On by default.
+    public bool NoticeOpensPage { get; set; } = true;
     // Recognises a verification code in a notice and offers a button that copies it, on the island and on the notices page (see
     // NoticeCodes). On by default: the words are read on this machine only, and only a click writes the clipboard.
     public bool NoticeCodeCopy { get; set; } = true;

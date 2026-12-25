@@ -653,6 +653,28 @@ public partial class MainWindow
         finally { _openingFocus = null; }
     }
 
+    // Opens the panel from the notice on the island: on the notices page with that notice in front, or, with
+    // DeckSettings.NoticeOpensPage off, on the page it opens on otherwise. The hotkey (byKey) and the notice's buttons (button)
+    // ask for the notices page itself.
+    internal void OpenFromNotice(bool byKey, string? id, bool button = false)
+    {
+        if (button || NoticeAsksPage(byKey)) OpenNoticesPage(byKey, id, fromNotice: !byKey);
+        else OpenPastNotice();
+    }
+
+    private bool NoticeAsksPage(bool byKey) => byKey || Settings.NoticeOpensPage;
+
+    // Opens the panel from a notice on the page it opens on otherwise.
+    internal void OpenPastNotice()
+    {
+        _partsCovered = true;
+        try { OpenFromHotkey(byKey: false, fromNotice: true); } finally { _partsCovered = false; }
+    }
+
+    // The panel opens from a notice that covers the collapsed parts: the part under the pointer is out of sight and does not
+    // choose the page (ApplyDefaultMusicPage).
+    private bool _partsCovered;
+
     // The notice the page is being opened for (OpenNoticesPage), while it opens.
     private string? _openingFocus;
 
