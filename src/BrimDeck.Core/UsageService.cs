@@ -1039,9 +1039,9 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
     {
         var folder = desktop.UserDataDirectory("Cursor") ?? (_locations.EditorAppData is { } root ? Path.Combine(root, "Cursor") : null);
         var token = desktop.ReadCursorToken(folder is null ? _locations.CursorDatabase : Path.Combine(folder, "User", "globalStorage", "state.vscdb"));
-        snapshot.UsageNote = Loc.T("Cursor Token 明细来自账户用量接口，包含其他设备上的用量。", "Cursor token details come from the account usage API and include usage on other devices.");
+        snapshot.UsageNote = Loc.T("Grok Build Token 明细来自账户用量接口，包含其他设备上的用量。", "Grok Build token details come from the account usage API and include usage on other devices.");
         if (string.IsNullOrWhiteSpace(token))
-        { snapshot.StatusLabel = Loc.T("未连接", "Not connected"); snapshot.Status = Loc.T("请打开 Cursor 并确认已登录", "Open Cursor and make sure you are signed in."); return; }
+        { snapshot.StatusLabel = Loc.T("未连接", "Not connected"); snapshot.Status = Loc.T("请打开 Grok Build 桌面版并确认已登录", "Open Grok Build desktop and make sure you are signed in."); return; }
         // The Grok Bot weekly allowance tells a plan merged with Grok from an older Cursor plan. On a merged plan it is the
         // same allowance as the Cursor quota; on an older plan it is a separate figure, added below as one more row. A
         // failure here must not drop the Cursor quota.
@@ -1083,11 +1083,11 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             catch (Exception ex) when (snapshot.Quotas.Count > 0 && !ct.IsCancellationRequested &&
                 ex is HttpRequestException or JsonException or InvalidDataException or FormatException or TaskCanceledException) { }
         }
-        if (snapshot.Plan.Length > 0) snapshot.PlanSource = Loc.T("Cursor 账户", "Cursor account");
+        if (snapshot.Plan.Length > 0) snapshot.PlanSource = Loc.T("Grok Build 账户", "Grok Build account");
         if (snapshot.Quotas.Count == 0) throw new InvalidDataException();
         if (!unified && grokBot is not null) snapshot.Quotas.Add(grokBot);
-        if (unified) snapshot.UsageNote = Loc.T("Cursor Token 明细来自账户账单记录，包含 Grok Bot 与其他设备上的用量。", "Cursor token details come from the account billing records and include Grok Bot usage and usage on other devices.");
-        Connected(snapshot, unified ? Loc.T("Cursor 账户 · 每周额度", "Cursor account · weekly allowance") : Loc.T("Cursor 当前账期", "Cursor current billing period"), now);
+        if (unified) snapshot.UsageNote = Loc.T("Grok Build Token 明细来自账户账单记录，包含 Grok Bot 与其他设备上的用量。", "Grok Build token details come from the account billing records and include Grok Bot usage and usage on other devices.");
+        Connected(snapshot, unified ? Loc.T("Grok Build 账户 · 每周额度", "Grok Build account · weekly allowance") : Loc.T("Grok Build 当前账期", "Grok Build current billing period"), now);
         // The week's included usage in whole cents, which prices a merged plan's records (CursorPrices).
         (DateTimeOffset Start, long Cents)? spend = null;
         if (unified)
@@ -1134,9 +1134,12 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             {
                 if (Settled(day)) continue;
                 if (!unified) { _cursorDays[day] = (await ReadCursorDay(token, DeckTime.Moment(day), DeckTime.Moment(day.AddDays(1)), budget.Token), now); continue; }
-                // A merged plan reads each run of days still to read with one range of billing items.
+                // The billing API rejects ranges longer than 31 days. Unsettled weekly readings can
+                // extend even the default 30 days. Compare instants because a local day can be 25 hours.
                 var newest = day;
-                while (day > first && !Settled(day.AddDays(-1))) day = day.AddDays(-1);
+                var earliest = DeckTime.Moment(newest.AddDays(1)).AddDays(-31);
+                while (day > first && !Settled(day.AddDays(-1)) && DeckTime.Moment(day.AddDays(-1)) >= earliest)
+                    day = day.AddDays(-1);
                 await ReadCursorBillingDays(token, day, newest, now, budget.Token);
             }
         }
@@ -1328,7 +1331,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
             }
         if (identity.Length == 0) identity = time.ToString("O") + ":" + product + ":" + usage.GetRawText();
         decimal? cost = item.Get("usageType").Text() != "included" && item.Get("pricing").Get("contracted").Number() is { } usd && usd >= 0 ? (decimal)usd : null;
-        return new("cursor:" + identity, time, model.Length > 0 ? model : "Cursor", input, cacheRead, cacheWrite, 0, output, cost);
+        return new("cursor:" + identity, time, model.Length > 0 ? model : "Grok Build", input, cacheRead, cacheWrite, 0, output, cost);
     }
 
     private static bool ShowAntigravityReading(ProviderSnapshot snapshot, AntigravityReading reading, DateTimeOffset now,

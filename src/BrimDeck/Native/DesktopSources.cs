@@ -190,7 +190,7 @@ public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount?
         // database is %APPDATA%\Cursor\User\globalStorage\state.vscdb.
         var folder = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(database)))!;
         try { return ChromiumSecrets.DecryptUtf8(Path.Combine(folder, "Local State"), value[CursorSafeStorage.Length..]).Trim(); }
-        catch (CryptographicException ex) { throw new IOException("The Cursor sign-in cannot be decrypted.", ex); }
+        catch (CryptographicException ex) { throw new IOException("The Grok Build sign-in cannot be decrypted.", ex); }
     }
 
     public IReadOnlyList<string?[]>? QueryDatabase(string database, string sql)

@@ -505,7 +505,11 @@ public sealed partial class SettingsWindow
     private (FrameworkElement? Status, FrameworkElement? Card) AgentStatus(AgentTarget target, HookState state)
     {
         var harness = target.Harness;
-        string FileName() => target.Wsl is { } wsl ? WslAgentHarnesses.DisplayFile(wsl, harness) : AgentFilePath(harness);
+        string FileName()
+        {
+            string PathOf(AgentHarness tool) => target.Wsl is { } wsl ? WslAgentHarnesses.DisplayFile(wsl, tool) : AgentFilePath(tool);
+            return harness.Cli is { } cli ? PathOf(harness) + "\n" + PathOf(cli) : PathOf(harness);
+        }
         if (_agentProblems.TryGetValue(target.Key, out var problem))
         {
             string title = problem.On ? Loc.T("开启失败", "Could not turn on") : Loc.T("关闭失败", "Could not turn off");

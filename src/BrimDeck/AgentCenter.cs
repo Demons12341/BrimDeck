@@ -115,6 +115,9 @@ internal sealed class AgentCenter
             void Receive(AgentHookPlan plan) => dispatcher.BeginInvoke(() =>
             {
                 if (stop.IsCancellationRequested || plan.Report is not { } report) return;
+                // Grok Build and Grok Bot write to the same daemon log. The desktop prompt hook
+                // identifies Build's conversation before the daemon starts inference.
+                if (tool.Id == "grokbot" && report.Session is { } id && _sessions.Find("cursor", id) is not null) return;
                 Report(report, fromLog: true);
                 if (plan.Notice is { } notice) _notices.PostAgentLogNotice(notice);
             });

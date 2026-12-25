@@ -43,7 +43,7 @@ public static class AgentHookFormats
     // The name a format's sessions show by when --name gives none.
     public static string DefaultName(string format) => format switch
     {
-        Codex => "Codex", Cursor => "Cursor", Antigravity => "Antigravity", OpenCode => "OpenCode",
+        Codex => "Codex", Cursor => "Grok Build", Antigravity => "Antigravity", OpenCode => "OpenCode",
         CodeBuddy => "WorkBuddy", Kimi => "Kimi Code", Trae => "TRAE",
         Copilot => "GitHub Copilot", Windsurf => "Windsurf", GeminiCli => "Gemini CLI",
         Augment => "Augment Code", Kiro => "Kiro", Acp => "ACP Agent", _ => "Claude Code"
@@ -225,6 +225,19 @@ public static partial class AgentHook
         string? session = Text(input, "session_id") ?? Text(input, "conversation_id") ?? Text(input, "conversationId") ?? Text(input, "sessionId")
             ?? Text(input, "thread_id") ?? Text(input, "trajectory_id") ?? Text(input, "execution_id");
         if (session is null || evt.Length == 0) return new() { Quiet = Quiet(format, evt) };
+        // Grok Build CLI 2.x sends both spellings to native and imported Claude hooks. Only the
+        // native hook reports the turn. Its extra Stop on shutdown is not a second completion.
+        if (input.TryGetProperty("hookEventName", out _) && input.TryGetProperty("workspaceRoot", out _)
+            && Text(input, "sessionId") == session)
+        {
+            if (format == AgentHookFormats.Claude && id == "claude") return new();
+            if (format == AgentHookFormats.Cursor)
+            {
+                if (evt == "stop" && Text(input, "reason") is "channel_closed" or "shutdown") return new();
+                if (evt == "stopcancelled") evt = "interrupt";
+                launch = Text(input, "workspaceRoot") ?? launch;
+            }
+        }
         bool ide = format == AgentHookFormats.Claude && id is "qoder" or "qoder-cn" && input.TryGetProperty("extra", out var extra) && extra.ValueKind == JsonValueKind.Object;
         string? transcript = format == AgentHookFormats.Claude ? Text(input, "transcript_path") : null;
         if (ide && QoderTranscripts.Parent(transcript) is { } parent)

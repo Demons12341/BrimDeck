@@ -868,6 +868,8 @@ public sealed class AgentSessions
             string env = AgentEnvironments.Normalize(saved.Environment, saved.Distro);
             string ns = !string.IsNullOrEmpty(saved.Namespace) ? saved.Namespace : (env == AgentEnvironments.Wsl ? saved.Distro ?? "" : "");
             var normalized = saved with { Environment = env, Namespace = ns };
+            if (normalized is { Harness: "cursor", Name: "Cursor" })
+                normalized = normalized with { Name = AgentHookFormats.DefaultName(AgentHookFormats.Cursor) };
             string key = normalized.Key;
             if (_sessions.TryGetValue(key, out var live))
             {

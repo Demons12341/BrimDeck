@@ -47,7 +47,7 @@ public static partial class WindowsNoticeApps
     private static readonly (string Id, string Name, string? English)[] KnownApps =
     [
         ("BiliBiliPC", "哔哩哔哩", "Bilibili"), ("ali.dingtalk.release", "钉钉", "DingTalk"), ("com.electron.Feishu", "飞书", "Feishu"), ("Weixin", "微信", "WeChat"), ("WeChat", "微信", "WeChat"),
-        ("com.google.gemini.windows", "Gemini", null), ("Microsoft.VisualStudioCode", "Visual Studio Code", null), ("Anysphere.Cursor", "Cursor", null),
+        ("com.google.gemini.windows", "Gemini", null), ("Microsoft.VisualStudioCode", "Visual Studio Code", null), ("Anysphere.Cursor", "Grok Build", null),
         ("QuarkCloudDrive", "夸克网盘", "Quark Drive"), ("md.obsidian", "Obsidian", null), ("party.mihomo.app", "Clash Party", null),
         ("io.github.clash-verge-rev.clash-verge-rev", "Clash Verge", null), ("com.nvidia.nvapp", "NVIDIA App", null), ("Adobe.CreativeCloud", "Adobe Creative Cloud", null),
         ("Microsoft.Office.OUTLOOK.EXE.15", "Outlook", null), ("Microsoft.Office.OUTLOOK.EXE.16", "Outlook", null), ("Microsoft.Office.lync.exe.15", "Skype for Business", null),

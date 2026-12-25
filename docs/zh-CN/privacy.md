@@ -4,9 +4,9 @@ BrimDeck 仅读取应用已有的登录状态与用量记录，不会修改、�
 
 ## 读取的数据
 
-下表列出默认位置。同步 TRAE、Cursor、千问办公、QwenWork 或 Grok Bot 时，BrimDeck 会在当前 Windows 会话中检查对应应用的启动参数，识别 `--user-data-dir` 指定的本地绝对路径。BrimDeck 只在内存中缓存识别出的目录和进程编号，不保存完整命令行。应用退出或同时使用多个无法区分的目录时，BrimDeck 按环境变量或默认目录查找。
+下表列出默认位置。同步 TRAE、Grok Build、千问办公、QwenWork 或 Grok Bot 时，BrimDeck 会在当前 Windows 会话中检查对应应用的启动参数，识别 `--user-data-dir` 指定的本地绝对路径。BrimDeck 只在内存中缓存识别出的目录和进程编号，不保存完整命令行。应用退出或同时使用多个无法区分的目录时，BrimDeck 按环境变量或默认目录查找。
 
-TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`。BrimDeck 只能读取自己启动时继承的环境变量。ZCode 的会话数据库也可由 `ZCODE_SESSION_DB_PATH`、`ZCODE_SESSION_DB` 或 `cli\config.json` 中的 `storage.sessionDbPath` 指定。
+TRAE 和 Grok Build 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`。BrimDeck 只能读取自己启动时继承的环境变量。ZCode 的会话数据库也可由 `ZCODE_SESSION_DB_PATH`、`ZCODE_SESSION_DB` 或 `cli\config.json` 中的 `storage.sessionDbPath` 指定。
 
 在 BrimDeck 设置中登录的配额来源，可以逐行登录不同的账号。升级后，原有各行继续使用原来的登录。重新登录或退出只影响当前行。各行仍共用同一统计应用的本机用量记录。
 
@@ -15,8 +15,8 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 | Claude | 读取 Claude Code 的登录（`%USERPROFILE%\.claude\.credentials.json`），不可用时改用 Claude 桌面版的登录，向 Anthropic 查询账户用量。账户同时属于多个组织（例如个人 Pro 与 Team）时，用桌面版为各组织保存的登录分别查询。每一行可以单独关闭"联网获取额度"：关闭的行不读取登录、不联网，只显示 Claude 桌面版在本机记录的额度（`plan-usage-history.json`） | 读取 Claude Code 的本地会话记录（`projects\**\*.jsonl`），不含 Claude 桌面版的普通聊天 |
 | Codex | 读取 `%USERPROFILE%\.codex\auth.json` 中的登录，向 OpenAI 查询账户用量；查询失败时显示会话记录中的配额，并标明可能已过时 | 读取本地会话记录（`sessions` 与 `archived_sessions`） |
 | Antigravity | 从正在运行的 Antigravity 桌面版或 Antigravity IDE 的本机服务（仅限 127.0.0.1）读取；读数超过 24 小时或额度窗口已重置时停止显示，过期数据在下次保存时从缓存文件移除。未发现可访问的本地服务端点且已开启“通过 CLI 读取”（默认关闭）时，在后台运行 `agy -p /usage` 读取，每次同步读取一次，运行时不允许它打开浏览器 | 读取 `%USERPROFILE%\.gemini` 下桌面版与 CLI 的本地会话数据库 |
-| Cursor | 以只读方式从 `%APPDATA%\Cursor\User\globalStorage\state.vscdb` 读取登录，向 Cursor 查询账户用量 | 向 Cursor 查询账户用量明细，包含该账户在其他设备上的用量 |
-| Grok Bot | 读取 Grok Bot 桌面版自己的登录（`%APPDATA%\Grok Bot\sand-secrets.json`），向 Cursor 查询该账户的每周额度。每一行可以单独关闭"联网获取额度"：关闭的行不读取登录、不联网，只显示 Grok Bot 桌面版在本机缓存的每周额度（`%APPDATA%\Grok Bot\sand-client-persistence`） | 不提供 |
+| Grok Build | 以只读方式从 `%APPDATA%\Cursor\User\globalStorage\state.vscdb` 读取登录，向 Grok Build 查询账户用量 | 向 Grok Build 查询账户用量明细，包含该账户在其他设备上的用量 |
+| Grok Bot | 读取 Grok Bot 桌面版自己的登录（`%APPDATA%\Grok Bot\sand-secrets.json`），向 Grok Build 查询该账户的每周额度。每一行可以单独关闭"联网获取额度"：关闭的行不读取登录、不联网，只显示 Grok Bot 桌面版在本机缓存的每周额度（`%APPDATA%\Grok Bot\sand-client-persistence`） | 不提供 |
 | ZCode | 读取 ZCode 的登录，查询 Coding Plan、Start Plan 与 MCP 每日额度 | 读取本地请求记录（`%USERPROFILE%\.zcode\cli\db\db.sqlite`） |
 | DeepSeek Harness | 读取 DeepSeek Harness 的登录（`%USERPROFILE%\.dsh\.credentials.yaml`），向 DeepSeek 开放平台查询账户余额与累计消费金额；未登录账户时，使用其中保存的 API 密钥查询余额 | 读取本地会话记录（`%USERPROFILE%\.dsh\sessions`） |
 | GitHub Copilot | 自动读取时，先按 `~/.copilot/data.db` 中的默认账户从 Windows 凭据管理器读取桌面版登录，仅向 `api.github.com/copilot_internal/user` 查询配额。其次通过 Copilot SDK 查询 Copilot CLI 账户。最后按 VS Code 当前账户标识匹配 `%LOCALAPPDATA%\copilot\copilot-user-cache.json` 中的快照，显示快照时间。选择“登录 Copilot”后，登录由 Copilot 保存，BrimDeck 仅保存账户标识，只查询这个账户。选择“退出登录”后，BrimDeck 清除所选账户标识，恢复自动读取，不会退出其他客户端的账户 | 读取 `~/.copilot/session-state/*/events.jsonl`（支持 `COPILOT_HOME`），按模型请求去重。统计本机全部账户和自定义模型的用量，不包含未记录用量的请求 |
@@ -70,7 +70,7 @@ TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`�
 | `kimi-quota.json` | 最近一次联网读取的 Kimi Code 额度（各项百分比、重置时间、加油包与会员等级），登录过期或接口暂时不可用时继续显示，重启后同样适用；不含登录令牌与其他账户资料；账户仅以其 ID 连同服务地址的单向哈希记录（不保存 ID 本身），只在同一站点的同一账户登录时使用；超过 7 天不再使用，退出登录或账户未订阅 Kimi Code 套餐时删除 |
 | `usage-last-seen.json` | 各内置来源与用量统计来源最近一次读到的用量，用于启动后在新数据到达前先显示（标注“上次读取”）：各项额度的百分比、金额、重置时间与订阅名称，以及按日期和模型汇总的 Token 数与费用。不含登录令牌、API 密钥、账户信息、文件路径或会话内容；自定义来源不保存。超过 24 小时的读数不再显示；AI 用量页和收起时的用量显示都关闭后，最迟在下次启动时删除；删除这个文件没有影响 |
 | `update-prompt.txt`、`updates\` | 已提示过的版本号、下载的安装包或免安装压缩包（免安装版更新时还有解压出的新版本文件） |
-| `cursor-prices.json` | Cursor 合并套餐每周已含用量的读数（金额与各类 Token 数），用于估算该套餐下的费用 |
+| `cursor-prices.json` | Grok Build 合并套餐每周已含用量的读数（金额与各类 Token 数），用于估算该套餐下的费用 |
 | `apple-music-lyrics.json` | Apple Music 中每首歌匹配到的歌词编号，重启后再次播放时直接使用 |
 | `agenda\` | “计划”页的日程、待办和便签（包括便签中的图片），标准日历格式（`.ics`），每条一个文件；从通知加入的条目另记来源应用、发送者（或标题）与图标，不含通知正文。不加密，以便重装 Windows 后仍能读取。用同步工具同步这个文件夹时，这些内容（包括来源信息）会随文件上传到你选择的日历服务器 |
 | `shelf.dat`、`shelf\` | 剪贴板记录、文件中转的文件路径和两者的分类、最近使用的表情与符号，以及复制的图片和网页、Word 等附带的格式（每条一个文件），不加密。`shelf.dat` 损坏时，原文件另存为 `shelf\shelf.unreadable-日期-时间.dat`，它和其中记录的图片保留到手动删除这个文件。普通的剪贴板记录在退出 BrimDeck 时清除（异常退出的，在下次启动时清除），开启“退出后保留历史”时改为保留，超过所选保存时长后删除；“常用”和一直保留的分类中的内容保留到手动删除 |
