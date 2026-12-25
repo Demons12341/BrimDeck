@@ -84,7 +84,7 @@ internal static class QuotaNotices
         var color = (Color)ColorConverter.ConvertFromString(entry is null ? look.Hex("accent") : look.QuotaTheme(entry));
         var (bg, border) = NoticeLetter.TintBrushes(color);
         var plate = new Grid { Width = size, Height = size };
-        plate.Children.Add(new Border
+        plate.Children.Add(new SmoothBorder
         {
             CornerRadius = new CornerRadius(Math.Round(size * .28)),
             Background = bg,

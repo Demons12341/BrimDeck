@@ -2139,7 +2139,7 @@ public partial class MainWindow
     {
         string rest = fill ?? (primary ? UI.Primary : UI.Fill);
         bool solid = primary || fill is not null;
-        var face = new Border { CornerRadius = new CornerRadius(PanelTheme.Corner(16)), Background = UI.Brush(rest), Padding = new Thickness(16, 0, 16, 0), Height = 32 };
+        var face = new SmoothBorder { CornerRadius = new CornerRadius(PanelTheme.Corner(16)), Background = UI.Brush(rest), Padding = new Thickness(16, 0, 16, 0), Height = 32 };
         var label = AgendaDraw.Label(text, 12.5, solid ? PanelTheme.Hex("surface") : UI.Primary, FontWeights.SemiBold);
         label.HorizontalAlignment = HorizontalAlignment.Center;
         face.Child = label;
@@ -2428,7 +2428,7 @@ public partial class MainWindow
 
     private static Button IconToggle(string glyph, string name, Action click)
     {
-        var face = new Border { CornerRadius = new CornerRadius(6), Width = 24, Height = 20, Background = UI.Brush("Transparent") };
+        var face = new SmoothBorder { CornerRadius = new CornerRadius(6), Width = 24, Height = 20, Background = UI.Brush("Transparent") };
         face.Child = new BrowserLabel { Text = glyph, FontFamily = NoticeIconFont, FontSize = 12, Foreground = UI.Brush(UI.Secondary), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var button = new Button { Content = face, Cursor = Cursors.Hand, ToolTip = name, FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"), Template = NoticeButtonTemplate };
         Feel(button, (over, down) => face.Background = UI.Brush(down ? PanelTheme.Hex("pressed") : over ? PanelTheme.Hex("hover") : "Transparent"));
@@ -2444,7 +2444,7 @@ public partial class MainWindow
     {
         var empty = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = EmptyWidth, Margin = new Thickness(0, 0, 0, 14) };
         var bell = new Grid { Width = 36, Height = 36, HorizontalAlignment = HorizontalAlignment.Center };
-        bell.Children.Add(new Border { CornerRadius = new CornerRadius(10), Background = UI.Brush(UI.Fill) });
+        bell.Children.Add(new SmoothBorder { CornerRadius = new CornerRadius(10), Background = UI.Brush(UI.Fill) });
         // The notices tab's bell (MainWindow.xaml, NoticesBell), drawn at 20 DIP.
         var glyph = new Viewbox
         {
@@ -2497,7 +2497,7 @@ public partial class MainWindow
         if (ListCompact) return CompactRow(notice, now, selected);
         // A row paints inside its padding. Its clip lets TextSurface rule out earlier rows
         // without walking all their icons and text whenever a new line scrolls into view.
-        var row = new ClipBorder { ClipToBounds = true, CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Padding = new Thickness(8, 7, 8, 7), Background = UI.Brush(selected ? UI.FillSelected : "Transparent"), Cursor = Cursors.Hand };
+        var row = new SmoothClipBorder { ClipToBounds = true, CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Padding = new Thickness(8, 7, 8, 7), Background = UI.Brush(selected ? UI.FillSelected : "Transparent"), Cursor = Cursors.Hand };
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
@@ -2558,7 +2558,7 @@ public partial class MainWindow
         // for, as the delete of its menu does. The title leaves it room (NoticeRowTexts.EndRoom), also where the time sits under it.
         var binGlyph = MenuGlyph(BinIcon, UI.Secondary); binGlyph.Margin = new Thickness(0); binGlyph.HorizontalAlignment = HorizontalAlignment.Center;
         binGlyph.LayoutTransform = new ScaleTransform(13 / 16.0, 13 / 16.0);
-        var bin = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(PanelTheme.Corner(6)), Child = binGlyph, Cursor = Cursors.Hand,
+        var bin = new SmoothBorder { Width = 22, Height = 22, CornerRadius = new CornerRadius(PanelTheme.Corner(6)), Child = binGlyph, Cursor = Cursors.Hand,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, (NoticeLines.RowTitleLine - 22) / 2, -3, 0),
             Visibility = Visibility.Collapsed };
         Grid.SetColumnSpan(bin, 2); grid.Children.Add(bin);
@@ -2750,9 +2750,9 @@ public partial class MainWindow
                 if (clear)
                 {
                     face.Clip = StreamedGeometry.From(new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(-4, -4, size + 8, size + 8)),
-                        new RectangleGeometry(new Rect(size - 20, size - 20, 24, 24), 8, 8)));
+                        SmoothCorners.Outline(new Rect(size - 20, size - 20, 24, 24), 8)));
                 }
-                var badge = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(8), Background = clear ? null : UI.Brush(PanelTheme.Hex("surface")), Padding = new Thickness(2),
+                var badge = new SmoothBorder { Width = 24, Height = 24, CornerRadius = new CornerRadius(8), Background = clear ? null : UI.Brush(PanelTheme.Hex("surface")), Padding = new Thickness(2),
                     HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, -4, -4), Child = small };
                 plate.Children.Add(badge);
             }
@@ -2761,7 +2761,7 @@ public partial class MainWindow
         var image = _app.Notices.Icons.Get(notice.IconRef, out _);
         if (image is null)
         {
-            plate.Children.Add(NoticeLetter.Plate(notice.AppName, size, PanelTheme.Readable(_app.Notices.Icons.AccentFor(notice, Settings.NoticeRule(notice.AppKey))), iconRef: notice.IconRef, look: Look));
+            plate.Children.Add(NoticeLetter.Plate(notice.AppName, size, PanelTheme.Readable(_app.Notices.Icons.AccentFor(notice, Settings.NoticeRule(notice.AppKey))), iconRef: notice.IconRef, look: Look, smooth: true));
             return false;
         }
         // The icon itself at the plate's size, with nothing behind it: on a plate of its own it read as an icon boxed into another.
@@ -2774,7 +2774,7 @@ public partial class MainWindow
     // A small flat button of the panel's kind.
     private static Button PageButton(string text, Action click)
     {
-        var face = new Border { CornerRadius = new CornerRadius(6), Background = UI.Brush(UI.Fill), Padding = new Thickness(9, 0, 9, 0), Height = 22, Margin = new Thickness(4, 0, 0, 0) };
+        var face = new SmoothBorder { CornerRadius = new CornerRadius(6), Background = UI.Brush(UI.Fill), Padding = new Thickness(9, 0, 9, 0), Height = 22, Margin = new Thickness(4, 0, 0, 0) };
         face.Child = UI.InkCentered(text, 11.5, 22, UI.Secondary);
         var button = new Button { Content = face, Cursor = Cursors.Hand, FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"), Template = NoticeButtonTemplate };
         Feel(button, (over, down) => face.Background = UI.Brush(down ? PanelTheme.Hex("pressed") : over ? UI.FillSelected : UI.Fill));

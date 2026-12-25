@@ -120,7 +120,7 @@ public partial class MainWindow
             button.Padding = new Thickness(stage >= 2 ? 5 : 8, 0, stage >= 2 ? 5 : 8, 0);
             strip.Children.Add(button);
         }
-        return new Border { Child = strip, Background = UI.Brush(Look.Fill), CornerRadius = new CornerRadius(Look.Corner(6)), Padding = new Thickness(1) };
+        return new SmoothBorder { Child = strip, Background = UI.Brush(Look.Fill), CornerRadius = new CornerRadius(Look.Corner(6)), Padding = new Thickness(1) };
     }
 
     private Button ModelDateButton(bool iconOnly)
@@ -232,7 +232,7 @@ public partial class MainWindow
             { ToggleModelApp(app); button.Tag = _modelApps.Contains(app) ? "Selected" : null; }, _modelApps.Contains(app), toolTip: false);
             button.Margin = new Thickness(0, 3, 0, 3); stack.Children.Add(button);
         }
-        popup.Content = new Border { Child = stack, Background = UI.Brush(Look.Glass("popup")), CornerRadius = new CornerRadius(Look.Corner(10)), Padding = new Thickness(8), BorderBrush = UI.Brush(Look.Hex("popupBorder")), BorderThickness = new Thickness(1) };
+        popup.Content = new SmoothBorder { Child = stack, Background = UI.Brush(Look.Glass("popup")), CornerRadius = new CornerRadius(Look.Corner(10)), Padding = new Thickness(8), BorderBrush = UI.Brush(Look.Hex("popupBorder")), BorderThickness = new Thickness(1) };
         ShowModelPopup(popup, ModelToolbar);
     }
 

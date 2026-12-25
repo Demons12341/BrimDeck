@@ -64,7 +64,7 @@ public partial class MainWindow
         text.PreviewMouseLeftButtonDown += (_, _) => TakeKeyboardForWords();
         WatchWords(text);
         AutomationProperties.SetName(text, Loc.T("命令：", "Command: ") + code);
-        return new Border
+        return new SmoothBorder
         {
             Child = text, Background = UI.Brush(UI.Fill), BorderBrush = UI.Brush(UI.Hairline), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(PanelTheme.Corner(8)), Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 8, 0, 0), MaxHeight = 140
@@ -104,7 +104,7 @@ internal sealed class QuestionForm : StackPanel
             foreach (var option in question.Options ?? []) Children.Add(OptionRow(item, option, look));
             if (question.AllowOther == true) Children.Add(OtherBox(item, look, keyboard, question.Options is { Count: > 0 }));
         }
-        _submitFace = new Border { CornerRadius = new CornerRadius(PanelTheme.Corner(16)), Background = UI.Brush(UI.Primary), Padding = new Thickness(18, 0, 18, 0), Height = 32 };
+        _submitFace = new SmoothBorder { CornerRadius = new CornerRadius(PanelTheme.Corner(16)), Background = UI.Brush(UI.Primary), Padding = new Thickness(18, 0, 18, 0), Height = 32 };
         var label = UI.InkCentered(Loc.T("提交", "Submit"), 12.5, 32, UI.Primary, FontWeights.SemiBold);
         label.Foreground = UI.Brush(PanelTheme.Hex("surface"));
         _submitFace.Child = label;
@@ -123,14 +123,14 @@ internal sealed class QuestionForm : StackPanel
     private Border OptionRow(Item item, NoticeOption option, PanelLook look)
     {
         bool multi = item.Question.MultiSelect == true;
-        var mark = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(multi ? 3 : 7), BorderThickness = new Thickness(1.5), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 10, 0) };
+        var mark = new SmoothBorder { Width = 14, Height = 14, CornerRadius = new CornerRadius(multi ? 3 : 7), BorderThickness = new Thickness(1.5), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 10, 0) };
         var words = new StackPanel();
         words.Children.Add(new BrowserLabel { Text = option.Label, FontFamily = UI.PanelFont, FontSize = 13, Foreground = UI.Brush(UI.Primary), TextWrapping = TextWrapping.Wrap });
         if (option.Description is { Length: > 0 } description)
             words.Children.Add(new BrowserLabel { Text = description, FontFamily = UI.PanelFont, FontSize = 11.5, Foreground = UI.Brush(UI.Secondary), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) });
         var line = new DockPanel();
         DockPanel.SetDock(mark, Dock.Left); line.Children.Add(mark); line.Children.Add(words);
-        var row = new Border { Child = line, Padding = new Thickness(10, 7, 10, 7), CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Background = Brushes.Transparent, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 0, 2) };
+        var row = new SmoothBorder { Child = line, Padding = new Thickness(10, 7, 10, 7), CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Background = Brushes.Transparent, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 0, 2) };
         item.Options.Add((option.Key, row, mark));
         row.MouseEnter += (_, _) => Paint(item);
         row.MouseLeave += (_, _) => Paint(item);

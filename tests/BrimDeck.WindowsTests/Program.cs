@@ -66,6 +66,7 @@ internal static class Program
             }
             if (args is ["--only", "wraprow"]) { AgendaWrapRowTests.Run(Check); return Finish(); }
             if (args is ["--only", "letterbox"]) { LetterBoxChecks.Run(Check); return Finish(); }
+            if (args is ["--only", "smooth"]) { SmoothBorderChecks.Run(Check); return Finish(); }
             // Starts cmd.exe through the shell (hidden) to write a file in the given folder; not part of the full run.
             if (args is ["--only", "shelllaunch", var folder]) { ShellLaunchChecks.Run(Check, folder); return Finish(); }
             if (args is ["--only", "profiles"]) { CheckProfiles(); return Finish(); }
@@ -79,6 +80,7 @@ internal static class Program
             CheckSettledClip();
             CheckSliceSides();
             CheckGradualCorners();
+            SmoothBorderChecks.Run(Check);
             CheckStreamedGeometry();
             CheckDockedTopRim();
             CheckPageToolTips();

@@ -103,7 +103,7 @@ internal static class AgendaDraw
     // by default the hover fill on a bare face and the selected fill on a filled one. Pressed, it takes the pressed fill.
     public static Button Face(PanelLook look, FrameworkElement child, string name, Action click, double height, double radius, Thickness padding, string? rest = null, string? hover = null)
     {
-        var face = new Border { Height = height, CornerRadius = new CornerRadius(look.Corner(radius)), Padding = padding, Child = child, Background = rest is null ? Brushes.Transparent : UI.Brush(rest) };
+        var face = new SmoothBorder { Height = height, CornerRadius = new CornerRadius(look.Corner(radius)), Padding = padding, Child = child, Background = rest is null ? Brushes.Transparent : UI.Brush(rest) };
         string over = hover ?? (rest is null ? look.Hex("hover") : look.FillSelected);
         var button = Bare(face, name, click, (on, down) =>
             face.Background = down ? UI.Brush(look.Hex("pressed")) : on ? UI.Brush(over) : rest is null ? Brushes.Transparent : UI.Brush(rest));
@@ -150,7 +150,7 @@ internal static class AgendaDraw
         string fill = main ? look.Primary : look.Fill;
         var label = Label(text, 12, main ? look.Hex("surface") : danger ? look.Hex("danger") : look.Primary, FontWeights.SemiBold);
         label.HorizontalAlignment = HorizontalAlignment.Center;
-        var face = new Border { Height = 24, CornerRadius = new CornerRadius(look.Corner(12)), Padding = new Thickness(12, 0, 12, 0), Background = UI.Brush(fill), Child = label };
+        var face = new SmoothBorder { Height = 24, CornerRadius = new CornerRadius(look.Corner(12)), Padding = new Thickness(12, 0, 12, 0), Background = UI.Brush(fill), Child = label };
         label.FitHeight(face, 24);
         var button = Bare(face, text, click, (over, down) =>
         {
@@ -202,7 +202,7 @@ internal static class AgendaDraw
             if (fit && i > 0) segments[i].Margin = new Thickness(gap, 0, 0, 0);
             row.Children.Add(segments[i]);
         }
-        var track = new ClipBorder { Background = UI.Brush(look.Hex("switchFill")), CornerRadius = new CornerRadius(look.Corner(SegmentRadius + SegmentInset)), Padding = new Thickness(SegmentInset),
+        var track = new SmoothClipBorder { Background = UI.Brush(look.Hex("switchFill")), CornerRadius = new CornerRadius(look.Corner(SegmentRadius + SegmentInset)), Padding = new Thickness(SegmentInset),
             VerticalAlignment = VerticalAlignment.Center };
         if (chosen < 0 || chosen >= segments.Count || segments[chosen].Content is not Border face)
         {
@@ -243,7 +243,7 @@ internal static class AgendaDraw
         {
             _row = row;
             _selected = selected;
-            _fill = new Border { Background = selected, HorizontalAlignment = HorizontalAlignment.Left,
+            _fill = new SmoothBorder { Background = selected, HorizontalAlignment = HorizontalAlignment.Left,
                 RenderTransform = new TransformGroup { Children = { _scale, _shift } }, IsHitTestVisible = false };
             Children.Add(row);
         }
@@ -288,7 +288,7 @@ internal static class AgendaDraw
     public static Button Segment(PanelLook look, FrameworkElement content, string name, Func<bool> selected, Action click, Action<bool> brighten, double height, Thickness padding)
     {
         content.HorizontalAlignment = HorizontalAlignment.Center;
-        var face = new Border { Height = height, CornerRadius = new CornerRadius(look.Corner(SegmentRadius)), Padding = padding, Child = content, Background = Brushes.Transparent };
+        var face = new SmoothBorder { Height = height, CornerRadius = new CornerRadius(look.Corner(SegmentRadius)), Padding = padding, Child = content, Background = Brushes.Transparent };
         var button = Bare(face, name, () => { if (!selected()) click(); }, (over, down) =>
         {
             if (selected()) return;
@@ -321,10 +321,11 @@ internal static class AgendaFields
     // A text box without a frame of its own: the caller's fill shows through; an accent ring while it has the keyboard when ring.
     public static TextBox Box(PanelLook look, Action<TextBox> keyboard, double size = 12.5, bool ring = true)
     {
-        var frame = new FrameworkElementFactory(typeof(Border), "Frame");
-        // The fill has a layer of its own under the frame: Border draws its fill inside its edge, which is there, seen or not, so the
-        // fill stood 1.5 in from the fields without an edge above and below it.
-        var ground = new FrameworkElementFactory(typeof(Border));
+        var frame = new FrameworkElementFactory(typeof(SmoothBorder), "Frame");
+        // The fill has a border of its own around the frame: Border draws its fill inside its edge, which is there, seen or not, so
+        // the fill stood 1.5 in from the fields without an edge above and below it. It holds the frame, rather than lying under it
+        // in a Grid, where TextSurface would take it for something drawn over the ground and leave the words in grayscale.
+        var ground = new FrameworkElementFactory(typeof(SmoothBorder));
         ground.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
         ground.SetValue(Border.CornerRadiusProperty, new CornerRadius(look.Corner(8)));
         frame.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
@@ -341,12 +342,10 @@ internal static class AgendaFields
         layers.AppendChild(bands);
         layers.AppendChild(host);
         frame.AppendChild(layers);
-        var root = new FrameworkElementFactory(typeof(Grid));
-        root.AppendChild(ground);
-        root.AppendChild(frame);
+        ground.AppendChild(frame);
         var box = new LetterBox
         {
-            Template = new ControlTemplate(typeof(TextBox)) { VisualTree = root }, FontFamily = UI.PanelFont, FontSize = size, Foreground = UI.Brush(look.Primary),
+            Template = new ControlTemplate(typeof(TextBox)) { VisualTree = ground }, FontFamily = UI.PanelFont, FontSize = size, Foreground = UI.Brush(look.Primary),
             CaretBrush = UI.Brush(look.Primary), SelectionBrush = UI.Brush(look.Accent), Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
             BorderThickness = new Thickness(0), Padding = new Thickness(0), VerticalContentAlignment = VerticalAlignment.Center, FocusVisualStyle = null
         };
@@ -554,7 +553,7 @@ internal sealed class AgendaDateField : ContentControl
         chevron.Margin = new Thickness(6, 0, 0, 0);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Children = { _label, chevron } };
         string rest = look.Fill;
-        _face = new Border { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(10, 0, 8, 0), Background = UI.Brush(rest), Child = row };
+        _face = new SmoothBorder { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(10, 0, 8, 0), Background = UI.Brush(rest), Child = row };
         _label.FitHeight(_face, 28);
         Popup = new AgendaDatePopup(look);
         var button = AgendaDraw.Bare(_face, name, () => Popup.Show(this, _date, Today(), day => { Date = day; }), (over, down) =>
@@ -596,7 +595,7 @@ internal sealed class AgendaDatePopup
     public AgendaDatePopup(PanelLook look)
     {
         _look = look;
-        _frame = new Border { Background = UI.Brush(look.Glass("popup")), BorderBrush = UI.Brush(look.Hex("popupBorder")), BorderThickness = new Thickness(1),
+        _frame = new SmoothBorder { Background = UI.Brush(look.Glass("popup")), BorderBrush = UI.Brush(look.Hex("popupBorder")), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(look.Corner(10)), Padding = new Thickness(8, 6, 8, 8), Width = 224 };
         _popup = new OpenerPopup { Child = _frame };
         _popup.Closed += (_, _) => Closed?.Invoke();
@@ -807,7 +806,7 @@ internal sealed class AgendaChoicePopup
     public AgendaChoicePopup(PanelLook look)
     {
         _look = look;
-        _frame = new Border { Background = UI.Brush(look.Glass("popup")), BorderBrush = UI.Brush(look.Hex("popupBorder")), BorderThickness = new Thickness(1),
+        _frame = new SmoothBorder { Background = UI.Brush(look.Glass("popup")), BorderBrush = UI.Brush(look.Hex("popupBorder")), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(look.Corner(10)), Padding = new Thickness(4) };
         _popup = new OpenerPopup { Child = _frame };
     }
@@ -974,7 +973,7 @@ internal sealed class AgendaRepeatField : ContentControl
         chevron.Margin = new Thickness(6, 0, 0, 0);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, _label, chevron } };
         string rest = look.Fill;
-        var face = new Border { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 8, 0), Background = UI.Brush(rest), Child = row };
+        var face = new SmoothBorder { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 8, 0), Background = UI.Brush(rest), Child = row };
         _label.FitHeight(face, 28);
         Popup = new AgendaChoicePopup(look);
         Content = AgendaDraw.Bare(face, Loc.T("重复", "Repeat"), Open, (over, down) =>
@@ -1034,7 +1033,7 @@ internal sealed class AgendaRemindField : ContentControl
         var bell = Bell(false);
         _bell = (Path)((Canvas)bell.Child).Children[0];
         var chipRow = new StackPanel { Orientation = Orientation.Horizontal, Children = { bell, _label, chevron } };
-        var face = new Border { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 8, 0), Background = UI.Brush(rest), Child = chipRow };
+        var face = new SmoothBorder { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 8, 0), Background = UI.Brush(rest), Child = chipRow };
         _label.FitHeight(face, 28);
         _chip = AgendaDraw.Bare(face, Loc.T("提醒", "Reminder"), Open, (over, down) => face.Background = UI.Brush(down ? look.Hex("pressed") : over ? look.FillSelected : rest));
 
@@ -1053,13 +1052,13 @@ internal sealed class AgendaRemindField : ContentControl
         _unitLabel = AgendaDraw.Label("", 12, look.Primary);
         var unitChevron = AgendaDraw.CentredIcon(AgendaDraw.Chevron, 11, look.Tertiary);
         unitChevron.Margin = new Thickness(4, 0, 0, 0);
-        var unitFace = new Border { Height = 22, CornerRadius = new CornerRadius(look.Corner(6)), Padding = new Thickness(6, 0, 5, 0), Background = Brushes.Transparent,
+        var unitFace = new SmoothBorder { Height = 22, CornerRadius = new CornerRadius(look.Corner(6)), Padding = new Thickness(6, 0, 5, 0), Background = Brushes.Transparent,
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _unitLabel, unitChevron } } };
         _unitLabel.FitHeight(unitFace, 22);
         _unitButton = AgendaDraw.Bare(unitFace, Loc.T("单位", "Unit"), OpenUnits, (over, down) => unitFace.Background = UI.Brush(down ? look.Hex("pressed") : over ? look.FillSelected : "#00000000"));
         _unitButton.Margin = new Thickness(4, 0, 0, 0);
         _customRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { Bell(true), before, _amount, _unitButton } };
-        _custom = new Border { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 3, 0), Background = UI.Brush(rest), Child = _customRow };
+        _custom = new SmoothBorder { Height = 28, CornerRadius = new CornerRadius(look.Corner(8)), Padding = new Thickness(9, 0, 3, 0), Background = UI.Brush(rest), Child = _customRow };
 
         Content = _chip;
         Show();

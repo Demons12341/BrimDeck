@@ -359,7 +359,7 @@ public partial class MainWindow
         parts.Children.Add(iconBox); parts.Children.Add(number); parts.Children.Add(label);
 
         bool onLeft = left || Settings.ShelfSameSideStack;
-        var strip = new Border
+        var strip = new SmoothBorder
         {
             Width = layout.Strip, CornerRadius = new CornerRadius(Look.Corner(8)), Background = fillBrush,
             Padding = new Thickness(0, 0, 0, bottomPad), Child = parts, IsHitTestVisible = false,

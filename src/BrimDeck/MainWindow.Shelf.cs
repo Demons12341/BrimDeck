@@ -44,7 +44,7 @@ public partial class MainWindow
     private PointerPressObserver? _shelfMenuPress;
     private TextBox? _searchBox, _editBox;
     private double _clipOffset, _fileOffset;
-    private Rectangle? _fileFrame;
+    private SmoothRectangle? _fileFrame;
     private readonly List<(Border Tab, Guid? Id, ShelfSide Side)> _shelfTabs = [];
     private readonly Dictionary<Guid, (Border Row, Grid Aux)> _shelfRows = [];
     private ShelfLayout _shelfLayout = ShelfLayout.For(ShelfSizes.Default.Width, ShelfSizes.Default.Height);
@@ -331,7 +331,7 @@ public partial class MainWindow
         // columns; on the right, the same distance from the text, whose row ends 4 DIP past it.
         // Stacked, stop 4 DIP short of the hairline divider (StripGap - 4), matching side by side (Gap / 2 - 4).
         double corner = Look.Corner(8), left = layout.Stacked ? Math.Min(12, layout.StripGap - 4) : Math.Min(12, layout.Gap / 2 - 4);
-        var frame = new Rectangle { RadiusX = corner, RadiusY = corner, StrokeThickness = 1, StrokeDashArray = [4, 3], Margin = new Thickness(-left, -ListGap, -(left - 4), -4), IsHitTestVisible = false };
+        var frame = new SmoothRectangle { Radius = corner, StrokeThickness = 1, StrokeDashArray = [4, 3], Margin = new Thickness(-left, -ListGap, -(left - 4), -4), IsHitTestVisible = false };
         Grid.SetRow(frame, 1); column.Children.Add(frame); _fileFrame = frame; ShowDropFrame();
         column.Children.Add(ColumnHeader(ShelfSide.Files, layout.FileColumn, layout, null, files));
         // In the way the settings choose for the file transfer (MainWindow.ShelfViews.cs).
@@ -650,7 +650,7 @@ public partial class MainWindow
         face.Children.Add(content);
         // From the dot to "⌄", which balances the dot at the right.
         if (chosen) face.Children.Add(Underline(6, 6));
-        var picker = new Border { Height = TabHeight(layout), CornerRadius = new CornerRadius(Look.Corner(6)), Child = face, Background = Brushes.Transparent, Cursor = Cursors.Hand,
+        var picker = new SmoothBorder { Height = TabHeight(layout), CornerRadius = new CornerRadius(Look.Corner(6)), Child = face, Background = Brushes.Transparent, Cursor = Cursors.Hand,
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(picker, Loc.T("分类：", "Categories: ") + text);
         // Where the name has no room at all, only the dot and "⌄" are left, and the tip always says which category is shown.
@@ -688,7 +688,7 @@ public partial class MainWindow
     private Border ClearButton(string tip, Action click)
     {
         var glyph = MenuGlyph(BinIcon, Look.Secondary); glyph.Margin = new Thickness(0); glyph.HorizontalAlignment = HorizontalAlignment.Center;
-        var button = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
+        var button = new SmoothBorder { Width = 24, Height = 24, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
             Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
         HoverTip(button, tip);
         AutomationProperties.SetName(button, tip);
@@ -705,7 +705,7 @@ public partial class MainWindow
     private Border DragAllButton()
     {
         var glyph = MenuGlyph(DragOutIcon, Look.Secondary); glyph.Margin = new Thickness(0); glyph.HorizontalAlignment = HorizontalAlignment.Center;
-        var button = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
+        var button = new SmoothBorder { Width = 24, Height = 24, CornerRadius = new CornerRadius(Look.Corner(6)), Child = glyph, Background = Brushes.Transparent,
             Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center };
         var tip = HoverTip(button, Loc.T("拖出全部文件", "Drag out all files"));
         AutomationProperties.SetName(button, Loc.T("拖出全部文件", "Drag out all files"));
@@ -738,7 +738,7 @@ public partial class MainWindow
         // dot lies a little apart at the left, so a line from the dot to the name's end looked left of the filter's weight, while one
         // starting under the dot's middle looked too far right.
         if (selected) face.Children.Add(Underline(6, color is null ? 6 : 6 - DotReach));
-        var tab = new Border
+        var tab = new SmoothBorder
         {
             Height = TabHeight(layout), CornerRadius = new CornerRadius(Look.Corner(6)), Child = face, Background = Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, AllowDrop = true
@@ -803,7 +803,7 @@ public partial class MainWindow
     // ---- Rows ----
     private Border RowFrame(ShelfLayout layout, double height, bool picked)
     {
-        var frame = new Border
+        var frame = new SmoothBorder
         {
             Height = height, CornerRadius = new CornerRadius(Look.Corner(6)), Padding = new Thickness(8, 0, 4, 0), Margin = new Thickness(-8, 0, 0, 0),
             Background = picked ? PickedFill : Brushes.Transparent, Cursor = Cursors.Hand
@@ -1045,7 +1045,7 @@ public partial class MainWindow
     // A button at a row's end: a 22 DIP face (its icon centred, hover lights it) inside a press area as tall as the row.
     private Border RowAction(FrameworkElement icon, double width, Thickness faceMargin, ShelfLayout layout, Action act)
     {
-        var face = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(Look.Corner(6)), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Right,
+        var face = new SmoothBorder { Width = 22, Height = 22, CornerRadius = new CornerRadius(Look.Corner(6)), Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center, Margin = faceMargin, Child = icon };
         var button = new Border { Width = width, Height = layout.Row, Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = face };
         void Paint(string color) { if (icon is Shape shape) { shape.Stroke = UI.Brush(color); if (shape.Fill is not null) shape.Fill = shape.Stroke; } else if (icon is TextBlock text) text.Foreground = UI.Brush(color); }
@@ -1381,7 +1381,7 @@ public partial class MainWindow
     {
         if (_shelfNotice is null)
         {
-            _shelfNotice = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 6, 12, 6), BorderThickness = new Thickness(1), IsHitTestVisible = false,
+            _shelfNotice = new SmoothBorder { CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 6, 12, 6), BorderThickness = new Thickness(1), IsHitTestVisible = false,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(12, 0, 12, 10),
                 Child = new BrowserLabel { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis } };
             Grid.SetRow(_shelfNotice, 1); Panel.SetZIndex(_shelfNotice, 10);
@@ -1604,7 +1604,7 @@ public partial class MainWindow
     {
         var label = new BrowserLabel { Text = text, FontFamily = UI.PanelFont, FontSize = 12, FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
             Foreground = primary ? UI.Brush(Look.Hex("surface")) : UI.Brush(Look.Primary), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        var face = new Border { Height = 26, CornerRadius = new CornerRadius(Look.Corner(13)), Padding = new Thickness(12, 0, 12, 0), Child = label,
+        var face = new SmoothBorder { Height = 26, CornerRadius = new CornerRadius(Look.Corner(13)), Padding = new Thickness(12, 0, 12, 0), Child = label,
             Background = primary ? UI.Brush(Look.Primary) : UI.Brush(Look.FillSelected) };
         var button = new Button { Content = face, Cursor = Cursors.Hand, Focusable = false, Padding = new Thickness(0), BorderThickness = new Thickness(0), Background = Brushes.Transparent };
         button.Template = new ControlTemplate(typeof(Button)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) };

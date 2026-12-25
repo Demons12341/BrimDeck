@@ -31,35 +31,35 @@ internal sealed partial class FxSurface
         switch (_motion.Press)
         {
             case PressFx.Shade:
-                Fill(dc, _main, r, radius, ellipse, strength * .55);
-                Edge(dc, _mainLine, r, radius, ellipse, strength * 2.2);
+                Fill(dc, _main, r, radius, mark, strength * .55);
+                Edge(dc, _mainLine, r, radius, mark, strength * 2.2);
                 break;
             case PressFx.Sink:
-                Fill(dc, _second, r, radius, ellipse, strength * .25);
+                Fill(dc, _second, r, radius, mark, strength * .25);
                 if (!ellipse && r.Width > 2 * inset)
                     Line(dc, _secondLine, r.Left + inset, r.Top + _line / 2, r.Right - inset, r.Top + _line / 2, strength);
                 break;
             case PressFx.Indicator:
-                Fill(dc, _second, r, radius, ellipse, strength * .35);
+                Fill(dc, _second, r, radius, mark, strength * .35);
                 Box(dc, _main, Bar(r, radius, ellipse, 1), strength * 2.5);
                 break;
             case PressFx.Select:
                 var selection = new Rect(r.X, r.Y, Px(r.Width * amount), r.Height);
-                Fill(dc, _main, ellipse ? r : selection, Math.Min(radius, selection.Width / 2), ellipse, strength);
+                Fill(dc, _main, ellipse ? r : selection, Math.Min(radius, selection.Width / 2), mark, strength);
                 break;
             case PressFx.Lock:
                 Brackets(dc, r, strength * 2.5);
                 break;
             case PressFx.Sparkle:
-                Fill(dc, _sparkle, r, radius, ellipse, strength * .6);
-                Edge(dc, _revealEdge, r, radius, ellipse, strength * 2.6);
+                Fill(dc, _sparkle, r, radius, mark, strength * .6);
+                Edge(dc, _revealEdge, r, radius, mark, strength * 2.6);
                 break;
             case PressFx.Ember:
-                Fill(dc, _ember, r, radius, ellipse, strength * 1.5);
+                Fill(dc, _ember, r, radius, mark, strength * 1.5);
                 break;
             case PressFx.Bevel:
-                Fill(dc, _second, r, radius, ellipse, strength * .65);
-                if (ellipse) Edge(dc, _boldLine, r, radius, true, strength);
+                Fill(dc, _second, r, radius, mark, strength * .65);
+                if (ellipse) Edge(dc, _boldLine, r, radius, mark, strength);
                 else
                 {
                     double t = _line / 2;
@@ -74,15 +74,15 @@ internal sealed partial class FxSurface
                 double squash = amount * Math.Cos(8 * release);
                 var jelly = r;
                 jelly.Inflate(r.Width * .025 * squash, -r.Height * .035 * squash);
-                Fill(dc, _sparkle, Grid(jelly), radius, ellipse, strength * 1.7);
-                Edge(dc, _mainLine, Grid(jelly), radius, ellipse, strength * 2.4);
+                Fill(dc, _sparkle, Grid(jelly), radius, mark, strength * 1.7);
+                Edge(dc, _mainLine, Grid(jelly), radius, mark, strength * 2.4);
                 break;
             case PressFx.Splash:
-                Fill(dc, _main, r, radius, ellipse, strength * .35);
+                Fill(dc, _main, r, radius, mark, strength * .35);
                 double spread = PressHeld ? amount : 1 - MotionCurve.Linear(now - _pressEnd, PressOut);
                 var wave = r;
                 wave.Inflate(-r.Width * .22 * (1 - spread), -r.Height * .22 * (1 - spread));
-                Edge(dc, _mainLine, Grid(wave), radius * spread, ellipse, strength * 2.6);
+                Edge(dc, _mainLine, Grid(wave), radius * spread, mark, strength * 2.6);
                 break;
         }
     }
@@ -96,14 +96,14 @@ internal sealed partial class FxSurface
         {
             case FocusFx.Ring:
                 r.Inflate(Px(2), Px(2));
-                Edge(dc, _boldLine, r, radius + 2, ellipse, .8 * amount);
+                Edge(dc, _boldLine, r, radius + 2, mark, .8 * amount);
                 break;
             case FocusFx.Glow:
                 for (int i = 1; i <= 3; i++)
                 {
                     var ring = r;
                     ring.Inflate(Px(i), Px(i));
-                    Edge(dc, _mainLine, ring, radius + i, ellipse, (i == 1 ? .5 : i == 2 ? .25 : .1) * amount);
+                    Edge(dc, _mainLine, ring, radius + i, mark, (i == 1 ? .5 : i == 2 ? .25 : .1) * amount);
                 }
                 break;
             case FocusFx.Brackets:

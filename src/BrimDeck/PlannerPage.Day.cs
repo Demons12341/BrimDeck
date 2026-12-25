@@ -302,7 +302,7 @@ internal sealed partial class PlannerPage
         Grid.SetColumn(text, 4); grid.Children.Add(text);
 
         string rest = marked ? AgendaDraw.Tint(Look.Accent, .16) : editing ? Look.Fill : "#00000000";
-        var row = new Border { Padding = new Thickness(RowInset, 5, RowInset, 5), CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(rest), Child = grid, Cursor = Cursors.Hand };
+        var row = new SmoothBorder { Padding = new Thickness(RowInset, 5, RowInset, 5), CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(rest), Child = grid, Cursor = Cursors.Hand };
         Hover(row, rest);
         row.MouseLeftButtonUp += (_, e) => { e.Handled = true; OpenEvent(item, row); };
         AutomationProperties.SetName(row, item.Title + " " + (segment.AllDay ? Loc.T("全天", "All day") : AgendaText.Times(segment)));
@@ -883,7 +883,7 @@ internal sealed partial class PlannerPage
         grid.Children.Add(over);
 
         string rest = marked ? AgendaDraw.Tint(Look.Accent, .16) : "#00000000";
-        row = new Border { Padding = new Thickness(RowInset, 4, RowInset, 4), CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(rest), Child = grid };
+        row = new SmoothBorder { Padding = new Thickness(RowInset, 4, RowInset, 4), CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(rest), Child = grid };
         Feedback.SetOwnHover(row, true);
         void Paint(bool over)
         {
@@ -1029,7 +1029,7 @@ internal sealed partial class PlannerPage
             var field = new Grid { Children = { input, hint } };
             Grid.SetColumn(field, 1); grid.Children.Add(field);
             Grid.SetColumn(_addChip, 2); grid.Children.Add(_addChip);
-            var bar = new Border { MinHeight = 28, CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(Look.Fill), Padding = new Thickness(RowInset - 1.5, 0, 6.5, 0), Child = grid,
+            var bar = new SmoothBorder { MinHeight = 28, CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(Look.Fill), Padding = new Thickness(RowInset - 1.5, 0, 6.5, 0), Child = grid,
                 BorderThickness = new Thickness(1.5), BorderBrush = Brushes.Transparent, Cursor = Cursors.IBeam };
             input.GotKeyboardFocus += (_, _) => bar.BorderBrush = UI.Brush(Look.Accent);
             input.LostKeyboardFocus += (_, _) => bar.BorderBrush = Brushes.Transparent;

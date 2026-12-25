@@ -633,7 +633,7 @@ internal sealed partial class PlannerPage : ClipGrid
         // The chosen day's fill and the hover's keep DayInset from the cell's edges, so two fills side by side or one under the other
         // never touch, and a week's wide cell keeps its fill to MaxDayFill.
         bool selected = chosen, isOver = false, isDown = false;
-        var face = new Border { CornerRadius = new CornerRadius(Look.Corner(8)), Padding = new Thickness(0), Child = cell, Background = selected ? UI.Brush(Look.FillSelected) : Brushes.Transparent };
+        var face = new SmoothBorder { CornerRadius = new CornerRadius(Look.Corner(8)), Padding = new Thickness(0), Child = cell, Background = selected ? UI.Brush(Look.FillSelected) : Brushes.Transparent };
         void Paint() => face.Background = isDown ? UI.Brush(Look.Hex("pressed")) : selected ? UI.Brush(Look.FillSelected) : isOver ? UI.Brush(Look.Hex("hover")) : Brushes.Transparent;
         var button = AgendaDraw.Bare(face, name2, () => Choose(day), (over, down) => { isOver = over; isDown = down; Paint(); });
         // The cell cuts a festival's name to three characters or so; the whole of it is in the tooltip.

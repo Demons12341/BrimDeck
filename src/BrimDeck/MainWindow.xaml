@@ -68,7 +68,7 @@
               <Grid x:Name="Toolbar" Height="{Binding Height.Value, ElementName=ToolbarRow}" VerticalAlignment="Top">
                 <!-- The clock is centered on the whole panel; the switches and the settings button sit inside their own insets. -->
                 <local:BrowserLabel x:Name="ClockLabel" FontFamily="{DynamicResource FontPanel}" FontSize="12" Foreground="{DynamicResource PanelTertiary}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                <Border x:Name="PageSwitch" Background="{DynamicResource PanelSwitchFill}" CornerRadius="{DynamicResource PanelR8}" Padding="2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0">
+                <local:SmoothBorder x:Name="PageSwitch" Background="{DynamicResource PanelSwitchFill}" CornerRadius="{DynamicResource PanelR8}" Padding="2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0">
                  <Grid>
                  <!-- The window onto the row of page buttons (MainWindow.PageRow.cs): its width holds the whole slots that fit, and the row
                       slides inside it to keep the chosen page in the middle. A side with pages beyond the window fades out (its OpacityMask). -->
@@ -76,10 +76,10 @@
                  <Grid x:Name="PageRow">
                  <Grid.RenderTransform><TranslateTransform x:Name="PageRowShift"/></Grid.RenderTransform>
                  <!-- The chosen page's fill glides between the buttons, as the monitor page's sort pill does (MainWindow.PlacePageCapsule). -->
-                 <Border x:Name="PageCapsule" Background="{DynamicResource PanelFillSelected}" HorizontalAlignment="Left" VerticalAlignment="Center"
+                 <local:SmoothBorder x:Name="PageCapsule" Background="{DynamicResource PanelFillSelected}" HorizontalAlignment="Left" VerticalAlignment="Center"
                          Width="28" Height="24" CornerRadius="6" IsHitTestVisible="False">
                    <Border.RenderTransform><TransformGroup><ScaleTransform x:Name="PageCapsuleStretch"/><TranslateTransform x:Name="PageCapsuleShift"/></TransformGroup></Border.RenderTransform>
-                 </Border>
+                 </local:SmoothBorder>
                  <StackPanel Orientation="Horizontal">
                 <Button x:Name="AIUsageButton" Style="{StaticResource PanelIconButton}" Width="28" Height="24"
                         Click="AIUsage_Click">
@@ -98,9 +98,9 @@
                   <Viewbox Width="16" Height="16"><Canvas Width="24" Height="24"><Path x:Name="ShelfPageIcon" Data="M 8.5,4.5 H 6.5 A 2,2 0 0 0 4.5,6.5 V 19.5 A 2,2 0 0 0 6.5,21.5 H 17.5 A 2,2 0 0 0 19.5,19.5 V 6.5 A 2,2 0 0 0 17.5,4.5 H 15.5 M 9.5,2.5 H 14.5 A 1,1 0 0 1 15.5,3.5 V 5.5 A 1,1 0 0 1 14.5,6.5 H 9.5 A 1,1 0 0 1 8.5,5.5 V 3.5 A 1,1 0 0 1 9.5,2.5 Z M 8.5,11.5 H 15.5 M 8.5,15.5 H 13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox>
                 </Button>
                 <!-- The cloud with the sun fills more of its box than the other pages' icons: drawn at 14 in their 16, and .5 up, as
-                     the cloud's weight is at its foot. -->
+                     the cloud's weight is at its foot; not rounded to whole pixels, which would move it by none or by one. -->
                 <Button x:Name="WeatherPageButton" Style="{StaticResource PanelIconButton}" Width="28" Height="24" Margin="1,0,0,0" Click="WeatherPage_Click">
-                  <Grid Width="16" Height="16"><Viewbox Width="14" Height="14" Margin="1,0.5,1,1.5"><Canvas Width="24" Height="24"><Path Data="M12 2v2M4.93 4.93l1.41 1.41M20 12h2M19.07 4.93l-1.41 1.41M15.95 12.65a4 4 0 0 0-5.93-4.13M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.89" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Grid>
+                  <Grid Width="16" Height="16" UseLayoutRounding="False"><Viewbox Width="14" Height="14" Margin="1,0.5,1,1.5"><Canvas Width="24" Height="24"><Path Data="M12 2v2M4.93 4.93l1.41 1.41M20 12h2M19.07 4.93l-1.41 1.41M15.95 12.65a4 4 0 0 0-5.93-4.13M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.89" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Grid>
                 </Button>
                 <!-- The wireless devices' batteries (DevicesPanel.cs). -->
                 <Button x:Name="DevicesPageButton" Style="{StaticResource PanelIconButton}" Width="28" Height="24" Margin="1,0,0,0" Click="DevicesPage_Click">
@@ -129,7 +129,7 @@
                  <Ellipse x:Name="PageEdgeDotLeft" Width="4" Height="4" Margin="1,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{DynamicResource PanelAccent}" Visibility="Collapsed" IsHitTestVisible="False"/>
                  <Ellipse x:Name="PageEdgeDotRight" Width="4" Height="4" Margin="0,0,1,0" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{DynamicResource PanelAccent}" Visibility="Collapsed" IsHitTestVisible="False"/>
                  </Grid>
-                </Border>
+                </local:SmoothBorder>
                 <StackPanel x:Name="ApplicationPages" Margin="82,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed"/>
                 <Grid x:Name="ModelToolbar" Margin="10,0,132,0" Visibility="Collapsed" VerticalAlignment="Center"/>
                 <!-- The clipboard page's own header parts: the full-content view's back, title and arrows, and the open search box. -->

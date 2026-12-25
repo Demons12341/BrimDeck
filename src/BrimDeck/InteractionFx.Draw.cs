@@ -111,8 +111,8 @@ internal sealed partial class FxSurface
         switch (_motion.Hover)
         {
             case HoverFx.Reveal:
-                Fill(dc, _main, r, radius, ellipse, hs * .5 * h);
-                Edge(dc, _revealEdge, r, radius, ellipse, Math.Min(1, hs * 3.2) * h);
+                Fill(dc, _main, r, radius, mark, hs * .5 * h);
+                Edge(dc, _revealEdge, r, radius, mark, Math.Min(1, hs * 3.2) * h);
                 break;
             case HoverFx.Lift:
                 // The control rises from the surface: a shadow outside its shape, a light top edge.
@@ -121,13 +121,13 @@ internal sealed partial class FxSurface
                     for (int i = 1; i <= 3; i++)
                     {
                         var ring = r; ring.Inflate(Px(i), Px(i)); ring.Offset(0, Px(.4 + .5 * i * h));
-                        Edge(dc, _liftLine, ring, radius + i, ellipse, hs * (i == 1 ? 1.6 : i == 2 ? .9 : .4) * h);
+                        Edge(dc, _liftLine, ring, radius + i, mark, hs * (i == 1 ? 1.6 : i == 2 ? .9 : .4) * h);
                     }
                     if (!_darkSurface && !ellipse) Line(dc, _lightLine, r.Left + Px(Math.Max(radius, 2)), r.Top + _line / 2, r.Right - Px(Math.Max(radius, 2)), r.Top + _line / 2, HoverMarkOpacity.LiftHighlight(hs, h));
                 }
                 break;
             case HoverFx.Underline:
-                Fill(dc, _second, r, radius, ellipse, hs * .3 * h);
+                Fill(dc, _second, r, radius, mark, hs * .3 * h);
                 Box(dc, _second, Bar(r, radius, ellipse, .45 + .55 * h), Math.Min(1, hs * 3.6) * h);
                 break;
         }
@@ -137,24 +137,28 @@ internal sealed partial class FxSurface
 
     // ----- Primitives -----
 
-    private static void Fill(DrawingContext dc, Brush brush, Rect r, double radius, bool ellipse, double alpha)
+    internal static void Fill(DrawingContext dc, Brush brush, Rect r, double radius, FxMark mark, double alpha)
     {
         if (alpha <= .001) return;
         dc.PushOpacity(Math.Min(1, alpha));
-        if (ellipse) dc.DrawEllipse(brush, null, new Point(r.X + r.Width / 2, r.Y + r.Height / 2), r.Width / 2, r.Height / 2);
+        if (mark.Ellipse) dc.DrawEllipse(brush, null, new Point(r.X + r.Width / 2, r.Y + r.Height / 2), r.Width / 2, r.Height / 2);
+        else if (mark.Curved(r, radius)) dc.DrawGeometry(brush, null, mark.Outline(r, radius));
         else dc.DrawRoundedRectangle(brush, null, r, radius, radius);
         dc.Pop();
     }
 
     // An edge just inside the shape.
-    private static void Edge(DrawingContext dc, Pen pen, Rect r, double radius, bool ellipse, double alpha)
+    internal static void Edge(DrawingContext dc, Pen pen, Rect r, double radius, FxMark mark, double alpha)
     {
         if (alpha <= .001) return;
         double inset = pen.Thickness / 2;
         if (r.Width <= pen.Thickness || r.Height <= pen.Thickness) return;
+        // By the shape's own corner, not by the smaller one along the middle of the pen: the edge follows the fill it lies on.
+        bool curved = mark.Curved(r, radius);
         r.Inflate(-inset, -inset);
         dc.PushOpacity(Math.Min(1, alpha));
-        if (ellipse) dc.DrawEllipse(null, pen, new Point(r.X + r.Width / 2, r.Y + r.Height / 2), r.Width / 2, r.Height / 2);
+        if (mark.Ellipse) dc.DrawEllipse(null, pen, new Point(r.X + r.Width / 2, r.Y + r.Height / 2), r.Width / 2, r.Height / 2);
+        else if (curved) dc.DrawGeometry(null, pen, mark.Outline(r, Math.Max(0, radius - inset)));
         else dc.DrawRoundedRectangle(null, pen, r, Math.Max(0, radius - inset), Math.Max(0, radius - inset));
         dc.Pop();
     }

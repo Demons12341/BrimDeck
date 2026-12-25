@@ -177,7 +177,7 @@ public partial class MainWindow
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         var track = new Grid();
         track.Children.Add(buttons);
-        var segment = new Border { Child = track, Background = UI.Brush(Look.Fill), CornerRadius = new CornerRadius(Look.Corner(8)),
+        var segment = new SmoothBorder { Child = track, Background = UI.Brush(Look.Fill), CornerRadius = new CornerRadius(Look.Corner(8)),
             Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left };
         strip.Children.Add(segment);
         double font = layout.Body;
@@ -191,7 +191,7 @@ public partial class MainWindow
             // Keep the text box clear of neighbouring buttons. If the boxes touch,
             // TextSurface cannot establish a solid background for subpixel rendering.
             var words = new InkCentredText(label) { HorizontalAlignment = HorizontalAlignment.Center };
-            var button = new Border { Child = words, Cursor = Cursors.Hand, CornerRadius = new CornerRadius(Look.Corner(6)),
+            var button = new SmoothBorder { Child = words, Cursor = Cursors.Hand, CornerRadius = new CornerRadius(Look.Corner(6)),
                 Background = selected ? UI.Brush(Look.FillSelected) : Brushes.Transparent };
             AutomationProperties.SetName(button, name);
             if (selected)
@@ -235,7 +235,7 @@ public partial class MainWindow
             // label sees the real, theme-composited colour rather than an overlapping sibling.
             var slide = new TranslateTransform();
             var stretch = new ScaleTransform();
-            var plate = new Border { IsHitTestVisible = false, CornerRadius = destination.CornerRadius,
+            var plate = new SmoothBorder { IsHitTestVisible = false, CornerRadius = destination.CornerRadius,
                 Background = destination.Background, HorizontalAlignment = HorizontalAlignment.Left,
                 RenderTransform = new TransformGroup { Children = { stretch, slide } } };
             moving = plate;
@@ -291,7 +291,7 @@ public partial class MainWindow
         var pan = new TranslateTransform();
         var slide = new TranslateTransform();
         var band = new Grid { Height = sizes.Nav, UseLayoutRounding = false, RenderTransform = pan };
-        var selection = new Border { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = slide,
+        var selection = new SmoothBorder { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = slide,
             Background = UI.Brush(Look.FillSelected), CornerRadius = new CornerRadius(Look.Corner(6)) };
         var row = new UniformGrid { Rows = 1 };
         band.Children.Add(selection);
@@ -303,7 +303,7 @@ public partial class MainWindow
         int? browsed = null;
         (string Current, int Start, double Width, int Count)? shown = null;
         var strip = new DockPanel();
-        var heart = new Border { Width = sizes.MinNavWidth, Height = sizes.Nav, CornerRadius = selection.CornerRadius,
+        var heart = new SmoothBorder { Width = sizes.MinNavWidth, Height = sizes.Nav, CornerRadius = selection.CornerRadius,
             Cursor = Cursors.Hand, Background = Brushes.Transparent };
         strip.Children.Add(heart);
         strip.Children.Add(host);
@@ -367,7 +367,7 @@ public partial class MainWindow
                 row.Children.Clear();
                 foreach (var (id, name) in entries)
                 {
-                    var item = new Border { CornerRadius = selection.CornerRadius, Cursor = Cursors.Hand, Background = Brushes.Transparent };
+                    var item = new SmoothBorder { CornerRadius = selection.CornerRadius, Cursor = Cursors.Hand, Background = Brushes.Transparent };
                     HoverTip(item, name);
                     AutomationProperties.SetName(item, name);
                     item.MouseEnter += (_, _) => { if (shown?.Current != id) item.Background = UI.Brush(Look.Hex("hover")); };

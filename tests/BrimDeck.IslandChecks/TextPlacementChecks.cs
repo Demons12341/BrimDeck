@@ -225,6 +225,16 @@ internal static class TextPlacementChecks
         hover.Opacity = .5;
         check("a visible overlay still uses grayscale", TextSurface.Behind(label) == null);
 
+        // The planner's fields lay their fill under the whole frame, which must not count as something drawn over the ground.
+        foreach (bool ring in new[] { true, false })
+        {
+            var field = AgendaFields.Box(PanelTheme.Main, _ => { }, ring: ring);
+            field.Text = "19:30"; field.Background = Brushes.Navy;
+            window.Content = new Grid { Background = Brushes.Black, Children = { field } };
+            Settle();
+            check($"a planner field{(ring ? " with a ring" : "")} shows its words' ground", field.Template.FindName("PART_ContentHost", field) is Visual words && TextSurface.Behind(words) == Colors.Navy);
+        }
+
         var rows = new StackPanel();
         for (int i = 0; i < 8; i++)
             rows.Children.Add(new BrowserLabel { Text = "19:30", FontSize = 11, Height = 20 });

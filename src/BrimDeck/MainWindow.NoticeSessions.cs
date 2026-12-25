@@ -647,7 +647,7 @@ public partial class MainWindow
             var (text, color) = RankWord(rank);
             string words = $"{count} {text}";
             var item = DotWords(words, 11, 16, color, on ? Look.Primary : UI.Secondary, 4);
-            var face = new Border { CornerRadius = new CornerRadius(5), Padding = new Thickness(4, 1, 4, 1), Background = on ? UI.Brush(Look.FillSelected) : Brushes.Transparent, Child = item };
+            var face = new SmoothBorder { CornerRadius = new CornerRadius(5), Padding = new Thickness(4, 1, 4, 1), Background = on ? UI.Brush(Look.FillSelected) : Brushes.Transparent, Child = item };
             var button = new Button { Content = face, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 2, 0), FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"), Template = NoticeButtonTemplate };
             Feel(button, (over, down) => face.Background = down ? UI.Brush(Look.Hex("pressed")) : on ? UI.Brush(Look.FillSelected) : over ? UI.Brush(Look.Hex("hover")) : Brushes.Transparent);
             int chosen = rank;
@@ -717,7 +717,7 @@ public partial class MainWindow
     private FrameworkElement TurnRow(AgentTurn turn, AgentSession session, int index, DateTimeOffset now)
     {
         bool selected = index == _turnShown;
-        var row = new Border { CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Padding = new Thickness(8, 7, 8, 7), Cursor = Cursors.Hand };
+        var row = new SmoothBorder { CornerRadius = new CornerRadius(PanelTheme.Corner(10)), Padding = new Thickness(8, 7, 8, 7), Cursor = Cursors.Hand };
         var texts = new NoticeRowTexts();
         row.Child = texts;
         var prompt = UI.Fixed(turn.Prompt.Length > 0 ? turn.Prompt : Loc.T("（没有收到指令）", "(no prompt received)"), 12.5, NoticeLines.RowTitleLine, UI.Primary, FontWeights.SemiBold);

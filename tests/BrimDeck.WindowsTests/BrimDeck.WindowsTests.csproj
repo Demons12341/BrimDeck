@@ -100,6 +100,7 @@
     <Compile Include="..\..\src\BrimDeck\PixelClip.cs" Link="PixelClip.cs" />
     <!-- Outlines and clips kept as stream geometry: checked to draw exactly as the geometry they were made from. -->
     <Compile Include="..\..\src\BrimDeck\StreamedGeometry.cs" Link="StreamedGeometry.cs" />
+    <Compile Include="..\..\src\BrimDeck\SmoothBorder.cs" Link="SmoothBorder.cs" />
     <Compile Include="..\..\src\BrimDeck\IslandDecor.cs" Link="IslandDecor.cs" />
     <Compile Include="..\..\src\BrimDeck\CompactStylePreview.cs" Link="CompactStylePreview.cs" />
     <Compile Include="..\..\src\BrimDeck\UI.cs" Link="UI.cs" />

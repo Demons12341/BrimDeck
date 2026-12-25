@@ -13,11 +13,13 @@ internal static class StreamedGeometry
 {
     private static readonly Dictionary<(double Cx, double Cy, double Radius, bool Filled), Geometry> Circles = [];
     private static readonly Dictionary<(double X, double Y, double W, double H, double Radius, bool Filled), Geometry> RoundedRects = [];
+    private static readonly Dictionary<(double X, double Y, double W, double H, double TopLeft, double TopRight, double BottomRight, double BottomLeft), Geometry> SmoothRects = [];
 
     internal static void ClearCaches()
     {
         Circles.Clear();
         RoundedRects.Clear();
+        SmoothRects.Clear();
     }
 
     // A circle as a frozen StreamGeometry, cached by centre, radius and whether its interior is filled.
@@ -76,6 +78,18 @@ internal static class StreamedGeometry
         }
         if (RoundedRects.Count > 256) RoundedRects.Clear();
         return RoundedRects[key] = built;
+    }
+
+    // A rounded rectangle with the panel's own corners (SmoothCorners), frozen. keep: whether one made here is kept for the next to
+    // ask for it; one already kept is given either way.
+    public static Geometry SmoothRect(Rect rect, CornerRadius corners, bool keep = true)
+    {
+        var key = (rect.X, rect.Y, rect.Width, rect.Height, corners.TopLeft, corners.TopRight, corners.BottomRight, corners.BottomLeft);
+        if (SmoothRects.TryGetValue(key, out var cached)) return cached;
+        var built = IslandBorder.BuildSmoothRect(rect, corners);
+        if (!keep) return built;
+        if (SmoothRects.Count > 256) SmoothRects.Clear();
+        return SmoothRects[key] = built;
     }
 
     public static Geometry From(Geometry geometry)

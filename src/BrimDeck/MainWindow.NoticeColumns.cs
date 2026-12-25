@@ -156,7 +156,7 @@ public partial class MainWindow
         // selected fill under the pointer, the pressed fill pressed, and no ring (the accent ring is the keyboard's alone). The fills
         // are see-through, as the other buttons', so that the panel's grain, glow and glass show through; the hairline stops at the
         // button (ToggleGapLine). No tip: the arrow says it.
-        var face = new Border { Width = ToggleSize, Height = ToggleSize, CornerRadius = new CornerRadius(PanelTheme.Corner(ToggleSize / 2)), Child = icon };
+        var face = new SmoothBorder { Width = ToggleSize, Height = ToggleSize, CornerRadius = new CornerRadius(PanelTheme.Corner(ToggleSize / 2)), Child = icon };
         var button = new Button
         {
             Content = face, Cursor = Cursors.Hand, Template = NoticeButtonTemplate, FocusVisualStyle = (Style)Application.Current.FindResource("PanelKeyboardFocus"),
@@ -369,23 +369,22 @@ public partial class MainWindow
         var foot = new TranslateTransform();
         if (bar != null) bar.RenderTransform = slide;
         double top = scroll.VerticalOffset, bottom = top + scroll.ViewportHeight;
-        var rows = new List<(Border Row, DrawingBrush Paint, GeometryDrawing Fill, FrameworkElement Words, double Opacity, UIElement Bin)>();
+        var rows = new List<(Border Row, double Radius, DrawingBrush Paint, GeometryDrawing Fill, FrameworkElement Words, double Opacity, UIElement Bin)>();
         foreach (FrameworkElement row in list.Children)
         {
             double y = PixelClip.Offset(row).Y;
             if (y >= bottom) break;
             if (y + row.ActualHeight <= top || row is not Border { Child: Grid grid } border || !RowParts.TryGetValue(row, out var parts)) continue;
             double radius = border.CornerRadius.TopRight;
-            var fill = new RectangleGeometry { RadiusX = radius, RadiusY = radius };
             // Changing UIElement.Clip invalidates arrange, even when only the geometry changes.
-            var shape = new GeometryDrawing(border.Background, null, fill);
+            var shape = new GeometryDrawing(border.Background, null, null);
             var paint = new DrawingBrush(shape)
             {
                 ViewboxUnits = BrushMappingMode.Absolute, ViewportUnits = BrushMappingMode.Absolute,
                 Viewbox = new Rect(row.RenderSize), Viewport = new Rect(row.RenderSize)
             };
             if (row.OpacityMask is LinearGradientBrush fade) fade.Transform = foot;
-            rows.Add((border, paint, shape, parts.Words, parts.Words.Opacity, grid.Children[^1]));
+            rows.Add((border, radius, paint, shape, parts.Words, parts.Words.Opacity, grid.Children[^1]));
         }
         void Draw(double q, double opacity, double raised)
         {
@@ -393,15 +392,16 @@ public partial class MainWindow
             foot.Y = -shift.Y - (lift > 1 ? lift : 0);
             if (bar != null) { bar.Opacity = opacity; slide.X = change * q; }
             if (rows.Count == 0) list.Opacity = opacity;
-            foreach (var (row, paint, fill, words, rest, bin) in rows)
+            foreach (var (row, radius, paint, fill, words, rest, bin) in rows)
             {
                 row.Child.OpacityMask = q > 0 && opacity > 0 ? edge : null;
                 if (row.Background != paint) fill.Brush = row.Background;
                 if (fill.Brush is not SolidColorBrush { Color.A: 0 })
                 {
                     double width = row.ActualWidth + (RailRowWidth - row.ActualWidth) * q;
-                    var rect = (RectangleGeometry)fill.Geometry;
-                    rect.Rect = new Rect(-rect.RadiusX, 0, width + rect.RadiusX, row.ActualHeight);
+                    // The corners on the right, as the row's own; those on the left are the row's, so the shape begins beyond them.
+                    double before = 2 * radius;
+                    fill.Geometry = SmoothCorners.Outline(new Rect(-before, 0, width + before, row.ActualHeight), radius, keep: false);
                     row.Background = q == 0 ? fill.Brush : paint;
                 }
                 words.Opacity = rest * opacity;
@@ -414,7 +414,7 @@ public partial class MainWindow
             scroll.ClearValue(RenderTransformProperty);
             list.Opacity = 1;
             scroll.Margin = margin;
-            foreach (var (row, paint, fill, words, rest, bin) in rows)
+            foreach (var (row, _, paint, fill, words, rest, bin) in rows)
             {
                 if (row.Background == paint) row.Background = fill.Brush;
                 if (row.OpacityMask is LinearGradientBrush fade) fade.ClearValue(Brush.TransformProperty);

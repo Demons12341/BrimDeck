@@ -68,7 +68,9 @@ internal static class NoticeLetter
 
     // bell: a summary of notices, which has no application. iconRef: the notice's icon, when it names a glyph (GlyphOf). The bell
     // and the glyphs BrimDeck has a mark for are drawn as that mark, a ring with the glyph inside (NoticeMarks), in look.
-    public static FrameworkElement Plate(string? appName, double size, Color accent, bool bell = false, string? iconRef = null, PanelLook? look = null)
+    // smooth: with the panel's own corners, for a plate inside the open panel; the collapsed row, a notice over the island and the
+    // settings keep quarter circles.
+    public static FrameworkElement Plate(string? appName, double size, Color accent, bool bell = false, string? iconRef = null, PanelLook? look = null, bool smooth = false)
     {
         look ??= PanelTheme.Main;
         if (bell) return NoticeMarks.Mark(NoticeMarkKind.Bell, size, NoticeMarks.Bell(look), look);
@@ -76,13 +78,12 @@ internal static class NoticeLetter
         var plate = new Grid { Width = size, Height = size };
         double fontSize = Math.Round(size * .45);
         var (bg, border, ink) = PlateBrushes(accent, fontSize >= 24);
-        plate.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(Math.Round(size * .28)),
-            Background = bg,
-            BorderBrush = border,
-            BorderThickness = new Thickness(size >= 40 ? 1 : 0)
-        });
+        var ground = smooth ? new SmoothBorder() : new Border();
+        ground.CornerRadius = new CornerRadius(Math.Round(size * .28));
+        ground.Background = bg;
+        ground.BorderBrush = border;
+        ground.BorderThickness = new Thickness(size >= 40 ? 1 : 0);
+        plate.Children.Add(ground);
         if (GlyphOf(iconRef) is { } kind)
         {
             var glyph = NoticeBadges.Glyph(kind, Math.Round(size * .6), accent);

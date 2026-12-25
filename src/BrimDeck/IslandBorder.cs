@@ -451,6 +451,17 @@ public sealed class IslandBorder : Border
         geometry.Freeze();
         return geometry;
     }
+    // A rounded rectangle with the outline's corners, for what lies inside the panel (StreamedGeometry.SmoothRect keeps them). No
+    // two corners may take more than the side they share (SmoothCorners.Shown). Frozen.
+    internal static Geometry BuildSmoothRect(Rect at, CornerRadius corners)
+    {
+        var geometry = new StreamGeometry();
+        using (var path = geometry.Open())
+            WriteRoundedRect(path, at.X, at.Y, new OutlineFrame(at.Width, at.Height, 0, 0, 0, 0, 0, at.Width,
+                corners.BottomLeft, corners.BottomRight, corners.TopLeft, corners.TopRight));
+        geometry.Freeze();
+        return geometry;
+    }
     private static void WriteRoundedRect(StreamGeometryContext path, double x, double y, OutlineFrame f)
     {
         Vector up = new(0, -1), down = new(0, 1), left = new(-1, 0), right = new(1, 0);

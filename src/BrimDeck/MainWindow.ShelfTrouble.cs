@@ -75,7 +75,7 @@ public partial class MainWindow
         var words = Label(text, layout.Body, Look.Primary, HorizontalAlignment.Left, left: 8);
         words.ToolTip = text;
         row.Children.Add(words);
-        var bar = new Border
+        var bar = new SmoothBorder
         {
             Height = TroubleHeight(height), CornerRadius = new CornerRadius(Look.Corner(8)), Background = UI.Brush(Look.Fill), Padding = new Thickness(10, 0, 5, 0),
             VerticalAlignment = VerticalAlignment.Top, Child = row

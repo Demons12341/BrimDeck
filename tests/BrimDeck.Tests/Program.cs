@@ -134,6 +134,7 @@ try
     DevicePollingTests.Run(Check);
     DeviceUseTests.Run(Check);
     CompactTextRuleTests.Run(Check);
+    SmoothCornerRuleTests.Run(Check);
     OwnerModalTests.Run(Check);
     DeviceReadTests.Run(Check);
     BrandFamilyTests.Run(Check);

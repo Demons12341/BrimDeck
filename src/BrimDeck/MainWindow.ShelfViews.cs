@@ -264,7 +264,7 @@ public partial class MainWindow
         bool exists = ShelfFiles.Exists(file.Path), picked = _picked.Contains(file.Id);
         bool extensions = Settings.ShelfFileExtensions || exists && ShelfFiles.IsFolder(file.Path);
         double line = layout.TileLine, size = layout.TileText;
-        var frame = new Border
+        var frame = new SmoothBorder
         {
             // The tile stands 1 DIP inside its cell on every side: lit or chosen, tiles next to each other keep a gap between them
             // rather than running together.
@@ -824,7 +824,7 @@ public partial class MainWindow
         var rest = UI.Brush(Look.Fill);
         // The block's own fill at rest, kept on it for the row's lighting to go back to (AttachRow, FlashEnded).
         bool picked = _picked.Contains(clip.Id);
-        var frame = new Border { Height = layout.BlockHeight, CornerRadius = new CornerRadius(corner), Background = picked ? PickedFill : rest, Cursor = Cursors.Hand, Tag = rest };
+        var frame = new SmoothBorder { Height = layout.BlockHeight, CornerRadius = new CornerRadius(corner), Background = picked ? PickedFill : rest, Cursor = Cursors.Hand, Tag = rest };
         var body = new Grid();
         body.RowDefinitions.Add(new RowDefinition());
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(layout.BlockFoot) });
@@ -832,18 +832,18 @@ public partial class MainWindow
         string left = "";
         if (picture)
         {
-            var art = new Border { CornerRadius = new CornerRadius(corner), Background = UI.Brush(Look.Fill), IsHitTestVisible = false };
+            var art = new SmoothBorder { CornerRadius = new CornerRadius(corner), Background = UI.Brush(Look.Fill), IsHitTestVisible = false };
             ShowThumb(art, clip, width, layout.BlockHeight);
             Grid.SetRowSpan(art, 2); body.Children.Add(art);
             // The time is read on the picture: the block darkens toward its bottom edge.
             var shade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
             shade.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0, 0, 0), 0)); shade.GradientStops.Add(new GradientStop(Color.FromArgb(200, 0, 0, 0), 1));
-            var foot = new Border { Height = layout.BlockFoot + 12, VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(0, 0, corner, corner), Background = shade, IsHitTestVisible = false };
+            var foot = new SmoothBorder { Height = layout.BlockFoot + 12, VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(0, 0, corner, corner), Background = shade, IsHitTestVisible = false };
             Grid.SetRowSpan(foot, 2); body.Children.Add(foot);
         }
         else if (clip.Kind == ClipKind.Color && Shelf.TryColor(clip.Text, out var c))
         {
-            body.Children.Add(new Border { CornerRadius = new CornerRadius(Look.Corner(5)), Background = new SolidColorBrush(Color.FromRgb(c.R, c.G, c.B)), Margin = new Thickness(side, layout.BlockPad, side, 2) });
+            body.Children.Add(new SmoothBorder { CornerRadius = new CornerRadius(Look.Corner(5)), Background = new SolidColorBrush(Color.FromRgb(c.R, c.G, c.B)), Margin = new Thickness(side, layout.BlockPad, side, 2) });
             left = clip.Text.Trim();
         }
         else
@@ -944,7 +944,7 @@ public partial class MainWindow
             // The drawing on its 24 unit field, in the middle of the card whatever its outline measures.
             var glyph = new Path { Data = CachedGeometry(data), Stroke = UI.Brush(color), StrokeThickness = 1.6, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
             var drawing = new Canvas { Width = 24, Height = 24, Children = { glyph }, LayoutTransform = new ScaleTransform(icon / 24, icon / 24), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var card = new Border
+            var card = new SmoothBorder
             {
                 Width = width, Height = height, CornerRadius = new CornerRadius(Look.Corner(5)), BorderThickness = new Thickness(1), BorderBrush = UI.Brush(Look.Hex("outline")),
                 Background = new SolidColorBrush(Mix(front ? .12 : .08)), Child = drawing, RenderTransformOrigin = new Point(.5, .5), RenderTransform = new RotateTransform(angle)

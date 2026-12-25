@@ -483,7 +483,7 @@ public partial class MainWindow
             {
                 var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 double swatch = Math.Min(96, Math.Max(48, ContentCanvas.Height - _header.Row - 60));
-                panel.Children.Add(new Border { Width = swatch, Height = swatch, CornerRadius = new CornerRadius(Look.Corner(10)), Background = new SolidColorBrush(Color.FromRgb(c.R, c.G, c.B)),
+                panel.Children.Add(new SmoothBorder { Width = swatch, Height = swatch, CornerRadius = new CornerRadius(Look.Corner(10)), Background = new SolidColorBrush(Color.FromRgb(c.R, c.G, c.B)),
                     BorderBrush = UI.Brush(Look.Hairline), BorderThickness = new Thickness(1) });
                 var forms = new StackPanel { Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
                 var (hex, rgb, hsl) = Shelf.ColorForms(c);
