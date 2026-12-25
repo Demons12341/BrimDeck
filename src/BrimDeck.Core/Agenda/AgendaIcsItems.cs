@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -107,18 +108,19 @@ public static class AgendaIcsItems
         long? order = long.TryParse(main.Get(XOrder)?.Value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var place) ? place : null;
         return main.Name switch
         {
-            "VEVENT" => AgendaFileItem.Of(ReadEvent(main, id, zones, items.Where(each => each != main && each.Name == "VEVENT" && each.Get("RECURRENCE-ID") is not null)), order),
+            "VEVENT" => AgendaFileItem.Of(ReadEvent(main, id, zones, items.Where(each => each != main && each.Name == "VEVENT" && each.Get("RECURRENCE-ID") is not null).ToList(), calendar), order),
             "VTODO" => AgendaFileItem.Of(ReadTodo(main, id, zones), order),
             _ => ReadNote(main, zones, keepBytes)
         };
     }
 
-    private static AgendaEvent ReadEvent(IcsComponent main, string id, IcsZones zones, IEnumerable<IcsComponent> overrides)
+    private static AgendaEvent ReadEvent(IcsComponent main, string id, IcsZones zones, List<IcsComponent> overrides, IcsComponent calendar)
     {
         var (start, end, allDay) = Times(main, zones) ?? throw new FormatException("event without DTSTART");
-        var (repeat, rule, until, _, _) = Rule(main, start, allDay, zones);
+        var series = Series(main, zones);
+        var (repeat, rule, until, known, present) = Rule(main, start, allDay, zones, series);
         bool repeats = repeat != AgendaRepeat.None || rule is not null;
-        var skipped = repeats ? Skipped(main, zones) : [];
+        var skipped = repeats ? Skipped(main, zones, series) : [];
         int? remind = Alarm(main, allDay).Minutes;
         var title = main.Text("SUMMARY")?.Trim() is { Length: > 0 } words ? words : Untitled;
         var detail = main.Text("DESCRIPTION");
@@ -127,7 +129,7 @@ public static class AgendaIcsItems
         if (repeats)
             foreach (var one in overrides)
             {
-                if (Due(one, zones) is not { } due || changes.Any(each => each.Day == due)) continue;
+                if (Due(one, zones, series) is not { } due || changes.Any(each => each.Day == due)) continue;
                 // A time cancelled alone is one deleted alone.
                 if (string.Equals(one.Get("STATUS")?.Value.Trim(), "CANCELLED", StringComparison.OrdinalIgnoreCase)) { skipped.Add(due); continue; }
                 if (Times(one, zones) is not var (changedStart, changedEnd, changedAllDay)) continue;
@@ -137,9 +139,60 @@ public static class AgendaIcsItems
                 if (shaped is null) continue;
                 changes.Add(new AgendaChange { Day = due, Title = shaped.Title, Detail = shaped.Detail, Start = shaped.Start, End = shaped.End, AllDay = shaped.AllDay, Remind = shaped.Remind });
             }
-        var item = AgendaBook.Shape(id, title, start, end, allDay, detail, Source(main), created, repeat, until, skipped.Distinct().ToList(), remind, rule, changes)
+        var item = AgendaBook.Shape(id, title, start, end, allDay, detail, Source(main), created, repeat, until, skipped.Distinct().ToList(), remind, rule, changes, series)
             ?? throw new FormatException("event refused");
-        return item with { Extra = Extra(main) };
+        bool unknown = present && !known;
+        return item with { Extra = Extra(main), Kept = unknown || item.Zones is not null ? Keep(calendar, main, id, unknown ? overrides : null) : null };
+    }
+
+    // The zone the event's rule counts its days in, when it is not the days here (AgendaZones).
+    private static AgendaZones? Series(IcsComponent main, IcsZones zones)
+        => IcsWhen.Of(main.Get("DTSTART")) is { } start && zones.Away(start) is { } away ? AgendaZones.Of(away, zones.Local, AgendaTime.Minute(start.Wall)) : null;
+
+    // The day a value of a series (an EXDATE, a RECURRENCE-ID) is of: in the zone the series counts its days in, or here.
+    private static DateOnly DueOn(IcsWhen when, IcsZones zones, AgendaZones? series)
+        => DateOnly.FromDateTime(series is null ? zones.ToLocal(when) : InSeries(when, zones, series));
+
+    private static DateTime InSeries(IcsWhen when, IcsZones zones, AgendaZones series)
+        => zones.Away(when) is { } away ? away.Id == series.Rule.Id ? when.Wall : AgendaZones.Convert(when.Wall, away, series.Rule)
+            : when.Form == IcsForm.Zoned ? AgendaZones.Convert(zones.ToLocal(when), series.Local, series.Rule) : when.Wall;
+
+    private static readonly string[] RuleParts = ["RRULE", "RDATE", "EXRULE", "EXDATE"];
+
+    // The event's file cut down to what a new file cannot be given from the event itself (AgendaEvent.Kept): its start, whose form and zone the
+    // times are written in, and the time zones it names; with changes, for a rule the planner cannot follow, the rule and the times
+    // changed alone too. Build fills it in as it does the event's own file.
+    private static string Keep(IcsComponent calendar, IcsComponent main, string id, List<IcsComponent>? changes)
+    {
+        var made = new IcsComponent("VEVENT");
+        made.Set("UID", main.Get("UID")?.Value ?? Ics.Escape(id));
+        made.Properties.AddRange(main.Properties.Where(each => each.Name == "DTSTART" || changes is not null && RuleParts.Contains(each.Name)));
+        List<IcsComponent> events = [made, .. changes ?? []];
+        foreach (var one in events) if (one.Get("UID") is null) one.Set("UID", made.Get("UID")!.Value);
+        var named = events.SelectMany(Zoned).Select(each => each.Param("TZID")).ToHashSet(StringComparer.Ordinal);
+        var kept = new IcsComponent("VCALENDAR");
+        kept.Set("VERSION", "2.0");
+        kept.Set("PRODID", ProductId);
+        kept.Components.AddRange(calendar.Components.Where(each => each.Name == "VTIMEZONE" && named.Contains(each.Text("TZID"))));
+        kept.Components.AddRange(events);
+        return Ics.Write(kept);
+    }
+
+    // The properties of a component and those within it that name a time zone.
+    private static IEnumerable<IcsProperty> Zoned(IcsComponent component)
+        => component.Properties.Where(each => each.Param("TZID") is not null).Concat(component.Components.SelectMany(Zoned));
+
+    // The zone of an event's Kept, for the event read from the index; start: its first start on that zone's clock.
+    internal static AgendaZones? KeptZones(string kept, TimeZoneInfo local, DateTime start)
+    {
+        try
+        {
+            var calendar = Ics.Parse(Encoding.UTF8.GetBytes(kept)).Single();
+            var main = calendar.Components.Find(each => each.Name == "VEVENT" && each.Get("RECURRENCE-ID") is null);
+            var zones = new IcsZones(local, calendar.Components.Where(each => each.Name == "VTIMEZONE"));
+            return IcsWhen.Of(main?.Get("DTSTART")) is { } when && zones.Away(when) is { } away ? new AgendaZones(away, local, start) : null;
+        }
+        catch (Exception ex) when (ex is FormatException or InvalidOperationException) { return null; }
     }
 
     // An event's start, end (null: a timed one with no length, which lasts an hour, AgendaBook.Shape) and whether it is all-day, in
@@ -164,10 +217,10 @@ public static class AgendaIcsItems
         return (start, end, allDay);
     }
 
-    // The day by the series' rule of a time changed alone (its RECURRENCE-ID), in the planner's time zone.
-    private static DateOnly? Due(IcsComponent change, IcsZones zones)
+    // The day by the series' rule of a time changed alone (its RECURRENCE-ID).
+    private static DateOnly? Due(IcsComponent change, IcsZones zones, AgendaZones? series)
         => change.Get("RECURRENCE-ID") is { } property && IcsWhen.Parse(property.Value.Trim(), property.Param("TZID"), property.Param("VALUE")) is { } when
-            ? DateOnly.FromDateTime(zones.ToLocal(when)) : null;
+            ? DueOn(when, zones, series) : null;
 
     private static AgendaTodo ReadTodo(IcsComponent main, string id, IcsZones zones)
     {
@@ -229,19 +282,22 @@ public static class AgendaIcsItems
     // How the event's RRULE reads: as one of the planner's rules (Repeat), or as a rule of another application the planner shows
     // (Rule). Known: the planner can show it (no rule is known as None); Present: the event has a rule (or RDATE) at all. A rule
     // that is not known shows the event once, at its first time, and is written back as it was.
-    private static (AgendaRepeat Repeat, AgendaRule? Rule, DateOnly? Until, bool Known, bool Present) Rule(IcsComponent main, DateTime start, bool allDay, IcsZones zones)
+    private static (AgendaRepeat Repeat, AgendaRule? Rule, DateOnly? Until, bool Known, bool Present) Rule(IcsComponent main, DateTime start, bool allDay, IcsZones zones, AgendaZones? series)
     {
         var rules = main.All("RRULE").ToList();
         bool extra = main.Get("RDATE") is not null || main.Get("EXRULE") is not null;
         if (rules.Count == 0) return (AgendaRepeat.None, null, null, !extra, extra);
         if (rules.Count > 1 || extra || AgendaRule.Parse(rules[0].Value) is not var (rule, untilText, count)) return (AgendaRepeat.None, null, null, false, true);
+        if (series is not null) start = series.Start;
         var first = DateOnly.FromDateTime(start);
         var repeat = Plain(rule, first);
+        // Monday to Friday there is Tuesday to Saturday here, which is not the planner's "每个工作日".
+        if (repeat == AgendaRepeat.Weekdays && series is { Shift: not 0 }) repeat = AgendaRepeat.None;
         DateOnly? until = null;
         if (untilText is not null)
         {
             if (IcsWhen.Parse(untilText) is not { } when) return (AgendaRepeat.None, null, null, false, true);
-            var at = zones.ToLocal(when);
+            var at = series is null ? zones.ToLocal(when) : InSeries(when, zones, series);
             until = DateOnly.FromDateTime(at);
             // A time of the series starts at most at UNTIL: on the last day only when it starts by then.
             if (when.Form != IcsForm.Date && !allDay && at.TimeOfDay < start.TimeOfDay) until = until.Value.AddDays(-1);
@@ -271,7 +327,7 @@ public static class AgendaIcsItems
         };
     }
 
-    private static List<DateOnly> Skipped(IcsComponent main, IcsZones zones)
+    private static List<DateOnly> Skipped(IcsComponent main, IcsZones zones, AgendaZones? series)
     {
         var days = new List<DateOnly>();
         foreach (var property in main.All("EXDATE"))
@@ -279,7 +335,7 @@ public static class AgendaIcsItems
             var tzid = property.Param("TZID");
             var type = property.Param("VALUE");
             foreach (var value in Ics.Values(property.Value))
-                if (IcsWhen.Parse(value, tzid, type) is { } when) days.Add(DateOnly.FromDateTime(zones.ToLocal(when)));
+                if (IcsWhen.Parse(value, tzid, type) is { } when) days.Add(DueOn(when, zones, series));
         }
         return days.Distinct().ToList();
     }
@@ -301,8 +357,8 @@ public static class AgendaIcsItems
 
     // ---- Writing ----
 
-    // The file for item. original: the file's bytes as they are now, or null for a new file; everything of it the planner does not
-    // keep is written back as it was. utcNow stamps the file (DTSTAMP, LAST-MODIFIED). carried: the bytes of a note's pictures
+    // The file for item. original: the file's bytes as they are now, or null for a new file (which starts from the event's Kept);
+    // everything of it the planner does not keep is written back as it was. utcNow stamps the file (DTSTAMP, LAST-MODIFIED). carried: the bytes of a note's pictures
     // that neither the file nor the item holds (taken from the day's other files, which are removed).
     public static string Write(AgendaFileItem item, byte[]? original, TimeZoneInfo local, DateTime utcNow, IReadOnlyDictionary<string, byte[]>? carried = null)
         => Ics.Write(Build(item, original, local, utcNow, carried));
@@ -311,11 +367,12 @@ public static class AgendaIcsItems
     {
         string name = item.Kind switch { AgendaFileKind.Event => "VEVENT", AgendaFileKind.Todo => "VTODO", _ => "VJOURNAL" };
         IcsComponent? calendar = null, main = null;
-        if (original is not null)
+        foreach (var text in new[] { original, item.Event?.Kept is { } kept ? Encoding.UTF8.GetBytes(kept) : null })
         {
+            if (text is null || main is not null) continue;
             try
             {
-                calendar = Ics.Parse(original).Find(each => each.Name == "VCALENDAR");
+                calendar = Ics.Parse(text).Find(each => each.Name == "VCALENDAR");
                 main = calendar?.Components.Find(each => each.Name == name && each.Get("RECURRENCE-ID") is null);
             }
             catch (FormatException) { calendar = null; }
@@ -362,14 +419,17 @@ public static class AgendaIcsItems
         // What the file said before, read the way the planner reads it, to tell what the planner wrote from what it keeps.
         var oldStart = IcsWhen.Of(main.Get("DTSTART"));
         bool wasAllDay = oldStart?.Form == IcsForm.Date;
-        var oldRule = oldStart is { } before ? Rule(main, zones.ToLocal(before), wasAllDay, zones) : (AgendaRepeat.None, null, null, true, false);
+        var oldRule = oldStart is { } before ? Rule(main, zones.ToLocal(before), wasAllDay, zones, Series(main, zones)) : (AgendaRepeat.None, null, null, true, false);
         var oldAlarm = Alarm(main, wasAllDay).Alarm;
         bool keeps = !item.Repeats && oldRule.Present && !oldRule.Known;
 
         main.SetText("SUMMARY", item.Title);
         main.SetText("DESCRIPTION", item.Detail);
         var like = item.AllDay ? new IcsWhen(default, IcsForm.Date) : oldStart is { Form: not IcsForm.Date } timed ? timed : new IcsWhen(default, IcsForm.Floating);
-        var start = zones.FromLocal(item.Start, like);
+        // A series that repeats by the days here, in a file whose zone has others: written with no zone, as BrimDeck's own are.
+        if (item is { Repeats: true, AllDay: false, Zones: null } && zones.Away(like) is { } away && AgendaZones.Of(away, zones.Local, AgendaZones.Convert(item.Start, zones.Local, away)) is not null)
+            like = new IcsWhen(default, IcsForm.Floating);
+        var start = item.Zones is { } series && zones.Away(like)?.Id == series.Rule.Id ? like with { Wall = series.Start } : zones.FromLocal(item.Start, like);
         Put(main, start.Property("DTSTART"));
         var end = item.AllDay ? new IcsWhen(item.End.Date.AddDays(1), IcsForm.Date) : zones.FromLocal(item.End, like);
         Put(main, end.Property("DTEND"));
@@ -380,9 +440,11 @@ public static class AgendaIcsItems
             // A rule of another application is written back as it was while its last day stays.
             if (item.Rule is null || oldRule.Rule?.Text != item.Rule.Text || oldRule.Until != item.Until)
                 Put(main, new IcsProperty("RRULE", RuleText(item, start, zones)));
+            // Those of a rule the planner cannot follow, which this one replaces.
+            main.Remove("RDATE");
+            main.Remove("EXRULE");
             main.Remove("EXDATE");
-            foreach (var day in item.Skipped.Order())
-                main.Properties.Add((item.AllDay ? new IcsWhen(AgendaTime.Midnight(day), IcsForm.Date) : zones.FromLocal(day.ToDateTime(TimeOnly.FromDateTime(item.Start)), start)).Property("EXDATE"));
+            foreach (var day in item.Skipped.Order()) main.Properties.Add(DueWhen(item, day, start, zones).Property("EXDATE"));
         }
         else if (!keeps)
         {
@@ -408,6 +470,12 @@ public static class AgendaIcsItems
         return keeps;
     }
 
+    // The start of the time of a series due on day, in the form of its DTSTART.
+    private static IcsWhen DueWhen(AgendaEvent item, DateOnly day, IcsWhen start, IcsZones zones)
+        => item.AllDay ? new IcsWhen(AgendaTime.Midnight(day), IcsForm.Date)
+            : item.Zones is { } series ? start with { Wall = day.ToDateTime(TimeOnly.FromDateTime(series.Start)) }
+            : zones.FromLocal(day.ToDateTime(TimeOnly.FromDateTime(item.Start)), start);
+
     // The times changed alone (RECURRENCE-ID) as the event has them: one the event no longer has (deleted, or the series ended
     // before it) is removed; one the file does not have yet (an import, an export) is added. The others stay as they are: the
     // planner does not change a time alone.
@@ -416,7 +484,7 @@ public static class AgendaIcsItems
         var have = new HashSet<DateOnly>();
         foreach (var one in calendar.Components.Where(each => each.Name == "VEVENT" && each != main && each.Get("RECURRENCE-ID") is not null).ToList())
         {
-            if (Due(one, zones) is { } due && item.Changes.Any(change => change.Day == due) && have.Add(due)) continue;
+            if (Due(one, zones, item.Zones) is { } due && item.Changes.Any(change => change.Day == due) && have.Add(due)) continue;
             calendar.Components.Remove(one);
         }
         var start = IcsWhen.Of(main.Get("DTSTART"))!.Value;
@@ -425,8 +493,7 @@ public static class AgendaIcsItems
             var one = new IcsComponent("VEVENT");
             one.Set("UID", main.Get("UID")!.Value);
             one.Set("DTSTAMP", Utc(utcNow));
-            one.Properties.Add((item.AllDay ? new IcsWhen(AgendaTime.Midnight(change.Day), IcsForm.Date)
-                : zones.FromLocal(change.Day.ToDateTime(TimeOnly.FromDateTime(item.Start)), start)).Property("RECURRENCE-ID"));
+            one.Properties.Add(DueWhen(item, change.Day, start, zones).Property("RECURRENCE-ID"));
             one.SetText("SUMMARY", change.Title);
             one.SetText("DESCRIPTION", change.Detail);
             var like = change.AllDay ? new IcsWhen(default, IcsForm.Date) : start.Form == IcsForm.Date ? new IcsWhen(default, IcsForm.Floating) : start;
@@ -463,7 +530,7 @@ public static class AgendaIcsItems
             {
                 IcsForm.Date => new IcsWhen(AgendaTime.Midnight(until), IcsForm.Date),
                 IcsForm.Floating => new IcsWhen(last, IcsForm.Floating),
-                _ => new IcsWhen(zones.ToUtc(last), IcsForm.Utc)
+                _ => new IcsWhen(item.Zones is { } series ? AgendaZones.Convert(last, series.Rule, TimeZoneInfo.Utc) : zones.ToUtc(last), IcsForm.Utc)
             };
             text += ";UNTIL=" + value.Text;
         }
@@ -561,8 +628,29 @@ public static class AgendaIcsItems
         IEnumerable<AgendaFileItem> items = [.. data.Events.Select(item => AgendaFileItem.Of(item, ++order)), .. data.Todos.Select(item => AgendaFileItem.Of(item, ++order)),
             .. data.Notes.Keys.Concat(data.NotePictures.Keys).Distinct().Order().Select(day => (Day: day, Note: data.Note(day)))
                 .Where(pair => pair.Note is not null).Select(pair => AgendaFileItem.Of(pair.Day, pair.Note!) with { Bytes = ExportBytes(data, pair.Day, pair.Note!, picture) })];
-        foreach (var item in items) all.Components.AddRange(Build(item, null, local, utcNow).Components);
+        foreach (var item in items) Add(all, Build(item, null, local, utcNow), new IcsZones(local));
         return Ics.Write(all);
+    }
+
+    // Puts one item's components into the calendar of all, each time zone once. Two programs may give one name to different zones ("Customized
+    // Time Zone"): one that is known only by its definition then gets a name of its own.
+    private static void Add(IcsComponent all, IcsComponent one, IcsZones system)
+    {
+        foreach (var zone in one.Components.Where(each => each.Name == "VTIMEZONE"))
+        {
+            string name = zone.Text("TZID") ?? "", text = Ics.Write(zone);
+            var same = all.Components.Where(each => each.Name == "VTIMEZONE").ToList();
+            if (same.Any(each => each.Text("TZID") == name) && system.Find(name) is null && same.All(each => Ics.Write(each) != text))
+            {
+                int number = 2;
+                while (same.Any(each => each.Text("TZID") == $"{name} {number}")) number++;
+                foreach (var property in one.Components.SelectMany(Zoned).Where(each => each.Param("TZID") == name)) property.SetParam("TZID", $"{name} {number}");
+                zone.SetText("TZID", $"{name} {number}");
+            }
+            else if (same.Any(each => each.Text("TZID") == name)) continue;
+            all.Components.Insert(same.Count, zone);
+        }
+        all.Components.AddRange(one.Components.Where(each => each.Name != "VTIMEZONE"));
     }
 
     private static Dictionary<string, byte[]> ExportBytes(AgendaData data, DateOnly day, AgendaNote note, Func<DateOnly, AgendaPicture, byte[]?>? picture)

@@ -358,6 +358,14 @@ public sealed class IcsZones(TimeZoneInfo local, IEnumerable<IcsComponent>? time
         return text[0] == '-' ? -span : span;
     }
 
+    // The zone a value is in when that is not the PC's; null for a date, a time with no zone and one whose zone is not found.
+    public TimeZoneInfo? Away(IcsWhen when) => when.Form switch
+    {
+        IcsForm.Utc => TimeZoneInfo.Utc,
+        IcsForm.Zoned when when.Zone is not null && Find(when.Zone) is { } zone && zone.Id != Local.Id => zone,
+        _ => null
+    };
+
     // The wall time here of a value; a date stays its date at 00:00.
     public DateTime ToLocal(IcsWhen when)
     {

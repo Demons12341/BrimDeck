@@ -139,6 +139,17 @@ public static class AgendaReminders
             while (next < changed.Count) yield return changed[next++];
             yield break;
         }
+        if (item.Zones is { } zones)
+        {
+            // A time of another zone starts here within Reach days of the day it is due on.
+            DateOnly Day(DateTime time, int days)
+                => DateOnly.FromDayNumber((int)Math.Clamp((time.Ticks + minutes * TimeSpan.TicksPerMinute) / TimeSpan.TicksPerDay + days, zones.First.DayNumber, DateOnly.MaxValue.DayNumber - AgendaZones.Reach));
+            var end = Day(upTo, AgendaZones.Reach);
+            if (end > item.Until) end = item.Until.Value;
+            for (var day = Day(after, -AgendaZones.Reach); day <= end; day = day.AddDays(1))
+                if (item.Occurs(day) && item.Occurrence(day) is { RemindAt: { } due } time && due > after && due <= upTo) yield return new(time, due);
+            yield break;
+        }
         if (at > upTo.Ticks) yield break;
 
         int first = at > after.Ticks ? 0 : (int)((after.Ticks - at) / TimeSpan.TicksPerDay) + 1;

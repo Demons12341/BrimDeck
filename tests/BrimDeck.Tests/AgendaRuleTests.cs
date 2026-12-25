@@ -27,6 +27,8 @@ static class AgendaRuleTests
             CalendarFiles(check);
             CalendarEdges(check);
             OtherFiles(check);
+            Zones(check);
+            Kept(check);
         }
         finally { Loc.Use(language); }
     }
@@ -324,5 +326,106 @@ static class AgendaRuleTests
         check("Agenda reminders: a reminder further off than the days looked through is waited for",
             AgendaReminders.Next([Yearly(null)], after) == after.AddDays(29) && AgendaReminders.Next([once with { Start = T("2027-09-25 09:00"), End = T("2027-09-25 10:00") }], after) == after.AddDays(29)
             && AgendaReminders.Next([Yearly("2026-12-01"), once], after) is null);
+    }
+
+    private static readonly TimeZoneInfo NewYork = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+    private static string Event(string lines, string zones = "")
+        => $"BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:x\n{zones}BEGIN:VEVENT\nUID:z\nSUMMARY:例会\n{lines}\nEND:VEVENT\nEND:VCALENDAR\n";
+    private static AgendaEvent Import(string text) => AgendaIcsItems.Import(Bytes(text), China).Events.Single();
+    private static string New(AgendaEvent item) => AgendaIcsItems.Write(AgendaFileItem.Of(item), null, China, UtcNow).Replace("\r\n ", "");
+    private static List<DateTime> Starts(AgendaEvent item, string first, string last) => item.Occurrences(D(first), D(last)).Select(time => time.Start).ToList();
+
+    // Series whose zone has other days than here: the rule, the times deleted or changed alone and the last day count in that zone.
+    private static void Zones(Action<string, bool> check)
+    {
+        // 18:00 UTC is 02:00 of the next day in China: 26 Sep, 26 Oct (changed), 26 Nov (deleted), 26 Dec; UNTIL leaves out 26 Jan.
+        var bytes = Bytes(Event("DTSTART:20260925T180000Z\nDTEND:20260925T190000Z\nRRULE:FREQ=MONTHLY;BYMONTHDAY=25;UNTIL=20270125T175959Z\nEXDATE:20261125T180000Z\nBEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT3H\nEND:VALARM")
+            .Replace("END:VCALENDAR", "BEGIN:VEVENT\nUID:z\nSUMMARY:改期\nRECURRENCE-ID:20261025T180000Z\nDTSTART:20261027T060000Z\nDTEND:20261027T070000Z\nEND:VEVENT\nEND:VCALENDAR"));
+        List<DateTime> expected = [T("2026-09-26 02:00"), T("2026-10-27 14:00"), T("2026-12-26 02:00")];
+        bool Same(AgendaEvent item) => Starts(item, "2026-09-01", "2027-12-31").SequenceEqual(expected);
+        var read = AgendaIcsItems.Read(bytes, China, "f")!.Event!;
+        var due = AgendaReminders.Due([read], T("2026-11-01 00:00"), T("2027-12-31 00:00"));
+        var indexed = AgendaStore.Event(AgendaStore.Node(read), China)!;
+        var written = AgendaIcsItems.Write(AgendaFileItem.Of(read with { Title = "改名" }), bytes, China, UtcNow);
+        var exported = AgendaIcsItems.Export(new AgendaData { Events = { read } }, China, UtcNow);
+        check("Agenda zones: a rule by another zone's days shows, reminds and keeps its deleted and changed times through the index, an edit and an export",
+            Same(read) && AgendaText.Repeat(read) == "每月 26 日" && due.Single().At == T("2026-12-25 23:00") && Same(indexed) && indexed.Zones == read.Zones
+            && Same(AgendaIcsItems.Read(Bytes(written), China, "f")!.Event!) && written.Contains("DTSTART:20260925T180000Z\r\n") && Same(Import(exported)));
+
+        // By the day it shows on here, a time is deleted, and the series ended.
+        var book = new AgendaBook(new AgendaData { Events = { read } });
+        bool first = !read.OccursBefore(D("2026-09-26")) && read.OccursBefore(D("2026-10-27"));
+        var skipped = book.SkipOccurrence("z", D("2026-10-27"))!;
+        var ended = book.EndBefore("z", D("2026-12-26"))!;
+        var after = AgendaIcsItems.Read(Bytes(AgendaIcsItems.Write(AgendaFileItem.Of(ended), bytes, China, UtcNow)), China, "f")!.Event!;
+        check("Agenda zones: deleting one time or those from a day on takes the day shown here",
+            first && Starts(skipped, "2026-09-01", "2027-12-31").SequenceEqual([expected[0], expected[2]]) && Starts(after, "2026-09-01", "2027-12-31").SequenceEqual([expected[0]]));
+
+        // 11:30 on Thursdays in New York is 23:30 here in summer and 00:30 on Friday from 1 November; COUNT ends on the fourth.
+        var summer = Import(Event("DTSTART;TZID=America/New_York:20261022T113000\nDURATION:PT1H\nRRULE:FREQ=WEEKLY;BYDAY=TH;COUNT=4"));
+        List<DateTime> weeks = [T("2026-10-22 23:30"), T("2026-10-29 23:30"), T("2026-11-06 00:30"), T("2026-11-13 00:30")];
+        // Here the clocks change and in the file's zone, UTC, they do not.
+        var utc = AgendaIcsItems.Read(Bytes(Event("DTSTART:20261031T140000Z\nRRULE:FREQ=DAILY;COUNT=2")), NewYork, "f")!.Event!;
+        // The lunar calendar's 15th is 25 September there, 26 September here.
+        var lunar = Import(Event("DTSTART:20260925T180000Z\nRRULE:RSCALE=CHINESE;FREQ=YEARLY"));
+        // The 31st there is the 1st here, only after the months that have one.
+        var ends = Import(Event("DTSTART:20261031T180000Z\nRRULE:FREQ=MONTHLY"));
+        var weekdays = Import(Event("DTSTART:20261207T180000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"));
+        check("Agenda zones: clocks that change there or here, a lunar rule, the end of a month and Monday to Friday",
+            Starts(summer, "2026-10-01", "2026-12-31").SequenceEqual(weeks) && Starts(summer, "2026-11-06", "2026-11-06").Count == 1 && Starts(summer, "2026-11-05", "2026-11-05").Count == 0
+            && AgendaReminders.Due([summer with { Remind = 0 }], T("2026-10-29 23:30"), T("2026-11-13 00:30")).Select(each => each.At).SequenceEqual(weeks[2..])
+            && Starts(utc, "2026-10-31", "2026-11-30").SequenceEqual([T("2026-10-31 10:00"), T("2026-11-01 09:00")])
+            && Starts(lunar, "2026-09-01", "2027-12-31").SequenceEqual([T("2026-09-26 02:00"), T("2027-09-16 02:00")])
+            && Starts(ends, "2026-11-01", "2027-02-28").SequenceEqual([T("2026-11-01 02:00"), T("2027-01-01 02:00"), T("2027-02-01 02:00")])
+            && Starts(weekdays, "2026-12-07", "2026-12-14").Select(time => time.Day).SequenceEqual([8, 9, 10, 11, 12]) && AgendaText.Repeat(weekdays) == "每周二、三、四、五、六");
+
+        // A way to repeat chosen here, or a time moved over midnight there, is meant by the days here: the file then names no zone.
+        AgendaEvent Edited(string lines, string start, AgendaRepeat repeat)
+        {
+            var file = Bytes(Event(lines));
+            var edits = new AgendaBook(new AgendaData { Events = { AgendaIcsItems.Read(file, China, "f")!.Event! } });
+            var made = edits.UpdateEvent("z", "例会", T(start), T(start).AddHours(1), false, null, repeat, null)!;
+            var again = AgendaIcsItems.Read(Bytes(AgendaIcsItems.Write(AgendaFileItem.Of(made), file, China, UtcNow)), China, "f")!.Event!;
+            return Starts(made, "2026-12-01", "2027-01-31").SequenceEqual(Starts(again, "2026-12-01", "2027-01-31")) ? again : throw new InvalidOperationException("the file says otherwise");
+        }
+        bool Weekdays(AgendaEvent item) => Starts(item, "2026-12-07", "2026-12-14").Select(time => time.Day).SequenceEqual([7, 8, 9, 10, 11, 14]);
+        var later = Edited("DTSTART:20260925T180000Z\nRRULE:FREQ=MONTHLY", "2026-09-27 02:00", AgendaRepeat.Monthly);
+        check("Agenda zones: an edit keeps the zone's days, a new way to repeat or a time moved over midnight there counts the days here",
+            Weekdays(Edited("DTSTART:20261206T180000Z\nRRULE:FREQ=MONTHLY", "2026-12-07 02:00", AgendaRepeat.Weekdays))
+            && Weekdays(Edited("DTSTART;TZID=America/New_York:20261207T090000\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "2026-12-07 02:00", AgendaRepeat.Weekdays))
+            && later.Zones is not null && Starts(later, "2026-12-01", "2027-01-31").SequenceEqual([T("2026-12-27 02:00"), T("2027-01-27 02:00")]));
+    }
+
+    // A rule the planner cannot follow: the event shows once, and a file made for it (an import, an export) has the rule, its deleted, added and
+    // changed times and the zones they name.
+    private static void Kept(Action<string, bool> check)
+    {
+        static string Zone(string offset) => $"BEGIN:VTIMEZONE\nTZID:Office\nBEGIN:STANDARD\nDTSTART:19700101T000000\nTZOFFSETFROM:{offset}\nTZOFFSETTO:{offset}\nEND:STANDARD\nEND:VTIMEZONE\n";
+        const string rule = "RRULE:FREQ=YEARLY;BYWEEKNO=1", dates = "RDATE;TZID=Office:20270301T090000,20270401T090000", gone = "EXDATE;TZID=Office:20280103T090000";
+        string Series(string offset) => Event($"DTSTART;TZID=Office:20270104T090000\nDTEND;TZID=Office:20270104T100000\n{rule}\n{dates}\n{gone}", Zone(offset))
+            .Replace("END:VCALENDAR", "BEGIN:VEVENT\nUID:z\nRECURRENCE-ID;TZID=Office:20290101T090000\nDTSTART;TZID=Office:20290102T090000\nSUMMARY:改期\nLOCATION:三楼\nEND:VEVENT\nEND:VCALENDAR");
+        bool Whole(string text) => new[] { rule, dates, gone, "TZID:Office", "TZOFFSETTO:+0300", "RECURRENCE-ID;TZID=Office:20290101T090000", "LOCATION:三楼", "DTSTART;TZID=Office:20270104T090000" }.All(line => text.Contains(line + "\r\n"));
+
+        var item = Import(Series("+0300"));
+        var book = new AgendaBook(new AgendaData());
+        book.Import(new AgendaData { Events = { item } });
+        var titled = book.UpdateEvent("z", "改名", item.Start, item.End, false, null, AgendaRepeat.None, 15)!;
+        var file = New(titled);
+        var indexed = AgendaStore.Event(AgendaStore.Node(AgendaIcsItems.Read(Bytes(file), China, "f")!.Event!), China)!;
+        var export = AgendaIcsItems.Export(new AgendaData { Events = { indexed } }, China, UtcNow).Replace("\r\n ", "");
+        check("Agenda rules: one the planner cannot follow shows once and goes whole into a new file, by import, edit, index and export",
+            !item.Repeats && item.Start == T("2027-01-04 14:00") && Whole(New(item)) && Whole(file) && file.Contains("SUMMARY:改名\r\n") && file.Contains("TRIGGER:-PT15M\r\n") && Whole(export)
+            && New(Import(Event("DTSTART:20260925T180000Z\nRRULE:RSCALE=CHINESE;FREQ=YEARLY;INTERVAL=2"))).Contains("RRULE:RSCALE=CHINESE;FREQ=YEARLY;INTERVAL=2\r\n"));
+
+        // Another way to repeat takes the rule's place, in a new file and in the file it was read from.
+        var weekly = book.UpdateEvent("z", "改名", item.Start, item.End, false, null, AgendaRepeat.Weekly, 15)!;
+        bool Replaced(string text) => text.Contains("RRULE:FREQ=WEEKLY\r\n") && new[] { "BYWEEKNO", "RDATE", "EXDATE", "RECURRENCE-ID" }.All(part => !text.Contains(part))
+            && AgendaIcsItems.Read(Bytes(text), China, "f")!.Event!.Repeat == AgendaRepeat.Weekly;
+        // Two files' zones of one name and other hours stay two in an export.
+        var other = Import(Series("+0500").Replace("UID:z", "UID:y"));
+        var both = AgendaIcsItems.Import(Encoding.UTF8.GetBytes(AgendaIcsItems.Export(new AgendaData { Events = { item, other } }, China, UtcNow)), China).Events;
+        check("Agenda rules: a new way to repeat replaces one the planner cannot follow, and zones of one name stay apart in an export",
+            Replaced(New(weekly)) && Replaced(AgendaIcsItems.Write(AgendaFileItem.Of(weekly), Bytes(file), China, UtcNow))
+            && both.Select(each => each.Start).SequenceEqual([T("2027-01-04 14:00"), T("2027-01-04 12:00")]));
     }
 }

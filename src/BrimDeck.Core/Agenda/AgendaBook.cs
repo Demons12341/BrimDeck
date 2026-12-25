@@ -163,9 +163,10 @@ public sealed class AgendaBook
     // skipped days; a series keeps its last day only when it is not before its first day, and the skipped days from its first day.
     // A reminder out of range for the kind of event is dropped (AgendaReminders.Normalize). rule: a rule that is not one
     // of AgendaRepeat's (AgendaEvent.Rule), kept only when repeat is None; changes: times changed alone, kept for a series, from its first day.
+    // zones: the zone a timed series counts its days in (AgendaEvent.Zones), its Start the same moment as start.
     public static AgendaEvent? Shape(string id, string title, DateTime start, DateTime? end, bool allDay, string? detail, AgendaSource? source, DateTime created,
         AgendaRepeat repeat = AgendaRepeat.None, DateOnly? until = null, IReadOnlyList<DateOnly>? skipped = null, int? remind = null,
-        AgendaRule? rule = null, IReadOnlyList<AgendaChange>? changes = null)
+        AgendaRule? rule = null, IReadOnlyList<AgendaChange>? changes = null, AgendaZones? zones = null)
     {
         if (Clean(title) is not { } name) return null;
         DateTime from, to;
@@ -181,7 +182,8 @@ public sealed class AgendaBook
             to = end is { } given ? AgendaTime.Minute(given) : from.AddHours(1);
             if (to <= from) return null;
         }
-        var first = DateOnly.FromDateTime(from);
+        if (allDay || repeat == AgendaRepeat.None && rule is null) zones = null;
+        var first = zones?.First ?? DateOnly.FromDateTime(from);
         if (!Enum.IsDefined(repeat)) repeat = AgendaRepeat.None;
         if (repeat != AgendaRepeat.None) rule = null;
         if (repeat == AgendaRepeat.None && rule is null) { until = null; skipped = null; changes = null; }
@@ -192,7 +194,7 @@ public sealed class AgendaBook
         return new AgendaEvent
         {
             Id = id, Title = name, Start = from, End = to, AllDay = allDay, Detail = Clean(detail), Source = source, Created = AgendaTime.Second(created),
-            Repeat = repeat, Until = until, Skipped = skip, Remind = AgendaReminders.Normalize(remind, allDay), Rule = rule, Changes = changed
+            Repeat = repeat, Until = until, Skipped = skip, Remind = AgendaReminders.Normalize(remind, allDay), Rule = rule, Changes = changed, Zones = zones
         };
     }
 
@@ -209,6 +211,7 @@ public sealed class AgendaBook
     // while the repeat given is None (the editor shows it so) without a rule; one by another calendar
     // (AgendaRule.ByCalendar) stays only when it is given. The times changed alone stay while the series repeats as it did. A series'
     // times are its first time's: every time of it changes. Null when there is no such event or the new values are refused (see Shape); the event is unchanged then.
+    // A series that counts its days in another zone does so until it is given another way to repeat, which is meant by the days here.
     // The reminder stays as it was (made to fit an event that became all-day or timed, AgendaReminders.Normalize); the overload
     // with remind sets it.
     public AgendaEvent? UpdateEvent(string id, string title, DateTime start, DateTime? end, bool allDay, string? detail, AgendaRepeat? repeat = null)
@@ -227,8 +230,20 @@ public sealed class AgendaBook
         var kind = repeat ?? old.Repeat;
         if (repeat is null || rule is null && old.Rule is { ByCalendar: false } || rule is not null && rule.Text == old.Rule?.Text) rule = old.Rule;
         var changes = kind == old.Repeat && (kind != AgendaRepeat.None || rule == old.Rule) ? old.Changes : null;
-        if (Shape(id, title, start, end, allDay, detail, old.Source, old.Created, kind, old.Until, old.Skipped, remind, rule, changes) is not { } shaped) return null;
-        var item = shaped with { Extra = _events[index].Extra };
+        var (zones, until, skipped) = (old.Zones, old.Until, old.Skipped);
+        if (zones is not null)
+        {
+            zones = allDay || kind != old.Repeat || rule != old.Rule ? null : AgendaTime.Minute(start) == old.Start ? zones : zones.Moved(AgendaTime.Minute(start));
+            if (zones is null && old.Zones!.Shift is not 0 and var shift)
+            {
+                until = until?.AddDays(shift);
+                skipped = skipped.Select(day => day.AddDays(shift)).ToList();
+                changes = changes?.Select(change => change with { Day = change.Day.AddDays(shift) }).ToList();
+            }
+        }
+        if (Shape(id, title, start, end, allDay, detail, old.Source, old.Created, kind, until, skipped, remind, rule, changes, zones) is not { } shaped) return null;
+        // A rule the planner cannot follow stays while the event is not given one it can.
+        var item = shaped with { Extra = old.Extra, Kept = shaped.Zones is not null || !old.Repeats && !shaped.Repeats ? old.Kept : null };
         if (item == _events[index]) return item;
         _events[index] = item; Raise();
         return item;
@@ -245,7 +260,7 @@ public sealed class AgendaBook
         if (!item.Repeats) { RemoveEvent(id); return null; }
         day = due;
         var changed = item with { Skipped = [.. item.Skipped, day], Changes = item.Changes.Where(change => change.Day != day).ToList() };
-        if (changed.Until is { } until && !changed.OccursBefore(until.AddDays(1))) { RemoveEvent(id); return null; }
+        if (changed.Until is { } until && !changed.DueBefore(until.AddDays(1))) { RemoveEvent(id); return null; }
         _events[index] = changed; Raise();
         return changed;
     }
@@ -258,7 +273,7 @@ public sealed class AgendaBook
         if (index < 0) return null;
         var item = _events[index];
         if (item.Repeats && item.DueDay(day) is { } due) day = due;
-        if (!item.Repeats || !item.OccursBefore(day)) { RemoveEvent(id); return null; }
+        if (!item.Repeats || !item.DueBefore(day)) { RemoveEvent(id); return null; }
         var changed = item with
         {
             Until = day.AddDays(-1), Skipped = item.Skipped.Where(skip => skip < day).ToList(), Changes = item.Changes.Where(change => change.Day < day).ToList()

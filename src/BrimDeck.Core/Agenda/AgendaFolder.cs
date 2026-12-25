@@ -44,7 +44,8 @@ public sealed class AgendaFolder(string dataFolder, bool mustExist = false)
     private const string IndexName = "index.json", StateName = "state.json";
     // 2: a note's pictures (Key, type, size) are kept with it. 3: an event's full rule and its changed times. 4: a picture's line and width.
     // 5: a picture's place in its line. 6: a rule by another calendar (AgendaRule.ByCalendar), which was kept as an event that does not repeat.
-    private const int IndexFormat = 6;
+    // 7: the zone a series counts its days in (AgendaEvent.Zones) and what a new file of an event takes over (Kept).
+    private const int IndexFormat = 7;
     public string DataFolder { get; } = dataFolder;
     public string RootPath => Path.Combine(DataFolder, FolderName);
     private string MetaPath => Path.Combine(RootPath, Meta);
@@ -360,7 +361,7 @@ public sealed class AgendaFolder(string dataFolder, bool mustExist = false)
                 if (each is not JsonObject node || Str(node["path"]) is not { } file || Long(node["length"]) is not { } length || Long(node["time"]) is not { } ticks) continue;
                 long? order = Long(node["order"]);
                 AgendaFileItem? item = null;
-                if (node["event"] is JsonObject ev && AgendaStore.Event(ev) is { } readEvent) item = AgendaFileItem.Of(readEvent, order);
+                if (node["event"] is JsonObject ev && AgendaStore.Event(ev, zone) is { } readEvent) item = AgendaFileItem.Of(readEvent, order);
                 else if (node["todo"] is JsonObject todo && AgendaStore.Todo(todo) is { } readTodo) item = AgendaFileItem.Of(readTodo, order);
                 else if (AgendaTime.ParseDay(Str(node["day"])) is { } day && Str(node["note"]) is { } note)
                     item = AgendaFileItem.Of(day, note) with { Pictures = IndexPictures(node["pictures"]) };
