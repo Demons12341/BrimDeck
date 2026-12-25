@@ -922,9 +922,9 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
                 help: Loc.T("开启后，正在使用的窗口后方有窗口最大化、无边框全屏或与收起的 BrimDeck 重叠时，也按上面对应的规则处理。关闭后只检测正在使用的窗口。",
                     "When on, a window behind the window you are using that is maximized, in borderless full screen or overlapping the collapsed BrimDeck also follows the matching rule above. When off, only the window you are using is checked.")),
             ExceptionsRow(),
-            Toggle(Loc.T("OLED 防烧屏", "OLED burn-in protection"), S.PixelShift, value => Change(s => s.PixelShift = value, DeckRefresh.None),
-                help: Loc.T("开启后，收起的 BrimDeck 每 2 分钟移动 1 个像素，减轻 OLED 屏幕长期显示相同内容造成的残影。刘海只沿屏幕边缘移动，与屏幕同宽时不移动；指示条与边缘保持 4 DIP 以上的距离时效果更好。这项功能只能减轻残影，不能完全避免。",
-                    "When on, the collapsed BrimDeck moves by 1 pixel every 2 minutes, which reduces the ghost image an OLED screen can keep of content that stays in one place. The notch only moves along the screen edge, and stays put when it is as wide as the screen. The indicator is better protected at 4 DIP or more from the edge. This reduces burn-in but cannot prevent it completely."))
+            Toggle(Loc.T("像素位移", "Pixel shift"), S.PixelShift, value => Change(s => s.PixelShift = value, DeckRefresh.None),
+                help: Loc.T("收起的面板每 2 分钟移动 1 个像素，降低 OLED 烧屏风险。",
+                    "Moves the collapsed panel by 1 pixel every 2 minutes to lower the risk of OLED burn-in."))
         })
         {
             rules.Children.Add(new Border { Height = 1, Background = UI.Brush(_palette.RowDivider) });
