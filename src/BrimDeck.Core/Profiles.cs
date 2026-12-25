@@ -67,7 +67,7 @@ public static class Profiles
         nameof(DeckSettings.Page7Hotkey), nameof(DeckSettings.Page8Hotkey), nameof(DeckSettings.Page9Hotkey), nameof(DeckSettings.Page10Hotkey),
         nameof(DeckSettings.RefreshHotkey), nameof(DeckSettings.CycleStyleHotkey), nameof(DeckSettings.LineStyleHotkey), nameof(DeckSettings.NextProfileHotkey), nameof(DeckSettings.HoldClickThroughHotkey), nameof(DeckSettings.ReleaseMemoryHotkey),
         nameof(DeckSettings.PinExpandHotkey), nameof(DeckSettings.NextPageHotkey), nameof(DeckSettings.PreviousPageHotkey),
-        nameof(DeckSettings.ClickThrough), nameof(DeckSettings.ClickThroughByRule), nameof(DeckSettings.ClickThroughPanel), nameof(DeckSettings.ClickThroughKeyboard),
+        nameof(DeckSettings.PixelShift), nameof(DeckSettings.ClickThrough), nameof(DeckSettings.ClickThroughByRule), nameof(DeckSettings.ClickThroughPanel), nameof(DeckSettings.ClickThroughKeyboard),
         nameof(DeckSettings.NeteaseAutoFullControl), nameof(DeckSettings.NeteaseFullControl),
         nameof(DeckSettings.KugouFullControl), nameof(DeckSettings.AppleMusicFullControl), nameof(DeckSettings.CloudyFullControl), nameof(DeckSettings.BodianFullControl), nameof(DeckSettings.IgnoredMediaApps),
         nameof(DeckSettings.PlayerLyricLeads), nameof(DeckSettings.LyricPlayers),

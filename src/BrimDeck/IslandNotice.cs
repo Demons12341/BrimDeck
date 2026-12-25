@@ -587,7 +587,8 @@ internal sealed partial class IslandNotice : Window
     {
         if (_shape?.Style != CompactStyle.Capsule || point.Y >= _restIsland.Top) return false;
         var zone = _deck.CompactHoverZone;
-        if (zone.Y >= _shape.Surface.Y || point.Y < zone.Y - _stageRect.Y) return false;
+        // The gap reaches the edge whatever the pixel shift, which moves this window and the point with it.
+        if (zone.Y >= _shape.Surface.Y || point.Y < zone.Y - _stageRect.Y - _deck.ShiftAway) return false;
         var body = _part ?? (_reboundUsed ? ReboundRect(LiveReboundWidth()) : _island);
         return point.X >= body.Left && point.X < body.Right;
     }
@@ -652,7 +653,7 @@ internal sealed partial class IslandNotice : Window
     private Point CursorInStage()
     {
         var (bounds, _, scale) = WindowsHost.MonitorScreen(_deck.HotkeyMonitor) ?? WindowsHost.PrimaryScreen();
-        var cursor = WindowsHost.Cursor();
+        var cursor = WindowsHost.Cursor() - _deck.ShiftPixels;
         var framed = _frame.FromScreen(new DipRect((cursor.X - bounds.Left) / scale, (cursor.Y - bounds.Top) / scale, 0, 0));
         return new Point(framed.X - _stageRect.X, framed.Y - _stageRect.Y);
     }
@@ -807,6 +808,8 @@ internal sealed partial class IslandNotice : Window
         if (_deck.Island is { } drawn && scale > 0 && PresentationSource.FromVisual(drawn) is not null && drawn.ActualWidth > 0 && drawn.ActualHeight > 0)
         {
             var pixels = new Rect(drawn.PointToScreen(new Point(0, 0)), drawn.PointToScreen(new Point(drawn.ActualWidth, drawn.ActualHeight)));
+            // Everything here is laid out without the pixel shift; Place adds it once, to the window.
+            pixels.Offset(-_deck.ShiftPixels);
             var framed = _frame.FromScreen(new DipRect((pixels.X - bounds.Left) / scale, (pixels.Y - bounds.Top) / scale, pixels.Width / scale, pixels.Height / scale));
             var shown = new Rect(framed.X, framed.Y, framed.Width, framed.Height);
             double near = 1.5 / scale;
@@ -838,6 +841,9 @@ internal sealed partial class IslandNotice : Window
     // Upside down within the element's own box (RenderTransformOrigin is its centre).
     private static readonly Transform FlipY = Freeze(new ScaleTransform(1, -1));
 
+    // The island underneath moved by its pixel shift (MainWindow.PixelShift.cs): the window goes with it.
+    internal void FollowPixelShift() { if (IsVisible && _stageScale > 0) Place(); }
+
     // The stage's place on the screen is the frame's stage rectangle turned onto the edge.
     private void Place()
     {
@@ -856,7 +862,8 @@ internal sealed partial class IslandNotice : Window
             if (width) Width = onScreen.Width;
             if (height) Height = onScreen.Height;
         }
-        int x = (int)Math.Round(bounds.Left + onScreen.X * scale), y = (int)Math.Round(bounds.Top + onScreen.Y * scale);
+        var shift = _deck.ShiftPixels;
+        int x = (int)(Math.Round(bounds.Left + onScreen.X * scale) + shift.X), y = (int)(Math.Round(bounds.Top + onScreen.Y * scale) + shift.Y);
         if (PresentationSource.FromVisual(this) is not null && VisualTreeHelper.GetDpi(this).DpiScaleX is var current && Math.Abs(current - scale) > .001)
             WindowsHost.MoveTo(this, x, y);
         double dpi = PresentationSource.FromVisual(this) is null ? scale : VisualTreeHelper.GetDpi(this).DpiScaleX;

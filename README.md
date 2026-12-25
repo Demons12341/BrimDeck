@@ -200,6 +200,7 @@ You can enter your own QWeather API key for more detailed weather data. See [Wea
 - **Shortcuts**: Global shortcuts can expand or hide the panel, open a given page, switch the collapsed style, and move or resize the panel (Settings › Shortcuts). A panel a shortcut opens takes the keyboard: Tab and the arrow keys move between its controls, Enter and Space press them, and Esc or the shortcut again closes it and hands the keyboard back to the window you were in.
 - **Expand on**: Hover or click (Settings › General › Hover and animation).
 - **Mouse pass-through**: Hovering no longer opens the panel and clicks go through it to the window beneath; only shortcuts open it. This suits gaming (Settings › General › Compatibility). It can also turn on by itself when a window is maximized, in full screen or overlapping BrimDeck (Settings › General › Window behavior), while a given app runs or is in front (Settings › Displays and profiles), or while you hold the "Temporary mouse pass-through" shortcut.
+- **OLED burn-in protection**: The collapsed panel moves by 1 pixel every 2 minutes, which reduces the ghost image an OLED screen can keep of content that stays in one place (Settings › General › Window behavior; off by default).
 - **Scale**: The panel can be drawn at 100% or 150% for high-resolution displays.
 - **Resource use**: Saver, Balanced and Smooth (Settings › General › Startup and resources).
 

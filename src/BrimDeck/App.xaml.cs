@@ -256,6 +256,8 @@ public partial class App : Application
             DisplayPower.Changed += OnUnseenChanged;
             DisplayPower.Changed += UpdateRuleTimerForDisplay;
             DisplayPower.Changed += UpdateDisplayPowerForDecks;
+            DisplayPower.Changed += SchedulePixelShift;
+            SchedulePixelShift();
             InstallMemorySessionWatch();
 #if MEM_BENCH
             MemBench.Install(this);
@@ -521,6 +523,7 @@ public partial class App : Application
         else if (refresh == DeckRefresh.ClickThrough) foreach (var deck in Decks.ToList()) deck.ClickThroughChanged();
         else if (refresh != DeckRefresh.None)
             foreach (var deck in Decks.ToList()) deck.RefreshPageSettings(refresh);
+        SchedulePixelShift();
         Notices.ApplySettings();
         Agents.ApplyDesktopSettings();
         Mail.ApplySettings();
