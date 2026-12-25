@@ -46,8 +46,8 @@ public partial class MainWindow
     private string _pageKey = "";
     // The settings, size and theme the page was last built for (NoticeLayout).
     private (DeckSettings? Settings, int Theme, double Width, double Height) _noticeLayout;
-    // The empty page's text block, whose width follows the page's (FitNoticeLayout).
-    private FrameworkElement? _pageEmpty;
+    // The empty page, which fits itself to the page's size (NoticeEmptyPanel).
+    private NoticeEmptyPanel? _pageEmpty;
     // A drag of the page's edges is being saved (FinishResize): the settings that come back are a copy of those the page was
     // fitted to during the drag, so it is not built again for them.
     private bool _noticeResizeSaved;
@@ -1036,7 +1036,6 @@ public partial class MainWindow
         if (!sameSettings || _noticeLayout.Theme != layout.Theme) return false;
         ApplyPageHeader(PanelHeader.ForPanel(ContentCanvas.Height));
         NoticesContent.Margin = PageMargin;
-        if (_pageEmpty is { } empty) empty.MaxWidth = EmptyWidth;
         _noticeLayout = layout;
         RenderNoticeToolbar();
         return true;
@@ -2459,13 +2458,10 @@ public partial class MainWindow
         return button;
     }
 
-    private double EmptyWidth => Math.Max(200, ContentCanvas.Width - 60);
-
     // No notices at all: what the page is for, whether notices are being received, and the way to the settings.
-    private FrameworkElement Empty(NoticeCenter center)
+    private NoticeEmptyPanel Empty(NoticeCenter center)
     {
-        var empty = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = EmptyWidth, Margin = new Thickness(0, 0, 0, 14) };
-        var bell = new Grid { Width = 36, Height = 36, HorizontalAlignment = HorizontalAlignment.Center };
+        var bell = new Grid { Width = 36, Height = 36 };
         bell.Children.Add(new SmoothBorder { CornerRadius = new CornerRadius(10), Background = UI.Brush(UI.Fill) });
         // The notices tab's bell (MainWindow.xaml, NoticesBell), drawn at 20 DIP.
         var glyph = new Viewbox
@@ -2475,31 +2471,32 @@ public partial class MainWindow
                 StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round } } }
         };
         bell.Children.Add(glyph);
-        empty.Children.Add(bell);
-        var title = UI.Fixed(Loc.T("今天还没有通知", "No notices today"), 19, 26, UI.Primary, FontWeights.SemiBold); title.HorizontalAlignment = HorizontalAlignment.Center; title.Margin = new Thickness(0, 16, 0, 0);
-        empty.Children.Add(title);
+        var title = UI.Fixed(Loc.T("今天还没有通知", "No notices today"), 19, 26, UI.Primary, FontWeights.SemiBold);
+        var smallTitle = UI.Fixed(Loc.T("今天还没有通知", "No notices today"), 16, 22, UI.Primary, FontWeights.SemiBold);
         string where = Collapsed.Style switch { CompactStyle.Notch => Loc.T("刘海", "the notch"), CompactStyle.Capsule => Loc.T("胶囊", "the capsule"), _ => Loc.T("指示条", "the indicator") };
         var hint = UI.Line(Loc.T($"新通知到达时{where}会闪动，鼠标移上去即可在这里查看", $"When a notice arrives, {where} flashes; rest the pointer on it to see it here"), 12.5, UI.Tertiary);
-        hint.TextWrapping = TextWrapping.Wrap; hint.TextAlignment = TextAlignment.Center; hint.Margin = new Thickness(0, 5, 0, 0);
-        empty.Children.Add(hint);
+        hint.TextWrapping = TextWrapping.Wrap; hint.TextAlignment = TextAlignment.Center;
         var (state, color) = center.WindowsState switch
         {
             NoticeSourceState.NeedsAccess => (Loc.T("尚未允许读取 Windows 通知", "Access to Windows notifications is not allowed yet"), PanelTheme.Hex("danger")),
-            NoticeSourceState.Denied => (Loc.T("Windows 已拒绝通知访问，可在系统隐私设置中开启", "Windows denies access to notifications; it can be allowed in Windows' privacy settings"), PanelTheme.Hex("danger")),
+            NoticeSourceState.Denied => (Loc.T("Windows 已拒绝通知访问，可在系统隐私设置中开启", "Windows denies access; allow it in Windows' privacy settings"), PanelTheme.Hex("danger")),
             NoticeSourceState.Off => (Loc.T("未接收 Windows 应用通知", "Not receiving Windows notifications"), UI.Tertiary),
             _ => (Loc.T("正在接收 Windows 应用通知", "Receiving Windows notifications"), CallColor)
         };
         if (_noticeSyncSaid is { } said) state = said;
-        var status = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
-        status.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = UI.Brush(color), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
+        var status = new StackPanel { Orientation = Orientation.Horizontal };
+        // Down a little, onto the middle of the words beside it.
+        status.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = UI.Brush(color), Margin = new Thickness(0, 2, 6, 0), VerticalAlignment = VerticalAlignment.Center });
         status.Children.Add(UI.Fixed(state, 11.5, 16, UI.Tertiary));
-        empty.Children.Add(status);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 18, 0, 0) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         if (center.WindowsState != NoticeSourceState.Off)
             buttons.Children.Add(PillButton(Loc.T("同步 Windows 通知", "Sync Windows notifications"), Loc.T("同步 Windows 通知", "Sync Windows notifications"), () => _ = SyncWindowsNotices()));
         buttons.Children.Add(PillButton(Loc.T("通知设置", "Notice settings"), Loc.T("通知设置", "Notice settings"), () => _app.OpenSettingsPage(SettingsWindow.NoticesSettingsPage)));
-        empty.Children.Add(buttons);
-        return empty;
+        // Without the space a button keeps on its right, so the row is centred.
+        ((FrameworkElement)buttons.Children[^1]).Margin = new Thickness(0);
+        // A wide font chosen in the settings: a row wider than the page is drawn smaller instead of being cut.
+        static Viewbox Fitted(FrameworkElement row) => new() { Child = row, StretchDirection = StretchDirection.DownOnly };
+        return new NoticeEmptyPanel(bell, title, smallTitle, hint, Fitted(status), Fitted(buttons));
     }
 
     // The room a row's bin takes at the right of the title line: its 22 DIP, less the 3 it reaches into the row's padding.

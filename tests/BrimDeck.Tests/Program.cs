@@ -33,6 +33,7 @@ try
     NoticeAgendaTests.Run(Check);
     await NoticeWslOpsTests.Run(Check);
     NoticeCoreTests.Run(root, Check);
+    NoticeEmptyFitTests.Run(Check);
     NoticeLevelTests.Run(root, Check);
     NoticeReboundTests.Run(Check);
     PixelNoticeTests.Run(Check);

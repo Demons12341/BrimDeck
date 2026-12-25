@@ -276,6 +276,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             // The tools of the notices list's head (unread, all read, the more button's menu) in each state, and "未读" measured at each
             // display scale; for checking.
             if (scenes.Contains("notice-head")) await NoticeHeadScene();
+            // The empty notices page at each height, state and language, and its parts while the height is dragged; for checking.
+            if (scenes.Contains("notice-empty")) await NoticeEmptyScene();
             if (scenes.Contains("notice-sessions")) await NoticeSessionsScene();
             // The notices page's two columns: the focus's head, the list's share and its line, and the wheel; for checking.
             if (scenes.Contains("notice-columns")) await NoticeColumnsScene();
