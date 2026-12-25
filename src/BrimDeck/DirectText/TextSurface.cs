@@ -39,13 +39,37 @@ internal sealed class TextGlow : Canvas
 
     internal sealed record Profile(Color Tint, (double Offset, byte Alpha)[] Stops);
 
-    internal sealed record Map(Profile Glow, Rect Bounds)
+    // The see-through fills between the glow and the text (a switch's track and its chosen segment), as the one fill they make.
+    internal readonly record struct Veil(double Alpha, double R, double G, double B)
     {
-        internal Map InPixels(Rect bitmap, PixelGrid grid) => new(Glow,
-            new Rect((Bounds.X - bitmap.X) * grid.X, (Bounds.Y - bitmap.Y) * grid.Y,
-                Bounds.Width * grid.X, Bounds.Height * grid.Y));
+        // A further fill beneath the ones so far.
+        internal Veil Beneath(Color fill)
+        {
+            double share = (1 - Alpha) * fill.A / 255, own = Alpha, alpha = own + share;
+            if (alpha <= 0) return this;
+            double Mix(double over, byte under) => (over * own + under * share) / alpha;
+            return new Veil(alpha, Mix(R, fill.R), Mix(G, fill.G), Mix(B, fill.B));
+        }
 
-        internal Color At(double x, double y, Color ground)
+        internal Color Over(Color back)
+        {
+            if (Alpha <= 0) return back;
+            double alpha = Alpha;
+            byte Mix(double front, byte behind) => (byte)Math.Round(behind + (front - behind) * alpha);
+            return Color.FromRgb(Mix(R, back.R), Mix(G, back.G), Mix(B, back.B));
+        }
+    }
+
+    internal sealed record Map(Profile Glow, Rect Bounds, Veil Veil = default)
+    {
+        internal Map InPixels(Rect bitmap, PixelGrid grid) => this with { Bounds =
+            new Rect((Bounds.X - bitmap.X) * grid.X, (Bounds.Y - bitmap.Y) * grid.Y,
+                Bounds.Width * grid.X, Bounds.Height * grid.Y) };
+
+        // The color behind the text at a place: the ground, the glow on it, and the veil over both.
+        internal Color At(double x, double y, Color ground) => Veil.Over(Lit(x, y, ground));
+
+        private Color Lit(double x, double y, Color ground)
         {
             double dx = (x - Bounds.Left) * 2 / Bounds.Width - 1;
             double dy = (y - Bounds.Top) * 2 / Bounds.Height - 1;
@@ -186,6 +210,17 @@ internal static class TextSurface
     // actual overlap, effect or painted container.
     private static bool GridClear(Visual visual, Rect area, int depth, Dictionary<Visual, Rect>? cache)
     {
+        TextGlow.Map? none = null;
+        return GridClear(visual, area, Matrix.Identity, depth, cache, false, ref none);
+    }
+
+    // How deep a page's glow lies in what stands beside the header: the page's frame (ContentCanvas), the page, its column.
+    private const int GlowDepth = 4;
+
+    // seek: one glow inside may lie behind the text, where nothing on the way fades it or cuts it off within the text's area; it
+    // comes back in glow. at: from the text to the space area is given in.
+    private static bool GridClear(Visual visual, Rect area, Matrix at, int depth, Dictionary<Visual, Rect>? cache, bool seek, ref TextGlow.Map? glow)
+    {
         bool isGrid = visual is Grid { Background: null, Effect: null, ShowGridLines: false } && (visual.GetType() == typeof(Grid) || visual.GetType() == typeof(ClipGrid));
         bool isStage = visual is PageStage { Background: null, Effect: null };
         if (depth == 0 || !isGrid && !isStage || !VisualTreeHelper.GetContentBounds(visual).IsEmpty) return false;
@@ -194,6 +229,9 @@ internal static class TextSurface
         if (!placement.HasInverse) return false;
         placement.Invert();
         area.Transform(placement);
+        at.Append(placement);
+        seek &= visual is UIElement { Opacity: 1, OpacityMask: null } && !(PixelClip.Bounds(visual) is { } cut && !cut.Contains(area)) &&
+            !(visual is FrameworkElement { ClipToBounds: true } boxed && !new Rect(boxed.RenderSize).Contains(area));
         var stage = visual as PageStage;
         int nextDepth = isStage ? depth : depth - 1;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(visual); i++)
@@ -207,7 +245,9 @@ internal static class TextSurface
             var matrix = Matrix.Identity;
             AppendPlacement(ref matrix, child);
             bounds.Transform(matrix);
-            if (Overlaps(area, bounds) && !GridClear(child, area, nextDepth, cache)) return false;
+            if (!Overlaps(area, bounds)) continue;
+            if (seek && glow == null && child is TextGlow light && light.ForLabel(bounds, at) is { } map) { glow = map; continue; }
+            if (!GridClear(child, area, at, nextDepth, cache, seek, ref glow)) return false;
         }
         return true;
     }
@@ -297,7 +337,7 @@ internal static class TextSurface
         if (TextOptions.GetTextRenderingMode(owner) == TextRenderingMode.Grayscale) return null;
         Color? ground = null;
         Visual? baseLayer = null;
-        List<Color>? layers = null;
+        List<(Visual Node, Color Fill)>? layers = null;
         bool seenWindow = false;
         for (Visual? node = owner; node != null; node = VisualTreeHelper.GetParent(node) as Visual)
         {
@@ -322,7 +362,7 @@ internal static class TextSurface
                 (node is not IslandBorder || solid.HasAnimatedProperties)) return null;
             var color = solid.Color;
             color.A = (byte)Math.Round(color.A * solid.Opacity);
-            if (color.A < 255) (layers ??= []).Add(color);
+            if (color.A < 255) (layers ??= []).Add((node, color));
             else { ground = color; baseLayer = node; }
         }
         if (!seenWindow && Window.GetWindow(owner) is { } windowOwner &&
@@ -335,6 +375,8 @@ internal static class TextSurface
         while (owner is not FrameworkElement && VisualTreeHelper.GetParent(owner) is Visual holder) owner = holder;
         var localBounds = owner is FrameworkElement elementWithSize ? new Rect(elementWithSize.RenderSize) : Rect.Empty;
         var placement = Matrix.Identity;
+        // The fills passed on the way up, from the text: those lie over a glow found beside them, the others beneath it.
+        int passed = 0, veils = 0;
         for (Visual? node = owner, child = null; node != null; child = node, node = VisualTreeHelper.GetParent(node) as Visual)
         {
             if (child != null) AppendPlacement(ref placement, child);
@@ -384,19 +426,27 @@ internal static class TextSurface
                     // Words beside or above these: their ink can reach a fraction of a pixel into this box (a letter that leans
                     // past its own box, a width rounded to whole pixels). That is not something drawn behind the text.
                     if (other is BrowserLabel && bounds.Width > 1 && bounds.Height > 1 && !Overlaps(area, Rect.Inflate(bounds, -.5, -.5))) continue;
-                    // Only a single known glow directly over a solid surface.
-                    // More layers, translucent windows and unrelated artwork stay grayscale.
-                    if (allowGlow && layers == null && glow == null && other is TextGlow light &&
-                        light.ForLabel(bounds, placement) is { } map) { glow = map; continue; }
-                    if (!GridClear(other, area, 2, siblingBounds)) return null;
+                    // Only a single known glow over a solid surface, beside the text or inside the page the header stands over.
+                    // A second glow, translucent windows and unrelated artwork stay grayscale.
+                    bool seek = allowGlow && glow == null;
+                    if (seek && other is TextGlow light && light.ForLabel(bounds, placement) is { } map) glow = map;
+                    else if (!GridClear(other, area, placement, seek ? GlowDepth : 2, siblingBounds, seek, ref glow)) return null;
+                    if (seek && glow != null) veils = passed;
                 }
             }
+            if (layers != null && passed < layers.Count && layers[passed].Node == node) passed++;
             if (node == baseLayer) break;
         }
         if (layers == null) return ground;
-        for (int i = layers.Count - 1; i >= 0; i--)
+        if (glow != null && veils > 0)
         {
-            var over = layers[i];
+            var veil = default(TextGlow.Veil);
+            for (int i = 0; i < veils; i++) veil = veil.Beneath(layers[i].Fill);
+            glow = glow with { Veil = veil };
+        }
+        for (int i = layers.Count - 1; i >= veils; i--)
+        {
+            var over = layers[i].Fill;
             byte Mix(byte front, byte back) => (byte)((front * over.A + back * (255 - over.A) + 127) / 255);
             result = Color.FromRgb(Mix(over.R, result.R), Mix(over.G, result.G), Mix(over.B, result.B));
         }

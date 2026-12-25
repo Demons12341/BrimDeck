@@ -2718,8 +2718,10 @@ public partial class MainWindow
         var color = PanelTheme.Readable(_app.Notices.Icons.GlowFor(notice, Settings.NoticeRule(notice.AppKey), NoticeLetter.ShowsPicture(notice, Settings)) ?? PanelTheme.ColorOf("textSecondary"));
         byte center = NoticeGlow.Center(new ThemeColor(255, color.R, color.G, color.B), PanelTheme.Current);
         glow.Paint(Color.FromArgb(center, color.R, color.G, color.B), NoticeGlow.Stops);
-        // Text already drawn over the glow in its last color is drawn again.
-        if (glow.IsLoaded) BrowserLabel.Resettle(glow.Parent as Visual ?? glow);
+        // Text already drawn over the glow in its last color is drawn again, the header's too: the glow reaches behind it.
+        if (!glow.IsLoaded) return;
+        BrowserLabel.Resettle(glow.Parent as Visual ?? glow);
+        BrowserLabel.Resettle(Toolbar);
     }
 
     private void NoticeIconLoaded(string iconRef)

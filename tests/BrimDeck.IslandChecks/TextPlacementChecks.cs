@@ -94,6 +94,7 @@ internal static class TextPlacementChecks
             CheckAdjacentLabels(window, Check);
             CheckEdges(window, Check);
             CheckGlow(window, Check);
+            CheckHeaderOverGlow(window, Check);
             CheckMonitorClearType(window, Check);
             CheckStripClearType(window, Check);
         }
@@ -386,6 +387,39 @@ internal static class TextPlacementChecks
         root.Children.Insert(1, new Border { Background = Brushes.Blue });
         Settle();
         check("artwork above the glow still prevents LCD compositing", TextSurface.ForLabel(label, null, out var art) == null && art == null);
+    }
+
+    // The notices page's filter in the header: its words lie over the glow inside the page, with the switch's see-through track and
+    // the chosen segment's fill between them.
+    private static void CheckHeaderOverGlow(Window window, Action<string, bool> check)
+    {
+        static Brush Fill(byte alpha, Color color) { var brush = new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B)); brush.Freeze(); return brush; }
+        var glow = new TextGlow(new Rect(-20, -40, 160, 100), Color.FromArgb(64, 255, 0, 0), [(0, 1), (1, 0)]);
+        var column = new Grid { Children = { glow } };
+        var page = new Grid { Children = { column } };
+        var stage = new PageStage { Margin = new Thickness(0, 30, 0, 0), Children = { page } };
+        var label = new BrowserLabel { Text = "全部", FontSize = 15 };
+        var segment = new Border { Child = label, Background = Brushes.Transparent };
+        var track = new Border { Background = Fill(51, Colors.White), Child = segment, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        window.Content = new Border { Background = Brushes.Black, Child = new Grid { Children = { new ClipGrid { Children = { stage } }, new Grid { Children = { track } } } } };
+        Rest();
+        // The glow lies from -20,-10 to 140,90 here; its middle at 60,40.
+        byte Red(double x, double y) => label.OverGlow is { } map ? map.At(x, y, Colors.Black).R : (byte)0;
+        check("words in the header are drawn for the glow of the page and the track over it",
+            label.OnGround && Red(60, 40) == 102 && Red(140, 40) == 51);
+        segment.Background = Fill(128, Colors.Blue);
+        BrowserLabel.RefreshBackground(track);
+        check("the chosen segment's fill over the track is taken in at once", label.OnGround && Red(60, 40) == 51);
+        page.Opacity = .5;
+        check("a fading page's glow is not a known ground", TextSurface.ForLabel(label, null, out _) == null);
+        page.Opacity = 1;
+        column.Children.Add(new Border { Background = Brushes.Blue, Margin = new Thickness(0, -30, 0, 0) });
+        Settle();
+        check("artwork in the page over its glow is not a known ground", TextSurface.ForLabel(label, null, out _) == null);
+        column.Children.RemoveAt(1);
+        stage.Clip = new RectangleGeometry(new Rect(0, -20, 400, 200));
+        Settle();
+        check("a glow cut off within the words is not a known ground", TextSurface.ForLabel(label, null, out _) == null);
     }
 
     private sealed class MonitorTextProbe : RasterTextElement
