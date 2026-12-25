@@ -239,6 +239,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("music-wash-edges")) await MusicWashEdgesScene();
             // The empty music page's player tiles and the players' settings; for checking, not for the README.
             if (scenes.Contains("music-launchers")) await MusicLaunchersScene();
+            // The music page's rounded parts in each of its layouts; for checking.
+            if (scenes.Contains("music-corners")) await MusicCornersScene();
             if (scenes.Contains("lyric-timing")) await LyricTimingScene();
             if (scenes.Contains("media-apps")) await MediaApps();
             // The row of the notices' "Apps" settings that says brim is not on PATH, in each of its states; for checking.

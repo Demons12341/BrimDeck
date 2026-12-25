@@ -112,7 +112,7 @@ public partial class MainWindow
         }
         if (cover)
         {
-            var image = MusicVisuals.Cover(_mediaCover, layout.CoverSize, layout.CoverRadius, look: Look);
+            var image = MusicVisuals.Cover(_mediaCover, layout.CoverSize, layout.CoverRadius, look: Look, compact: true);
             System.Windows.Automation.AutomationProperties.SetName(image, TrackCaption(_mediaTrack!));
             Add(image, layout.CoverSize, "cover");
         }

@@ -230,7 +230,7 @@ public partial class MainWindow
         GestureLayer.Children.Add(_dragTrail); GestureLayer.Children.Add(_dragLabel);
         RefreshIslandClip();
     }
-    private Border NewGestureLabel() => new()
+    private Border NewGestureLabel() => new SmoothBorder
     {
         Child = new BrowserLabel { FontFamily = UI.PanelFont, FontSize = 12, TextWrapping = TextWrapping.NoWrap },
         Background = UI.Brush(Look.Glass("popup")), BorderBrush = UI.Brush(Look.Hex("popupBorder")),

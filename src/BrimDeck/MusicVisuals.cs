@@ -119,7 +119,8 @@ internal static class MusicVisuals
     }
     // `under` is the artwork already on screen when the cover changes: it stays beneath the new picture so the page never
     // blinks through the placeholder, and the caller fades the new picture in over it (Tag holds the picture to animate).
-    internal static Border Cover(BitmapSource? image, double size, double radius, bool outlined = false, PanelLook? look = null, BitmapSource? under = null)
+    // compact: the collapsed row's, whose small corners stay quarter circles and whose clip RowLayer copies as a rectangle.
+    internal static Border Cover(BitmapSource? image, double size, double radius, bool outlined = false, PanelLook? look = null, BitmapSource? under = null, bool compact = false)
     {
         var Look = look ?? PanelTheme.Main;
         double corner = Look.Corner(radius);
@@ -129,11 +130,11 @@ internal static class MusicVisuals
         Image? foreground = null;
         if (image is not null) { foreground = new ClipImage { Source = image, Stretch = Stretch.UniformToFill }; content.Children.Add(foreground); }
         else content.Children.Add(Icon("music", size * .34, look: Look));
-        if (outlined) content.Children.Add(new Rectangle { Stroke = UI.Brush(Look.Hex("coverOutline")), StrokeThickness = 1, RadiusX = corner, RadiusY = corner, Margin = new Thickness(.5), IsHitTestVisible = false });
-        var clip = new RectangleGeometry(new Rect(0, 0, size, size), corner, corner);
-        if (corner == 0) PixelClip.SetWindow(content, clip);
-        else content.Clip = clip;
-        var border = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(corner), Child = content };
+        if (outlined) content.Children.Add(new SmoothRectangle { Stroke = UI.Brush(Look.Hex("coverOutline")), StrokeThickness = 1, Radius = corner, Margin = new Thickness(.5), IsHitTestVisible = false });
+        var box = new Rect(0, 0, size, size);
+        if (corner == 0) PixelClip.SetWindow(content, new RectangleGeometry(box));
+        else content.Clip = compact ? new RectangleGeometry(box, corner, corner) : SmoothCorners.Outline(box, corner);
+        var border = new Border { Width = size, Height = size, Child = content };
         if (keepsUnder) border.Tag = foreground;
         return border;
     }

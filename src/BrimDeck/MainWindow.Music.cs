@@ -480,6 +480,11 @@ public partial class MainWindow
     {
         if (MediaSourceButton.ContextMenu?.IsOpen == true) { CloseSourceMenu(); return; }
         if (_mediaTrack is null) return;
+        ShowToolbarMenu(MediaSourceButton, BuildSourceMenu());
+    }
+    // The menu with a row for each source; the README renderer draws it without opening it.
+    private ContextMenu BuildSourceMenu()
+    {
         var menu = new ContextMenu { Style = (Style)FindResource("MediaSourceMenu") };
         menu.SetValue(SuppressToolTipsProperty, true);
         foreach (var track in SourcesInMenuOrder)
@@ -505,7 +510,7 @@ public partial class MainWindow
             item.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) => { e.Handled = true; ToggleSourcePin(menu, item, track.Id); }));
             item.Click += (_, _) => _media?.Select(track.Id); menu.Items.Add(item);
         }
-        ShowToolbarMenu(MediaSourceButton, menu);
+        return menu;
     }
     // Guidance shown in place of the transport when Netease runs without SMTC. Both sentences stay at every size:
     // what is required and where to switch it on. Only the type size and the entry's label adapt to the row.
@@ -1477,7 +1482,7 @@ public partial class MainWindow
         _volumeText = new BrowserLabel { FontFamily = UI.TextFont, FontSize = 11, Foreground = UI.Brush(look.Primary), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
         var stack = new StackPanel { Width = 44, VerticalAlignment = VerticalAlignment.Bottom };
         stack.Children.Add(lever); stack.Children.Add(_volumeText);
-        var bubble = new Border { Background = (Brush)FindResource("PanelBubble"), CornerRadius = new CornerRadius(10), Padding = new Thickness(0, 10, 0, 8), Child = stack };
+        var bubble = new SmoothBorder { Background = (Brush)FindResource("PanelBubble"), CornerRadius = new CornerRadius(10), Padding = new Thickness(0, 10, 0, 8), Child = stack };
         // The bubble's own little arrow, pointing down at the speaker: the same fill, no line of its own, overlapping the bubble's
         // bottom edge so the two read as one shape.
         var arrow = new System.Windows.Shapes.Path
@@ -2541,7 +2546,7 @@ public partial class MainWindow
                 case CompactPart.Weather:
                     element = CompactRegion(weather!, room, weatherWidth, weather!.Height, row, RegionAnchor.Left, dpi); break;
                 case "cover":
-                    var cover = MusicVisuals.Cover(_mediaCover, layout.CoverSize, layout.CoverRadius, look: Look); AutomationProperties.SetName(cover, TrackCaption(_mediaTrack!));
+                    var cover = MusicVisuals.Cover(_mediaCover, layout.CoverSize, layout.CoverRadius, look: Look, compact: true); AutomationProperties.SetName(cover, TrackCaption(_mediaTrack!));
                     element = CompactRegion(cover, room, layout.CoverSize, layout.CoverSize, row, RegionAnchor.Left, dpi); break;
                 case CompactPart.Equalizer:
                     _compactEqualizer = new MusicEqualizer { Bars = Settings.EqualizerBars, Width = layout.EqualizerSize, Height = layout.EqualizerHeight, BarWidth = layout.EqualizerBar, Color = EqualizerColor, OnRowLine = true };
