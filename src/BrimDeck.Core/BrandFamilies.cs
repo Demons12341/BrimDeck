@@ -101,7 +101,7 @@ public sealed record BrandWay(string Name, WayTransport Transport, byte[] Reques
     // A question asked the same way once the read gave a level, whose answer names the model behind the collection (a
     // receiver several models share): Identify is sent, Identity reads the name (null: not its answer; "": an answer that
     // names no model, kept so it is not asked again). It is asked at most
-    // IdentifyTries times per collection while the program runs, its answer kept for the run and put on every reading
+    // IdentifyTries times per collection while the device stays connected, its answer kept as long and put on every reading
     // (BatteryRead.Model). Not for Listen or Converse.
     public byte[]? Identify { get; init; }
     public Func<byte[], string?>? Identity { get; init; }
