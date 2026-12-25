@@ -333,6 +333,9 @@ public static partial class AgentHook
                 return stopped ? new() { Report = scope.State(AgentSessionStates.Idle) } : scope.Finished(status is "error", last);
             }
             // Claude Code: the turn ended with an error of the API (no sign-in, a rate limit), in place of Stop.
+            // One with an agent_id is the failure of a request beside the turn, a subagent's or a compaction's, which Claude Code also
+            // makes by itself while the session is idle: the session's own turn goes on, or finished before (2.1.358, 2026-12-25).
+            case "stopfailure" when Text(input, "agent_id") is { Length: > 0 }: return new();
             case "stopfailure": return scope.Finished(true, Text(input, "last_assistant_message") ?? Text(input, "error_details") ?? Text(input, "error"));
             case "notification":
                 return Text(input, "notification_type") switch

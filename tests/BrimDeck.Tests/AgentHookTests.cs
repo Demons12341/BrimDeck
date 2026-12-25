@@ -330,6 +330,8 @@ internal static partial class AgentHookTests
             && Claude("""{"hook_event_name":"UserPromptSubmit","session_id":"s1","prompt":"fix\nthe build"}""").Report is { State: "working", Title: "fix the build" }
             && stop is { Report: { State: "done", Body: "All tests pass.", Context: "app" }, Notice: { Category: "success", ReplaceId: "agent-done:claude:s1" }, Ask: null }
             && Claude("""{"hook_event_name":"StopFailure","session_id":"s","error":"rate_limit","last_assistant_message":"Rate limit"}""") is { Report.State: "failed", Notice: { Category: "error", Body: "Rate limit" } }
+            // A compaction that failed beside the session's turn: neither a failed turn nor a notice.
+            && Claude("""{"hook_event_name":"StopFailure","session_id":"s","agent_id":"a07d8a710a9dd021d","error":"server_error","last_assistant_message":"API Error"}""") is { Report: null, Notice: null }
             && Claude("""{"hook_event_name":"Notification","session_id":"s","notification_type":"idle_prompt"}""").Report?.State == "idle"
             && Claude("""{"hook_event_name":"Notification","session_id":"s","notification_type":"permission_prompt"}""").Report is null
             && Claude("""{"hook_event_name":"SessionEnd","session_id":"s1"}""").Report?.State == "ended"
