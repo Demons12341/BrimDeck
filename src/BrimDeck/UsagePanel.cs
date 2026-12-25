@@ -884,13 +884,16 @@ public partial class MainWindow
         // Each row prices its records once; the figure and its tooltip share the result.
         long total = entries.Sum(x => x.Total);
         var cost = snapshot.UsageAvailable ? _app.Prices.Summarize(entries) : null;
-        FrameworkElement tokens = snapshot.UsageAvailable ? UI.Centered(UI.Number(total), layout.Foot, Look.Secondary)
-            : UI.CenteredSymbol("—", layout.Foot, Look.Secondary);
+        var figure = snapshot.UsageAvailable ? UI.Centered(UI.Number(total), layout.Foot, Look.Secondary) : null;
+        // The arrow, and the dashes that stand for figures, level with the row's letters: the figure's, or without one the caption's.
+        RowMark Mark(string symbol, double size, string color, FontWeight? weight = null)
+            => new(UI.CenteredSymbol(symbol, size, color, weight), figure ?? (FrameworkElement)caption, figure ?? UI.Centered(label, layout.Foot, Look.Tertiary));
+        FrameworkElement tokens = figure ?? (FrameworkElement)Mark("—", layout.Foot, Look.Secondary);
         tokens.HorizontalAlignment = HorizontalAlignment.Left;
         tokens.ToolTip = ProviderCatalog.UsageTip(snapshot.Id) + "\n" + (snapshot.UsageAvailable ? Loc.T($"{label} Token · {total:N0}", $"{label} tokens · {total:N0}") : snapshot.UsageNote)
             + (snapshot.LastSeenAt is not null && snapshot.UsageAvailable ? "\n" + snapshot.UsageNote : ""); Grid.SetColumn(tokens, 1); row.Children.Add(tokens);
         FrameworkElement price = snapshot.UsageAvailable ? UI.Centered(UI.Amount(cost!), layout.Foot, Look.Primary, FontWeights.SemiBold)
-            : UI.CenteredSymbol("—", layout.Foot, Look.Tertiary, FontWeights.SemiBold);
+            : Mark("—", layout.Foot, Look.Tertiary, FontWeights.SemiBold);
         price.Margin = new Thickness(grouped ? 12 : 8, 0, 0, 0); price.ToolTip = snapshot.UsageAvailable ? UI.CostNote(cost!, _app.Prices) : snapshot.UsageNote; Grid.SetColumn(price, 2); row.Children.Add(price);
         // The "+" for unpriced records hangs in the arrow column, so the amounts of both rows still end on one vertical line.
         if (cost is { Unpriced: > 0 })
@@ -898,7 +901,7 @@ public partial class MainWindow
             var plus = UI.Centered("+", layout.Foot, Look.Primary, FontWeights.SemiBold);
             plus.HorizontalAlignment = HorizontalAlignment.Left; plus.ToolTip = price.ToolTip; Grid.SetColumn(plus, 3); row.Children.Add(plus);
         }
-        var arrow = UI.CenteredSymbol("›", layout.Foot + 1, Look.Tertiary); arrow.HorizontalAlignment = HorizontalAlignment.Right;
+        var arrow = Mark("›", layout.Foot + 1, Look.Tertiary); arrow.HorizontalAlignment = HorizontalAlignment.Right;
         Grid.SetColumn(arrow, 3); row.Children.Add(arrow);
         var link = DetailLink(row, Loc.T($"查看 {entry.Name} {label}明细", $"Show {entry.Name} {label.ToLowerInvariant()} details"), () => OpenModelDetails(snapshot.Id, days));
         // Extend the highlight into the column inset without shifting the aligned totals.

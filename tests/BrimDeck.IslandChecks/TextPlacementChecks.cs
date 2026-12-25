@@ -235,6 +235,20 @@ internal static class TextPlacementChecks
             check($"a planner field{(ring ? " with a ring" : "")} shows its words' ground", field.Template.FindName("PART_ContentHost", field) is Visual words && TextSurface.Behind(words) == Colors.Navy);
         }
 
+        // The arrow at the end of a usage row, level with the row's figures as they are drawn (RowMark). Rows of an even and an odd
+        // height: the figures move by half a pixel, which rounds either way.
+        foreach (double high in new[] { 17d, 18 })
+        {
+            var figure = UI.Centered("26.4M", 11, "#FFFFFF");
+            figure.HorizontalAlignment = HorizontalAlignment.Left;
+            var arrow = new RowMark(UI.CenteredSymbol("›", 12, "#FFFFFF"), figure, figure) { HorizontalAlignment = HorizontalAlignment.Right };
+            var usage = new Grid { Width = 80, Height = high, Background = Brushes.Black, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left, Children = { figure, arrow } };
+            window.Content = new Grid { Background = Brushes.Black, UseLayoutRounding = true, Children = { usage } }; // as the panel's window
+            Settle();
+            double scale = VisualTreeHelper.GetDpi(usage).PixelsPerDip, apart = InkMiddle(usage, 0, 45, scale) - InkMiddle(usage, 65, 80, scale);
+            check($"a usage row {high} high has its arrow level with its figures ({apart:0.00} pixels apart)", Math.Abs(apart) <= .3);
+        }
+
         var rows = new StackPanel();
         for (int i = 0; i < 8; i++)
             rows.Children.Add(new BrowserLabel { Text = "19:30", FontSize = 11, Height = 20 });
@@ -268,6 +282,20 @@ internal static class TextPlacementChecks
         check("horizontal fades protect both edges while keeping the middle clear", !Clear(0) && Clear(2) && !Clear(4));
         mask.RelativeTransform = new TranslateTransform(.5, 0);
         check("a transformed gradient is not a plain edge fade", !Clear(2));
+    }
+
+    // The middle of the ink between two places across, in device pixels: a row the ink only touches counts for as much as it holds.
+    private static double InkMiddle(FrameworkElement drawn, double from, double to, double scale)
+    {
+        int width = (int)Math.Ceiling(drawn.ActualWidth * scale), height = (int)Math.Ceiling(drawn.ActualHeight * scale);
+        var picture = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        picture.Render(drawn);
+        var pixels = new byte[width * height * 4];
+        picture.CopyPixels(pixels, width * 4, 0);
+        var rows = Enumerable.Range(0, height).Select(y => (double)Enumerable.Range((int)(from * scale), (int)((to - from) * scale)).Max(x => pixels[(y * width + x) * 4 + 1])).ToArray();
+        double most = rows.Max();
+        int top = Array.FindIndex(rows, r => r > most * .12), foot = Array.FindLastIndex(rows, r => r > most * .12);
+        return (top + 1 - rows[top] / most + foot + rows[foot] / most) / 2;
     }
 
     private static void CheckGlow(Window window, Action<string, bool> check)

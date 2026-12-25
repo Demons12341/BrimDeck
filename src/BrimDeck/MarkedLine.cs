@@ -79,3 +79,29 @@ internal sealed class MarkedLine : Panel
     // Moved to a screen at another scale, the letters fall on other pixels.
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi) => InvalidateMeasure();
 }
+
+// A drawn mark in a row of a table (an arrow, a dash) with its middle on the middle of the letters of the row's words, which stand in
+// another cell: the words are centred by their line box, in which the letters sit low, so a mark centred in the row stood a pixel
+// above them. words: laid out before this in the same row, which this fills from top to bottom. letters: a text as the words are
+// drawn, which says where in their box the letters are.
+internal sealed class RowMark : Decorator
+{
+    private readonly FrameworkElement _words;
+    private readonly TextBlock _letters;
+
+    public RowMark(FrameworkElement mark, FrameworkElement words, TextBlock letters)
+    {
+        _words = words; _letters = letters;
+        mark.VerticalAlignment = VerticalAlignment.Top; mark.UseLayoutRounding = false;
+        Child = mark;
+    }
+
+    protected override Size ArrangeOverride(Size final)
+    {
+        double middle = VisualTreeHelper.GetOffset(_words).Y + MarkedLine.LetterMiddle(_letters, UI.PixelsPerDip(this));
+        Child.Arrange(new Rect(0, middle - Child.DesiredSize.Height / 2, final.Width, Child.DesiredSize.Height));
+        return final;
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi) => InvalidateArrange();
+}
