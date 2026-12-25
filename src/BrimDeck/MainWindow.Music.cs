@@ -135,7 +135,8 @@ public partial class MainWindow
     private MusicControlButton? _musicVolume, _musicTranslation;
     private float? _volumeLevel;
     private string _volumeIconKey = "";
-    private double _volumeSize;
+    // The volume icon's size, and that of the icons beside it, whose lines it matches.
+    private double _volumeSize, _volumeBeside;
     private PanelLook _volumeLook = PanelTheme.Main;
     private Popup? _volumePopup;
     // The look, accent and theme the open lever was built with: one built for another is built again rather than kept.
@@ -987,7 +988,7 @@ public partial class MainWindow
             button.IsEnabled = enabled; button.AnimationsEnabled = animate; button.Tag = command;
             AutomationProperties.SetName(button, name);
         }
-        // The player's own volume ends the transport row: a speaker carrying one more wave for each level of three. The wheel
+        // The player's own volume ends the transport row: a speaker with up to two waves (MusicVisuals.VolumeStep). The wheel
         // over it turns the player's sessions down or up, and resting on it opens a lever.
         bool translationAvailable = !showSmtcHint && hasLyrics && _lyrics.HasTranslations;
         bool rightSlot = !showSmtcHint && (track.CanLike || (track.SeparateModes && track.CanRepeat));
@@ -1004,7 +1005,7 @@ public partial class MainWindow
         }
         bool showVolume = !showSmtcHint && volumeX >= 0;
         if (showVolume) StartVolumeWatch(); else StopVolumeWatch();
-        _volumeSize = sideIconSize; _volumeLook = Look;
+        _volumeSize = sideIconSize; _volumeBeside = c.Mode; _volumeLook = Look;
         PaintVolumeIcon(_volumeMuted ? 0 : _volumeLevel ?? 0, force: _musicVolume.Content is null);
         _musicVolume.Visibility = showVolume ? Visibility.Visible : Visibility.Collapsed;
         _musicVolume.IsEnabled = _volumeLevel is not null;
@@ -1029,7 +1030,7 @@ public partial class MainWindow
             button.Visibility = Visibility.Visible;
             button.AnimationsEnabled = animate;
             button.Place(translationX, volumeSize, c.Play, glide);
-            button.Content = MusicVisuals.TranslationIcon(sideIconSize, on, Look, _coverAccent,
+            button.Content = MusicVisuals.TranslationIcon(sideIconSize, c.Mode, on, Look, _coverAccent,
                 Settings.MusicBackdrop == MusicBackdrop.None ? null : _coverGlow);
             AutomationProperties.SetItemStatus(button, on ? Loc.T("已开启", "On") : Loc.T("已关闭", "Off"));
             string action = on ? Loc.T("隐藏歌词翻译", "Hide translated lyrics") : Loc.T("显示歌词翻译", "Show translated lyrics");
@@ -1357,15 +1358,14 @@ public partial class MainWindow
         WriteVolume(Math.Clamp((float)(current + delta), 0f, 1f));
     }
 
-    // The speaker, redrawn when its third of the level, its size or the look changes.
+    // The speaker, redrawn when its step of the level (MusicVisuals.VolumeStep), its size or the look changes.
     private void PaintVolumeIcon(float level, bool force = false)
     {
-        int bars = level <= .001 ? 0 : level < .30 ? 1 : level < .70 ? 2 : 3;
-        string key = $"{bars}|{_volumeSize}|{_volumeLook.Generation}";
+        string key = $"{MusicVisuals.VolumeStep(level)}|{_volumeSize}|{_volumeBeside}|{_volumeLook.Generation}";
         if (!force && key == _volumeIconKey && _musicVolume?.Content is not null) return;
         _volumeIconKey = key;
         if (_musicVolume is not null && _volumeSize > 0)
-            _musicVolume.Content = MusicVisuals.VolumeIcon(level, _volumeSize, UI.Brush(_volumeLook.Secondary), _volumeLook);
+            _musicVolume.Content = MusicVisuals.VolumeIcon(level, _volumeSize, _volumeBeside, UI.Brush(_volumeLook.Secondary));
     }
 
     // Resting on the speaker opens a lever above it; leaving both gives the pointer a moment to reach the lever.
