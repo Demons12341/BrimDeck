@@ -220,12 +220,12 @@ internal sealed partial class Renderer
         Program.SetField(_deck, "_noticeSearching", true);
         Program.SetField(_deck, "_noticeQuery", "消息");
         Build();
-        ((TextBox)Program.Field(_deck, "_noticeSearchBox")!).Text = "消息";
+        ((TextBox)Program.GetProperty(_deck, "NoticeSearchBox")!).Text = "消息";
         await Settle();
         await Move("search", 0, 40, 100, 160, 240);
         Program.SetField(_deck, "_noticeFocus", null);
         Program.SetField(_deck, "_noticeSearching", false);
         Program.SetField(_deck, "_noticeQuery", "");
-        ((TextBox)Program.Field(_deck, "_noticeSearchBox")!).Text = "";
+        ((TextBox)Program.GetProperty(_deck, "NoticeSearchBox")!).Text = "";
     }
 }

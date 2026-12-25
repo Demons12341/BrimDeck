@@ -784,8 +784,6 @@ public sealed record ShelfLayout(ShelfTier Tier, double Side, double Gap, double
     public const double DetailText = 13.5;
     // The details show their facts in a column at the right from this width on, else in a line at the bottom.
     public static bool DetailSide(double width) => width >= 560;
-    // The search box: 36 % of the panel's width, between 180 and 280.
-    public static double SearchWidth(double width) => Math.Round(Math.Clamp(width * .36, 180, 280));
 }
 
 // The stacked page (MainWindow.ShelfArrange.cs). The active column sits directly on the panel with the same margins as side by

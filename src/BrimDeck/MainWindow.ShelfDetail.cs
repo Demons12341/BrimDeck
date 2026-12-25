@@ -8,6 +8,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using BrimDeck.Core;
+using BrimDeck.Core.Notices;
 using BrimDeck.Native;
 using Path = System.Windows.Shapes.Path;
 
@@ -20,16 +21,22 @@ public partial class MainWindow
 {
     private bool _editCommitting;
     private System.Windows.Threading.DispatcherTimer? _searchDebounce;
+    // The search box, over the button that receives files as it opens (HeaderSearch); both are made once and only moved.
+    private HeaderSearch? _shelfSearch;
+    private ClipGrid? _shelfReceive;
 
     // ---- Header ----
     private void RenderShelfToolbar(double width)
     {
-        ShelfToolbar.Children.Clear();
+        for (int i = ShelfToolbar.Children.Count - 1; i >= 0; i--)
+            if (ShelfToolbar.Children[i] != _shelfSearch && ShelfToolbar.Children[i] != _shelfReceive) ShelfToolbar.Children.RemoveAt(i);
         ShelfToolbar.Visibility = Visibility.Visible;
-        double right = _header.RightMargin + PanelHeader.SettingsWidth + 6;
+        double right = _header.RightMargin + PanelHeader.SettingsWidth + NoticeToolbarFit.GearGap;
         if (_shelfDetail is { } detail)
         {
             ClockLabel.Visibility = Visibility.Collapsed; ShelfSearchButton.Visibility = Visibility.Collapsed;
+            _shelfSearch?.Stop();
+            if (_shelfReceive is not null) _shelfReceive.Visibility = Visibility.Collapsed;
             var list = DetailList(detail.Side);
             int at = list.IndexOf(detail.Id);
             var left = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(_header.Side - 6, 0, 0, 0) };
@@ -37,7 +44,7 @@ public partial class MainWindow
             left.Children.Add(back);
             left.Children.Add(Label(DetailKind(detail.Side, detail.Id), 13, Look.Primary, HorizontalAlignment.Left, left: 4));
             if (at >= 0) left.Children.Add(Label($"{at + 1} / {list.Count}", 11.5, Look.Tertiary, HorizontalAlignment.Left, left: 8));
-            var arrows = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, right, 0) };
+            var arrows = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, right + 2, 0) };
             var up = ToolbarGlyph("M 0,5 L 5,0 L 10,5", Loc.T("上一条", "Previous"), () => StepDetail(-1));
             var down = ToolbarGlyph("M 0,0 L 5,5 L 10,0", Loc.T("下一条", "Next"), () => StepDetail(1));
             up.IsEnabled = at > 0; down.IsEnabled = at >= 0 && at < list.Count - 1;
@@ -45,72 +52,47 @@ public partial class MainWindow
             ShelfToolbar.Children.Add(left); ShelfToolbar.Children.Add(arrows);
             return;
         }
-        if (_shelfSearching)
-        {
-            ShelfSearchButton.Visibility = Visibility.Collapsed;
-            // The box takes the room right of the clock, up to its usual width (ShelfLayout.SearchWidth); only when that room is under
-            // 140 does it keep 140 and cover the clock.
-            double clock = ClockLabel.Text.Length > 0 ? TextWidth(ClockLabel.Text, 12, FontWeights.Normal) : 34;
-            double room = width - right - (width + clock) / 2 - 12;
-            double boxWidth = Math.Min(ShelfLayout.SearchWidth(width), Math.Max(room, 140)), height = _header.SwitchHeight;
-            var box = _searchBox ??= NewSearchBox();
-            (box.Parent as Panel)?.Children.Remove(box);
-            var host = new Grid { Width = boxWidth, Height = height, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, right, 0) };
-            box.FontSize = 12.5; box.Padding = new Thickness(26, 0, 28, 0); box.VerticalContentAlignment = VerticalAlignment.Center;
-            host.Children.Add(box);
-            // "×" at the right: it empties the box, or closes the search when the box is already empty.
-            // A plain cross, drawn in a 20 DIP square about its middle (10, 10) so it sits centered; a cross laid out by its own bounds
-            // is pushed off by its pen. The square is what takes the press.
-            var cross = new Path { Data = CachedGeometry("M 6.5,6.5 L 13.5,13.5 M 13.5,6.5 L 6.5,13.5"), Stroke = UI.Brush(Look.Tertiary), StrokeThickness = 1.4,
-                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
-            var clear = new Border { Width = 20, Height = 20, Background = Brushes.Transparent, Child = cross, Cursor = Cursors.Hand,
-                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
-            AutomationProperties.SetName(clear, Loc.T("清空搜索", "Clear search"));
-            clear.MouseEnter += (_, _) => cross.Stroke = UI.Brush(Look.Primary);
-            clear.MouseLeave += (_, _) => cross.Stroke = UI.Brush(Look.Tertiary);
-            clear.MouseLeftButtonDown += (_, e) => e.Handled = true;
-            clear.MouseLeftButtonUp += (_, e) =>
-            {
-                e.Handled = true;
-                if (box.Text.Length == 0) { CloseSearch(); return; }
-                box.Text = ""; box.Focus();
-            };
-            host.Children.Add(clear);
-            host.Children.Add(new Path { Data = CachedGeometry("M 10.5,3.5 A 7,7 0 1 1 10.5,17.5 A 7,7 0 1 1 10.5,3.5 Z M 15.6,15.6 L 21,21"), Stroke = UI.Brush(Look.Tertiary), StrokeThickness = 2,
-                Stretch = Stretch.Uniform, Width = 12, Height = 12, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0, 0, 0), IsHitTestVisible = false });
-            // The text starts 28 in (the box's padding 26 and the text box's own 2), where the caret blinks; the hint starts just after
-            // it, so the caret does not cross its first letter.
-            string what = ShelfSearchHint();
-            AutomationProperties.SetName(box, what);
-            var hint = Label(what, 12.5, Look.Tertiary, HorizontalAlignment.Left, left: 30);
-            hint.IsHitTestVisible = false; hint.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; hint.Tag = "hint";
-            host.Children.Add(hint);
-            ShelfToolbar.Children.Add(host);
-            // The clock is hidden only when the box reaches it.
-            ClockLabel.Visibility = boxWidth > room ? Visibility.Collapsed : Visibility.Visible;
-            return;
-        }
-        ShelfSearchButton.Visibility = Visibility.Visible;
         ClockLabel.Visibility = Visibility.Visible;
         if (_app.ClipboardSync.Connected(false))
         {
-            // Drawn as the search button beside it is: a 24-unit drawing with a 2-unit pen shown at 15, in the same glyph style
-            // (dimmed at rest, brighter under the pointer), so the two weigh the same.
-            var arrow = new Path { Data = CachedGeometry("M 4.5,15 V 19.5 H 19.5 V 15 M 12,4 V 14.5 M 7.5,10 L 12,14.5 L 16.5,10"), StrokeThickness = 2,
-                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
-            arrow.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Button.Foreground)) { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
-            var canvas = new Canvas { Width = 24, Height = 24 };
-            canvas.Children.Add(arrow);
-            string receiveName = Loc.T("接收微信输入法文件", "Receive files from WeType");
-            var receive = new Button { Style = (Style)FindResource("PanelGlyphButton"), Content = new Viewbox { Width = 15, Height = 15, Child = canvas }, ToolTip = receiveName };
-            AutomationProperties.SetName(receive, receiveName);
-            receive.Click += (_, e) => { e.Handled = true; _app.ClipboardSync.OpenFileInbox(); };
-            receive.MouseRightButtonUp += (_, e) => e.Handled = true;
-            receive.HorizontalAlignment = HorizontalAlignment.Right;
-            receive.VerticalAlignment = VerticalAlignment.Center;
-            receive.Margin = new Thickness(0, 0, right + ShelfSearchButton.Width, 0);
-            ShelfToolbar.Children.Add(receive);
+            var receive = _shelfReceive ??= NewReceiveButton();
+            string name = Loc.T("接收微信输入法文件", "Receive files from WeType");
+            var button = (Button)receive.Children[0];
+            button.ToolTip = name;
+            AutomationProperties.SetName(button, name);
+            receive.Margin = new Thickness(0, 0, right + NoticeToolbarFit.SearchButton, 0);
+            receive.Visibility = Visibility.Visible;
         }
+        else if (_shelfReceive is not null) _shelfReceive.Visibility = Visibility.Collapsed;
+        if (_shelfSearching)
+        {
+            // As wide as the notices page's: the room right of the clock, up to NoticeToolbarFit.BoxMost.
+            var plan = NoticeToolbarFit.Fit(width, ClockTextWidth(), width - _header.RightMargin - PanelHeader.SettingsWidth, []);
+            ShelfSearchHost().Show(Look, plan.BoxWidth, _header.SwitchHeight, right, ShelfSearchHint(), Animates && !_preview);
+        }
+        else if (_shelfSearch is { Shrinking: false } closed) closed.Stop();
+        ShelfSearchButton.Visibility = _shelfSearch is { Covering: true } ? Visibility.Collapsed : Visibility.Visible;
+        CoverReceive();
+    }
+    private void CoverReceive() { if (_shelfReceive is { } receive) HeaderSearch.Cover(receive, _shelfSearch); }
+    // The button in a part that can be cut off at the box's edge, which a button itself cannot (PixelClip).
+    private ClipGrid NewReceiveButton()
+    {
+        // Drawn as the search button beside it is: a 24-unit drawing with a 2-unit pen shown at 15, in the same glyph style
+        // (dimmed at rest, brighter under the pointer), so the two weigh the same.
+        var arrow = new Path { Data = CachedGeometry("M 4.5,15 V 19.5 H 19.5 V 15 M 12,4 V 14.5 M 7.5,10 L 12,14.5 L 16.5,10"), StrokeThickness = 2,
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+        arrow.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Button.Foreground)) { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
+        var canvas = new Canvas { Width = 24, Height = 24 };
+        canvas.Children.Add(arrow);
+        var receive = new Button { Style = (Style)FindResource("PanelGlyphButton"), Content = new Viewbox { Width = 15, Height = 15, Child = canvas } };
+        receive.Click += (_, e) => { e.Handled = true; _app.ClipboardSync.OpenFileInbox(); };
+        receive.MouseRightButtonUp += (_, e) => e.Handled = true;
+        var part = new ClipGrid { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Children = { receive } };
+        part.SizeChanged += (_, _) => CoverReceive();
+        // First, so that the search box lies over it.
+        ShelfToolbar.Children.Insert(0, part);
+        return part;
     }
     // It names the columns shown (DeckSettings.ShelfShown), and so does the box.
     // On "表情" and "符号" the clipboard's side looks through the page shown (MainWindow.ShelfPicker.cs).
@@ -131,10 +113,7 @@ public partial class MainWindow
     // keyboard and what an input method is composing.
     private void ShowSearchHint()
     {
-        if (!_shelfSearching || _searchBox is not { Parent: Grid host } box) return;
-        string what = ShelfSearchHint();
-        AutomationProperties.SetName(box, what);
-        foreach (var hint in host.Children.OfType<TextBlock>().Where(text => Equals(text.Tag, "hint"))) hint.Text = what;
+        if (_shelfSearching) _shelfSearch?.Hint(ShelfSearchHint());
     }
     private Button ToolbarGlyph(string data, string name, Action click)
     {
@@ -148,15 +127,18 @@ public partial class MainWindow
         button.MouseRightButtonUp += (_, e) => e.Handled = true;
         return button;
     }
-    private TextBox NewSearchBox()
+    private HeaderSearch ShelfSearchHost()
     {
-        var box = new TextBox { Style = (Style)FindResource("ShelfTextBox") };
-        TakeKeyboardOnClick(box);
+        if (_shelfSearch is not null) return _shelfSearch;
+        var search = _shelfSearch = NewHeaderSearch(ShelfToolbar, CloseSearch, OpenSearchBox);
+        search.Shrunk += ShelfSearchShrunk;
+        search.SizeChanged += (_, _) => CoverReceive();
+        var box = search.Box;
         box.TextChanged += (_, _) =>
         {
+            if (!_shelfSearching) return;
             _shelfQuery = box.Text;
-            if (box.Parent is Grid host) foreach (var hint in host.Children.OfType<TextBlock>().Where(t => Equals(t.Tag, "hint"))) hint.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (!_shelfSearching || !IsShelfPage) return;
+            if (!IsShelfPage) return;
             if (box.Text.Length == 0) { _searchDebounce?.Stop(); UpdateShelf(); return; }
             if (_searchDebounce is null)
             {
@@ -165,22 +147,44 @@ public partial class MainWindow
             }
             _searchDebounce.Stop(); _searchDebounce.Start();
         };
-        return box;
+        return search;
     }
-    private void ShelfSearch_Click(object sender, RoutedEventArgs e)
+    private void ShelfSearch_Click(object sender, RoutedEventArgs e) => OpenSearchBox();
+    private void OpenSearchBox()
     {
-        _searchDebounce?.Stop();
-        _shelfSearching = true; _shelfDetail = null; _shelfQuery = _searchBox?.Text ?? "";
-        UpdateSearch();
-        BeginTyping(_searchBox);
+        if (_shelfSearching) return;
+        _shelfSearching = true; _shelfQuery = "";
+        var search = ShelfSearchHost();
+        search.Box.Text = "";
+        search.Open();
+        RenderShelfToolbar(ContentCanvas.Width);
+        BeginTyping(search.Box);
     }
     private void CloseSearch()
     {
+        // With no words the lists show everything already: only the header changes, and a press that closes the search still
+        // finds the row it is on.
+        bool typed = _shelfQuery.Length > 0;
+        EndShelfSearch(shrink: true);
+        EndTyping();
+        if (typed) UpdateSearch(); else RenderShelfToolbar(ContentCanvas.Width);
+    }
+    // The search ends; the header and the lists still show it until they are rendered. shrink: the box goes back into the
+    // magnifier, else it is gone at once.
+    private void EndShelfSearch(bool shrink = false)
+    {
         _searchDebounce?.Stop();
         _shelfSearching = false; _shelfQuery = "";
-        if (_searchBox is not null) _searchBox.Text = "";
-        EndTyping();
-        UpdateSearch();
+        if (_shelfSearch is not { } search) return;
+        search.Box.Text = "";
+        if (shrink) search.Shrink(Animates && !_preview && _expanded); else search.Stop();
+    }
+    private void ShelfSearchShrunk()
+    {
+        if (!IsShelfPage) return;
+        RenderShelfToolbar(ContentCanvas.Width);
+        // The keyboard of a panel opened by its hotkey went to the page's button (EndTyping): the magnifier was not there yet.
+        if (PanelKeys.Holding && ShelfSearchButton.IsVisible && PageButton(CurrentPage).IsKeyboardFocused) Keyboard.Focus(ShelfSearchButton);
     }
 
     // Esc leaves the menu, the typing, the search or the details, in that order, before it closes the panel.
@@ -197,11 +201,13 @@ public partial class MainWindow
     // opening only when one of them was ended: a page closed as it was built opens as it is.
     private void ResetShelf()
     {
-        _searchDebounce?.Stop();
+        // A box still shrinking as the panel closes is gone, and the magnifier back, before the panel opens again.
+        bool shrinking = _shelfSearch is { Shrinking: true };
         bool ended = _shelfEdit is not null || _shelfDetail is not null || _shelfSearching || _shelfQuery.Length > 0 || _picked.Count > 0;
         if (_shelfEdit is not null || _shelfSearching) EndTyping();
-        _shelfEdit = null; _editingNote = false; _editReturn = null; _shelfDetail = null; _shelfSearching = false; _shelfQuery = ""; _picked.Clear();
-        if (_searchBox is not null) _searchBox.Text = "";
+        _shelfEdit = null; _editingNote = false; _editReturn = null; _shelfDetail = null; _picked.Clear();
+        EndShelfSearch();
+        if (shrinking && IsShelfPage) RenderShelfToolbar(ContentCanvas.Width);
         _shelfMenu?.SetCurrentValue(ContextMenu.IsOpenProperty, false);
         if (ended && IsShelfPage) _shelfStale = true;
     }
@@ -241,7 +247,7 @@ public partial class MainWindow
     private void RefocusTyping()
     {
         if (!IsActive) return;
-        Control? box = _shelfEdit is not null ? _editBox : _shelfSearching ? _searchBox : null;
+        Control? box = _shelfEdit is not null ? _editBox : _shelfSearching ? _shelfSearch?.Box : null;
         if (box is not null) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => { if (box.IsVisible) { box.Focus(); Keyboard.Focus(box); } });
     }
     private void BeginEdit(Guid id)

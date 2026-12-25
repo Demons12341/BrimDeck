@@ -269,6 +269,8 @@ internal sealed partial class Renderer(App app, string output, string language, 
             if (scenes.Contains("rain-notice")) await RainNoticeScene();
             // The notices page's source filter and search at each width and in each state; for checking.
             if (scenes.Contains("notices-filter")) await NoticeFilterScene();
+            // The clipboard page's search box beside the button that receives files, and its moves; for checking.
+            if (scenes.Contains("header-search")) await HeaderSearchScene();
             // The tools of the notices list's head (unread, all read, the more button's menu) in each state, and "未读" measured at each
             // display scale; for checking.
             if (scenes.Contains("notice-head")) await NoticeHeadScene();

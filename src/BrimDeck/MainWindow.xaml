@@ -195,7 +195,7 @@
                       </Grid></Viewbox>
                       </Grid>
                     </Button>
-                    <Button x:Name="ShelfSearchButton" Style="{StaticResource PanelGlyphButton}" Margin="0,0,4,0" VerticalAlignment="Center" Click="ShelfSearch_Click" Visibility="Collapsed">
+                    <Button x:Name="ShelfSearchButton" Style="{StaticResource PanelGlyphButton}" Width="28" Margin="0,0,4,0" VerticalAlignment="Center" Click="ShelfSearch_Click" Visibility="Collapsed">
                       <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24"><Path Data="M 10.8,3 A 7.6,7.6 0 1 1 10.8,18.2 A 7.6,7.6 0 1 1 10.8,3 Z M 16.3,16.3 L 21,21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Canvas></Viewbox>
                     </Button>
                     <!-- The notices page's search, drawn as the clipboard page's; 28 wide as the gear, so that the source filter keeps room

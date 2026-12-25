@@ -42,7 +42,7 @@ public partial class MainWindow
     private DispatcherTimer? _dropLeave;
     private ContextMenu? _shelfMenu;
     private PointerPressObserver? _shelfMenuPress;
-    private TextBox? _searchBox, _editBox;
+    private TextBox? _editBox;
     private double _clipOffset, _fileOffset;
     private SmoothRectangle? _fileFrame;
     private readonly List<(Border Tab, Guid? Id, ShelfSide Side)> _shelfTabs = [];
@@ -57,7 +57,7 @@ public partial class MainWindow
     // Typing needs the foreground. Window.IsActive is false when Deactivated runs, but WPF clears the keyboard focus only on
     // WM_KILLFOCUS, which can come later: the search box still held it there and kept the panel open after a press elsewhere.
     internal bool ShelfHolds => _shelfMenu?.IsOpen == true || _shelfEdit is not null || _dropping || _draggingOut || _shareDrag is not null || _listShareDrag is not null || _banding
-        || IsActive && _searchBox?.IsKeyboardFocusWithin == true || AgendaHolds;
+        || IsActive && _shelfSearch?.Box.IsKeyboardFocusWithin == true || AgendaHolds;
     private ShelfData ShelfData => _app.Shelf.Data;
 
     private void InitializeShelf()
@@ -88,15 +88,6 @@ public partial class MainWindow
         ShelfContent.Background = Brushes.Transparent;
         ExpandedContent.PreviewMouseDown += ShelfPreviewMouseDown;
         ExpandedContent.PreviewMouseUp += ShelfPreviewMouseUp;
-        // A press anywhere else on the panel lets go of the search box: the keyboard goes back to the window it came from, and the
-        // search and its results stay. A panel holding the keyboard for a hotkey keeps it (PanelKeyboard).
-        PreviewMouseLeftButtonDown += (_, e) =>
-        {
-            if (PanelKeys.Holding) return;
-            if (_searchBox is not { IsKeyboardFocusWithin: true } box || box.Parent is not Visual host) return;
-            if (e.OriginalSource is Visual pressed && (host == pressed || host.IsAncestorOf(pressed))) return;
-            EndTyping(); Keyboard.ClearFocus();
-        };
         // Typing ends when the user goes to another window; the panel then closes as usual once the pointer is away.
         Deactivated += (_, _) =>
         {
@@ -1470,7 +1461,8 @@ public partial class MainWindow
     private void BeginDrop(bool opened)
     {
         _dropping = true;
-        _shelfDetail = null; _shelfEdit = null; _editingNote = false; _editReturn = null; _shelfSearching = false; _shelfQuery = "";
+        _shelfDetail = null; _shelfEdit = null; _editingNote = false; _editReturn = null;
+        EndShelfSearch();
         if (opened)
         {
             _dropOpened = true; _dropReturn = null;
